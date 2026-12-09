@@ -1,25 +1,81 @@
-# Stratafront
+# StrataFront: WorldGen Overhaul
 
-Самостоятельный генератор Верхнего мира для **Minecraft Java 26.3** на Fabric. Для запуска нужны Java 25, Fabric Loader 0.19.5 или новее и Fabric API 0.168.0+26.3.
+[![License: MPL-2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](LICENSE)
+[![Minecraft](https://img.shields.io/badge/Minecraft-26.3-blue.svg)](#requirements)
+[![Loader](https://img.shields.io/badge/Loader-Fabric-yellow.svg)](#requirements)
 
-1. Положи актуальный `stratafront_wgo-<версия>.jar` из `build/libs` и Fabric API в `mods` профиля Fabric для Minecraft 26.3. Версия мода указана в `gradle.properties`.
-2. Открой **Создать новый мир → Мир**, задай сид и выбери тип мира **Stratafront**.
-3. Нажми **Настроить**. Перемещай карту зажатой левой кнопкой мыши, масштабируй колесом. Короткий клик по карте открывает параметры биома.
-4. Выбери пресет или введи числа и нажми **Применить**. Для дробей работает точка или запятая, настройки хранятся вместе с миром.
+> 🌐 **Language:** **English** | [Русский](README.ru.md)
 
-Свои настройки можно сохранить через **Пресеты мира → Мои пресеты → Сохранить**. Пресеты хранятся в `config/stratafront-presets.json` текущего профиля и доступны при создании следующего мира. Сид задаётся отдельно.
+**StrataFront: WorldGen Overhaul** (`stratafront_wgo`) is a standalone Overworld world generator for **Minecraft Java 26.3 (Fabric)** combining geological relief, watershed hydrology, analytical tectonic cave systems, procedural forests with multi-scale wood, ambient ground clutter, and a live interactive **Atlas** editor.
 
-Доступны Stratafront, Small World, Huge Biomes, Extreme Hills, Mountains, Infinite Plains, Huge Rivers, Realistic, Alpine Lakes и Willow Country. В разделе **Реки** можно вводить ширину вплоть до 1500 блоков и задавать минимальную и максимальную длину от истока до устья с учётом изгибов. При положительном минимуме водосбор продлевает главные русла вглубь острова. Если заданная длина недостижима, сохранится самый длинный пройденный маршрут.
+---
 
-Число частей хребта, ширина разрыва и глубина разрыва задаются в разделе **Рельеф**. В мире есть скальные полки, разломы и складчатые пласты пород, водосборы и водопады, тектонические пещеры с мегапещерами, пещерные реки, озёра с прибрежными зарослями и ивами. Параметры разломов, мегапещер, входов в пещеры и водопадов (включая радиус чаши и напор) доступны прямо в **Атласе**.
+## Highlights
 
-Деревья растут в возрастных зонах и из саженцев, по 30 форм на каждое сочетание породы, биома и размера; на открытой местности встречаются 30 форм кустарников. Добавлена разноразмерная древесина (`1.5×`, `1.25×`, `0.75×`, `0.5×`) — брёвна, плиты и ступени с корой и обтёсанные, автостыковка тонких веток и рецепты досок (`6 / 5 / 4 / 3 / 2`) в отдельной вкладке креатива **Древесина Stratafront**.
+- **Continental Geology & Mountain Relief** — Macro-continent islands with folded geological rock strata, hardness-aware erosion, strata-matched ore variants, craggy domain-warped ridges, glacial cirques, and **2–3 tectonic mountain rifts** per range.
+- **Custom Geo-Biomes & Coastlines** — Full datapack biomes (`White Cliffs`, `Sea Cliffs`, `Shield`, `Desert Oasis`, `Bryce Hoodoos`, `Yosemite Valley`, `Tsingy Spires`) alongside vanilla Overworld biomes, plus coastal sea arches, caves, and sea stacks.
+- **Watershed Hydrology & Alpine Waterfalls** — Monotonic drainage networks with configurable river width (up to 1500 blocks) and length, headwater source lakes, smooth 8-level sloped rivers with adapted boat physics, underground cave rivers with karst columns, and self-contained **100–650 block** alpine lake-to-lake waterfalls.
+- **Analytical Tectonic Caves** — Column-analytical `O(1)` underground geology featuring karst galleries, mountain rifts, high-altitude glacial caverns, breakdown chambers with underground lakes, vadose shafts, lava tubes, sea caves, deep mantle caverns, and multi-block speleothems.
+- **Procedural Forests & Sized Wood** — 12 tree species × 30 procedural forms × 5 maturity tiers with terrain-hugging roots, sparse snow-only alpine spruces, sapling & village integration, fallen trunks with tapered multi-size stumps, and **`1.5×` / `1.25×` / `0.75×` / `0.5×`** wood blocks (logs, auto-connecting branches, slabs, stairs, vertical bark slabs) with custom selection/collision support (including Lithium compatibility).
+- **Alpine Meadows, Camps & Ambient Clutter** — Grassy alpine pocket meadows on rocky mountains, Highland Pocket Camps with alpine ponds and vanilla biome tents, stepped rock-slab terraces, mossy boulders, mushrooms, pebbles, reeds, and granular sand drifts.
+- **Live World Atlas Editor** — Configure ~200 terrain, climate, river, cave, ore, and biome parameters live on a pan/zoom map during world creation, choose from 10 built-in presets, or save your own to `config/stratafront-presets.json`.
+- **Quality of Life & Performance** — Terrain-graded vanilla structures and grounded Ocean Monuments, instant recipe-book unlocks on ingredient pickup (all 874 recipes), and compatibility with C2ME and ScalableLux.
 
-[Изменения, архитектура, список настроек и координаты](docs/geomorphology-0.5.md).
+---
 
-[Настройки пещер, водопадов и границ мира](docs/tectonic-0.6.md).
+## Requirements
 
-Для сборки и тестов укажи JDK 25 в `JAVA_HOME` и запусти `gradlew.bat test build` на Windows либо `./gradlew test build` на Linux. `gradlew.bat runPackagedClient` запускает собранный JAR с 4 ГиБ. Рельеф и физика источников применяются при создании новых чанков. Старые миры открываются с сохранёнными настройками, на границах старой и новой генерации возможны стыки.
+- **Minecraft Java:** `26.3`
+- **Java:** JDK `25` or newer
+- **Fabric Loader:** `>= 0.19.5` (built with `0.20.1`)
+- **Fabric API:** `0.168.0+26.3` or newer
+
+---
+
+## Installation & Usage
+
+1. Place `stratafront_wgo-<version>.jar` (from `build/libs` or Releases) and **Fabric API** into the `mods/` folder of your Fabric `26.3` profile.
+2. Open **Create New World → World**, set your seed, and select the **Stratafront** world type.
+3. Click **Customize** to open the **Atlas**:
+   - Drag with the left mouse button to pan and scroll to zoom.
+   - Click on any biome to inspect or tune its parameters.
+   - Pick a built-in preset (`Stratafront`, `Small World`, `Huge Biomes`, `Extreme Hills`, `Mountains`, `Infinite Plains`, `Huge Rivers`, `Realistic`, `Alpine Lakes`, `Willow Country`) or enter custom values and click **Apply**.
+4. Save custom presets via **World Presets → My Presets → Save** (`config/stratafront-presets.json`). World settings are stored per-world; seeds are configured independently.
+
+---
+
+## Building from Source
+
+Point `JAVA_HOME` to **JDK 25** and run:
+
+```bash
+# Windows
+.\gradlew.bat test build --no-daemon --max-workers=2
+
+# Linux / macOS
+./gradlew test build --no-daemon --max-workers=2
+```
+
+- Output JAR: `build/libs/stratafront_wgo-<version>.jar` (version is defined in `gradle.properties`).
+- Isolated test client (4 GiB heap): `./gradlew runPackagedClient` (or `.\gradlew.bat runPackagedClient` on Windows).
+
+---
+
+## Documentation
+
+- [Project Overview & Architecture (RU)](docs/PROJECT_OVERVIEW.md)
+- [Geomorphology, Settings & Coordinates (RU)](docs/geomorphology-0.5.md)
+- [Tectonic Caves, Waterfalls & World Bounds (RU)](docs/tectonic-0.6.md)
+
+---
+
+## Links
+
+- **Homepage / Telegram:** https://t.me/tikiphonk
+- **Source Code:** https://github.com/lenentwin/StrataFront
+- **Issue Tracker:** https://github.com/lenentwin/StrataFront/issues
+
+---
 
 ## License
 

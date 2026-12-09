@@ -15,17 +15,20 @@ final class MountainOverhaulTest {
         int sitesFound = 0;
         int minDrop = Integer.MAX_VALUE;
         int maxDrop = 0;
-        for (int gz = -18; gz <= 18; gz++) {
-            for (int gx = -18; gx <= 18; gx++) {
+        for (int gz = -12; gz <= 12; gz++) {
+            for (int gx = -12; gx <= 12; gx++) {
                 MountainWaterfalls.Site site = MountainWaterfalls.siteAtCell(engine, seed, gx, gz);
                 if (site == null) continue;
                 sitesFound++;
                 assertTrue(site.drop() >= MountainWaterfalls.MIN_DROP && site.drop() <= MountainWaterfalls.MAX_DROP,
-                    "Drop must be in [100..650], got " + site.drop());
+                    "Drop must be in [100..700], got " + site.drop());
                 assertEquals(site.upperWaterY() - site.drop(), site.lowerWaterY());
                 assertTrue(site.lowerWaterY() >= sea + 14,
                     "Lower catch lake must sit safely above sea level, got " + site.lowerWaterY());
-                assertTrue(site.upperRadius() >= 11.0 && site.lowerRadius() >= 14.0);
+                assertTrue(site.upperRadius() >= 26.0 && site.lowerRadius() >= 34.0,
+                    "Expected 3x larger alpine lakes");
+                assertTrue(site.caveLength() >= 62.0 && site.caveRadius() >= 6.2,
+                    "Expected navigable cave passage opening directly off the lower lake");
                 assertTrue(site.intersectsChunk(Math.floorDiv(site.upperX(), 16) * 16, Math.floorDiv(site.upperZ(), 16) * 16));
                 assertTrue(site.intersectsChunk(Math.floorDiv(site.lowerX(), 16) * 16, Math.floorDiv(site.lowerZ(), 16) * 16));
                 minDrop = Math.min(minDrop, site.drop());

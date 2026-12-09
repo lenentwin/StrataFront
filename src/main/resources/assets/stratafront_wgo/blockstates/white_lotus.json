@@ -1,0 +1,22 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "stratafront_wgo:block/white_lotus",
+        "y": 0
+      },
+      {
+        "model": "stratafront_wgo:block/white_lotus",
+        "y": 90
+      },
+      {
+        "model": "stratafront_wgo:block/white_lotus",
+        "y": 180
+      },
+      {
+        "model": "stratafront_wgo:block/white_lotus",
+        "y": 270
+      }
+    ]
+  }
+}

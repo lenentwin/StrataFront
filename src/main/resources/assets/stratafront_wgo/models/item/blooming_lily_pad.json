@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "stratafront_wgo:block/blooming_lily_pad"
+  }
+}

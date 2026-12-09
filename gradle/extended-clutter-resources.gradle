@@ -1,0 +1,537 @@
+import groovy.json.JsonOutput
+
+def generatedExtClutter = layout.buildDirectory.dir('generated/extendedClutter')
+
+tasks.register('generateExtendedClutterResources') {
+    outputs.dir(generatedExtClutter)
+    doLast {
+        project.delete(generatedExtClutter)
+        def write = { String path, Map value ->
+            def file = generatedExtClutter.get().file(path).asFile
+            file.parentFile.mkdirs()
+            file.setText(JsonOutput.toJson(value) + '\n', 'UTF-8')
+        }
+
+        def ns = 'stratafront_wgo'
+        def assets = "assets/${ns}"
+        def data = "data/${ns}"
+
+        def rnd = { seed ->
+            long z = seed as long
+            z = (z ^ (z >>> 30)) * 0xbf58476d1ce4e5b9L
+            z = (z ^ (z >>> 27)) * 0x94d049bb133111ebL
+            z ^ (z >>> 31)
+        }
+        def unit = { h -> (((h as long) >>> 11) & 0x1fffffffffffffL) / (double) (1L << 53) }
+        def r1 = { v -> Math.round((v as double) * 10.0) / 10.0 }
+        def clamp16 = { v -> Math.max(0.2, Math.min(15.8, v as double)) }
+
+        def makeBox = { List from, List to, String texKey, String axis = 'y', Double angle = null, List origin = null ->
+            double fx = r1(clamp16(from[0] as double))
+            double fy = r1(Math.max(0.0, Math.min(15.8, from[1] as double)))
+            double fz = r1(clamp16(from[2] as double))
+            double tx = r1(clamp16(to[0] as double))
+            double ty = r1(Math.max(fy + 0.3, Math.min(16.0, to[1] as double)))
+            double tz = r1(clamp16(to[2] as double))
+            if (tx <= fx + 0.25) tx = r1(Math.min(15.9, fx + 0.6))
+            if (tz <= fz + 0.25) tz = r1(Math.min(15.9, fz + 0.6))
+            def u0 = r1(Math.max(0.0, Math.min(12.0, fx)))
+            def v0 = r1(Math.max(0.0, Math.min(12.0, fz)))
+            def u1 = r1(Math.min(16.0, u0 + Math.max(1.5, tx - fx)))
+            def v1 = r1(Math.min(16.0, v0 + Math.max(1.5, tz - fz)))
+            def hUv = r1(Math.min(16.0, Math.max(1.4, ty - fy)))
+            def faces = [
+                down:  [texture: "#${texKey}", uv: [u0, v0, u1, v1]],
+                up:    [texture: "#${texKey}", uv: [u0, v0, u1, v1]],
+                north: [texture: "#${texKey}", uv: [u0, 0.0, u1, hUv]],
+                south: [texture: "#${texKey}", uv: [u0, 0.0, u1, hUv]],
+                west:  [texture: "#${texKey}", uv: [v0, 0.0, v1, hUv]],
+                east:  [texture: "#${texKey}", uv: [v0, 0.0, v1, hUv]]
+            ]
+            def el = [from: [fx, fy, fz], to: [tx, ty, tz], faces: faces]
+            if (angle != null && angle != 0.0) {
+                el.rotation = [
+                    origin: origin ?: [r1((fx + tx) * 0.5), r1(fy), r1((fz + tz) * 0.5)],
+                    axis: axis,
+                    angle: angle
+                ]
+            }
+            el
+        }
+
+        // -----------------------------------------------------------------
+        // 1. Vanilla 3D Mushroom Model Overrides (minecraft:red_mushroom & brown_mushroom)
+        // -----------------------------------------------------------------
+        def addOneMushroom = { els, cxArg, czArg, scaleArg, isRed, rotY ->
+            double cx = cxArg as double
+            double cz = czArg as double
+            double s = scaleArg as double
+            def orig = [r1(cx), 0.0, r1(cz)]
+            double stemR = (isRed ? 0.85 : 0.72) * s
+            double stemH = (isRed ? 3.8 : 3.2) * s
+            double capR = (isRed ? 2.45 : 2.75) * s
+            double capH = (isRed ? 1.85 : 1.15) * s
+            // Stem
+            els << makeBox([cx - stemR, 0.0, cz - stemR], [cx + stemR, stemH + 0.3, cz + stemR], 'stem', 'y', rotY as double, orig)
+            // Lower gill brim
+            els << makeBox([cx - capR, stemH, cz - capR], [cx + capR, stemH + capH, cz + capR], 'cap', 'y', rotY as double, orig)
+            // Rounded domed top cap
+            double domeR = capR * (isRed ? 0.68 : 0.62)
+            double domeH = (isRed ? 1.15 : 0.65) * s
+            els << makeBox([cx - domeR, stemH + capH, cz - domeR], [cx + domeR, stemH + capH + domeH, cz + domeR], 'cap', 'y', rotY as double, orig)
+        }
+
+        // Override minecraft:block/red_mushroom & brown_mushroom with charming volumetric 3D pair (main + baby bud)
+        def redVanillaEls = []
+        addOneMushroom(redVanillaEls, 7.6, 7.8, 1.05, true, 22.5)
+        addOneMushroom(redVanillaEls, 10.6, 10.2, 0.55, true, -22.5)
+        write('assets/minecraft/models/block/red_mushroom.json', [
+            ambientocclusion: false,
+            textures: [
+                particle: 'minecraft:block/red_mushroom_block',
+                cap: 'minecraft:block/red_mushroom_block',
+                stem: 'minecraft:block/mushroom_stem'
+            ],
+            elements: redVanillaEls
+        ])
+
+        def brownVanillaEls = []
+        addOneMushroom(brownVanillaEls, 8.2, 7.6, 1.05, false, -22.5)
+        addOneMushroom(brownVanillaEls, 5.2, 10.4, 0.60, false, 22.5)
+        write('assets/minecraft/models/block/brown_mushroom.json', [
+            ambientocclusion: false,
+            textures: [
+                particle: 'minecraft:block/brown_mushroom_block',
+                cap: 'minecraft:block/brown_mushroom_block',
+                stem: 'minecraft:block/mushroom_stem'
+            ],
+            elements: brownVanillaEls
+        ])
+
+        // -----------------------------------------------------------------
+        // 2. Six New Stackable 3D Ground Clutter Blocks (count 1..4)
+        // -----------------------------------------------------------------
+        def anchors4 = [
+            [[7.8, 7.6], [4.5, 5.0], [11.5, 10.6], [5.2, 11.7]],
+            [[8.3, 8.2], [11.3, 4.9], [4.7, 10.7], [11.2, 11.7]],
+            [[7.4, 8.4], [5.1, 4.7], [11.6, 8.1], [6.8, 12.1]]
+        ]
+        def angles = [-45.0, -22.5, 0.0, 22.5, 45.0]
+
+        def buildMushroomCluster = { countArg, varArg, seedArg, isRed ->
+            def els = []
+            int count = countArg as int
+            int variant = varArg as int
+            long baseSeed = seedArg as long
+            def slots = anchors4[variant]
+            for (int i = 0; i < count; i++) {
+                long h = rnd(baseSeed + variant * 151L + i * 43L) as long
+                double cx = slots[i][0] + (unit(h) - 0.5) * 1.4
+                double cz = slots[i][1] + (unit(rnd(h + 1)) - 0.5) * 1.4
+                double sc = (i == 0 ? 1.05 : 0.62) + unit(rnd(h + 2)) * 0.42
+                double ang = angles[(int) (Math.abs(rnd(h + 3)) % angles.size())]
+                addOneMushroom(els, cx, cz, sc, isRed, ang)
+                if (i < 2 && count >= 2) {
+                    // Add tiny sprouting button mushroom beside main caps for organic forest clusters
+                    double bx = clamp16(cx + (unit(rnd(h + 4)) > 0.5 ? 1.9 : -1.9))
+                    double bz = clamp16(cz + (unit(rnd(h + 5)) > 0.5 ? 1.7 : -1.7))
+                    addOneMushroom(els, bx, bz, 0.42 + unit(rnd(h + 6)) * 0.16, isRed, -ang)
+                }
+            }
+            els
+        }
+
+        def buildStarfish = { countArg, varArg, seedArg, texCountArg ->
+            def els = []
+            int count = countArg as int
+            int variant = varArg as int
+            long baseSeed = seedArg as long
+            int texCount = texCountArg as int
+            def slots = anchors4[variant]
+            for (int i = 0; i < count; i++) {
+                long h = rnd(baseSeed + variant * 179L + i * 59L) as long
+                double cx = slots[i][0] + (unit(h) - 0.5) * 1.6
+                double cz = slots[i][1] + (unit(rnd(h + 1)) - 0.5) * 1.6
+                double arm = 2.0 + unit(rnd(h + 2)) * 1.0
+                double ang = angles[(int) (Math.abs(rnd(h + 3)) % angles.size())]
+                String tk = "t${Math.abs(rnd(h + 4)) % texCount}"
+                def orig = [r1(cx), 0.0, r1(cz)]
+                // Raised central disc + crossed diagonal 3D starfish arms (5-point visual silhouette)
+                els << makeBox([cx - 0.9, 0.0, cz - 0.9], [cx + 0.9, 0.95, cz + 0.9], tk, 'y', ang, orig)
+                els << makeBox([cx - arm, 0.0, cz - 0.48], [cx + arm, 0.65, cz + 0.48], tk, 'y', ang, orig)
+                els << makeBox([cx - 0.48, 0.0, cz - arm], [cx + 0.48, 0.65, cz + arm], tk, 'y', ang, orig)
+                els << makeBox([cx - arm * 0.85, 0.0, cz - 0.42], [cx + arm * 0.85, 0.55, cz + 0.42], tk, 'y', (ang + 45.0) > 45.0 ? ang - 45.0 : ang + 45.0, orig)
+            }
+            els
+        }
+
+        def buildCoralRubble = { countArg, varArg, seedArg, texCountArg ->
+            def els = []
+            int count = countArg as int
+            int variant = varArg as int
+            long baseSeed = seedArg as long
+            int texCount = texCountArg as int
+            def slots = anchors4[variant]
+            for (int i = 0; i < count; i++) {
+                long h = rnd(baseSeed + variant * 193L + i * 67L) as long
+                double cx = slots[i][0] + (unit(h) - 0.5) * 1.8
+                double cz = slots[i][1] + (unit(rnd(h + 1)) - 0.5) * 1.8
+                double w = 1.6 + unit(rnd(h + 2)) * 1.6
+                double d = 1.4 + unit(rnd(h + 3)) * 1.5
+                double ht = 1.1 + unit(rnd(h + 4)) * 1.3
+                double ang = angles[(int) (Math.abs(rnd(h + 5)) % angles.size())]
+                String tk = "t${Math.abs(rnd(h + 6)) % texCount}"
+                def orig = [r1(cx), 0.0, r1(cz)]
+                els << makeBox([cx - w * 0.5, 0.0, cz - d * 0.5], [cx + w * 0.5, ht, cz + d * 0.5], tk, 'y', ang, orig)
+                // Branching coral nub
+                els << makeBox([cx - 0.45, ht - 0.2, cz - 0.45], [cx + 0.45, ht + 1.2 + unit(rnd(h + 7)) * 0.8, cz + 0.45], tk, 'x', (i % 2 == 0) ? 22.5 : -22.5, [r1(cx), r1(ht), r1(cz)])
+            }
+            els
+        }
+
+        def buildDriftwoodRoots = { countArg, varArg, seedArg, texCountArg ->
+            def els = []
+            int count = countArg as int
+            int variant = varArg as int
+            long baseSeed = seedArg as long
+            int texCount = texCountArg as int
+            def slots = anchors4[variant]
+            for (int i = 0; i < count; i++) {
+                long h = rnd(baseSeed + variant * 223L + i * 71L) as long
+                double cx = slots[i][0] + (unit(h) - 0.5) * 1.6
+                double cz = slots[i][1] + (unit(rnd(h + 1)) - 0.5) * 1.6
+                double len = 5.4 + unit(rnd(h + 2)) * 4.0
+                double thick = 1.3 + unit(rnd(h + 3)) * 0.7
+                double ang = angles[(int) (Math.abs(rnd(h + 4)) % angles.size())]
+                String tk = "t${Math.abs(rnd(h + 5)) % texCount}"
+                def orig = [r1(cx), 0.0, r1(cz)]
+                els << makeBox([cx - len * 0.5, 0.0, cz - thick * 0.5], [cx + len * 0.5, thick, cz + thick * 0.5], tk, 'y', ang, orig)
+                // Upturned twisted root prong
+                double prongX = cx + (i % 2 == 0 ? len * 0.28 : -len * 0.28)
+                els << makeBox([prongX - 0.55, thick * 0.4, cz - 0.55], [prongX + 0.55, thick + 2.4 + unit(rnd(h + 6)) * 1.4, cz + 0.55],
+                    tk, 'z', (i % 2 == 0) ? -22.5 : 22.5, [r1(prongX), r1(thick * 0.4), r1(cz)])
+            }
+            els
+        }
+
+        def buildWildBerryClump = { countArg, varArg, seedArg ->
+            def els = []
+            int count = countArg as int
+            int variant = varArg as int
+            long baseSeed = seedArg as long
+            def slots = anchors4[variant]
+            for (int i = 0; i < count; i++) {
+                long h = rnd(baseSeed + variant * 239L + i * 79L) as long
+                double cx = slots[i][0] + (unit(h) - 0.5) * 1.6
+                double cz = slots[i][1] + (unit(rnd(h + 1)) - 0.5) * 1.6
+                double r = 1.7 + unit(rnd(h + 2)) * 0.9
+                double ht = 2.2 + unit(rnd(h + 3)) * 1.4
+                double ang = angles[(int) (Math.abs(rnd(h + 4)) % angles.size())]
+                def orig = [r1(cx), 0.0, r1(cz)]
+                String leafTex = (i % 2 == 0) ? 'leaf0' : 'leaf1'
+                // Low woody stem + plump leafy cushion + 2-3 bright 3D red berries perched on top/sides
+                els << makeBox([cx - 0.35, 0.0, cz - 0.35], [cx + 0.35, 1.2, cz + 0.35], 'stem', 'y', ang, orig)
+                els << makeBox([cx - r, 0.6, cz - r], [cx + r, ht, cz + r], leafTex, 'y', ang, orig)
+                els << makeBox([cx - r * 0.68, ht, cz - r * 0.68], [cx + r * 0.68, ht + 0.9, cz + r * 0.68], 'leaf2', 'y', ang, orig)
+                els << makeBox([cx - 0.9, ht - 0.1, cz - 0.3], [cx - 0.1, ht + 0.7, cz + 0.5], 'berry', 'y', ang, orig)
+                els << makeBox([cx + 0.2, ht + 0.2, cz - 0.8], [cx + 1.0, ht + 1.0, cz + 0.0], 'berry', 'y', ang, orig)
+                if (unit(rnd(h + 5)) > 0.35) {
+                    els << makeBox([cx - 0.2, ht - 0.4, cz + r * 0.55], [cx + 0.6, ht + 0.4, cz + r * 0.55 + 0.75], 'berry', 'y', ang, orig)
+                }
+            }
+            els
+        }
+
+        def specs = [
+            [id: 'red_mushroom_cluster', kind: 'red_mush', seed: 1101L, dropItem: 'minecraft:red_mushroom',
+             textures: [particle: 'minecraft:block/red_mushroom_block', cap: 'minecraft:block/red_mushroom_block', stem: 'minecraft:block/mushroom_stem']],
+            [id: 'brown_mushroom_cluster', kind: 'brown_mush', seed: 1202L, dropItem: 'minecraft:brown_mushroom',
+             textures: [particle: 'minecraft:block/brown_mushroom_block', cap: 'minecraft:block/brown_mushroom_block', stem: 'minecraft:block/mushroom_stem']],
+            [id: 'starfish', kind: 'starfish', seed: 1303L, dropItem: "${ns}:starfish",
+             textures: [particle: 'minecraft:block/orange_terracotta', t0: 'minecraft:block/orange_terracotta', t1: 'minecraft:block/red_terracotta', t2: 'minecraft:block/pink_terracotta', t3: 'minecraft:block/yellow_terracotta']],
+            [id: 'coral_rubble', kind: 'coral', seed: 1404L, dropItem: "${ns}:coral_rubble",
+             textures: [particle: 'minecraft:block/dead_brain_coral_block', t0: 'minecraft:block/dead_brain_coral_block', t1: 'minecraft:block/dead_tube_coral_block', t2: 'minecraft:block/brain_coral_block', t3: 'minecraft:block/tube_coral_block'],
+             craftOut: 'minecraft:bone_meal', craftCount: 2, craftOutCount: 1],
+            [id: 'driftwood_roots', kind: 'driftwood', seed: 1505L, dropItem: "${ns}:driftwood_roots",
+             textures: [particle: 'minecraft:block/stripped_birch_log', t0: 'minecraft:block/stripped_birch_log', t1: 'minecraft:block/birch_log', t2: 'minecraft:block/stripped_oak_log'],
+             craftOut: 'minecraft:stick', craftCount: 1, craftOutCount: 2],
+            [id: 'wild_berry_clump', kind: 'berries', seed: 1606L, dropItem: 'minecraft:sweet_berries',
+             textures: [particle: 'minecraft:block/moss_block', leaf0: 'minecraft:block/moss_block', leaf1: 'minecraft:block/green_terracotta', leaf2: 'minecraft:block/lime_terracotta', stem: 'minecraft:block/spruce_log', berry: 'minecraft:block/red_wool']]
+        ]
+
+        specs.each { spec ->
+            String id = spec.id
+            Map texMap = spec.textures as Map
+            def variants = [:]
+            for (int c = 1; c <= 4; c++) {
+                def choices = []
+                for (int v = 0; v < 3; v++) {
+                    String modelName = "${id}_${c}_v${v}"
+                    def elements = switch (spec.kind) {
+                        case 'red_mush' -> buildMushroomCluster(c, v, spec.seed, true)
+                        case 'brown_mush' -> buildMushroomCluster(c, v, spec.seed, false)
+                        case 'starfish' -> buildStarfish(c, v, spec.seed, 4)
+                        case 'coral' -> buildCoralRubble(c, v, spec.seed, 4)
+                        case 'driftwood' -> buildDriftwoodRoots(c, v, spec.seed, 3)
+                        default -> buildWildBerryClump(c, v, spec.seed)
+                    }
+                    write("${assets}/models/block/${modelName}.json", [
+                        ambientocclusion: false,
+                        textures: texMap,
+                        elements: elements
+                    ])
+                    [0, 90, 180, 270].each { rot ->
+                        def entry = [model: "${ns}:block/${modelName}"]
+                        if ((rot as int) != 0) entry.y = rot as int
+                        choices << entry
+                    }
+                }
+                variants["count=${c},waterlogged=false"] = choices
+                variants["count=${c},waterlogged=true"] = choices
+            }
+            write("${assets}/blockstates/${id}.json", [variants: variants])
+
+            def itemScale = spec.kind == 'driftwood' ? 1.45 : 1.95
+            write("${assets}/models/item/${id}.json", [
+                parent: "${ns}:block/${id}_2_v0",
+                display: [
+                    gui: [rotation: [32, 45, 0], translation: [0, 7.5, 0], scale: [itemScale, itemScale, itemScale]],
+                    ground: [rotation: [0, 0, 0], translation: [0, 4.5, 0], scale: [1.2, 1.2, 1.2]],
+                    fixed: [rotation: [90, 0, 0], translation: [0, 0, -7.5], scale: [1.65, 1.65, 1.65]],
+                    firstperson_righthand: [rotation: [18, 35, 0], translation: [0.5, 5.2, 0], scale: [1.0, 1.0, 1.0]],
+                    firstperson_lefthand: [rotation: [18, 35, 0], translation: [0.5, 5.2, 0], scale: [1.0, 1.0, 1.0]],
+                    thirdperson_righthand: [rotation: [50, 30, 0], translation: [0, 4.5, 2.5], scale: [1.0, 1.0, 1.0]],
+                    thirdperson_lefthand: [rotation: [50, 30, 0], translation: [0, 4.5, 2.5], scale: [1.0, 1.0, 1.0]]
+                ]
+            ])
+            write("${assets}/items/${id}.json", [
+                model: [type: 'minecraft:model', model: "${ns}:item/${id}"]
+            ])
+
+            // Minecraft 26.3 loot table: exact count drop (vanilla mushrooms / sweet berries for full recipe compat!)
+            def modifiers = []
+            for (int c = 2; c <= 4; c++) {
+                modifiers << [
+                    type: 'minecraft:set_count',
+                    condition: [
+                        type: 'minecraft:match_block',
+                        blocks: "${ns}:${id}",
+                        state: [count: Integer.toString(c)]
+                    ],
+                    count: c
+                ]
+            }
+            modifiers << [type: 'minecraft:explosion_decay']
+            write("${data}/loot_table/blocks/${id}.json", [
+                type: 'minecraft:block',
+                pools: [[
+                    rolls: 1,
+                    entries: [[
+                        type: 'minecraft:item',
+                        name: spec.dropItem,
+                        modifier: modifiers
+                    ]]
+                ]],
+                random_sequence: "${ns}:blocks/${id}"
+            ])
+
+            if (spec.craftOut != null) {
+                def ingredients = (1..(spec.craftCount as int)).collect { "${ns}:${id}" }
+                write("${data}/recipe/${id}_craft.json", [
+                    type: 'minecraft:crafting_shapeless',
+                    category: 'misc',
+                    ingredients: ingredients,
+                    result: [id: spec.craftOut, count: spec.craftOutCount]
+                ])
+            }
+        }
+
+        // =========================================================================
+        // 3. Connected Sand Drift block ("Песочная насыпь"): granular pile of sand grains (layers 1..3 + N/E/S/W)
+        // =========================================================================
+        def driftTex = [particle: 'minecraft:block/sand', sand: 'minecraft:block/sand', warm: 'minecraft:block/sandstone_top']
+        def driftFace = { u0, v0, u1, v1, key -> [texture: "#${key}", uv: [Math.max(0.0, u0), Math.max(0.0, v0), Math.min(16.0, u1), Math.min(16.0, v1)]] }
+        def grainBox = { fx, fy, fz, tx, ty, tz, key ->
+            [
+                from: [r1(fx), r1(fy), r1(fz)],
+                to: [r1(tx), r1(ty), r1(tz)],
+                faces: [
+                    down:  driftFace(fx, fz, tx, tz, key),
+                    up:    driftFace(fx, fz, tx, tz, key),
+                    north: driftFace(fx, 16 - ty, tx, 16 - fy, key),
+                    south: driftFace(fx, 16 - ty, tx, 16 - fy, key),
+                    west:  driftFace(fz, 16 - ty, tz, 16 - fy, key),
+                    east:  driftFace(fz, 16 - ty, tz, 16 - fy, key)
+                ]
+            ]
+        }
+
+        // Organic clusters of tiny sand grains (never a flat square pancake!)
+        def layer1CoreGrains = [
+            // [x0, z0, x1, z1, h, tex]
+            [2.0, 2.5, 4.0, 4.5, 0.8, 'sand'],
+            [5.0, 1.5, 6.5, 3.0, 0.6, 'warm'],
+            [8.5, 2.0, 11.0, 4.0, 0.9, 'sand'],
+            [12.0, 3.0, 14.0, 4.5, 0.6, 'sand'],
+            [1.5, 6.0, 3.5, 8.0, 0.7, 'warm'],
+            [4.5, 5.0, 7.5, 7.5, 1.1, 'sand'],
+            [6.0, 6.0, 8.5, 8.5, 1.4, 'sand'],
+            [9.0, 5.5, 12.0, 8.0, 1.0, 'sand'],
+            [12.5, 6.5, 14.5, 8.5, 0.7, 'warm'],
+            [2.5, 9.5, 5.0, 11.5, 0.9, 'sand'],
+            [5.5, 9.0, 8.5, 11.5, 1.2, 'sand'],
+            [9.5, 9.5, 11.5, 11.5, 1.0, 'warm'],
+            [12.0, 10.0, 14.0, 12.0, 0.7, 'sand'],
+            [3.5, 12.5, 5.5, 14.5, 0.6, 'warm'],
+            [7.0, 12.0, 10.0, 14.0, 0.8, 'sand'],
+            [11.0, 13.0, 13.0, 14.5, 0.5, 'sand']
+        ]
+        def layer2CoreGrains = [
+            [1.5, 2.0, 4.5, 4.5, 1.1, 'sand'],
+            [5.0, 1.5, 8.5, 4.0, 1.3, 'sand'],
+            [9.0, 2.0, 12.5, 4.5, 1.2, 'warm'],
+            [12.5, 3.0, 14.5, 5.5, 0.9, 'sand'],
+            [2.0, 5.0, 5.5, 8.5, 1.6, 'sand'],
+            [4.5, 4.5, 9.5, 9.0, 2.1, 'sand'],
+            [6.0, 5.5, 10.5, 9.5, 2.6, 'warm'],
+            [9.5, 5.0, 13.0, 8.5, 1.7, 'sand'],
+            [12.5, 6.5, 15.0, 9.5, 1.0, 'sand'],
+            [1.5, 9.0, 4.5, 12.0, 1.2, 'warm'],
+            [4.0, 8.5, 8.5, 12.0, 1.9, 'sand'],
+            [8.0, 9.0, 12.0, 12.5, 1.6, 'sand'],
+            [11.5, 10.0, 14.5, 12.5, 1.1, 'warm'],
+            [3.0, 12.0, 6.5, 14.5, 1.0, 'sand'],
+            [7.0, 12.0, 10.5, 14.5, 1.2, 'sand'],
+            [10.5, 12.5, 13.5, 14.5, 0.8, 'sand'],
+            // Crisp stray summit grains
+            [6.5, 6.5, 8.5, 8.0, 3.1, 'sand'],
+            [8.0, 7.5, 9.5, 9.0, 2.9, 'warm']
+        ]
+        def layer3CoreGrains = [
+            [1.0, 2.0, 4.5, 5.0, 1.5, 'sand'],
+            [4.5, 1.5, 9.0, 4.5, 1.9, 'sand'],
+            [9.0, 1.5, 13.0, 5.0, 1.7, 'warm'],
+            [12.5, 3.0, 15.0, 6.5, 1.3, 'sand'],
+            [1.5, 5.0, 5.5, 9.5, 2.2, 'sand'],
+            [3.5, 4.0, 10.5, 10.5, 3.0, 'sand'],
+            [5.0, 5.0, 11.5, 10.5, 3.6, 'sand'],
+            [9.5, 4.5, 14.0, 9.5, 2.3, 'warm'],
+            [12.0, 7.5, 15.0, 11.0, 1.4, 'sand'],
+            [1.5, 9.5, 5.0, 13.0, 1.7, 'warm'],
+            [4.0, 9.5, 9.5, 13.0, 2.5, 'sand'],
+            [8.5, 9.5, 13.0, 13.0, 2.1, 'sand'],
+            [2.5, 12.5, 6.5, 15.0, 1.3, 'sand'],
+            [6.5, 12.0, 11.0, 14.5, 1.6, 'sand'],
+            [10.5, 12.5, 14.0, 14.5, 1.1, 'warm'],
+            // Heaped granular crest grains
+            [5.5, 5.5, 9.5, 9.0, 4.2, 'sand'],
+            [7.0, 6.5, 10.0, 9.5, 4.7, 'warm'],
+            [6.5, 7.0, 8.5, 8.5, 5.2, 'sand']
+        ]
+
+        def multipart = []
+        for (int layer = 1; layer <= 3; layer++) {
+            String lStr = Integer.toString(layer)
+            def coreList = layer == 1 ? layer1CoreGrains : (layer == 2 ? layer2CoreGrains : layer3CoreGrains)
+            def coreEls = coreList.collect { g -> grainBox(g[0], 0.0, g[1], g[2], g[4], g[3], g[5]) }
+
+            write("${assets}/models/block/sand_drift_core_${layer}.json", [
+                ambientocclusion: false,
+                textures: driftTex,
+                elements: coreEls
+            ])
+
+            // Scattered asymmetric sand grains bridging across the north seam (rotated for E/S/W)
+            // Deliberately detached with organic gaps so connected blocks never form square frames or grid lines.
+            double sh = layer == 1 ? 0.75 : (layer == 2 ? 1.35 : 2.0)
+            def sideEls = [
+                grainBox(2.5, 0.0, 0.0, 4.5, sh * 0.72, 1.5, 'warm'),
+                grainBox(6.0, 0.0, 0.0, 8.5, sh * 0.95, 2.2, 'sand'),
+                grainBox(10.5, 0.0, 0.0, 12.5, sh * 0.80, 1.8, 'sand')
+            ]
+            if (layer >= 2) {
+                sideEls << grainBox(4.0, 0.0, 0.5, 6.0, sh * 0.85, 2.5, 'sand')
+                sideEls << grainBox(8.5, 0.0, 0.0, 10.5, sh * 1.05, 2.0, 'warm')
+            }
+            if (layer >= 3) {
+                sideEls << grainBox(6.5, sh * 0.9, 0.0, 9.0, sh + 0.55, 1.8, 'sand')
+            }
+            write("${assets}/models/block/sand_drift_side_${layer}.json", [
+                ambientocclusion: false,
+                textures: driftTex,
+                elements: sideEls
+            ])
+
+            // Tiny isolated diagonal corner grain (no solid corner bracket)
+            def cornerEls = [
+                grainBox(14.0, 0.0, 0.0, 16.0, sh * 0.68, 1.5, 'sand')
+            ]
+            if (layer >= 2) {
+                cornerEls << grainBox(13.5, 0.0, 1.0, 15.5, sh * 0.75, 2.5, 'warm')
+            }
+            write("${assets}/models/block/sand_drift_corner_${layer}.json", [
+                ambientocclusion: false,
+                textures: driftTex,
+                elements: cornerEls
+            ])
+
+            multipart << [when: [layers: lStr], apply: [model: "${ns}:block/sand_drift_core_${layer}"]]
+            multipart << [when: [layers: lStr, north: 'true'], apply: [model: "${ns}:block/sand_drift_side_${layer}", uvlock: true]]
+            multipart << [when: [layers: lStr, east: 'true'],  apply: [model: "${ns}:block/sand_drift_side_${layer}", y: 90, uvlock: true]]
+            multipart << [when: [layers: lStr, south: 'true'], apply: [model: "${ns}:block/sand_drift_side_${layer}", y: 180, uvlock: true]]
+            multipart << [when: [layers: lStr, west: 'true'],  apply: [model: "${ns}:block/sand_drift_side_${layer}", y: 270, uvlock: true]]
+
+            multipart << [when: [layers: lStr, north: 'true', east: 'true'],  apply: [model: "${ns}:block/sand_drift_corner_${layer}", uvlock: true]]
+            multipart << [when: [layers: lStr, east: 'true',  south: 'true'], apply: [model: "${ns}:block/sand_drift_corner_${layer}", y: 90, uvlock: true]]
+            multipart << [when: [layers: lStr, south: 'true', west: 'true'],  apply: [model: "${ns}:block/sand_drift_corner_${layer}", y: 180, uvlock: true]]
+            multipart << [when: [layers: lStr, west: 'true',  north: 'true'], apply: [model: "${ns}:block/sand_drift_corner_${layer}", y: 270, uvlock: true]]
+        }
+
+        write("${assets}/blockstates/sand_drift.json", [multipart: multipart])
+        write("${assets}/models/item/sand_drift.json", [
+            parent: "${ns}:block/sand_drift_core_2",
+            display: [
+                gui: [rotation: [30, 45, 0], translation: [0, 4.5, 0], scale: [0.85, 0.85, 0.85]],
+                ground: [rotation: [0, 0, 0], translation: [0, 3.0, 0], scale: [0.65, 0.65, 0.65]],
+                firstperson_righthand: [rotation: [15, 40, 0], translation: [0.5, 4.0, 0], scale: [0.65, 0.65, 0.65]],
+                firstperson_lefthand: [rotation: [15, 40, 0], translation: [0.5, 4.0, 0], scale: [0.65, 0.65, 0.65]],
+                thirdperson_righthand: [rotation: [55, 35, 0], translation: [0, 3.5, 2.0], scale: [0.55, 0.55, 0.55]],
+                thirdperson_lefthand: [rotation: [55, 35, 0], translation: [0, 3.5, 2.0], scale: [0.55, 0.55, 0.55]]
+            ]
+        ])
+        write("${assets}/items/sand_drift.json", [
+            model: [type: 'minecraft:model', model: "${ns}:item/sand_drift"]
+        ])
+
+        def driftModifiers = []
+        for (int l = 2; l <= 3; l++) {
+            driftModifiers << [
+                type: 'minecraft:set_count',
+                condition: [
+                    type: 'minecraft:match_block',
+                    blocks: "${ns}:sand_drift",
+                    state: [layers: Integer.toString(l)]
+                ],
+                count: l
+            ]
+        }
+        driftModifiers << [type: 'minecraft:explosion_decay']
+        write("${data}/loot_table/blocks/sand_drift.json", [
+            type: 'minecraft:block',
+            pools: [[
+                rolls: 1,
+                entries: [[
+                    type: 'minecraft:item',
+                    name: "${ns}:sand_drift",
+                    modifier: driftModifiers
+                ]]
+            ]],
+            random_sequence: "${ns}:blocks/sand_drift"
+        ])
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn('generateExtendedClutterResources')
+    from(generatedExtClutter)
+}

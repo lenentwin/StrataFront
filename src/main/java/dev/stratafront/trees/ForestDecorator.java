@@ -1,0 +1,1044 @@
+package dev.stratafront.trees;
+
+import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.CaveEntrances;
+import dev.stratafront.clutter.GroundClutterBlock;
+import dev.stratafront.clutter.SandDriftBlock;
+import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.world.ColumnBlocks;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+
+import static dev.stratafront.terrain.WorldOption.*;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.chunk.ChunkAccess;
+
+import static dev.stratafront.trees.TreeShapes.Site.*;
+import static dev.stratafront.trees.TreeShapes.Wood.*;
+
+public final class ForestDecorator {
+    private static final int FOREST_GRID = 7;
+    private static final int WILLOW_GRID = 14;
+    private static final int SHAPE_CACHE_SIZE = 512;
+    private static final int WILLOW_CACHE_SIZE = 512;
+    private static final long FOREST_SALT = 0x51853CE690899BFDL;
+    private static final long WILLOW_SALT = 0xFD6D013388E8ADFDL;
+    private static final double FOREST_EDGE = 0.28;
+    private static final double WOODLAND_DENSITY = 0.30;
+    private static final int HABITAT_CELL = 16;
+    private static final int[] HABITAT_RADII = { 9, 22, 43, 74, 120, 185, 265 };
+    private static final AtomicReferenceArray<CachedTree> SHAPES = new AtomicReferenceArray<>(SHAPE_CACHE_SIZE);
+    private static final AtomicReferenceArray<CachedWillow> WILLOWS = new AtomicReferenceArray<>(WILLOW_CACHE_SIZE);
+    private static final BlockState[][] LOGS = new BlockState[TreeShapes.Wood.values().length][3];
+    private static final BlockState[][] LEAVES = new BlockState[TreeShapes.Wood.values().length * 3][8];
+    private static final BlockState ROOT = Blocks.MANGROVE_ROOTS.defaultBlockState();
+
+    private record Profile(TreeShapes.Site site, double density, TreeShapes.Wood... trees) {
+        TreeShapes.Wood choose(long random) {
+            return trees[index(random, trees.length)];
+        }
+    }
+
+    private record Template(TreeShapes.Wood wood, TreeShapes.Site site, TreeShapes.Size size, int biome, int variant) {
+        TreeShapes.Voxel[] make() {
+            return TreeShapes.create(wood, site, size, biome, variant);
+        }
+    }
+
+    private record CachedTree(Template template, TreeShapes.Voxel[] shape) { }
+
+    private record WillowTemplate(TreeShapes.Size age, int biome, int variant, int size) {
+        TreeShapes.Voxel[] make() {
+            return TreeShapes.willow(age, biome, variant, size);
+        }
+    }
+
+    private record CachedWillow(WillowTemplate template, TreeShapes.Voxel[] shape) { }
+
+    private record Plant(TreeShapes.Wood wood, int foliage, TreeShapes.Voxel[] shape) { }
+
+    private static final class ForestGrowth {
+        private final TerrainEngine terrain;
+        private final double width;
+        private final int patchScale;
+        private final double edge, gaps, agePower, oldShare;
+
+        ForestGrowth(TerrainEngine terrain) {
+            this.terrain = terrain;
+            var settings = terrain.settings();
+            this.width = Math.max(12, settings.landscape().forestMaturityDistance());
+            patchScale = (int) Math.clamp(settings.option(FOREST_PATCH_SCALE) * 450, 24, 7200);
+            edge = FOREST_EDGE + (Math.clamp(settings.option(FOREST_EDGE_WIDTH), 0, 4) - 1) * 0.042;
+            gaps = Math.clamp(settings.option(FOREST_GAPS) * 0.16, 0, 0.6);
+            agePower = Math.clamp(settings.option(FOREST_AGE_POWER), 0.08, 12);
+            oldShare = Math.clamp(settings.option(FOREST_OLD_SHARE), 0, 4);
+        }
+
+        double age(long seed, int x, int z, double cover, boolean woodland) {
+            double dx = (cover(seed, x + 12, z) - cover(seed, x - 12, z)) / 24;
+            double dz = (cover(seed, x, z + 12) - cover(seed, x, z - 12)) / 24;
+            // Divide the cover field's signed distance from the edge by its local gradient.
+            double distance = Math.max(0, cover - edge) / (0.00115 + 0.78 * Math.hypot(dx, dz));
+            double depth = woodland ? distanceToHabitatEdge(x, z, Math.min(distance, width)) : distance;
+            return Math.pow(Math.min(1, depth / width), agePower);
+        }
+
+        private double cover(long seed, int x, int z) {
+            return vegetationCover(seed, x, z, patchScale, gaps);
+        }
+
+        private double distanceToHabitatEdge(int x, int z, double reach) {
+            for (int radius : HABITAT_RADII) {
+                double estimate = radius * 0.72;
+                if (estimate >= reach) break;
+                int diagonal = (int) Math.round(radius * 0.707107);
+                if (!wooded(x + radius, z) || !wooded(x - radius, z) || !wooded(x, z + radius) || !wooded(x, z - radius)
+                    || !wooded(x + diagonal, z + diagonal) || !wooded(x - diagonal, z + diagonal)
+                    || !wooded(x + diagonal, z - diagonal) || !wooded(x - diagonal, z - diagonal)) {
+                    return estimate;
+                }
+            }
+            return reach;
+        }
+
+        private boolean wooded(int x, int z) {
+            int gx = Math.floorDiv(x, HABITAT_CELL);
+            int gz = Math.floorDiv(z, HABITAT_CELL);
+            int cached = terrain.cachedHabitat(gx, gz);
+            if (cached >= 0) return cached != 0;
+            TerrainEngine.Column column = terrain.sample(gx * HABITAT_CELL + HABITAT_CELL / 2,
+                gz * HABITAT_CELL + HABITAT_CELL / 2);
+            Profile profile = FORESTS.get(column.biome().key());
+            boolean result = profile != null && profile.density() >= WOODLAND_DENSITY && column.waterLevel() <= column.height();
+            terrain.cacheHabitat(gx, gz, result);
+            return result;
+        }
+    }
+
+    private static final Set<String> WILLOW_HABITATS = Set.of(
+        "beach", "stony_shore", "river", "plains", "meadow", "flower_forest", "forest", "birch_forest",
+        "dark_forest", "taiga", "old_growth_pine_taiga", "savanna", "wooded_badlands",
+        "jungle", "bamboo_jungle", "swamp", "mangrove_swamp", "cherry_grove", "grove",
+        "shield", "yosemite_valley", "desert_oasis");
+
+    private static final Map<String, Profile> FORESTS = Map.ofEntries(
+        Map.entry("plains", new Profile(OPEN, 0.045, OAK, OAK, BIRCH)),
+        Map.entry("sunflower_plains", new Profile(OPEN, 0.036, OAK, BIRCH)),
+        Map.entry("meadow", new Profile(ALPINE, 0.03, BIRCH, OAK, SPRUCE)),
+        Map.entry("flower_forest", new Profile(TEMPERATE, 0.32, OAK, OAK, BIRCH)),
+        Map.entry("forest", new Profile(TEMPERATE, 0.61, OAK, OAK, OAK, BIRCH)),
+        Map.entry("birch_forest", new Profile(TEMPERATE, 0.69, BIRCH)),
+        Map.entry("old_growth_birch_forest", new Profile(ANCIENT, 0.58, BIRCH)),
+        Map.entry("dark_forest", new Profile(ANCIENT, 0.54, DARK_OAK, DARK_OAK, OAK, BIRCH)),
+        Map.entry("pale_garden", new Profile(ANCIENT, 0.50, PALE_OAK)),
+        Map.entry("dappled_forest", new Profile(TEMPERATE, 0.65, POPLAR, POPLAR, POPLAR, POPLAR, SPRUCE)),
+        Map.entry("taiga", new Profile(TEMPERATE, 0.61, SPRUCE, SPRUCE, SPRUCE, BIRCH)),
+        Map.entry("old_growth_pine_taiga", new Profile(ANCIENT, 0.54, SPRUCE)),
+        Map.entry("old_growth_spruce_taiga", new Profile(ANCIENT, 0.59, SPRUCE)),
+        Map.entry("snowy_taiga", new Profile(ALPINE, 0.51, SPRUCE)),
+        Map.entry("snowy_plains", new Profile(ALPINE, 0.025, SPRUCE)),
+        Map.entry("windswept_forest", new Profile(ALPINE, 0.38, SPRUCE, OAK)),
+        Map.entry("savanna", new Profile(OPEN, 0.21, ACACIA, ACACIA, ACACIA, OAK)),
+        Map.entry("savanna_plateau", new Profile(OPEN, 0.18, ACACIA, ACACIA, OAK)),
+        Map.entry("windswept_savanna", new Profile(OPEN, 0.13, ACACIA)),
+        Map.entry("wooded_badlands", new Profile(OPEN, 0.16, OAK, OAK, ACACIA)),
+        Map.entry("jungle", new Profile(TROPICAL, 0.78, JUNGLE, JUNGLE, JUNGLE, OAK)),
+        Map.entry("bamboo_jungle", new Profile(TROPICAL, 0.49, JUNGLE, JUNGLE, OAK)),
+        Map.entry("sparse_jungle", new Profile(TROPICAL, 0.35, JUNGLE, JUNGLE, OAK)),
+        Map.entry("swamp", new Profile(FLOODPLAIN, 0.33, OAK)),
+        Map.entry("mangrove_swamp", new Profile(FLOODPLAIN, 0.46, MANGROVE, MANGROVE, MANGROVE, OAK)),
+        Map.entry("cherry_grove", new Profile(ALPINE, 0.46, CHERRY)),
+        Map.entry("grove", new Profile(ALPINE, 0.39, SPRUCE)),
+        Map.entry("river", new Profile(FLOODPLAIN, 0.08, OAK, BIRCH)),
+        Map.entry("frozen_river", new Profile(ALPINE, 0.06, SPRUCE, BIRCH)),
+        // 0.11.0 signature custom geo-biomes
+        Map.entry("white_cliffs", new Profile(TEMPERATE, 0.28, BIRCH, BIRCH, BIRCH, OAK)),
+        Map.entry("sea_cliffs", new Profile(ALPINE, 0.07, SPRUCE, OAK)),
+        Map.entry("shield", new Profile(ANCIENT, 0.48, SPRUCE, SPRUCE, BIRCH, OAK)),
+        Map.entry("desert_oasis", new Profile(TROPICAL, 0.42, JUNGLE, JUNGLE, AZALEA)),
+        Map.entry("bryce_hoodoos", new Profile(ALPINE, 0.09, SPRUCE, OAK)),
+        Map.entry("yosemite_valley", new Profile(ANCIENT, 0.46, SPRUCE, OAK, BIRCH)),
+        Map.entry("tsingy_spires", new Profile(TROPICAL, 0.56, JUNGLE, JUNGLE, OAK))
+    );
+
+    static {
+        states(OAK, Blocks.OAK_LOG.defaultBlockState(), Blocks.OAK_LEAVES.defaultBlockState());
+        states(BIRCH, Blocks.BIRCH_LOG.defaultBlockState(), Blocks.BIRCH_LEAVES.defaultBlockState());
+        states(SPRUCE, Blocks.SPRUCE_LOG.defaultBlockState(), Blocks.SPRUCE_LEAVES.defaultBlockState());
+        states(JUNGLE, Blocks.JUNGLE_LOG.defaultBlockState(), Blocks.JUNGLE_LEAVES.defaultBlockState());
+        states(ACACIA, Blocks.ACACIA_LOG.defaultBlockState(), Blocks.ACACIA_LEAVES.defaultBlockState());
+        states(DARK_OAK, Blocks.DARK_OAK_LOG.defaultBlockState(), Blocks.DARK_OAK_LEAVES.defaultBlockState());
+        states(MANGROVE, Blocks.MANGROVE_LOG.defaultBlockState(), Blocks.MANGROVE_LEAVES.defaultBlockState());
+        states(CHERRY, Blocks.CHERRY_LOG.defaultBlockState(), Blocks.CHERRY_LEAVES.defaultBlockState());
+        states(PALE_OAK, Blocks.PALE_OAK_LOG.defaultBlockState(), Blocks.PALE_OAK_LEAVES.defaultBlockState());
+        states(POPLAR, Blocks.POPLAR_LOG.defaultBlockState(), Blocks.ORANGE_POPLAR_LEAVES.defaultBlockState());
+        leafStates(POPLAR, 1, Blocks.RED_POPLAR_LEAVES.defaultBlockState());
+        leafStates(POPLAR, 2, Blocks.YELLOW_POPLAR_LEAVES.defaultBlockState());
+        states(AZALEA, Blocks.OAK_LOG.defaultBlockState(), Blocks.AZALEA_LEAVES.defaultBlockState());
+        leafStates(AZALEA, 1, Blocks.FLOWERING_AZALEA_LEAVES.defaultBlockState());
+    }
+
+    private ForestDecorator() { }
+
+    public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed) {
+        place(chunk, terrain, seed, List.of());
+    }
+
+    public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed, List<BoundingBox> structureBoxes) {
+        var landscape = terrain.settings().landscape();
+        if (landscape.willowDensity() > 0) {
+            int scale = TreeShapes.willowScale(landscape.willowSize());
+            placeGrid(chunk, terrain, seed ^ WILLOW_SALT, WILLOW_GRID,
+                TreeShapes.willowReach(scale), landscape.willowDensity(), scale, structureBoxes);
+        }
+        if (landscape.forestDensity() > 0) {
+            placeGrid(chunk, terrain, seed, FOREST_GRID, TreeShapes.REACH, landscape.forestDensity(), 0, structureBoxes);
+        }
+        FieldShrubs.place(chunk, terrain, seed);
+    }
+
+    private static boolean blockedByStructure(List<BoundingBox> boxes, int x, int y, int z) {
+        if (boxes.isEmpty()) return false;
+        for (int i = 0; i < boxes.size(); i++) {
+            BoundingBox b = boxes.get(i);
+            if (x >= b.minX() - 4 && x <= b.maxX() + 4
+                && z >= b.minZ() - 4 && z <= b.maxZ() + 4
+                && y >= b.minY() - 6 && y <= b.maxY() + 10) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void placeGrid(ChunkAccess chunk, TerrainEngine terrain, long seed, int grid,
+                                  int reach, double density, int willowScale, List<BoundingBox> structureBoxes) {
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        int maxX = minX + 15;
+        int maxZ = minZ + 15;
+        int firstX = Math.floorDiv(minX - reach, grid);
+        int firstZ = Math.floorDiv(minZ - reach, grid);
+        int lastX = Math.floorDiv(maxX + reach, grid);
+        int lastZ = Math.floorDiv(maxZ + reach, grid);
+        BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
+        ForestGrowth growth = willowScale == 0 ? new ForestGrowth(terrain) : null;
+
+        // Every chunk visits the same lattice in the same order, but clips each tree to its own bounds.
+        for (int gridZ = firstZ; gridZ <= lastZ; gridZ++) {
+            for (int gridX = firstX; gridX <= lastX; gridX++) {
+                long random = coordinateHash(seed, gridX, gridZ);
+                int x = gridX * grid + 1 + index(random, grid - 2);
+                int z = gridZ * grid + 1 + index(random >>> 12, grid - 2);
+                if (x + reach < minX || x - reach > maxX || z + reach < minZ || z - reach > maxZ) {
+                    continue;
+                }
+
+                TerrainEngine.Column column = terrain.sample(x, z);
+                int y = column.height() + 1;
+                if (blockedByStructure(structureBoxes, x, y, z)) {
+                    continue;
+                }
+                Plant plant = growth != null ? forest(column, density, growth, seed, x, z, random)
+                    : willow(terrain, column, x, z, density, willowScale, random, terrain.settings().option(WILLOW_SHORE_REACH));
+                if (plant == null) {
+                    continue;
+                }
+                boolean mangrove = plant.wood() == MANGROVE;
+                boolean snowSpruce = plant.wood() == SPRUCE
+                    && column.height() >= TerrainEngine.SEA_LEVEL + 85
+                    && column.temperature() <= -0.15
+                    && ColumnBlocks.isSnowSurface(terrain, seed, column, x, z);
+                if (!snowSpruce && !ColumnBlocks.isTreePlantableSurface(terrain, seed, column, x, z, mangrove)) {
+                    continue;
+                }
+                if (isCutByCaveEntrance(terrain, column, x, z)) {
+                    continue;
+                }
+                // IMPORTANT: never abort a tree based on chunk-local getBlockState(x, y-1, z), because neighboring
+                // chunks cannot see vanilla disk_sand/disk_clay edits in this chunk and would draw a sliced floating canopy.
+                // Instead, if vanilla biome decoration painted sand/gravel/clay onto a plantable riverbank cell,
+                // ground the trunk cleanly onto dirt right under its own base.
+                if (x >= minX && x <= maxX && z >= minZ && z <= maxZ && !chunk.isOutsideBuildHeight(y - 1)) {
+                    BlockState ground = chunk.getBlockState(position.set(x, y - 1, z));
+                    if (!ColumnBlocks.isPlantableSoilBlock(ground, column.slope(), mangrove)
+                        && (ground.is(Blocks.SAND) || ground.is(Blocks.GRAVEL) || ground.is(Blocks.CLAY))) {
+                        chunk.setBlockState(position, Blocks.DIRT.defaultBlockState());
+                    }
+                }
+                int rotation = (int) (random >>> 62);
+
+                for (TreeShapes.Voxel voxel : plant.shape()) {
+                    int blockX = x + rotateX(voxel.x(), voxel.z(), rotation);
+                    int blockZ = z + rotateZ(voxel.x(), voxel.z(), rotation);
+                    int blockY = y + voxel.y();
+                    if (blockX < minX || blockX > maxX || blockZ < minZ || blockZ > maxZ
+                        || chunk.isOutsideBuildHeight(blockY)) {
+                        continue;
+                    }
+                    boolean leaves = voxel.material() == TreeShapes.Material.LEAVES;
+                    if (voxel.isRoot() && plant.wood() != MANGROVE) {
+                        placeGroundedRootVoxel(chunk, terrain, plant.wood(), rotation, plant.foliage(), voxel,
+                            x, y, z, blockX, blockY, blockZ, position);
+                        continue;
+                    }
+                    position.set(blockX, blockY, blockZ);
+                    BlockState previous = chunk.getBlockState(position);
+                    boolean replaceable = isReplaceableSurface(previous);
+                    if (!replaceable && (leaves || !previous.is(BlockTags.LEAVES))
+                        && !(plant.wood() == MANGROVE && !leaves && previous.is(Blocks.WATER))) {
+                        continue;
+                    }
+                    chunk.setBlockState(position, state(plant.wood(), rotation, plant.foliage(), voxel, previous));
+
+                    // Ground any overhanging 2x2 / 3x3 trunk base column straight down into sloped terrain.
+                    if (!leaves && voxel.y() == 0 && plant.wood() != MANGROVE) {
+                        int colGround = terrain.sample(blockX, blockZ).height();
+                        int drop = (blockY - 1) - colGround;
+                        if (drop > 0) {
+                            int maxDrop = Math.min(drop, 8);
+                            BlockState pillar = WoodParts.bark(plant.wood(), Direction.Axis.Y);
+                            for (int dy = 1; dy <= maxDrop; dy++) {
+                                int py = blockY - dy;
+                                if (chunk.isOutsideBuildHeight(py)) break;
+                                position.set(blockX, py, blockZ);
+                                BlockState prev = chunk.getBlockState(position);
+                                if (isReplaceableSurface(prev) || prev.is(Blocks.WATER)) {
+                                    chunk.setBlockState(position, pillar);
+                                }
+                            }
+                        }
+                    }
+                }
+                if (plant.wood() != MANGROVE && column.slope() > 0.22
+                    && x >= minX - 2 && x <= maxX + 2 && z >= minZ - 2 && z <= maxZ + 2) {
+                    placeWorldSlopeRoots(chunk, terrain, plant.wood(), x, y, z, minX, maxX, minZ, maxZ);
+                }
+            }
+        }
+    }
+
+    /**
+     * Drapes every non-mangrove surface root voxel directly onto the real hillside terrain so roots
+     * visibly clasp and wrap down slopes instead of hovering horizontally in midair.
+     */
+    private static void placeGroundedRootVoxel(ChunkAccess chunk, TerrainEngine terrain, TreeShapes.Wood wood,
+                                               int rotation, int foliage, TreeShapes.Voxel voxel,
+                                               int trunkX, int trunkY, int trunkZ,
+                                               int bx, int origY, int bz, BlockPos.MutableBlockPos pos) {
+        int colGround = terrain.sample(bx, bz).height();
+        int groundTop = colGround + 1;
+        int drop = origY - groundTop; // >0 = downhill air gap; <0 = uphill bank
+        int radial = Math.max(Math.abs(bx - trunkX), Math.abs(bz - trunkZ));
+
+        // Flat ground: place the exact sculpted root voxel cleanly.
+        if (drop == 0) {
+            if (chunk.isOutsideBuildHeight(origY)) return;
+            pos.set(bx, origY, bz);
+            BlockState prev = chunk.getBlockState(pos);
+            if (isReplaceableSurface(prev) || prev.is(BlockTags.LEAVES)) {
+                chunk.setBlockState(pos, state(wood, rotation, foliage, voxel, prev));
+            }
+            return;
+        }
+
+        Direction towardTrunk = directionToward(bx, bz, trunkX, trunkZ);
+        int innerX = bx + towardTrunk.getStepX();
+        int innerZ = bz + towardTrunk.getStepZ();
+        int innerGround = terrain.sample(innerX, innerZ).height();
+
+        // Uphill bank: let the root climb gently onto the higher grass step (up to +2 blocks) so it clasps the bank.
+        if (drop < 0) {
+            if (-drop > 2 || chunk.isOutsideBuildHeight(groundTop)) return;
+            pos.set(bx, groundTop, bz);
+            BlockState prev = chunk.getBlockState(pos);
+            if (isReplaceableSurface(prev) || prev.is(BlockTags.LEAVES)) {
+                BlockState part = radial <= 1
+                    ? WoodParts.state(wood, 0, TreeShapes.Part.stair(false, toTreeFacing(towardTrunk)))
+                    : WoodParts.state(wood, 0, TreeShapes.Part.LOWER_SLAB);
+                chunk.setBlockState(pos, waterlog(part, prev));
+            }
+            return;
+        }
+
+        // Downhill slope: NEVER float in air! Wrap down along the slope steps and clasp the ground at groundTop.
+        if (drop > 6 && radial >= 2) return;
+        int actualTop = Math.min(origY, Math.max(groundTop, innerGround + 1));
+        int bridgeMax = Math.min(actualTop, groundTop + 5);
+
+        // Bridge vertical slope face hugging the inner bank step toward the trunk.
+        for (int py = groundTop + 1; py <= bridgeMax; py++) {
+            if (chunk.isOutsideBuildHeight(py)) continue;
+            pos.set(bx, py, bz);
+            BlockState prev = chunk.getBlockState(pos);
+            if (!isReplaceableSurface(prev) && !prev.is(Blocks.WATER) && !prev.is(BlockTags.LEAVES)) continue;
+            BlockState cling = radial <= 1 && py <= trunkY
+                ? WoodParts.bark(wood, Direction.Axis.Y)
+                : WoodParts.verticalSlab(wood, towardTrunk);
+            chunk.setBlockState(pos, waterlog(cling, prev));
+        }
+
+        // Foot resting flush on the soil at groundTop (colGround + 1).
+        if (!chunk.isOutsideBuildHeight(groundTop)) {
+            pos.set(bx, groundTop, bz);
+            BlockState prev = chunk.getBlockState(pos);
+            if (isReplaceableSurface(prev) || prev.is(Blocks.WATER) || prev.is(BlockTags.LEAVES)) {
+                BlockState foot = (innerGround > colGround || bridgeMax > groundTop)
+                    ? WoodParts.state(wood, 0, TreeShapes.Part.stair(false, toTreeFacing(towardTrunk)))
+                    : WoodParts.state(wood, 0, TreeShapes.Part.LOWER_SLAB);
+                chunk.setBlockState(pos, waterlog(foot, prev));
+            }
+        }
+    }
+
+    private static Direction directionToward(int bx, int bz, int tx, int tz) {
+        int dx = tx - bx;
+        int dz = tz - bz;
+        if (Math.abs(dx) >= Math.abs(dz)) {
+            return dx >= 0 ? Direction.EAST : Direction.WEST;
+        }
+        return dz >= 0 ? Direction.SOUTH : Direction.NORTH;
+    }
+
+    private static boolean isCutByCaveEntrance(TerrainEngine terrain, TerrainEngine.Column column, int x, int z) {
+        var passages = terrain.entrances().aroundChunk(x & ~15, z & ~15);
+        if (passages.isEmpty()) return false;
+        int surfaceY = column.height();
+        var bounds = terrain.bounds();
+        for (int i = 0; i < passages.size(); i++) {
+            var iv = passages.get(i).sample(x, z, column, bounds);
+            if (iv != null && (iv.contains(surfaceY) || iv.contains(surfaceY - 1))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean isReplaceableSurface(BlockState state) {
+        if (state.isAir()) return true;
+        if (state.canBeReplaced() && state.getFluidState().isEmpty()) return true;
+        if (state.is(Blocks.SNOW)
+            || state.is(BlockTags.REPLACEABLE_BY_TREES)
+            || state.is(BlockTags.SMALL_FLOWERS)
+            || state.is(BlockTags.FLOWERS)
+            || state.is(BlockTags.SAPLINGS)
+            || state.is(BlockTags.CROPS)
+            || state.is(BlockTags.CAVE_VINES)) {
+            return true;
+        }
+        var block = state.getBlock();
+        if (block instanceof net.minecraft.world.level.block.VegetationBlock
+            || block instanceof net.minecraft.world.level.block.FlowerBedBlock
+            || block instanceof GroundClutterBlock
+            || block instanceof SandDriftBlock) {
+            return true;
+        }
+        return state.is(Blocks.RED_MUSHROOM)
+            || state.is(Blocks.BROWN_MUSHROOM)
+            || state.is(Blocks.CRIMSON_FUNGUS)
+            || state.is(Blocks.WARPED_FUNGUS)
+            || state.is(Blocks.SWEET_BERRY_BUSH)
+            || state.is(Blocks.SUGAR_CANE)
+            || state.is(Blocks.BAMBOO)
+            || state.is(Blocks.BAMBOO_SAPLING)
+            || state.is(Blocks.DEAD_BUSH)
+            || state.is(Blocks.SHORT_GRASS)
+            || state.is(Blocks.TALL_GRASS)
+            || state.is(Blocks.FERN)
+            || state.is(Blocks.LARGE_FERN)
+            || state.is(Blocks.SHORT_DRY_GRASS)
+            || state.is(Blocks.TALL_DRY_GRASS)
+            || state.is(Blocks.BUSH)
+            || state.is(Blocks.FIREFLY_BUSH)
+            || state.is(Blocks.WILDFLOWERS)
+            || state.is(Blocks.PINK_PETALS)
+            || state.is(Blocks.LEAF_LITTER)
+            || state.is(Blocks.CACTUS_FLOWER)
+            || state.is(Blocks.MOSS_CARPET)
+            || state.is(Blocks.PALE_MOSS_CARPET)
+            || state.is(Blocks.GLOW_LICHEN)
+            || state.is(Blocks.VINE)
+            || state.is(Blocks.HANGING_ROOTS)
+            || state.is(Blocks.SPORE_BLOSSOM)
+            || state.is(Blocks.BIG_DRIPLEAF)
+            || state.is(Blocks.SMALL_DRIPLEAF)
+            || state.is(Blocks.LILY_PAD);
+    }
+
+    private static void placeWorldSlopeRoots(ChunkAccess chunk, TerrainEngine terrain, TreeShapes.Wood wood,
+                                             int originX, int originY, int originZ,
+                                             int minX, int maxX, int minZ, int maxZ) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (Direction dir : Direction.Plane.HORIZONTAL) {
+            int dx = dir.getStepX();
+            int dz = dir.getStepZ();
+            int rx = originX + dx;
+            int rz = originZ + dz;
+            int footX = rx + dx;
+            int footZ = rz + dz;
+            boolean rootInChunk = rx >= minX && rx <= maxX && rz >= minZ && rz <= maxZ;
+            boolean footInChunk = footX >= minX && footX <= maxX && footZ >= minZ && footZ <= maxZ;
+            if (!rootInChunk && !footInChunk) continue;
+            int ground = terrain.sample(rx, rz).height();
+            int drop = (originY - 1) - ground;
+            if (drop <= 0) continue;
+            int maxDrop = Math.min(drop, 10);
+            Direction wallFace = dir.getOpposite();
+            if (rootInChunk) {
+                for (int dy = 1; dy <= maxDrop; dy++) {
+                    int by = originY - dy;
+                    if (chunk.isOutsideBuildHeight(by)) break;
+                    pos.set(rx, by, rz);
+                    BlockState prev = chunk.getBlockState(pos);
+                    if (isReplaceableSurface(prev) || prev.is(Blocks.WATER)) {
+                        BlockState rootPart = dy == maxDrop
+                            ? WoodParts.state(wood, 0, TreeShapes.Part.stair(false, toTreeFacing(wallFace)))
+                            : WoodParts.verticalSlab(wood, wallFace);
+                        chunk.setBlockState(pos, waterlog(rootPart, prev));
+                    }
+                }
+            }
+            int footY = originY - maxDrop;
+            if (footInChunk && !chunk.isOutsideBuildHeight(footY)) {
+                if (terrain.sample(footX, footZ).height() == footY - 1) {
+                    pos.set(footX, footY, footZ);
+                    BlockState prev = chunk.getBlockState(pos);
+                    if (isReplaceableSurface(prev) || prev.is(Blocks.WATER)) {
+                        chunk.setBlockState(pos, waterlog(WoodParts.state(wood, 0, TreeShapes.Part.LOWER_SLAB), prev));
+                    }
+                }
+            }
+        }
+    }
+
+    private static Plant forest(TerrainEngine.Column column, double density, ForestGrowth growth,
+                                long seed, int x, int z, long random) {
+        String biome = column.biome().key();
+        Profile profile = FORESTS.get(biome);
+        if (profile == null) {
+            // Sparse-to-moderate alpine spruces on snowy winter mountains (strictly verified on SNOW_BLOCK by caller).
+            if ((column.biome() == BiomeKind.FROZEN_PEAKS || column.biome() == BiomeKind.JAGGED_PEAKS
+                || column.biome() == BiomeKind.STONY_PEAKS)
+                && column.height() >= TerrainEngine.SEA_LEVEL + 85
+                && column.temperature() <= -0.15
+                && column.slope() <= 0.56
+                && column.waterLevel() <= column.height()) {
+                double snowPatch = noise(seed ^ 0x510e7aL, x, z, 58);
+                if (snowPatch < 0.34) return null;
+                double suitability = Math.max(0.0, 1.0 - Math.max(0.0, column.slope() - 0.24) * 2.1);
+                double prob = plantingProbability(0.16 * suitability * (0.55 + 1.15 * snowPatch), density);
+                if (unit(TreeShapes.mix(random)) >= prob) return null;
+                int variant = index(random >>> 33, TreeShapes.VARIANTS);
+                double sizeRoll = unit(TreeShapes.mix(random + 409));
+                TreeShapes.Size size = sizeRoll < 0.45 ? TreeShapes.Size.SMALL
+                    : (sizeRoll < 0.86 ? TreeShapes.Size.MEDIUM_SMALL : TreeShapes.Size.MEDIUM);
+                Template template = new Template(SPRUCE, ALPINE, size, biome.hashCode(), variant);
+                return new Plant(SPRUCE, 0, forestShape(template));
+            }
+            return null;
+        }
+        TreeShapes.Wood wood = woodlandSpecies(profile, column, random);
+        if (column.waterLevel() > column.height() + (wood == MANGROVE ? 1 : 0)) {
+            return null;
+        }
+        if (column.slope() > 0.62) {
+            return null;
+        }
+        double suitability = Math.max(0.0, 1.0 - Math.max(0.0, column.slope() - 0.32) * 2.4);
+        double cover = growth.cover(seed, x, z);
+        boolean woodland = profile.density() >= WOODLAND_DENSITY;
+        boolean sparse = profile.density() < 0.055;
+        double ecotone = column.ecotone();
+        if (woodland && cover < growth.edge || sparse && cover < 0.58 - 0.06 * ecotone) {
+            return null;
+        }
+        // Thin out woodland edges and let scattered trees reach into adjoining open land.
+        double localDensity = profile.density();
+        if (woodland) localDensity *= 1 - 0.14 * ecotone;
+        if (sparse) localDensity += 0.024 * ecotone;
+        double canopy = sparse ? 0.15 + 1.65 * cover : 0.40 + 4.95 * cover * cover;
+        double ageBoost = woodland ? 2.15 : 0;
+        double odds = unit(TreeShapes.mix(random));
+        if (odds >= plantingProbability(localDensity * suitability * (canopy + ageBoost), density)) {
+            return null;
+        }
+        double age = growth.age(seed, x, z, cover, woodland);
+        double forest = localDensity * suitability * (canopy + ageBoost * age * age);
+        if (odds >= plantingProbability(forest, density)) {
+            return null;
+        }
+        int variant = index(random >>> 33, TreeShapes.VARIANTS);
+        int foliage = wood == POPLAR ? index(random >>> 42, 3) : 0;
+        double microclimate = (noise(seed ^ FOREST_SALT, x, z, 41) - 0.5) * 0.1;
+        double maturity = age + microclimate;
+        if (maturity >= 0.57 && growth.oldShare > 1) maturity += (growth.oldShare - 1) * 0.12;
+        TreeShapes.Size size = forestSize(maturity, growth.oldShare, random);
+        Template template = new Template(wood, profile.site(), size, biome.hashCode(), variant);
+        return new Plant(wood, foliage, forestShape(template));
+    }
+
+    private static TreeShapes.Wood woodlandSpecies(Profile profile, TerrainEngine.Column column, long random) {
+        double pick = unit(TreeShapes.mix(random + 117));
+        if (column.biome() == BiomeKind.DAPPLED_FOREST) {
+            double cold = fade(Math.clamp((-column.temperature() - 0.12) / 0.30, 0, 1));
+            double dry = fade(Math.clamp((0.42 - column.humidity()) / 0.55, 0, 1));
+            double spruce = 0.07 + 0.49 * cold;
+            double birch = 0.12 + 0.21 * (1 - cold) * (1 - dry);
+            return pick < spruce ? SPRUCE : pick < spruce + birch ? BIRCH : POPLAR;
+        }
+        if (column.biome() == BiomeKind.TAIGA) {
+            double mild = fade(Math.clamp((column.temperature() + 0.49) / 0.23, 0, 1));
+            double moist = fade(Math.clamp((column.humidity() + 0.12) / 0.52, 0, 1));
+            return pick < 0.025 + 0.32 * mild * moist ? BIRCH : SPRUCE;
+        }
+        return profile.choose(random >>> 24);
+    }
+
+    private static TreeShapes.Size forestSize(double age, double oldShare, long random) {
+        if (age < 0.18) return TreeShapes.Size.SMALL;
+        if (age < 0.40) return TreeShapes.Size.MEDIUM_SMALL;
+        if (age < 0.65) return TreeShapes.Size.MEDIUM;
+        if (age >= 0.88 && oldShare > 0 && unit(TreeShapes.mix(random + 21)) < 0.18 * oldShare) {
+            return TreeShapes.Size.LARGE;
+        }
+        return TreeShapes.Size.MEDIUM_LARGE;
+    }
+
+    private static TreeShapes.Voxel[] forestShape(Template template) {
+        int hash = template.hashCode();
+        int slot = (hash ^ hash >>> 16) & (SHAPE_CACHE_SIZE - 1);
+        CachedTree cached = SHAPES.get(slot);
+        if (cached != null && cached.template().equals(template)) {
+            return cached.shape();
+        }
+        TreeShapes.Voxel[] shape = template.make();
+        SHAPES.set(slot, new CachedTree(template, shape));
+        return shape;
+    }
+
+    private static final int[][] WILLOW_BANK_DIRS = {
+        {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
+    };
+
+    private static Plant willow(TerrainEngine terrain, TerrainEngine.Column column, int x, int z,
+                                double density, int scale, long random, double shoreReach) {
+        String biome = column.biome().key();
+        if (shoreReach <= 0 || density <= 0 || column.riverInfluence() <= 0
+            || column.waterLevel() > column.height() || column.lake() || column.height() > 600
+            || column.slope() > 0.55 || column.temperature() < -0.53 || column.humidity() < -0.52
+            || !WILLOW_HABITATS.contains(biome)) {
+            return null;
+        }
+        int maxDist = (int) Math.clamp(Math.round(5.0 * shoreReach), 2, 24);
+        int riverDist = distanceToRiverWater(terrain, x, z, column.height(), maxDist);
+        if (riverDist < 0) {
+            return null;
+        }
+        double proximity = 1.0 - (double) riverDist / (maxDist + 1);
+        double bank = (0.10 + 0.24 * proximity) * (1 - 0.62 * column.slope());
+        if (unit(TreeShapes.mix(random)) >= plantingProbability(bank, density)) {
+            return null;
+        }
+        int size = index(random >>> 24, 100);
+        TreeShapes.Size age = size < 24 ? TreeShapes.Size.SMALL
+            : size < 52 ? TreeShapes.Size.MEDIUM_SMALL
+            : size < 78 ? TreeShapes.Size.MEDIUM
+            : size < 94 ? TreeShapes.Size.MEDIUM_LARGE : TreeShapes.Size.LARGE;
+        WillowTemplate template = new WillowTemplate(age, biome.hashCode(), index(random >>> 33, TreeShapes.VARIANTS), scale);
+        return new Plant(OAK, 0, willowShape(template));
+    }
+
+    private static TreeShapes.Voxel[] willowShape(WillowTemplate template) {
+        int hash = template.hashCode();
+        int slot = (hash ^ hash >>> 16) & (WILLOW_CACHE_SIZE - 1);
+        CachedWillow cached = WILLOWS.get(slot);
+        if (cached != null && cached.template().equals(template)) {
+            return cached.shape();
+        }
+        TreeShapes.Voxel[] shape = template.make();
+        WILLOWS.set(slot, new CachedWillow(template, shape));
+        return shape;
+    }
+
+    /** Returns block distance to actual surface river water on a low bank, or -1 if not on a riverbank. */
+    private static int distanceToRiverWater(TerrainEngine terrain, int x, int z, int bankHeight, int maxDist) {
+        int step = maxDist <= 8 ? 2 : 3;
+        for (int dist = 2; dist <= maxDist; dist += step) {
+            for (int[] dir : WILLOW_BANK_DIRS) {
+                int dx = dir[0] * dist;
+                int dz = dir[1] * dist;
+                if (dir[0] != 0 && dir[1] != 0) {
+                    dx = (int) Math.round(dir[0] * dist * 0.707107);
+                    dz = (int) Math.round(dir[1] * dist * 0.707107);
+                }
+                TerrainEngine.Column probe = terrain.sample(x + dx, z + dz);
+                if (probe.river() && !probe.lake() && probe.waterLevel() > probe.height()
+                    && bankHeight <= probe.waterLevel() + 4 && bankHeight >= probe.waterLevel()) {
+                    return dist;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static double plantingProbability(double base, double density) {
+        return -Math.expm1(-base * density);
+    }
+
+    static TreeShapes.Site site(String biome) {
+        Profile profile = FORESTS.get(biome);
+        return profile == null ? TEMPERATE : profile.site();
+    }
+
+    static BlockState state(TreeShapes.Wood wood, int rotation, int foliage, TreeShapes.Voxel voxel, BlockState previous) {
+        if (voxel.material() == TreeShapes.Material.LEAVES) {
+            return LEAVES[wood.ordinal() * 3 + foliage][voxel.distance()];
+        }
+        if (voxel.material() == TreeShapes.Material.ROOT) {
+            return previous.is(Blocks.WATER) ? waterlog(ROOT, previous) : WoodParts.bark(wood, Direction.Axis.Y);
+        }
+        int quarterTurn = rotation & 1;
+        Direction.Axis axis = switch (voxel.material()) {
+            case LOG_X, BARK_X -> quarterTurn == 0 ? Direction.Axis.X : Direction.Axis.Z;
+            case LOG_Z, BARK_Z -> quarterTurn == 0 ? Direction.Axis.Z : Direction.Axis.X;
+            default -> Direction.Axis.Y;
+        };
+        TreeShapes.Girth girth = voxel.girthEnum();
+        if (girth != TreeShapes.Girth.W10) {
+            SizedWoodParts.Width width = switch (girth) {
+                case W05 -> SizedWoodParts.Width.THIN;
+                case W075 -> SizedWoodParts.Width.SMALL;
+                case W125 -> SizedWoodParts.Width.LARGE;
+                case W15 -> SizedWoodParts.Width.WIDE;
+                default -> throw new IllegalStateException(girth.name());
+            };
+            BlockState log = SizedWoodParts.barkLog(wood, width, axis);
+            return BranchLog.withConnections(log, voxel.connections() & 0x3F, rotation);
+        }
+        if (voxel.part() != TreeShapes.Part.FULL) {
+            return waterlog(WoodParts.state(wood, rotation, voxel.part()), previous);
+        }
+        int species = wood.ordinal();
+        return switch (voxel.material()) {
+            case BARK_X, BARK_Y, BARK_Z -> WoodParts.bark(wood, axis);
+            case LOG_X -> LOGS[species][quarterTurn * 2];
+            case LOG_Y -> LOGS[species][1];
+            case LOG_Z -> LOGS[species][2 - quarterTurn * 2];
+            default -> throw new IllegalStateException(voxel.material().name());
+        };
+    }
+
+    public static void placeStudioTree(WorldGenLevel level, ChunkAccess chunk, BlockPos origin,
+                                       String speciesId, int ageIndex, int row) {
+        TreeShapes.Size[] sizes = TreeShapes.Size.values();
+        TreeShapes.Size age = sizes[Math.clamp(ageIndex, 0, sizes.length - 1)];
+        int variant = Math.floorMod(row * 7 + ageIndex * 3, TreeShapes.VARIANTS);
+        TreeShapes.Wood wood;
+        TreeShapes.Voxel[] shape;
+        int foliage = 0;
+        if ("willow".equals(speciesId)) {
+            wood = OAK;
+            shape = TreeShapes.willow(age, "swamp".hashCode(), variant, 16);
+        } else {
+            wood = studioWood(speciesId);
+            if (wood == null) return;
+            TreeShapes.Site site = switch (wood) {
+                case DARK_OAK, PALE_OAK -> ANCIENT;
+                case SPRUCE -> age == TreeShapes.Size.LARGE ? ANCIENT : TEMPERATE;
+                case JUNGLE -> TROPICAL;
+                case ACACIA -> OPEN;
+                case MANGROVE -> FLOODPLAIN;
+                case CHERRY -> ALPINE;
+                default -> TEMPERATE;
+            };
+            boolean mega = (wood == JUNGLE || wood == DARK_OAK || wood == PALE_OAK) && age == TreeShapes.Size.LARGE;
+            shape = TreeShapes.create(wood, site, age, speciesId.hashCode(), variant, mega);
+            if (wood == POPLAR) foliage = Math.floorMod(row, 3);
+        }
+
+        int minX = chunk != null ? chunk.getPos().getMinBlockX() : Integer.MIN_VALUE;
+        int maxX = chunk != null ? minX + 15 : Integer.MAX_VALUE;
+        int minZ = chunk != null ? chunk.getPos().getMinBlockZ() : Integer.MIN_VALUE;
+        int maxZ = chunk != null ? minZ + 15 : Integer.MAX_VALUE;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        long floweringSeed = TreeShapes.mix(speciesId.hashCode() ^ row * 0x9E3779B97F4A7C15L ^ ageIndex * 0xBF58476D1CE4E5B9L);
+        for (TreeShapes.Voxel voxel : shape) {
+            int bx = origin.getX() + voxel.x();
+            int by = origin.getY() + voxel.y();
+            int bz = origin.getZ() + voxel.z();
+            if (bx < minX || bx > maxX || bz < minZ || bz > maxZ || level.isOutsideBuildHeight(by)) continue;
+            pos.set(bx, by, bz);
+            BlockState previous = chunk != null ? chunk.getBlockState(pos) : level.getBlockState(pos);
+            int leafColor = foliage;
+            if (wood == AZALEA && voxel.material() == TreeShapes.Material.LEAVES) {
+                long bits = TreeShapes.mix(floweringSeed ^ bx * 0x4F9939F508L ^ bz * 0x1EF1565BD5L ^ by * 0xB5297A4DL);
+                leafColor = (bits & 7) < 3 ? 1 : 0;
+            }
+            BlockState next = state(wood, 0, leafColor, voxel, previous);
+            if (chunk != null) {
+                chunk.setBlockState(pos, next);
+            } else {
+                level.setBlock(pos, next, 2 | 16);
+            }
+        }
+        if (chunk == null && wood != MANGROVE) {
+            drapeRootsOnLevel(level, wood, origin);
+        }
+    }
+
+    /**
+     * Places a single cached StrataFront custom tree safely into either a ChunkAccess slice (chunk != null)
+     * or a ServerLevel/WorldGenLevel (chunk == null), without overwriting solid structure blocks like tents.
+     */
+    public static void placeCustomTree(WorldGenLevel level, ChunkAccess chunk, BlockPos origin,
+                                       String speciesId, String biomeKey, int ageIndex, int variant, int rotation) {
+        TreeShapes.Wood wood = studioWood(speciesId);
+        if (wood == null) return;
+        TreeShapes.Size[] sizes = TreeShapes.Size.values();
+        TreeShapes.Size age = sizes[Math.clamp(ageIndex, 0, sizes.length - 1)];
+        TreeShapes.Site site = site(biomeKey);
+        int clampedVariant = Math.floorMod(variant, TreeShapes.VARIANTS);
+        int rot = rotation & 3;
+        Template template = new Template(wood, site, age, biomeKey.hashCode(), clampedVariant);
+        int hash = template.hashCode();
+        int slot = (hash ^ hash >>> 16) & (SHAPE_CACHE_SIZE - 1);
+        CachedTree cached = SHAPES.get(slot);
+        TreeShapes.Voxel[] shape;
+        if (cached != null && cached.template().equals(template)) {
+            shape = cached.shape();
+        } else {
+            shape = template.make();
+            SHAPES.set(slot, new CachedTree(template, shape));
+        }
+
+        int minX = chunk != null ? chunk.getPos().getMinBlockX() : Integer.MIN_VALUE;
+        int maxX = chunk != null ? minX + 15 : Integer.MAX_VALUE;
+        int minZ = chunk != null ? chunk.getPos().getMinBlockZ() : Integer.MIN_VALUE;
+        int maxZ = chunk != null ? minZ + 15 : Integer.MAX_VALUE;
+        int minY = chunk != null ? chunk.getMinY() + 1 : level.getMinY() + 1;
+        int maxY = chunk != null ? chunk.getMaxY() - 2 : level.getMaxY() - 2;
+        int foliage = wood == POPLAR ? Math.floorMod(clampedVariant, 3) : 0;
+        long floweringSeed = TreeShapes.mix(speciesId.hashCode() ^ clampedVariant * 0x9E3779B97F4A7C15L);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
+        for (TreeShapes.Voxel voxel : shape) {
+            int bx = origin.getX() + rotateX(voxel.x(), voxel.z(), rot);
+            int by = origin.getY() + voxel.y();
+            int bz = origin.getZ() + rotateZ(voxel.x(), voxel.z(), rot);
+            if (bx < minX || bx > maxX || bz < minZ || bz > maxZ || by < minY || by > maxY) continue;
+            pos.set(bx, by, bz);
+            if (chunk == null && !level.ensureCanWrite(pos)) continue;
+            BlockState previous = chunk != null ? chunk.getBlockState(pos) : level.getBlockState(pos);
+            if (!previous.isAir() && !previous.is(BlockTags.LEAVES) && !previous.is(BlockTags.REPLACEABLE)
+                && !previous.is(Blocks.SNOW) && !(wood == MANGROVE && previous.is(Blocks.WATER))) {
+                continue;
+            }
+            int leafColor = foliage;
+            if (wood == AZALEA && voxel.material() == TreeShapes.Material.LEAVES) {
+                long bits = TreeShapes.mix(floweringSeed ^ bx * 0x4F9939F508L ^ bz * 0x1EF1565BD5L ^ by * 0xB5297A4DL);
+                leafColor = (bits & 7) < 3 ? 1 : 0;
+            }
+            BlockState next = state(wood, rot, leafColor, voxel, previous);
+            if (chunk != null) {
+                chunk.setBlockState(pos, next);
+            } else {
+                level.setBlock(pos, next, 2 | 16);
+            }
+        }
+        if (chunk == null && wood != MANGROVE) {
+            drapeRootsOnLevel(level, wood, origin);
+        }
+    }
+
+    public static void drapeRootsOnLevel(WorldGenLevel level, TreeShapes.Wood wood, BlockPos origin) {
+        int flags = 2 | 16;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        // Ground any overhanging base trunk columns straight down to solid rock.
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                pos.set(origin.getX() + dx, origin.getY(), origin.getZ() + dz);
+                BlockState atBase = level.getBlockState(pos);
+                if (!atBase.is(BlockTags.LOGS) && !SizedWoodParts.isSizedLog(atBase)) continue;
+                for (int dy = 1; dy <= 10; dy++) {
+                    pos.set(origin.getX() + dx, origin.getY() - dy, origin.getZ() + dz);
+                    BlockState below = level.getBlockState(pos);
+                    if (!below.isAir() && !below.is(Blocks.WATER) && !below.is(BlockTags.LEAVES)) break;
+                    level.setBlock(pos, WoodParts.bark(wood, Direction.Axis.Y), flags);
+                }
+            }
+        }
+        // Drape roots outward across slopes and straight down cliff walls with VerticalBarkSlab.
+        for (Direction dir : Direction.Plane.HORIZONTAL) {
+            int dx = dir.getStepX();
+            int dz = dir.getStepZ();
+            int curX = origin.getX() + dx;
+            int curZ = origin.getZ() + dz;
+            int curY = origin.getY();
+            // Skip past 2x2/3x3 trunk cells to start right outside the trunk face.
+            while (isTrunkOrRoot(level.getBlockState(pos.set(curX, curY, curZ)))) {
+                curX += dx;
+                curZ += dz;
+            }
+            Direction wallFace = dir.getOpposite();
+            for (int step = 0; step < 3; step++) {
+                int groundY = findSolidGround(level, curX, curY + 1, curZ, 12);
+                if (groundY == Integer.MIN_VALUE) break;
+                int drop = (curY - 1) - groundY;
+                if (drop <= 0) {
+                    if (drop == 0) {
+                        pos.set(curX, curY, curZ);
+                        BlockState prev = level.getBlockState(pos);
+                        if (prev.isAir() || prev.is(Blocks.WATER)) {
+                            level.setBlock(pos, waterlog(WoodParts.state(wood, 0, TreeShapes.Part.LOWER_SLAB), prev), flags);
+                        }
+                    }
+                    curX += dx;
+                    curZ += dz;
+                    continue;
+                }
+                // Cliff or step down: cling to the vertical wall, bending with bark stairs at the foot.
+                int maxDrop = Math.min(drop, 10);
+                int actualDrop = 0;
+                for (int dy = 1; dy <= maxDrop; dy++) {
+                    int by = curY - dy;
+                    BlockState wallBehind = level.getBlockState(pos.set(curX - dx, by, curZ - dz));
+                    if (wallBehind.isAir() || wallBehind.is(Blocks.WATER)) break;
+                    actualDrop = dy;
+                }
+                for (int dy = 1; dy <= actualDrop; dy++) {
+                    int by = curY - dy;
+                    pos.set(curX, by, curZ);
+                    BlockState prev = level.getBlockState(pos);
+                    if (prev.isAir() || prev.is(Blocks.WATER)) {
+                        boolean atFoot = dy == actualDrop && actualDrop == drop;
+                        BlockState rootPart = atFoot
+                            ? WoodParts.state(wood, 0, TreeShapes.Part.stair(false, toTreeFacing(wallFace)))
+                            : WoodParts.verticalSlab(wood, wallFace);
+                        level.setBlock(pos, waterlog(rootPart, prev), flags);
+                    }
+                }
+                curY = curY - actualDrop;
+                curX += dx;
+                curZ += dz;
+            }
+        }
+    }
+
+    private static TreeShapes.Facing toTreeFacing(Direction dir) {
+        return switch (dir) {
+            case EAST -> TreeShapes.Facing.EAST;
+            case SOUTH -> TreeShapes.Facing.SOUTH;
+            case WEST -> TreeShapes.Facing.WEST;
+            default -> TreeShapes.Facing.NORTH;
+        };
+    }
+
+    private static boolean isTrunkOrRoot(BlockState state) {
+        return state.is(BlockTags.LOGS) || SizedWoodParts.isSizedLog(state);
+    }
+
+    private static int findSolidGround(WorldGenLevel level, int x, int startY, int z, int maxDepth) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int dy = 0; dy <= maxDepth; dy++) {
+            int y = startY - dy;
+            if (level.isOutsideBuildHeight(y)) return Integer.MIN_VALUE;
+            BlockState state = level.getBlockState(pos.set(x, y, z));
+            if (!state.isAir() && !state.is(Blocks.WATER) && !state.is(BlockTags.LEAVES)
+                && !(state.getBlock() instanceof VerticalBarkSlab)) {
+                return y;
+            }
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    private static TreeShapes.Wood studioWood(String id) {
+        return switch (id) {
+            case "oak" -> OAK;
+            case "birch" -> BIRCH;
+            case "spruce" -> SPRUCE;
+            case "jungle" -> JUNGLE;
+            case "acacia" -> ACACIA;
+            case "dark_oak" -> DARK_OAK;
+            case "mangrove" -> MANGROVE;
+            case "cherry" -> CHERRY;
+            case "pale_oak" -> PALE_OAK;
+            case "poplar" -> POPLAR;
+            case "azalea" -> AZALEA;
+            default -> null;
+        };
+    }
+
+    private static BlockState waterlog(BlockState part, BlockState previous) {
+        return previous.is(Blocks.WATER) && previous.getFluidState().isSource()
+            ? part.setValue(BlockStateProperties.WATERLOGGED, true) : part;
+    }
+
+    private static void states(TreeShapes.Wood wood, BlockState log, BlockState leaves) {
+        LOGS[wood.ordinal()][0] = log.setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+        LOGS[wood.ordinal()][1] = log.setValue(BlockStateProperties.AXIS, Direction.Axis.Y);
+        LOGS[wood.ordinal()][2] = log.setValue(BlockStateProperties.AXIS, Direction.Axis.Z);
+        leafStates(wood, 0, leaves);
+    }
+
+    private static void leafStates(TreeShapes.Wood wood, int foliage, BlockState leaves) {
+        for (int distance = 1; distance <= 6; distance++) {
+            LEAVES[wood.ordinal() * 3 + foliage][distance] = leaves.setValue(BlockStateProperties.DISTANCE, distance);
+        }
+        LEAVES[wood.ordinal() * 3 + foliage][7] = leaves.setValue(BlockStateProperties.DISTANCE, 6)
+            .setValue(BlockStateProperties.PERSISTENT, true);
+    }
+
+    static int rotateX(int x, int z, int rotation) {
+        return switch (rotation) { case 1 -> -z; case 2 -> -x; case 3 -> z; default -> x; };
+    }
+
+    static int rotateZ(int x, int z, int rotation) {
+        return switch (rotation) { case 1 -> x; case 2 -> -z; case 3 -> -x; default -> z; };
+    }
+
+    private static int index(long value, int bound) {
+        return (int) Long.remainderUnsigned(value, bound);
+    }
+
+    private static double vegetationCover(long seed, int x, int z, int patchScale, double gaps) {
+        double phase = unit(TreeShapes.mix(seed ^ FOREST_SALT)) * (2 * Math.PI);
+        int warpX = (int) Math.round(54 * Math.sin(z * 0.011 + phase) + 27 * Math.sin((x + z) * 0.019 - phase));
+        int warpZ = (int) Math.round(48 * Math.sin(x * 0.009 - phase) + 23 * Math.sin((x - z) * 0.017 + phase));
+        // Wave-warped canopy patches have lobes and bays. Age follows the cover field's contours.
+        return (1 - gaps) * noise(seed ^ FOREST_SALT, x + warpX, z + warpZ, patchScale) + gaps * noise(seed, x, z, 87);
+    }
+
+    private static double noise(long seed, int x, int z, int scale) {
+        int gridX = Math.floorDiv(x, scale);
+        int gridZ = Math.floorDiv(z, scale);
+        double u = fade(Math.floorMod(x, scale) / (double) scale);
+        double v = fade(Math.floorMod(z, scale) / (double) scale);
+        double near = mix(unit(coordinateHash(seed, gridX, gridZ)), unit(coordinateHash(seed, gridX + 1, gridZ)), u);
+        double far = mix(unit(coordinateHash(seed, gridX, gridZ + 1)), unit(coordinateHash(seed, gridX + 1, gridZ + 1)), u);
+        return mix(near, far, v);
+    }
+
+    private static double fade(double value) {
+        return value * value * (3.0 - 2.0 * value);
+    }
+
+    private static double mix(double a, double b, double value) {
+        return a + (b - a) * value;
+    }
+
+    private static double unit(long bits) {
+        return (bits >>> 11) * 0x1.0p-53;
+    }
+
+    private static long coordinateHash(long seed, int x, int z) {
+        return TreeShapes.mix(seed ^ x * 0x4F9939F508L ^ z * 0x1EF1565BD5L ^ FOREST_SALT);
+    }
+}

@@ -1,0 +1,72 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+group = 'dev.stratafront'
+version = mod_version
+
+apply from: 'gradle/sized-wood-resources.gradle'
+apply from: 'gradle/ground-clutter-resources.gradle'
+apply from: 'gradle/wetland-reed-resources.gradle'
+apply from: 'gradle/custom-biomes-resources.gradle'
+apply from: 'gradle/extended-clutter-resources.gradle'
+apply from: 'gradle/strata-ores-resources.gradle'
+apply from: 'gradle/recipe-advancements.gradle'
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    productionRuntimeMods("net.fabricmc.fabric-api:fabric-api:${fabric_api_version}") {
+        transitive = false
+    }
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+    maxHeapSize = '512m'
+    doFirst {
+        def asciiTmp = new File(System.getProperty('java.io.tmpdir'), 'stratafront-test-cp')
+        asciiTmp.mkdirs()
+        def testJar = new File(asciiTmp, 'test-classes.jar')
+        def mainJar = new File(asciiTmp, 'main-classes.jar')
+        ant.jar(destfile: testJar, basedir: sourceSets.test.output.classesDirs.singleFile)
+        ant.jar(destfile: mainJar) {
+            fileset(dir: sourceSets.main.output.classesDirs.singleFile)
+            fileset(dir: sourceSets.main.output.resourcesDir)
+        }
+        classpath = files(testJar, mainJar) + classpath.filter { !it.absolutePath.startsWith(projectDir.absolutePath) }
+    }
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') {
+        expand(version: project.version)
+    }
+}
+
+jar {
+    from('LICENSE')
+}
+
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+tasks.register('runPackagedClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+    group = 'fabric'
+    description = 'Launches the built Stratafront mod in an isolated Minecraft profile with a 4 GiB heap.'
+    mods.from(tasks.named('jar').flatMap { it.archiveFile })
+    runDir = file('run-packaged')
+    jvmArgs.addAll('-Xms512M', '-Xmx4G')
+}

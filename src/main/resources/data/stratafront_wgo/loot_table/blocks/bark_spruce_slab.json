@@ -1,0 +1,31 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "modifier": [
+            {
+              "type": "minecraft:set_count",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "stratafront_wgo:bark_spruce_slab",
+                "state": {
+                  "type": "double"
+                }
+              },
+              "count": 2
+            },
+            {
+              "type": "minecraft:explosion_decay"
+            }
+          ],
+          "name": "stratafront_wgo:bark_spruce_slab"
+        }
+      ],
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "stratafront_wgo:blocks/bark_spruce_slab"
+}

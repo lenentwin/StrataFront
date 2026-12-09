@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "group": "stratafront_wgo:smooth_wood_stairs",
+  "key": {
+    "#": "minecraft:stripped_oak_log"
+  },
+  "pattern": [
+    "#  ",
+    "## ",
+    "###"
+  ],
+  "result": {
+    "count": 4,
+    "id": "stratafront_wgo:smooth_oak_stairs"
+  }
+}

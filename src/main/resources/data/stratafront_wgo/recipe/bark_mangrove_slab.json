@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "group": "stratafront_wgo:bark_wood_slab",
+  "key": {
+    "#": "minecraft:mangrove_wood"
+  },
+  "pattern": [
+    "###"
+  ],
+  "result": {
+    "count": 6,
+    "id": "stratafront_wgo:bark_mangrove_slab"
+  }
+}

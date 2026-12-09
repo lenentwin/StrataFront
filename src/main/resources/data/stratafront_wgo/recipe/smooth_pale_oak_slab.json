@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "group": "stratafront_wgo:smooth_wood_slab",
+  "key": {
+    "#": "minecraft:stripped_pale_oak_log"
+  },
+  "pattern": [
+    "###"
+  ],
+  "result": {
+    "count": 6,
+    "id": "stratafront_wgo:smooth_pale_oak_slab"
+  }
+}

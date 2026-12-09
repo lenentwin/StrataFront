@@ -1,0 +1,35 @@
+{
+  "dimensions": {
+    "minecraft:overworld": {
+      "type": "stratafront_wgo:tree_studio",
+      "generator": {
+        "type": "stratafront_wgo:tree_studio",
+        "compact": true,
+        "settings": {
+          "biome": "minecraft:plains",
+          "lakes": false,
+          "features": false,
+          "structure_overrides": [],
+          "layers": [
+            {
+              "block": "minecraft:bedrock",
+              "height": 1
+            },
+            {
+              "block": "minecraft:stone",
+              "height": 11
+            },
+            {
+              "block": "minecraft:dirt",
+              "height": 3
+            },
+            {
+              "block": "minecraft:grass_block",
+              "height": 1
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,575 @@
+package dev.stratafront.world;
+
+import com.mojang.serialization.MapCodec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import dev.stratafront.clutter.AmbientClutterDecorator;
+import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.TerrainSettings;
+import dev.stratafront.terrain.WorldBounds;
+import net.minecraft.world.level.dimension.DimensionType;
+import dev.stratafront.trees.ForestDecorator;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.util.Util;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.NaturalSpawner;
+import net.minecraft.world.level.NoiseColumn;
+import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.Strategy;
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
+import net.minecraft.world.level.levelgen.blending.Blender;
+import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
+import net.minecraft.world.level.levelgen.feature.FallenTreeFeature;
+import net.minecraft.world.level.levelgen.feature.TreeFeature;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
+
+public final class StrataGenerator extends ChunkGenerator {
+    public static final MapCodec<StrataGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
+        StrataBiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.source)
+    ).apply(instance, StrataGenerator::new));
+
+    private static final Strategy<BlockState> BLOCK_PALETTE = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+    private final StrataBiomeSource source;
+
+    public StrataGenerator(StrataBiomeSource source) {
+        super(source, new VanillaDecoration()::get);
+        this.source = source;
+    }
+
+    public TerrainSettings settings() {
+        return source.settings();
+    }
+
+    public StrataGenerator withSettings(TerrainSettings updated) {
+        return new StrataGenerator(source.withSettings(updated));
+    }
+
+    @Override
+    protected MapCodec<? extends ChunkGenerator> codec() {
+        return CODEC;
+    }
+
+    @Override
+    public ChunkPos getOrigin(RandomState randomState) {
+        TerrainEngine terrain = source.terrain(randomState.seed());
+        int bestX = 0;
+        int bestZ = 0;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (int ring = 0; ring <= 24; ring++) {
+            for (int z = -ring; z <= ring; z++) {
+                for (int x = -ring; x <= ring; x++) {
+                    if (Math.max(Math.abs(x), Math.abs(z)) != ring) continue;
+                    int bx = x * 192;
+                    int bz = z * 192;
+                    TerrainEngine.Column column = terrain.sample(bx, bz);
+                    if (column.waterLevel() >= column.height() || column.height() < getSeaLevel() + 4) continue;
+                    double score = -ring * 0.6 - Math.abs(column.height() - 105) / 55.0 - column.slope() * 4;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestX = bx;
+                        bestZ = bz;
+                    }
+                }
+            }
+            if (bestScore > -2.0 - ring * 0.6) break;
+        }
+        return new ChunkPos(Math.floorDiv(bestX, 16), Math.floorDiv(bestZ, 16));
+    }
+
+    @Override
+    public CompletableFuture<ChunkAccess> buildTerrain(ChunkAccess chunk, Blender blender, RandomState state,
+        StructureManager structures, BiomeManager biomes, WorldGenRegion region, Set<Holder<Biome>> possibleBiomes) {
+        return CompletableFuture.supplyAsync(() -> {
+            long seed = state.seed();
+            TerrainEngine terrain = source.terrain(seed);
+            int x0 = chunk.getPos().getMinBlockX();
+            int z0 = chunk.getPos().getMinBlockZ();
+            var passages = terrain.entrances().aroundRegion(x0 - 1, z0 - 1, x0 + 16, z0 + 16);
+            var chunkCaves = terrain.caves().prepareChunk(x0 - 1, z0 - 1, x0 + 16, z0 + 16);
+            ColumnBlocks[] columns = new ColumnBlocks[256];
+            int top = chunk.getMinY();
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    ColumnBlocks blocks = new ColumnBlocks(terrain, seed, x0 + x, z0 + z, passages, chunkCaves);
+                    columns[z * 16 + x] = blocks;
+                    top = Math.max(top, blocks.top());
+                }
+            }
+            int lastSection = chunk.getSectionIndex(Math.min(top, chunk.getMaxY()));
+            for (int index = 0; index <= lastSection; index++) {
+                LevelChunkSection section = chunk.getSection(index);
+                int startY = chunk.getMinY() + index * 16;
+                if (section.hasOnlyAir() && uniformDeepslate(columns, startY)) {
+                    // A single-valued palette preserves biomes and avoids 4096 identical writes.
+                    chunk.getSections()[index] = new LevelChunkSection(
+                        new PalettedContainer<>(Blocks.DEEPSLATE.defaultBlockState(), BLOCK_PALETTE), section.getBiomes());
+                    continue;
+                }
+                section.acquire();
+                try {
+                    for (int y = 0; y < 16; y++) {
+                        int worldY = startY + y;
+                        for (int z = 0; z < 16; z++) {
+                            int row = z * 16;
+                            for (int x = 0; x < 16; x++) {
+                                ColumnBlocks column = columns[row + x];
+                                if (worldY <= column.top()) {
+                                    section.setBlockState(x, y, z, column.at(worldY), false);
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    section.release();
+                }
+            }
+            CoastalCliffDecorator.place(chunk, terrain, columns, seed, x0, z0);
+            CaveArchitecturePass.apply(chunk, terrain, columns, chunkCaves, seed, x0, z0);
+            CaveDecorator.place(chunk, terrain, columns, passages, chunkCaves, seed, x0, z0);
+            MountainWaterfallDecorator.place(chunk, terrain, columns, seed, x0, z0);
+            StructureTerrainIntegration.apply(chunk, terrain, columns, structures, region, seed, x0, z0);
+            LakePlantDecorator.place(chunk, terrain, columns, seed);
+            MeadowFlowers.place(chunk, terrain, columns, seed);
+            Heightmap.primeHeightmaps(chunk, EnumSet.of(Heightmap.Types.OCEAN_FLOOR_WG, Heightmap.Types.WORLD_SURFACE_WG));
+            if (chunk instanceof ProtoChunk proto) {
+                markFallingWater(proto, terrain, columns, x0, z0);
+            }
+            return chunk;
+        }, Util.backgroundExecutor().forName("stratafront terrain"));
+    }
+
+    @Override
+    public void createStructures(RegistryAccess registries, ChunkGeneratorStructureState structureState,
+                                 StructureManager structures, ChunkAccess chunk,
+                                 StructureTemplateManager templates, ResourceKey<Level> levelKey) {
+        super.createStructures(registries, structureState, structures, chunk, templates, levelKey);
+        Map<Structure, StructureStart> starts = chunk.getAllStarts();
+        if (starts.isEmpty()) return;
+        TerrainEngine terrain = source.terrain(structureState.getLevelSeed());
+        var structureRegistry = registries.lookupOrThrow(Registries.STRUCTURE);
+        List<Structure> rejected = null;
+        for (Map.Entry<Structure, StructureStart> entry : starts.entrySet()) {
+            Structure structure = entry.getKey();
+            StructureStart start = entry.getValue();
+            if (!start.isValid() || structure.step() != GenerationStep.Decoration.SURFACE_STRUCTURES) continue;
+            Identifier id = structureRegistry.getKey(structure);
+            String path = id == null ? "" : id.getPath();
+            if (path.equals("monument")) {
+                groundOceanMonument(terrain, start);
+                continue;
+            }
+            if (isExemptSurfaceStructure(path)) continue;
+            if (!fitsSurfaceTerrain(terrain, start, path)) {
+                if (rejected == null) rejected = new ArrayList<>(2);
+                rejected.add(structure);
+            }
+        }
+        if (rejected != null) {
+            for (Structure structure : rejected) {
+                structures.setStartForStructure(structure, StructureStart.INVALID_START, chunk);
+            }
+        }
+    }
+
+    @Override
+    public void applyBiomeDecoration(WorldGenLevel level, ChunkAccess chunk, StructureManager structures) {
+        super.applyBiomeDecoration(level, chunk, structures);
+        long seed = level.getSeed();
+        TerrainEngine terrain = source.terrain(seed);
+        List<BoundingBox> structureBoxes = collectSurfaceStructureBoxes(level, chunk, structures);
+        ForestDecorator.place(chunk, terrain, seed, structureBoxes);
+        AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);
+        HighlandTerraceDecorator.place(chunk, terrain, seed, structureBoxes);
+        remapVanillaOresToStrata(chunk);
+    }
+
+    private static final java.util.function.Predicate<BlockState> IS_VANILLA_STONE_ORE = state -> {
+        Block b = state.getBlock();
+        return b == Blocks.COAL_ORE || b == Blocks.IRON_ORE || b == Blocks.COPPER_ORE
+            || b == Blocks.GOLD_ORE || b == Blocks.REDSTONE_ORE || b == Blocks.LAPIS_ORE
+            || b == Blocks.DIAMOND_ORE || b == Blocks.EMERALD_ORE;
+    };
+    private static final java.util.function.Predicate<BlockState> IS_STRATA_HOST =
+        state -> StrataOreBlocks.hostOf(state) != null;
+
+    /**
+     * Fast palette-gated pass: converts any vanilla stone-hosted ore spawned inside Andesite, Diorite, Granite,
+     * or Cobblestone strata during vanilla decoration into the exact matching {@link StrataOreBlocks} variant.
+     */
+    private static void remapVanillaOresToStrata(ChunkAccess chunk) {
+        LevelChunkSection[] sections = chunk.getSections();
+        for (int sIdx = 0; sIdx < sections.length; sIdx++) {
+            LevelChunkSection section = sections[sIdx];
+            if (section == null || section.hasOnlyAir()) continue;
+            if (!section.maybeHas(IS_VANILLA_STONE_ORE)) continue;
+            if (!section.maybeHas(IS_STRATA_HOST)) continue;
+            section.acquire();
+            try {
+                for (int y = 0; y < 16; y++) {
+                    for (int z = 0; z < 16; z++) {
+                        for (int x = 0; x < 16; x++) {
+                            BlockState cur = section.getBlockState(x, y, z);
+                            if (!IS_VANILLA_STONE_ORE.test(cur)) continue;
+                            StrataOreBlocks.Ore ore = StrataOreBlocks.classifyVanillaOre(cur);
+                            if (ore == null) continue;
+                            StrataOreBlocks.Host host = findAdjacentHost(section, x, y, z);
+                            if (host != null) {
+                                section.setBlockState(x, y, z, StrataOreBlocks.get(host, ore).defaultBlockState(), false);
+                            }
+                        }
+                    }
+                }
+            } finally {
+                section.release();
+            }
+        }
+    }
+
+    private static StrataOreBlocks.Host findAdjacentHost(LevelChunkSection section, int x, int y, int z) {
+        if (x > 0) { var h = StrataOreBlocks.hostOf(section.getBlockState(x - 1, y, z)); if (h != null) return h; }
+        if (x < 15) { var h = StrataOreBlocks.hostOf(section.getBlockState(x + 1, y, z)); if (h != null) return h; }
+        if (z > 0) { var h = StrataOreBlocks.hostOf(section.getBlockState(x, y, z - 1)); if (h != null) return h; }
+        if (z < 15) { var h = StrataOreBlocks.hostOf(section.getBlockState(x, y, z + 1)); if (h != null) return h; }
+        if (y > 0) { var h = StrataOreBlocks.hostOf(section.getBlockState(x, y - 1, z)); if (h != null) return h; }
+        if (y < 15) { var h = StrataOreBlocks.hostOf(section.getBlockState(x, y + 1, z)); if (h != null) return h; }
+        return null;
+    }
+
+    private static boolean isExemptSurfaceStructure(String path) {
+        return path.equals("trail_ruins")
+            || path.equals("buried_treasure")
+            || path.equals("monument")
+            || path.equals("ruined_portal_ocean")
+            || path.startsWith("shipwreck")
+            || path.startsWith("ocean_ruin");
+    }
+
+    /**
+     * Shifts vanilla Ocean Monuments vertically down from hardcoded Y=39 so they rest close to
+     * StrataFront's deeper ocean seabed while keeping the roof cleanly submerged below sea level.
+     */
+    private static void groundOceanMonument(TerrainEngine terrain, StructureStart start) {
+        List<StructurePiece> pieces = start.getPieces();
+        if (pieces.isEmpty()) return;
+        BoundingBox box = pieces.get(0).getBoundingBox();
+        int cx = (box.minX() + box.maxX()) / 2;
+        int cz = (box.minZ() + box.maxZ()) / 2;
+        int[] xs = { box.minX() + 4, cx, box.maxX() - 4 };
+        int[] zs = { box.minZ() + 4, cz, box.maxZ() - 4 };
+        int sumH = 0;
+        int maxH = Integer.MIN_VALUE;
+        int samples = 0;
+        for (int pz : zs) {
+            for (int px : xs) {
+                int h = terrain.sample(px, pz).height();
+                sumH += h;
+                if (h > maxH) maxH = h;
+                samples++;
+            }
+        }
+        int avgFloor = sumH / Math.max(1, samples);
+        // Sit 1-3 blocks above the seabed (blend of average & highest corner so the monument never floats high in midwater
+        // and its lower pillars anchor firmly into the ocean floor).
+        int desiredFloor = (avgFloor + maxH) / 2 + 1;
+        int minAllowed = terrain.bounds().minY() + 10;
+        int maxAllowed = TerrainEngine.SEA_LEVEL - 26;
+        int targetMinY = Math.clamp(desiredFloor, minAllowed, maxAllowed);
+        int dy = targetMinY - box.minY();
+        if (dy != 0) {
+            for (StructurePiece piece : pieces) {
+                piece.move(0, dy, 0);
+            }
+        }
+    }
+
+    /**
+     * Rejects surface structures (mansions, pillager outposts/tents, abandoned camps, villages, temples, ruined portals)
+     * that would spawn on open water (rivers/lakes/oceans), buried inside a mountain/hillside, or hanging off a steep cliff.
+     */
+    static boolean fitsSurfaceTerrain(TerrainEngine terrain, StructureStart start, String path) {
+        BoundingBox box = start.getBoundingBox();
+        int cx = (box.minX() + box.maxX()) / 2;
+        int cz = (box.minZ() + box.maxZ()) / 2;
+        TerrainEngine.Column centerCol = terrain.sample(cx, cz);
+
+        boolean isVillage = path.startsWith("village");
+        boolean isMansion = path.equals("mansion");
+        boolean isIgloo = path.equals("igloo");
+        boolean isSwampHut = path.equals("swamp_hut");
+        boolean isAbandonedCamp = path.startsWith("abandoned_camp");
+        boolean isPortal = path.startsWith("ruined_portal");
+        List<StructurePiece> pieces = start.getPieces();
+        if (pieces.isEmpty()) return true;
+
+        // Land surface structures must NEVER spawn over water as if water were empty air (except stilted swamp huts on shallow water).
+        if (!isSwampHut && centerCol.waterLevel() > centerCol.height()) {
+            return false;
+        }
+        if (isSwampHut && centerCol.waterLevel() > centerCol.height() + 4) {
+            return false;
+        }
+
+        if (isVillage) {
+            if (centerCol.slope() > 0.50) return false;
+            int buildings = 0;
+            int badBuildings = 0;
+            int wetBuildings = 0;
+            for (StructurePiece piece : pieces) {
+                BoundingBox pb = piece.getBoundingBox();
+                if (pb.getYSpan() < 5) continue; // skip flat road/street pieces
+                buildings++;
+                PieceFit fit = measurePieceFit(terrain, pb);
+                if (fit.waterHits > 2) return false;
+                if (fit.waterHits > 0) wetBuildings++;
+                if (fit.maxBury > 9 || fit.maxDrop > 14 || fit.relief > 16) return false;
+                if (fit.maxBury > 5 || fit.maxDrop > 9 || fit.relief > 11 || fit.maxSlope > 0.65) {
+                    badBuildings++;
+                }
+            }
+            if (wetBuildings > 1) return false;
+            return buildings == 0 || badBuildings * 4 <= buildings;
+        }
+
+        int maxAllowedBury = isMansion ? 5 : isAbandonedCamp ? 3 : 4;
+        int maxAllowedDrop = isMansion ? 10 : isAbandonedCamp ? 3 : 8;
+        int maxAllowedRelief = isMansion ? 12 : isAbandonedCamp ? 5 : 9;
+        double maxAllowedSlope = isMansion ? 0.60 : isAbandonedCamp ? 0.36 : 0.56;
+
+        for (StructurePiece piece : pieces) {
+            BoundingBox pb = piece.getBoundingBox();
+            if (isIgloo && pb.maxY() < centerCol.height() - 4) continue; // ignore igloo underground basement
+            PieceFit fit = measurePieceFit(terrain, pb);
+            if (!isSwampHut && fit.waterHits > 0) return false;
+            if (isPortal && pb.maxY() <= fit.minH + 2) return false; // reject buried underground portals
+            if (fit.maxBury > maxAllowedBury || fit.maxDrop > maxAllowedDrop
+                || fit.relief > maxAllowedRelief || fit.maxSlope > maxAllowedSlope) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private record PieceFit(int minH, int maxH, int relief, int maxBury, int maxDrop, double maxSlope, int waterHits) {}
+
+    private static PieceFit measurePieceFit(TerrainEngine terrain, BoundingBox pb) {
+        int minH = Integer.MAX_VALUE;
+        int maxH = Integer.MIN_VALUE;
+        int maxBury = Integer.MIN_VALUE;
+        int maxDrop = Integer.MIN_VALUE;
+        double maxSlope = 0;
+        int waterHits = 0;
+        int x0 = pb.minX(), x1 = pb.maxX();
+        int z0 = pb.minZ(), z1 = pb.maxZ();
+        int xm = (x0 + x1) / 2;
+        int zm = (z0 + z1) / 2;
+        int[] xs = x1 - x0 <= 2 ? new int[] { xm } : new int[] { x0, xm, x1 };
+        int[] zs = z1 - z0 <= 2 ? new int[] { zm } : new int[] { z0, zm, z1 };
+        for (int pz : zs) {
+            for (int px : xs) {
+                TerrainEngine.Column col = terrain.sample(px, pz);
+                if (col.waterLevel() > col.height()) waterHits++;
+                int h = Math.max(col.height(), col.waterLevel());
+                if (h < minH) minH = h;
+                if (h > maxH) maxH = h;
+                int bury = col.height() - pb.minY();
+                int drop = pb.minY() - col.height();
+                if (bury > maxBury) maxBury = bury;
+                if (drop > maxDrop) maxDrop = drop;
+                if (col.slope() > maxSlope) maxSlope = col.slope();
+            }
+        }
+        return new PieceFit(minH, maxH, maxH - minH, maxBury, maxDrop, maxSlope, waterHits);
+    }
+
+    private static List<BoundingBox> collectSurfaceStructureBoxes(WorldGenLevel level, ChunkAccess chunk,
+                                                                  StructureManager structures) {
+        ChunkPos pos = chunk.getPos();
+        Set<StructureStart> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<BoundingBox> boxes = List.of();
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int cx = pos.x() + dx;
+                int cz = pos.z() + dz;
+                if (!level.hasChunk(cx, cz)) continue;
+                List<StructureStart> starts = structures.startsForStructure(
+                    cx, cz, s -> s.step() == GenerationStep.Decoration.SURFACE_STRUCTURES);
+                for (StructureStart start : starts) {
+                    if (!start.isValid() || !seen.add(start)) continue;
+                    for (StructurePiece piece : start.getPieces()) {
+                        if (boxes.isEmpty()) boxes = new ArrayList<>(16);
+                        boxes.add(piece.getBoundingBox());
+                    }
+                }
+            }
+        }
+        return boxes;
+    }
+
+    private static boolean uniformDeepslate(ColumnBlocks[] columns, int startY) {
+        for (ColumnBlocks column : columns) {
+            if (!column.uniformDeepslate(startY)) return false;
+        }
+        return true;
+    }
+
+    private static void markFallingWater(ProtoChunk chunk, TerrainEngine terrain, ColumnBlocks[] columns, int x0, int z0) {
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                ColumnBlocks blocks = columns[z * 16 + x];
+                TerrainEngine.Column here = blocks.terrainColumn();
+                int water = riverSurface(here);
+                if (here.lake() || water <= TerrainEngine.SEA_LEVEL) continue;
+                if (here.waterfall()) {
+                    chunk.markPosForPostProcessing(new BlockPos(x0 + x, here.waterLevel(), z0 + z));
+                    if (blocks.waterfallFoot() < here.waterLevel()) {
+                        chunk.markPosForPostProcessing(new BlockPos(x0 + x, blocks.waterfallFoot(), z0 + z));
+                    }
+                    continue;
+                }
+                if (!here.underground().present()) continue;
+                if (here.underground().waterfallDrop() > 0) {
+                    chunk.markPosForPostProcessing(new BlockPos(x0 + x, water, z0 + z));
+                    continue;
+                }
+                TerrainEngine.Column east = x < 15 ? columns[z * 16 + x + 1].terrainColumn() : terrain.sample(x0 + x + 1, z0 + z);
+                TerrainEngine.Column south = z < 15 ? columns[(z + 1) * 16 + x].terrainColumn() : terrain.sample(x0 + x, z0 + z + 1);
+                TerrainEngine.Column west = x > 0 ? columns[z * 16 + x - 1].terrainColumn() : terrain.sample(x0 + x - 1, z0 + z);
+                TerrainEngine.Column north = z > 0 ? columns[(z - 1) * 16 + x].terrainColumn() : terrain.sample(x0 + x, z0 + z - 1);
+                if (lowerWater(water, east) || lowerWater(water, south) || lowerWater(water, west) || lowerWater(water, north)) {
+                    chunk.markPosForPostProcessing(new BlockPos(x0 + x, water, z0 + z));
+                }
+            }
+        }
+    }
+
+    private static boolean lowerWater(int upper, TerrainEngine.Column lower) {
+        int water = riverSurface(lower);
+        return water != TerrainEngine.NO_WATER && water < upper;
+    }
+
+    private static int riverSurface(TerrainEngine.Column column) {
+        if (column.underground().present()) return column.underground().water();
+        return column.waterLevel() > column.height() ? column.waterLevel() : TerrainEngine.NO_WATER;
+    }
+
+    public void bindDimension(DimensionType type) {
+        source.bindBounds(new WorldBounds(type.minY(), type.minY() + type.height(), TerrainEngine.SEA_LEVEL));
+    }
+
+    @Override
+    public int getGenDepth() {
+        return source.bounds().height();
+    }
+
+    @Override
+    public int getMinY() {
+        return source.bounds().minY();
+    }
+
+    @Override
+    public int getSeaLevel() {
+        return source.bounds().seaLevel();
+    }
+
+    @Override
+    public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor bounds, RandomState state) {
+        TerrainEngine.Column c = source.terrain(state.seed()).sample(x, z);
+        int y = type == Heightmap.Types.OCEAN_FLOOR || type == Heightmap.Types.OCEAN_FLOOR_WG ? c.height() :
+            Math.max(c.height(), c.waterLevel());
+        return Math.clamp(y + 1, bounds.getMinY(), bounds.getMaxY() + 1);
+    }
+
+    @Override
+    public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor bounds, RandomState state) {
+        TerrainEngine terrain = source.terrain(state.seed());
+        ColumnBlocks column = new ColumnBlocks(terrain, state.seed(), x, z,
+            terrain.entrances().aroundChunk(x & -16, z & -16));
+        BlockState[] blocks = new BlockState[bounds.getHeight()];
+        for (int i = 0; i < blocks.length; i++) {
+            blocks[i] = column.at(bounds.getMinY() + i);
+        }
+        return new NoiseColumn(bounds.getMinY(), blocks);
+    }
+
+    @Override
+    public void addDebugScreenInfo(List<String> lines, RandomState state, BlockPos pos, SamplerContext context) {
+        TerrainEngine.Column column = source.terrain(state.seed()).sample(pos.getX(), pos.getZ());
+        lines.add(String.format(Locale.ROOT, "Stratafront | surface %d | %s | T %.2f / H %.2f",
+            column.height(), column.biome().id(), column.temperature(), column.humidity()));
+        if (column.underground().present()) lines.add("Stratafront | underground river Y " +
+            column.underground().water() + " | vault Y " + column.underground().ceiling());
+        if (column.waterfall()) lines.add("Stratafront | waterfall drop " + column.waterfallDrop() + " blocks");
+    }
+
+    @Override
+    public void spawnOriginalMobs(WorldGenRegion region) {
+        ChunkPos center = region.getCenter();
+        BlockPos at = center.getWorldPosition().atY(region.getMaxY());
+        WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(region.getSeed()));
+        random.setDecorationSeed(region.getSeed(), center.getMinBlockX(), center.getMinBlockZ());
+        NaturalSpawner.spawnMobsForChunkGeneration(region, at, center, random);
+    }
+
+    private static final class VanillaDecoration {
+        private final ConcurrentHashMap<Holder<Biome>, BiomeGenerationSettings> cache = new ConcurrentHashMap<>();
+
+        BiomeGenerationSettings get(Holder<Biome> biome) {
+            return cache.computeIfAbsent(biome, VanillaDecoration::filter);
+        }
+
+        private static BiomeGenerationSettings filter(Holder<Biome> biome) {
+            BiomeGenerationSettings.PlainBuilder builder = new BiomeGenerationSettings.PlainBuilder();
+            var steps = biome.value().getGenerationSettings().features();
+            for (int i = 0; i < steps.size(); i++) {
+                for (var placed : steps.get(i)) {
+                    if (placed.unwrapKey().map(key -> switch (key.identifier().getPath()) {
+                        case "patch_waterlily", "lake_lava_surface", "lake_lava_underground", "spring_lava", "spring_lava_frozen", "spring_water", "flower_plain", "flower_meadow", "patch_sunflower" -> true;
+                        default -> false;
+                    }).orElse(false)) continue;
+                    boolean hasTree = placed.value().getFeatures().anyMatch(feature ->
+                        feature.value() instanceof TreeFeature || feature.value() instanceof FallenTreeFeature);
+                    if (!hasTree) builder.addFeature(i, placed);
+                }
+            }
+            return builder.build();
+        }
+    }
+}

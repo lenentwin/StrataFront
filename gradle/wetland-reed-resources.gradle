@@ -1,0 +1,365 @@
+import groovy.json.JsonOutput
+
+def generatedWetlandReeds = layout.buildDirectory.dir('generated/wetlandReeds')
+
+tasks.register('generateWetlandReedResources') {
+    outputs.dir(generatedWetlandReeds)
+    doLast {
+        project.delete(generatedWetlandReeds)
+        def write = { String path, Map value ->
+            def file = generatedWetlandReeds.get().file(path).asFile
+            file.parentFile.mkdirs()
+            file.setText(JsonOutput.toJson(value) + '\n', 'UTF-8')
+        }
+
+        def ns = 'stratafront_wgo'
+        def assets = "assets/${ns}"
+        def data = "data/${ns}"
+
+        def rnd = { seed ->
+            long z = seed as long
+            z = (z ^ (z >>> 30)) * 0xbf58476d1ce4e5b9L
+            z = (z ^ (z >>> 27)) * 0x94d049bb133111ebL
+            z ^ (z >>> 31)
+        }
+        def unit = { h -> (((h as long) >>> 11) & 0x1fffffffffffffL) / (double) (1L << 53) }
+        def r1 = { v -> Math.round((v as double) * 10.0) / 10.0 }
+        def clampXZ = { v -> Math.max(0.4, Math.min(15.6, v as double)) }
+        def clampY = { v -> Math.max(0.0, Math.min(16.0, v as double)) }
+
+        def makeBox = { List from, List to, String texKey, String axis = 'y', Double angle = null, List origin = null ->
+            double fx = r1(clampXZ(from[0] as double))
+            double fy = r1(clampY(from[1] as double))
+            double fz = r1(clampXZ(from[2] as double))
+            double tx = r1(clampXZ(to[0] as double))
+            double ty = r1(clampY(to[1] as double))
+            double tz = r1(clampXZ(to[2] as double))
+            if (tx <= fx + 0.2) tx = r1(Math.min(15.8, fx + 0.5))
+            if (ty <= fy + 0.2) ty = r1(Math.min(16.0, fy + 0.6))
+            if (tz <= fz + 0.2) tz = r1(Math.min(15.8, fz + 0.5))
+            def u0 = r1(Math.max(0.0, Math.min(13.0, fx)))
+            def v0 = r1(Math.max(0.0, Math.min(13.0, fz)))
+            def u1 = r1(Math.min(16.0, u0 + Math.max(1.2, tx - fx)))
+            def v1 = r1(Math.min(16.0, v0 + Math.max(1.2, tz - fz)))
+            def hUv = r1(Math.min(16.0, Math.max(1.5, ty - fy)))
+            def faces = [
+                down:  [texture: "#${texKey}", uv: [u0, v0, u1, v1]],
+                up:    [texture: "#${texKey}", uv: [u0, v0, u1, v1]],
+                north: [texture: "#${texKey}", uv: [u0, 0.0, u1, hUv]],
+                south: [texture: "#${texKey}", uv: [u0, 0.0, u1, hUv]],
+                west:  [texture: "#${texKey}", uv: [v0, 0.0, v1, hUv]],
+                east:  [texture: "#${texKey}", uv: [v0, 0.0, v1, hUv]]
+            ]
+            def el = [from: [fx, fy, fz], to: [tx, ty, tz], faces: faces]
+            if (angle != null && angle != 0.0) {
+                el.rotation = [
+                    origin: origin ?: [r1((fx + tx) * 0.5), r1(fy), r1((fz + tz) * 0.5)],
+                    axis: axis,
+                    angle: angle
+                ]
+            }
+            el
+        }
+
+        // 13 organic, well-distributed stalk anchor points inside [2.4..13.6] per layout variant
+        def stalkAnchors = [
+            [
+                [7.8, 8.2], [5.1, 6.2], [10.8, 9.6], [6.4, 11.4],
+                [10.2, 5.0], [4.2, 9.5], [12.1, 7.1],
+                [8.3, 4.1], [8.6, 12.6], [3.5, 5.2],
+                [12.4, 11.4], [5.8, 3.6], [11.6, 3.8]
+            ],
+            [
+                [8.3, 7.6], [10.6, 6.1], [5.4, 10.1], [9.5, 11.6],
+                [5.8, 4.8], [12.0, 9.2], [3.9, 7.0],
+                [7.5, 12.5], [8.1, 3.8], [12.3, 5.1],
+                [4.0, 11.8], [10.9, 12.2], [4.3, 3.9]
+            ],
+            [
+                [7.4, 8.5], [6.0, 5.3], [11.2, 8.3], [8.8, 11.2],
+                [4.6, 8.9], [10.1, 4.6], [11.7, 11.1],
+                [4.4, 11.7], [8.0, 3.6], [12.5, 6.4],
+                [3.6, 6.0], [6.8, 12.7], [10.9, 12.4]
+            ]
+        ]
+        def countToStalks = [1: 4, 2: 7, 3: 10, 4: 13]
+        def yAngles = [-45.0, -22.5, 0.0, 22.5, 45.0]
+        def bladeTilts = [-22.5, 22.5]
+
+        def buildReedElements = { plantId, countArg, stage, variantArg, baseSeedArg ->
+            def els = []
+            int variant = variantArg as int
+            int count = countArg as int
+            long baseSeed = baseSeedArg as long
+            def slots = stalkAnchors[variant]
+            int stalkCount = countToStalks[count] as int
+            boolean isCattail = plantId == 'cattail'
+
+            for (int i = 0; i < stalkCount; i++) {
+                long h = rnd(baseSeed + variant * 257L + i * 73L) as long
+                double cx = slots[i][0] + (unit(h) - 0.5) * 1.0
+                double cz = slots[i][1] + (unit(rnd(h + 1)) - 0.5) * 1.0
+                double halfW = (isCattail ? 0.48 : 0.42) + unit(rnd(h + 2)) * 0.14
+                double yAng = yAngles[(int) (Math.abs(rnd(h + 3)) % yAngles.size())]
+                String stemTex = "stem${Math.abs(rnd(h + 4)) % 4}"
+                String bladeTex = (rnd(h + 5) & 1L) == 0L ? 'stem2' : 'stem0'
+
+                if (stage == 'young') {
+                    double topY = 9.2 + unit(rnd(h + 6)) * 6.4
+                    els << makeBox([cx - halfW, 0.0, cz - halfW], [cx + halfW, topY, cz + halfW], stemTex, 'y', yAng)
+                    // Lower submerged sheath
+                    els << makeBox([cx - halfW - 0.18, 0.0, cz - halfW - 0.18],
+                        [cx + halfW + 0.18, Math.min(5.5, topY * 0.48), cz + halfW + 0.18], 'stem1', 'y', yAng)
+                    if (i % 2 == 0) {
+                        String tiltAxis = (rnd(h + 7) & 1L) == 0L ? 'x' : 'z'
+                        double tilt = bladeTilts[(int) (Math.abs(rnd(h + 8)) % 2)]
+                        double by = 4.5 + unit(rnd(h + 9)) * 4.0
+                        double bTop = Math.min(15.6, by + 5.2 + unit(rnd(h + 10)) * 2.4)
+                        if (tiltAxis == 'x') {
+                            els << makeBox([cx - 0.65, by, cz - 0.24], [cx + 0.65, bTop, cz + 0.24], bladeTex, 'x', tilt, [r1(cx), r1(by), r1(cz)])
+                        } else {
+                            els << makeBox([cx - 0.24, by, cz - 0.65], [cx + 0.24, bTop, cz + 0.65], bladeTex, 'z', tilt, [r1(cx), r1(by), r1(cz)])
+                        }
+                    }
+                } else if (stage == 'root') {
+                    // Full continuous stalk y=0..16 with thicker wet base collar
+                    els << makeBox([cx - halfW, 0.0, cz - halfW], [cx + halfW, 16.0, cz + halfW], stemTex, 'y', yAng)
+                    els << makeBox([cx - halfW - 0.22, 0.0, cz - halfW - 0.22],
+                        [cx + halfW + 0.22, 6.2 + unit(rnd(h + 6)) * 3.0, cz + halfW + 0.22], 'stem1', 'y', yAng)
+                    // Splayed water-line blades for lush dense base
+                    if (i % 2 == 0 || i < 3) {
+                        String tiltAxis = (rnd(h + 7) & 1L) == 0L ? 'x' : 'z'
+                        double tilt = bladeTilts[(int) (Math.abs(rnd(h + 8)) % 2)]
+                        double by = 6.8 + unit(rnd(h + 9)) * 3.2
+                        double bTop = Math.min(15.8, by + 5.0 + unit(rnd(h + 10)) * 2.5)
+                        if (tiltAxis == 'x') {
+                            els << makeBox([cx - 0.68, by, cz - 0.25], [cx + 0.68, bTop, cz + 0.25], bladeTex, 'x', tilt, [r1(cx), r1(by), r1(cz)])
+                        } else {
+                            els << makeBox([cx - 0.25, by, cz - 0.68], [cx + 0.25, bTop, cz + 0.68], bladeTex, 'z', tilt, [r1(cx), r1(by), r1(cz)])
+                        }
+                    }
+                } else if (stage == 'stem') {
+                    // Every stalk rises continuously y=0..16 to align pixel-for-pixel with root below and tip above
+                    els << makeBox([cx - halfW, 0.0, cz - halfW], [cx + halfW, 16.0, cz + halfW], stemTex, 'y', yAng)
+                    // Lush arching sword-leaves sprouting off the continuous stalks at staggered heights
+                    if (i % 2 == 1 || i < 4) {
+                        String tiltAxis = (rnd(h + 7) & 1L) == 0L ? 'x' : 'z'
+                        double tilt = bladeTilts[(int) (Math.abs(rnd(h + 8)) % 2)]
+                        double by = 2.0 + unit(rnd(h + 9)) * 6.5
+                        double bTop = Math.min(15.8, by + 6.0 + unit(rnd(h + 10)) * 3.2)
+                        if (tiltAxis == 'x') {
+                            els << makeBox([cx - 0.65, by, cz - 0.24], [cx + 0.65, bTop, cz + 0.24], bladeTex, 'x', tilt, [r1(cx), r1(by), r1(cz)])
+                        } else {
+                            els << makeBox([cx - 0.24, by, cz - 0.65], [cx + 0.24, bTop, cz + 0.65], bladeTex, 'z', tilt, [r1(cx), r1(by), r1(cz)])
+                        }
+                    }
+                } else {
+                    // stage == 'tip': staggered crown with velvety cattail cigars OR feathery golden reed plumes
+                    double topY = 8.4 + unit(rnd(h + 6)) * 7.0
+                    boolean hasCrown = isCattail ? ((i % 2 == 0) || i == 1) : (i % 3 != 2)
+
+                    if (isCattail && hasCrown) {
+                        double headH = 3.6 + unit(rnd(h + 13)) * 1.8
+                        double headTop = Math.min(14.0, Math.max(7.2, topY - 1.4))
+                        double headBot = Math.max(2.2, headTop - headH)
+                        double headW = 0.85 + unit(rnd(h + 14)) * 0.22
+                        String headTex = (rnd(h + 15) & 1L) == 0L ? 'head0' : 'head1'
+                        // Green stalk up into the cigar head (exact match to lower segment)
+                        els << makeBox([cx - halfW, 0.0, cz - halfW], [cx + halfW, headBot + 0.5, cz + halfW], stemTex, 'y', yAng)
+                        // Velvety dark-brown 3D cattail cigar head
+                        els << makeBox([cx - headW, headBot, cz - headW], [cx + headW, headTop, cz + headW], headTex, 'y', yAng)
+                        // Thin pointed tip spike above cigar
+                        double spikeTop = Math.min(15.9, headTop + 1.4 + unit(rnd(h + 16)) * 1.0)
+                        els << makeBox([cx - 0.26, headTop, cz - 0.26], [cx + 0.26, spikeTop, cz + 0.26], 'spike', 'y', yAng)
+                    } else if (!isCattail && hasCrown) {
+                        double plumeBot = Math.max(3.5, topY - 4.8)
+                        double plumeMid = Math.min(14.5, plumeBot + 2.4)
+                        double plumeTop = Math.min(15.9, plumeMid + 2.3)
+                        String tiltAxis = (rnd(h + 13) & 1L) == 0L ? 'x' : 'z'
+                        double tilt = bladeTilts[(int) (Math.abs(rnd(h + 14)) % 2)]
+                        // Green stalk up to plume base (exact match to lower segment)
+                        els << makeBox([cx - halfW, 0.0, cz - halfW], [cx + halfW, plumeBot + 0.4, cz + halfW], stemTex, 'y', yAng)
+                        // 2-tier feathery golden-tan wind-swept reed tassel
+                        def pOrig = [r1(cx), r1(plumeBot), r1(cz)]
+                        els << makeBox([cx - 0.72, plumeBot, cz - 0.72], [cx + 0.72, plumeMid, cz + 0.72], 'plume2', tiltAxis, tilt, pOrig)
+                        els << makeBox([cx - 0.95, plumeMid - 0.3, cz - 0.55], [cx + 0.95, plumeTop, cz + 0.55],
+                            (rnd(h + 15) & 1L) == 0L ? 'plume0' : 'plume1', tiltAxis, tilt, pOrig)
+                    } else {
+                        // Seamless base continuation y=0..bendY, then gently leaning sword-leaf tip
+                        double bendY = 2.4 + unit(rnd(h + 13)) * 2.6
+                        els << makeBox([cx - halfW, 0.0, cz - halfW], [cx + halfW, bendY + 0.4, cz + halfW], stemTex, 'y', yAng)
+                        String tiltAxis = (rnd(h + 7) & 1L) == 0L ? 'x' : 'z'
+                        double tilt = bladeTilts[(int) (Math.abs(rnd(h + 8)) % 2)]
+                        double bladeTop = Math.min(15.9, Math.max(bendY + 4.5, topY + 0.6))
+                        if (tiltAxis == 'x') {
+                            els << makeBox([cx - 0.52, bendY, cz - 0.25], [cx + 0.52, bladeTop, cz + 0.25], bladeTex, 'x', tilt, [r1(cx), r1(bendY), r1(cz)])
+                        } else {
+                            els << makeBox([cx - 0.25, bendY, cz - 0.52], [cx + 0.25, bladeTop, cz + 0.52], bladeTex, 'z', tilt, [r1(cx), r1(bendY), r1(cz)])
+                        }
+                    }
+                }
+            }
+            els
+        }
+
+        def buildBunchItemElements = { String plantId ->
+            boolean isCattail = plantId == 'cattail'
+            def els = []
+            // 5 tightly bundled stalks fanned gently upward like a real harvested reed/cattail bunch
+            def stalks = [
+                [x: 8.0, z: 8.0, top: 15.2, axis: 'x', tilt: 0.0, crown: true],
+                [x: 6.8, z: 7.4, top: 14.3, axis: 'z', tilt: 22.5, crown: true],
+                [x: 9.2, z: 8.6, top: 14.0, axis: 'z', tilt: -22.5, crown: true],
+                [x: 7.5, z: 9.2, top: 13.6, axis: 'x', tilt: 22.5, crown: !isCattail],
+                [x: 8.5, z: 6.8, top: 13.2, axis: 'x', tilt: -22.5, crown: false]
+            ]
+            stalks.eachWithIndex { st, idx ->
+                double x = st.x as double
+                double z = st.z as double
+                double top = st.top as double
+                String ax = st.axis as String
+                double tilt = st.tilt as double
+                def orig = [8.0, 4.5, 8.0]
+                String sTex = "stem${idx % 4}"
+                if (isCattail && st.crown) {
+                    double hBot = top - 5.2
+                    double hTop = top - 1.4
+                    els << makeBox([x - 0.45, 0.5, z - 0.45], [x + 0.45, hBot + 0.4, z + 0.45], sTex, ax, tilt, orig)
+                    els << makeBox([x - 0.9, hBot, z - 0.9], [x + 0.9, hTop, z + 0.9], idx % 2 == 0 ? 'head0' : 'head1', ax, tilt, orig)
+                    els << makeBox([x - 0.25, hTop, z - 0.25], [x + 0.25, top, z + 0.25], 'spike', ax, tilt, orig)
+                } else if (!isCattail && st.crown) {
+                    double pBot = top - 4.4
+                    els << makeBox([x - 0.42, 0.5, z - 0.42], [x + 0.42, pBot + 0.4, z + 0.42], sTex, ax, tilt, orig)
+                    els << makeBox([x - 0.8, pBot, z - 0.65], [x + 0.8, top - 1.6, z + 0.65], 'plume2', ax, tilt, orig)
+                    els << makeBox([x - 1.0, top - 1.9, z - 0.55], [x + 1.0, top, z + 0.55], idx % 2 == 0 ? 'plume0' : 'plume1', ax, tilt, orig)
+                } else {
+                    els << makeBox([x - 0.55, 0.5, z - 0.28], [x + 0.55, top, z + 0.28], 'stem2', ax, tilt, orig)
+                }
+            }
+            // Straw tie band around the middle of the harvested bunch
+            els << makeBox([5.8, 4.2, 5.8], [10.2, 5.8, 10.2], isCattail ? 'spike' : 'plume1')
+            els
+        }
+
+        def specs = [
+            [
+                id: 'reed',
+                seed: 9101L,
+                textures: [
+                    particle: 'minecraft:block/moss_block',
+                    stem0: 'minecraft:block/moss_block',
+                    stem1: 'minecraft:block/green_terracotta',
+                    stem2: 'minecraft:block/lime_terracotta',
+                    stem3: 'minecraft:block/bamboo_stalk',
+                    plume0: 'minecraft:block/stripped_oak_log',
+                    plume1: 'minecraft:block/hay_block_side',
+                    plume2: 'minecraft:block/packed_mud'
+                ]
+            ],
+            [
+                id: 'cattail',
+                seed: 9202L,
+                textures: [
+                    particle: 'minecraft:block/moss_block',
+                    stem0: 'minecraft:block/moss_block',
+                    stem1: 'minecraft:block/green_terracotta',
+                    stem2: 'minecraft:block/lime_terracotta',
+                    stem3: 'minecraft:block/bamboo_stalk',
+                    head0: 'minecraft:block/brown_terracotta',
+                    head1: 'minecraft:block/spruce_log',
+                    spike: 'minecraft:block/stripped_dark_oak_log'
+                ]
+            ]
+        ]
+
+        specs.each { spec ->
+            String id = spec.id
+            Map texMap = spec.textures as Map
+            long seed = spec.seed as long
+
+            for (int c = 1; c <= 4; c++) {
+                ['young', 'root', 'stem', 'tip'].each { String stage ->
+                    for (int v = 0; v < 3; v++) {
+                        String modelName = "${id}_${stage}_c${c}_v${v}"
+                        write("${assets}/models/block/${modelName}.json", [
+                            ambientocclusion: false,
+                            textures: texMap,
+                            elements: buildReedElements(id, c, stage, v, seed)
+                        ])
+                    }
+                }
+            }
+
+            def variants = [:]
+            for (int age = 0; age <= 2; age++) {
+                for (int part = 0; part <= 2; part++) {
+                    String stage
+                    if (age == 0) {
+                        stage = 'young'
+                    } else if (part == 0) {
+                        stage = 'root'
+                    } else if (age == 2 && part == 1) {
+                        stage = 'stem'
+                    } else {
+                        stage = 'tip'
+                    }
+                    for (int c = 1; c <= 4; c++) {
+                        for (int style = 0; style < 12; style++) {
+                            int v = style.intdiv(4)
+                            int rot = (style % 4) * 90
+                            String modelRef = "${ns}:block/${id}_${stage}_c${c}_v${v}"
+                            def entry = [model: modelRef]
+                            if (rot != 0) entry.y = rot
+                            variants["age=${age},count=${c},part=${part},style=${style}"] = entry
+                        }
+                    }
+                }
+            }
+            write("${assets}/blockstates/${id}.json", [variants: variants])
+
+            // 3D harvested bunch item model
+            write("${assets}/models/item/${id}.json", [
+                ambientocclusion: false,
+                textures: texMap,
+                elements: buildBunchItemElements(id),
+                display: [
+                    gui: [rotation: [22, 45, 0], translation: [0, 0.5, 0], scale: [0.95, 0.95, 0.95]],
+                    ground: [rotation: [0, 0, 0], translation: [0, 2.0, 0], scale: [0.65, 0.65, 0.65]],
+                    fixed: [rotation: [0, 0, 0], translation: [0, 0.5, 0], scale: [0.9, 0.9, 0.9]],
+                    firstperson_righthand: [rotation: [10, 35, -12], translation: [1.5, 2.0, 0], scale: [0.72, 0.72, 0.72]],
+                    firstperson_lefthand: [rotation: [10, 35, 12], translation: [1.5, 2.0, 0], scale: [0.72, 0.72, 0.72]],
+                    thirdperson_righthand: [rotation: [25, 35, 0], translation: [0, 2.5, 1.5], scale: [0.65, 0.65, 0.65]],
+                    thirdperson_lefthand: [rotation: [25, 35, 0], translation: [0, 2.5, 1.5], scale: [0.65, 0.65, 0.65]]
+                ]
+            ])
+            write("${assets}/items/${id}.json", [
+                model: [type: 'minecraft:model', model: "${ns}:item/${id}"]
+            ])
+
+            // Minecraft 26.3 loot table: drops nothing (52%) or 1 replantable bunch (48%); NO crafting recipes
+            write("${data}/loot_table/blocks/${id}.json", [
+                type: 'minecraft:block',
+                pools: [[
+                    rolls: 1,
+                    entries: [[
+                        type: 'minecraft:item',
+                        name: "${ns}:${id}",
+                        condition: [
+                            type: 'minecraft:all_of',
+                            terms: [
+                                [type: 'minecraft:survives_explosion'],
+                                [type: 'minecraft:random_chance', chance: 0.48]
+                            ]
+                        ]
+                    ]]
+                ]],
+                random_sequence: "${ns}:blocks/${id}"
+            ])
+        }
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn('generateWetlandReedResources')
+    from(generatedWetlandReeds)
+}

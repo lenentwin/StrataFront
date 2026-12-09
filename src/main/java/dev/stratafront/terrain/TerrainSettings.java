@@ -1,0 +1,221 @@
+package dev.stratafront.terrain;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import static dev.stratafront.terrain.TerrainSettings.NumberCodecs.*;
+
+public record TerrainSettings(double temperature, double humidity, double erosion, double scale,
+                              double mountains, Map<BiomeKind, BiomeRule> biomeRules, Landscape landscape,
+                              double fieldShrubDensity, NaturalSettings natural, Map<String, Double> options, Optional<WaterfallSettings> waterfalls, CaveSettings caves) {
+    private static final Map<String, BiomeKind> BIOMES_BY_KEY = Arrays.stream(BiomeKind.values())
+        .collect(Collectors.toUnmodifiableMap(BiomeKind::key, Function.identity()));
+    private static final BiomeRule STANDARD = new BiomeRule(1, 1, 1, 0, 0);
+    private static final TerrainSettings DEFAULTS = new TerrainSettings(0, 0, 0.55, 2.0, 1700.0 / 1500.0, Map.of(), Landscape.defaults(), 0.85);
+
+    public static final Codec<TerrainSettings> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+        FINITE.optionalFieldOf("temperature", 0.0).forGetter(TerrainSettings::temperature),
+        FINITE.optionalFieldOf("humidity", 0.0).forGetter(TerrainSettings::humidity),
+        NON_NEGATIVE.optionalFieldOf("erosion", 0.55).forGetter(TerrainSettings::erosion),
+        POSITIVE.optionalFieldOf("scale", 2.0).forGetter(TerrainSettings::scale),
+        NON_NEGATIVE.optionalFieldOf("mountains", 1700.0 / 1500.0).forGetter(TerrainSettings::mountains),
+        Codec.unboundedMap(Codec.STRING, BiomeRule.CODEC).optionalFieldOf("biomes", Map.of())
+            .forGetter(TerrainSettings::serializedRules),
+        Landscape.CODEC.optionalFieldOf("landscape", Landscape.defaults()).forGetter(TerrainSettings::landscape),
+        NON_NEGATIVE.optionalFieldOf("field_shrub_density", 0.85).forGetter(TerrainSettings::fieldShrubDensity),
+        NaturalSettings.CODEC.optionalFieldOf("natural", NaturalSettings.DEFAULTS).forGetter(TerrainSettings::natural),
+        Codec.unboundedMap(Codec.STRING, FINITE).optionalFieldOf("world_options", Map.of())
+            .forGetter(TerrainSettings::options),
+        WaterfallSettings.CODEC.optionalFieldOf("waterfalls").forGetter(TerrainSettings::waterfalls),
+        CaveSettings.CODEC.optionalFieldOf("caves", CaveSettings.DEFAULTS).forGetter(TerrainSettings::caves)
+    ).apply(instance, TerrainSettings::fromSerialized));
+
+    public TerrainSettings {
+        biomeRules = Map.copyOf(biomeRules);
+        options = Map.copyOf(options);
+        Objects.requireNonNull(landscape);
+        Objects.requireNonNull(natural);
+    }
+
+    public TerrainSettings(double temperature, double humidity, double erosion, double scale,
+                           double mountains, Map<BiomeKind, BiomeRule> biomeRules) {
+        this(temperature, humidity, erosion, scale, mountains, biomeRules, Landscape.defaults());
+    }
+
+    public TerrainSettings(double temperature, double humidity, double erosion, double scale,
+                           double mountains, Map<BiomeKind, BiomeRule> biomeRules, Landscape landscape) {
+        this(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, 1);
+    }
+
+    public TerrainSettings(double temperature, double humidity, double erosion, double scale,
+                           double mountains, Map<BiomeKind, BiomeRule> biomeRules, Landscape landscape,
+                           double fieldShrubDensity) {
+        this(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, NaturalSettings.DEFAULTS);
+    }
+
+    public TerrainSettings(double temperature, double humidity, double erosion, double scale,
+                           double mountains, Map<BiomeKind, BiomeRule> biomeRules, Landscape landscape,
+                           double fieldShrubDensity, NaturalSettings natural) {
+        this(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, natural, Map.of(), Optional.empty(), CaveSettings.DEFAULTS);
+    }
+
+    public WaterfallSettings waterfallSettings() {
+        return waterfalls.orElseGet(() -> WaterfallSettings.legacy(this));
+    }
+
+    public double option(WorldOption option) {
+        return options.getOrDefault(option.key(), option.defaultValue());
+    }
+
+    public TerrainSettings withOption(WorldOption option, double value) {
+        if (!option.accepts(value)) throw new IllegalArgumentException(option.key());
+        var updated = new java.util.HashMap<>(options);
+        if (value == option.defaultValue()) updated.remove(option.key());
+        else updated.put(option.key(), value);
+        Optional<WaterfallSettings> syncedWaterfalls = waterfalls.map(w -> w.withWorldOption(option, value));
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules,
+            landscape, fieldShrubDensity, natural, updated, syncedWaterfalls, caves);
+    }
+
+    public static TerrainSettings defaults() {
+        return DEFAULTS;
+    }
+
+    public BiomeRule rule(BiomeKind biome) {
+        return biomeRules.getOrDefault(biome, STANDARD);
+    }
+
+    public TerrainSettings withRule(BiomeKind biome, BiomeRule rule) {
+        EnumMap<BiomeKind, BiomeRule> updated = new EnumMap<>(BiomeKind.class);
+        updated.putAll(biomeRules);
+        if (rule.equals(STANDARD)) {
+            updated.remove(biome);
+        } else {
+            updated.put(biome, rule);
+        }
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, updated, landscape, fieldShrubDensity, natural, options, waterfalls, caves);
+    }
+
+    public TerrainSettings withLandscape(Landscape updated) {
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules, updated, fieldShrubDensity, natural, options, waterfalls, caves);
+    }
+
+    public TerrainSettings withCaves(CaveSettings updated) {
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, natural, options, waterfalls, updated);
+    }
+
+    public TerrainSettings withWaterfalls(WaterfallSettings updated) {
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, natural, options, Optional.of(updated), caves);
+    }
+
+    double effectiveScale() {
+        // Keep sub-block terrain features on a representable coordinate grid.
+        return Math.max(scale, 1.0 / 128);
+    }
+
+    private Map<String, BiomeRule> serializedRules() {
+        return biomeRules.entrySet().stream()
+            .collect(Collectors.toMap(entry -> entry.getKey().key(), Map.Entry::getValue));
+    }
+
+    private static TerrainSettings fromSerialized(double temperature, double humidity, double erosion, double scale,
+                                                   double mountains, Map<String, BiomeRule> rules, Landscape landscape,
+                                                   double fieldShrubDensity, NaturalSettings natural, Map<String, Double> options, Optional<WaterfallSettings> waterfalls, CaveSettings caves) {
+        EnumMap<BiomeKind, BiomeRule> parsed = new EnumMap<>(BiomeKind.class);
+        rules.forEach((key, rule) -> {
+            BiomeKind biome = BIOMES_BY_KEY.get(key);
+            if (biome != null) {
+                parsed.put(biome, rule);
+            }
+        });
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, parsed, landscape, fieldShrubDensity, natural, options, waterfalls, caves);
+    }
+
+    public record BiomeRule(double weight, double stretchX, double stretchZ, double temperature, double humidity) {
+        public static final Codec<BiomeRule> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            NON_NEGATIVE.optionalFieldOf("weight", 1.0).forGetter(BiomeRule::weight),
+            POSITIVE.optionalFieldOf("stretch_x", 1.0).forGetter(BiomeRule::stretchX),
+            POSITIVE.optionalFieldOf("stretch_z", 1.0).forGetter(BiomeRule::stretchZ),
+            FINITE.optionalFieldOf("temperature", 0.0).forGetter(BiomeRule::temperature),
+            FINITE.optionalFieldOf("humidity", 0.0).forGetter(BiomeRule::humidity)
+        ).apply(instance, BiomeRule::new));
+    }
+
+    public record Landscape(double relief, double ridgeLength, double peakSharpness, double riverWidth,
+                            double riverDepth, double riverDensity, double duneHeight, double lakeDensity,
+                            double lakeRadius, double lakeDepth, double forestDensity, double willowDensity,
+                            double willowSize, double landFill, double lakePlantDensity, double forestMaturityDistance) {
+        private static final Landscape DEFAULTS = new Landscape(1, 6000, 3.0, 250, 22, 1, 24, 1, 1500, 22, 0.56, 0.72, 1, 0, 1, 200);
+
+        public static final Codec<Landscape> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            NON_NEGATIVE.optionalFieldOf("relief", DEFAULTS.relief()).forGetter(Landscape::relief),
+            POSITIVE.optionalFieldOf("ridge_length", DEFAULTS.ridgeLength()).forGetter(Landscape::ridgeLength),
+            POSITIVE.optionalFieldOf("peak_sharpness", DEFAULTS.peakSharpness()).forGetter(Landscape::peakSharpness),
+            NON_NEGATIVE.optionalFieldOf("river_width", DEFAULTS.riverWidth()).forGetter(Landscape::riverWidth),
+            NON_NEGATIVE.optionalFieldOf("river_depth", DEFAULTS.riverDepth()).forGetter(Landscape::riverDepth),
+            NON_NEGATIVE.optionalFieldOf("river_density", DEFAULTS.riverDensity()).forGetter(Landscape::riverDensity),
+            NON_NEGATIVE.optionalFieldOf("dune_height", DEFAULTS.duneHeight()).forGetter(Landscape::duneHeight),
+            NON_NEGATIVE.optionalFieldOf("lake_density", DEFAULTS.lakeDensity()).forGetter(Landscape::lakeDensity),
+            NON_NEGATIVE.optionalFieldOf("lake_radius", DEFAULTS.lakeRadius()).forGetter(Landscape::lakeRadius),
+            NON_NEGATIVE.optionalFieldOf("lake_depth", DEFAULTS.lakeDepth()).forGetter(Landscape::lakeDepth),
+            NON_NEGATIVE.optionalFieldOf("forest_density", DEFAULTS.forestDensity()).forGetter(Landscape::forestDensity),
+            NON_NEGATIVE.optionalFieldOf("willow_density", DEFAULTS.willowDensity()).forGetter(Landscape::willowDensity),
+            POSITIVE.optionalFieldOf("willow_size", DEFAULTS.willowSize()).forGetter(Landscape::willowSize),
+            NON_NEGATIVE.optionalFieldOf("land_fill", DEFAULTS.landFill()).forGetter(Landscape::landFill),
+            NON_NEGATIVE.optionalFieldOf("lake_plant_density", DEFAULTS.lakePlantDensity())
+                .forGetter(Landscape::lakePlantDensity),
+            POSITIVE.optionalFieldOf("forest_maturity_distance", DEFAULTS.forestMaturityDistance())
+                .forGetter(Landscape::forestMaturityDistance)
+        ).apply(instance, Landscape::new));
+
+        public Landscape(double relief, double ridgeLength, double peakSharpness, double riverWidth,
+                         double riverDepth, double riverDensity, double duneHeight, double lakeDensity,
+                         double lakeRadius, double lakeDepth, double forestDensity, double willowDensity,
+                         double willowSize, double landFill, double lakePlantDensity) {
+            this(relief, ridgeLength, peakSharpness, riverWidth, riverDepth, riverDensity, duneHeight,
+                lakeDensity, lakeRadius, lakeDepth, forestDensity, willowDensity, willowSize, landFill, lakePlantDensity,
+                DEFAULTS.forestMaturityDistance());
+        }
+
+        public Landscape(double relief, double ridgeLength, double peakSharpness, double riverWidth,
+                         double riverDepth, double riverDensity, double duneHeight, double lakeDensity,
+                         double lakeRadius, double lakeDepth, double forestDensity, double willowDensity,
+                         double willowSize, double landFill) {
+            this(relief, ridgeLength, peakSharpness, riverWidth, riverDepth, riverDensity, duneHeight,
+                lakeDensity, lakeRadius, lakeDepth, forestDensity, willowDensity, willowSize, landFill, 1);
+        }
+
+        public Landscape(double relief, double ridgeLength, double peakSharpness, double riverWidth,
+                         double riverDepth, double riverDensity, double duneHeight, double lakeDensity,
+                         double lakeRadius, double lakeDepth, double forestDensity, double willowDensity,
+                         double willowSize) {
+            this(relief, ridgeLength, peakSharpness, riverWidth, riverDepth, riverDensity, duneHeight,
+                lakeDensity, lakeRadius, lakeDepth, forestDensity, willowDensity, willowSize, 0, 1);
+        }
+
+        public static Landscape defaults() {
+            return DEFAULTS;
+        }
+    }
+
+    static final class NumberCodecs {
+        static final Codec<Double> FINITE = Codec.DOUBLE.validate(value -> Double.isFinite(value)
+            ? DataResult.success(value) : DataResult.error(() -> "Expected a finite number"));
+        static final Codec<Double> NON_NEGATIVE = FINITE.validate(value -> value >= 0
+            ? DataResult.success(value) : DataResult.error(() -> "Expected a non-negative number"));
+        static final Codec<Double> POSITIVE = FINITE.validate(value -> value > 0
+            ? DataResult.success(value) : DataResult.error(() -> "Expected a positive number"));
+
+        private NumberCodecs() {
+        }
+    }
+}

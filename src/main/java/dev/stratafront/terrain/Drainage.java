@@ -1,0 +1,806 @@
+package dev.stratafront.terrain;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.PriorityQueue;
+
+import static dev.stratafront.terrain.TerrainNoise.*;
+import static dev.stratafront.terrain.WorldOption.*;
+
+final class Drainage {
+    private static final int SEA = TerrainEngine.SEA_LEVEL;
+    static final double WIDTH_MARGIN = 1.32;
+    static final double MIN_WATER_BLEND = 108;
+    private static final double OUTER_BANK = 1.55;
+    private static final double CORE_BANK = 1.04;
+
+    static final Channel NO_CHANNEL = new Channel(0, OUTER_BANK, SEA, 0, 0, 0, 0, 0, 0, 0, false, false);
+    private static final ThreadLocal<Match> MATCH = ThreadLocal.withInitial(Match::new);
+
+    private final Island island;
+    private final RiverReach[] indexedSegments;
+    private final Node index;
+    private final LakeBasins.LakeIndex lakes;
+    private final List<SourcePoint> undergroundSources;
+    private final double maximumWidth;
+    private final double maximumDepth;
+    private final double scale;
+    private final double wideRiverProfile;
+    private final int side;
+    private final int cells;
+    private final double outer;
+    private final double searchLimit;
+    private final double minimumWidth;
+    private final double minimumDepth;
+    private final double meanWidth;
+    private final double meanDepth;
+    private final double asymmetry;
+    private final double terraces;
+    private final double incision;
+    private final double caveWidth;
+    private final double caveCeiling;
+    private final double cavePockets;
+
+    Drainage(Island island, TerrainSettings settings) {
+        this(island, settings, new LakeBasins(island.worldSeed, settings));
+    }
+
+    Drainage(Island island, TerrainSettings settings, LakeBasins lakeSurvey) {
+        this.island = island;
+        TerrainSettings.Landscape landscape = settings.landscape();
+        scale = settings.effectiveScale();
+        int subdivisions = Math.max(12, (int) Math.round(Island.SIZE / clamp(settings.option(HYDRO_GRID_SPACING), 72, 960)));
+        double spacing = (double) Island.SIZE / subdivisions;
+        side = subdivisions + 1;
+        cells = side * side;
+        outer = clamp(settings.option(RIVER_FLOODPLAIN), 1.15, 3.8);
+        searchLimit = outer * outer;
+        asymmetry = clamp(settings.option(RIVER_ASYMMETRY), 0, 1.5);
+        terraces = clamp(settings.option(RIVER_TERRACES), 0, 2);
+        incision = clamp(settings.option(RIVER_INCISION), 0, 170);
+        caveWidth = clamp(settings.option(CAVE_RIVER_WIDTH), 0, 260);
+        caveCeiling = clamp(settings.option(CAVE_RIVER_AIR), 3, 72);
+        cavePockets = clamp(settings.option(CAVE_POCKETS), 0, 2);
+        maximumWidth = Math.min(Island.SIZE * 0.48, landscape.riverWidth() * 0.5 / scale);
+        maximumDepth = Math.min(TerrainEngine.HEIGHT, landscape.riverDepth());
+        minimumWidth = Math.min(maximumWidth, settings.option(RIVER_MIN_WIDTH) * 0.5 / scale);
+        minimumDepth = Math.min(maximumDepth, settings.option(RIVER_MIN_DEPTH));
+        meanWidth = clamp(settings.option(RIVER_MEAN_WIDTH), 0, 1);
+        meanDepth = clamp(settings.option(RIVER_MEAN_DEPTH), 0, 1);
+        wideRiverProfile = smooth(94, 550, landscape.riverWidth());
+        double sourceFlow = Math.max(0.7, 8.5 / landscape.riverDensity());
+        double humidity = clamp(settings.humidity(), -1.5, 1.5);
+        if (!(maximumWidth > 0) || !(maximumDepth > 0) || landscape.riverDensity() == 0) {
+            indexedSegments = new RiverReach[0];
+            index = null;
+            lakes = lakeSurvey.index(island, lakeSurvey.survey(island));
+            undergroundSources = List.of();
+            return;
+        }
+        double[] x = new double[cells];
+        double[] z = new double[cells];
+        double[] raw = new double[cells];
+        double[] floor = new double[cells];
+        double[] flow = new double[cells];
+        int[] downstream = new int[cells];
+        int[] order = new int[cells];
+        RiverReach[] segments = new RiverReach[cells];
+        Arrays.fill(floor, Double.POSITIVE_INFINITY);
+        Arrays.fill(downstream, -1);
+        PriorityQueue<Integer> open = new PriorityQueue<>(Comparator.<Integer>comparingDouble(index -> floor[index])
+            .thenComparingInt(Integer::intValue));
+
+        for (int j = 0; j < side; j++) {
+            for (int i = 0; i < side; i++) {
+                int index = index(i, j);
+                long location = hash(island.seed, i, j);
+                x[index] = i * spacing + signed(mix(location + 413)) * spacing * 0.25;
+                z[index] = j * spacing + signed(mix(location + 417)) * spacing * 0.25;
+                raw[index] = island.height(island.originX + x[index], island.originZ + z[index]);
+                if (raw[index] <= SEA - 1) {
+                    floor[index] = raw[index];
+                    open.add(index);
+                }
+                double rainfall = 0.94 + humidity * 0.22 + 0.36 * noise(island.seed + 420, x[index], z[index], 1130);
+                flow[index] = Math.max(0.24, rainfall);
+            }
+        }
+
+        // Flood from the sea. Even a closed depression gets a monotonic route across its lowest spill saddle.
+        int visited = 0;
+        while (!open.isEmpty()) {
+            int current = open.remove();
+            order[visited++] = current;
+            int i = current % side;
+            int j = current / side;
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    if ((dx == 0 && dz == 0) || i + dx < 0 || i + dx >= side || j + dz < 0 || j + dz >= side) {
+                        continue;
+                    }
+                    int next = index(i + dx, j + dz);
+                    if (floor[next] == Double.POSITIVE_INFINITY) {
+                        floor[next] = Math.max(raw[next], floor[current] + 0.04);
+                        downstream[next] = current;
+                        open.add(next);
+                    }
+                }
+            }
+        }
+
+        double maxLength = settings.option(RIVER_MAX_LENGTH);
+        double minLength = settings.option(RIVER_MIN_LENGTH);
+        if (maxLength > 0) minLength = Math.min(minLength, maxLength);
+        if (minLength > 0) extendMainStem(x, z, raw, floor, order, visited, downstream, minLength);
+
+        for (int k = visited - 1; k >= 0; k--) {
+            int current = order[k];
+            int drain = downstream[current];
+            if (drain < 0) {
+                continue;
+            }
+            flow[drain] += flow[current];
+        }
+
+        TrunkPlan plan = minLength > 0 ? planTrunks(x, z, raw, order, visited, downstream, minLength) : null;
+        int[] mainInlet = new int[cells];
+        Arrays.fill(mainInlet, -1);
+        for (int k = 0; k < visited; k++) {
+            int current = order[k];
+            int drain = downstream[current];
+            if (drain >= 0 && active(current, flow, sourceFlow, plan) &&
+                preferredInlet(current, mainInlet[drain], flow, plan)) {
+                mainInlet[drain] = current;
+            }
+        }
+
+        double[] waterLevels = new double[cells];
+        for (int k = 0; k < visited; k++) {
+            int current = order[k];
+            int drain = downstream[current];
+            double heightAboveSea = Math.max(0, floor[current] - channelCut(flow[current]) - SEA);
+            double backwater = lerp(3, 10, wideRiverProfile);
+            double level = SEA + heightAboveSea * smooth(backwater, backwater + 19, heightAboveSea);
+            if (drain < 0) {
+                waterLevels[current] = level;
+                continue;
+            }
+            double horizontal = Math.hypot(x[current] - x[drain], z[current] - z[drain]) * scale;
+            double highland = smooth(SEA + 16, SEA + 138, level);
+            double broad = smooth(22, 100, width(flow[current], level) * scale);
+            double maximumGrade = lerp(0.20, 0.79, highland) * lerp(1, 0.55, broad);
+            waterLevels[current] = clamp(level, waterLevels[drain], waterLevels[drain] + horizontal * maximumGrade);
+        }
+        double sinuosity = clamp(settings.natural().riverSinuosity(), 0, 3);
+        shapeCenterline(x, z, waterLevels, flow, downstream, mainInlet, sourceFlow, plan, sinuosity,
+            (int) clamp(settings.option(HYDRO_SMOOTH_PASSES), 0, 8));
+
+        Direction[] tangents = new Direction[cells];
+        for (int k = 0; k < visited; k++) {
+            int current = order[k];
+            if (mainInlet[current] >= 0 || downstream[current] >= 0 && active(current, flow, sourceFlow, plan)) {
+                tangents[current] = tangent(x, z, mainInlet[current], current, downstream[current]);
+            }
+        }
+
+        double[] distanceFromMouth = maxLength == 0 && plan == null ? null : new double[cells];
+        for (int k = 0; k < visited; k++) {
+            int current = order[k];
+            int drain = downstream[current];
+            if (drain < 0 || !active(current, flow, sourceFlow, plan) ||
+                plan != null && !plan.mouths()[plan.outlets()[current]] ||
+                downstream[drain] >= 0 && segments[drain] == null) continue;
+            if (maxLength > 0 && distanceFromMouth[drain] >= maxLength) continue;
+            RiverReach receiving = segments[drain];
+            double outlet = receiving == null ? SEA : receiving.water(0);
+            double outletBed = receiving == null ? Math.min(SEA - 2, raw[drain]) : receiving.bed(0);
+            boolean trunk = plan != null && plan.promoted()[current];
+            double width = width(flow[current], waterLevels[current]);
+            boolean mainStem = mainInlet[drain] == current;
+            if (!mainStem) width = Math.min(width, width(flow[drain], waterLevels[drain]) * 0.63);
+            double destinationWidth = receiving == null ? width(flow[drain], SEA) : receiving.width(0);
+            if (!mainStem) destinationWidth = Math.min(width * 1.15, destinationWidth);
+            Direction chord = Direction.between(x[current], z[current], x[drain], z[drain]);
+            Direction exit = tangents[current].forReach(chord, false);
+            Direction entry = tangents[drain].forReach(chord, !mainStem);
+            long reachSeed = hash(island.seed + 520, current, drain);
+            double depth = channelCut(flow[current]);
+            double ceiling = trunk ? plan.ceilings()[current] : Double.POSITIVE_INFINITY;
+            boolean spring = mainInlet[current] < 0;
+            RiverReach reach = new RiverReach(x[current], z[current], x[drain], z[drain],
+                exit.x * exit.length, exit.z * exit.length, entry.x * entry.length, entry.z * entry.length,
+                width, destinationWidth, spring, island, settings, scale, flow[current], reachSeed, outlet, outletBed, depth, sinuosity, ceiling);
+            if (!reach.routed()) {
+                // A chord bypasses an unsupported bend. Persist neither candidate when both surveys fail.
+                double dx = chord.x * chord.length;
+                double dz = chord.z * chord.length;
+                reach = new RiverReach(x[current], z[current], x[drain], z[drain], dx, dz, dx, dz,
+                    width, destinationWidth, spring, island, settings, scale, flow[current], reachSeed, outlet, outletBed, depth, 0, ceiling);
+            }
+            if (!reach.routed() && trunk) {
+                // In a low saddle, favor a narrower crossing with the same downstream outlet.
+                double narrow = Math.min(width, 10 / scale);
+                double dx = chord.x * chord.length;
+                double dz = chord.z * chord.length;
+                reach = new RiverReach(x[current], z[current], x[drain], z[drain], dx, dz, dx, dz,
+                    narrow, Math.min(destinationWidth, narrow * 1.35), spring, island, settings, scale, flow[current],
+                    reachSeed, outlet, outletBed, depth, 0, ceiling);
+            }
+            if (!reach.routed()) continue;
+            if (distanceFromMouth != null) {
+                double available = maxLength == 0 ? Double.POSITIVE_INFINITY : maxLength - distanceFromMouth[drain];
+                double length = reach.limitLength(available, scale);
+                distanceFromMouth[current] = distanceFromMouth[drain] + length;
+                if (reach.start() > 0) distanceFromMouth[current] = maxLength;
+            }
+            segments[current] = reach;
+        }
+        if (plan != null) keepLongBasins(segments, plan.outlets(), distanceFromMouth, minLength);
+        indexedSegments = Arrays.stream(segments).filter(segment -> segment != null).toArray(RiverReach[]::new);
+        index = indexedSegments.length == 0 ? null : index(0, indexedSegments.length, true);
+        checkWaterfallClearance();
+        lakes = lakeSurvey.index(island, RiverNetwork.solve(island, settings, segments, downstream, lakeSurvey));
+        List<SourcePoint> buried = new ArrayList<>();
+        for (RiverReach reach : indexedSegments) {
+            if (!reach.isHeadwater()) continue;
+            double t0 = reach.start();
+            double hx = reach.x(t0);
+            double hz = reach.z(t0);
+            double waterY = reach.water(t0);
+            double worldX = island.originX + hx;
+            double worldZ = island.originZ + hz;
+            double rawH = island.height(worldX, worldZ);
+            boolean insideLake = false;
+            for (var basin : lakes.basins()) {
+                if (basin.sample(worldX, worldZ, rawH).interior()) {
+                    insideLake = true;
+                    break;
+                }
+            }
+            if (insideLake) continue;
+            double overburden = rawH - waterY;
+            if (reach.tunnel(t0) > 0.20 || overburden > 36) {
+                double dx = reach.directionX(t0);
+                double dz = reach.directionZ(t0);
+                double len = Math.max(1e-6, Math.hypot(dx, dz));
+                buried.add(new SourcePoint(hx, hz, (int) Math.floor(waterY + 1e-8), dx / len, dz / len));
+            }
+        }
+        undergroundSources = List.copyOf(buried);
+    }
+
+    private void extendMainStem(double[] x, double[] z, double[] raw, double[] floor, int[] order, int visited,
+                                int[] downstream, double minimum) {
+        double[] distances = new double[cells];
+        int tip = -1;
+        for (int k = 0; k < visited; k++) {
+            int current = order[k];
+            int next = downstream[current];
+            if (next < 0) continue;
+            distances[current] = distances[next] + Math.hypot(x[current] - x[next], z[current] - z[next]) * scale;
+            if (tip < 0 || distances[current] > distances[tip]) tip = current;
+        }
+        if (tip < 0 || distances[tip] >= minimum * 1.04) return;
+
+        boolean[] used = new boolean[cells];
+        for (int current = tip; current >= 0; current = downstream[current]) used[current] = true;
+        int[] extension = new int[cells];
+        int[] longest = new int[cells];
+        int longestCount = 0;
+        double longestLength = distances[tip];
+        // Centerline relaxation shortens the grid route in tight meanders.
+        double target = minimum * 1.30;
+        // Continue the surveyed outlet upstream across unoccupied land. Reward lateral
+        // turns and low saddles so a short watershed can still have a long trunk.
+        for (int attempt = 0; attempt < 18 && longestLength < target; attempt++) {
+            int current = tip;
+            int count = 0;
+            double length = distances[tip];
+            long course = mix(island.seed + 819 + attempt);
+            while (length < target) {
+                int next = nextCourseNode(current, x, z, raw, floor, used, course, attempt);
+                if (next < 0) break;
+                used[next] = true;
+                extension[count++] = next;
+                length += Math.hypot(x[current] - x[next], z[current] - z[next]) * scale;
+                current = next;
+            }
+            if (length > longestLength) {
+                longestLength = length;
+                longestCount = count;
+                System.arraycopy(extension, 0, longest, 0, count);
+            }
+            for (int i = 0; i < count; i++) used[extension[i]] = false;
+        }
+        if (longestCount == 0) return;
+        for (int i = 0; i < longestCount; i++) {
+            downstream[longest[i]] = tip;
+            tip = longest[i];
+        }
+
+        reorderDrainage(raw, floor, order, visited, downstream);
+    }
+
+    private int nextCourseNode(int tip, double[] x, double[] z, double[] raw, double[] floor, boolean[] used,
+                               long course, int attempt) {
+        int best = -1;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        int col = tip % side;
+        int row = tip / side;
+        for (int j = Math.max(0, row - 1); j <= Math.min(side - 1, row + 1); j++) {
+            for (int i = Math.max(0, col - 1); i <= Math.min(side - 1, col + 1); i++) {
+                int next = index(i, j);
+                if (used[next] || raw[next] <= SEA + 0.75 || !Double.isFinite(floor[next])) continue;
+                double score = Math.hypot(x[tip] - x[next], z[tip] - z[next]) * (attempt % 2 == 0 ? 0.72 : 0.22)
+                    - Math.max(0, raw[next] - raw[tip]) * (attempt % 3 == 0 ? 1.65 : 0.48)
+                    + (35 + 13 * attempt) * signed(hash(course, tip, next));
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = next;
+                }
+            }
+        }
+        return best;
+    }
+
+    private void reorderDrainage(double[] raw, double[] floor, int[] order, int visited, int[] downstream) {
+        // Reorder the graph from the outlets after making new upstream links.
+        int[] first = new int[cells];
+        int[] siblings = new int[cells];
+        Arrays.fill(first, -1);
+        int roots = 0;
+        for (int k = 0; k < visited; k++) {
+            int current = order[k];
+            int parent = downstream[current];
+            if (parent < 0) {
+                order[roots++] = current;
+            } else {
+                siblings[current] = first[parent];
+                first[parent] = current;
+            }
+        }
+        for (int k = 0; k < roots; k++) {
+            int parent = order[k];
+            for (int current = first[parent]; current >= 0; current = siblings[current]) {
+                order[roots++] = current;
+                floor[current] = Math.max(raw[current], floor[parent] + 0.04);
+            }
+        }
+    }
+
+    private static boolean active(int i, double[] flow, double sourceFlow, TrunkPlan plan) {
+        return flow[i] >= sourceFlow || plan != null && plan.promoted()[i];
+    }
+
+    private static boolean preferredInlet(int candidate, int previous, double[] flow, TrunkPlan plan) {
+        if (previous < 0) return true;
+        if (plan != null && plan.promoted()[candidate] != plan.promoted()[previous]) return plan.promoted()[candidate];
+        return flow[candidate] > flow[previous];
+    }
+
+    private TrunkPlan planTrunks(double[] x, double[] z, double[] raw, int[] order, int visited,
+                                 int[] downstream, double wanted) {
+        int[] outlets = new int[cells];
+        int[] sources = new int[cells];
+        Arrays.fill(sources, -1);
+        double[] distance = new double[cells];
+        double[] ceilings = new double[cells];
+        Arrays.fill(ceilings, Double.POSITIVE_INFINITY);
+        double longest = 0;
+        for (int k = 0; k < visited; k++) {
+            int node = order[k];
+            int parent = downstream[node];
+            if (parent < 0) {
+                outlets[node] = node;
+                continue;
+            }
+            int mouth = outlets[parent];
+            outlets[node] = mouth;
+            distance[node] = distance[parent] + Math.hypot(x[node] - x[parent], z[node] - z[parent]) * scale;
+            if (sources[mouth] < 0 || distance[node] > distance[sources[mouth]]) sources[mouth] = node;
+            longest = Math.max(longest, distance[node]);
+        }
+        // Curvature and the terrain survey can change the final length.
+        double threshold = Math.min(wanted * 0.86, longest * 0.88);
+        boolean[] promoted = new boolean[cells];
+        boolean[] mouths = new boolean[cells];
+        for (int mouth = 0; mouth < cells; mouth++) {
+            int node = sources[mouth];
+            if (node < 0 || distance[node] < threshold) continue;
+            mouths[mouth] = true;
+            double lowGround = Double.POSITIVE_INFINITY;
+            while (downstream[node] >= 0) {
+                promoted[node] = true;
+                int parent = downstream[node];
+                // An upstream saddle constrains the water surface downstream of it.
+                lowGround = Math.max(SEA, Math.min(lowGround, raw[node] - 4.5));
+                ceilings[parent] = lowGround;
+                node = parent;
+            }
+        }
+        return new TrunkPlan(outlets, mouths, promoted, ceilings);
+    }
+
+    private static void keepLongBasins(RiverReach[] segments, int[] outlets, double[] distance, double wanted) {
+        double[] longest = new double[segments.length];
+        int bestMouth = -1;
+        for (int i = 0; i < segments.length; i++) {
+            if (segments[i] == null) continue;
+            int mouth = outlets[i];
+            longest[mouth] = Math.max(longest[mouth], distance[i]);
+            if (bestMouth < 0 || longest[mouth] > longest[bestMouth]) bestMouth = mouth;
+        }
+        if (bestMouth < 0) return;
+        for (int i = 0; i < segments.length; i++) {
+            if (segments[i] == null) continue;
+            int mouth = outlets[i];
+            if (mouth != bestMouth && longest[mouth] + 0.001 < wanted) segments[i] = null;
+        }
+    }
+
+    private record TrunkPlan(int[] outlets, boolean[] mouths, boolean[] promoted, double[] ceilings) {
+    }
+
+    private void checkWaterfallClearance() {
+        List<RiverReach> obstructed = new ArrayList<>();
+        Match match = new Match();
+        for (RiverReach reach : indexedSegments) {
+            double lip = reach.waterfallSite();
+            if (lip < 0) {
+                continue;
+            }
+            match.reset();
+            find(index, match, reach.x(lip), reach.z(lip));
+            if (match.reach != reach || match.competitor > match.score * 0.55) {
+                obstructed.add(reach);
+            }
+        }
+        // A stepped bed in an overlapping reach spreads its head into a separate water body.
+        // Keep the continuous surveyed grade at these confluences.
+        obstructed.forEach(RiverReach::convertToRapids);
+    }
+
+    private void shapeCenterline(double[] x, double[] z, double[] water, double[] flow, int[] downstream,
+                                 int[] mainInlet, double sourceFlow, TrunkPlan plan, double sinuosity, int passes) {
+        // Relax the surveyed path before building shared tangents. Water elevations and outlets cannot move.
+        double[] adjustedX = x.clone();
+        double[] adjustedZ = z.clone();
+        for (int pass = 0; pass < passes; pass++) {
+            for (int i = 0; i < cells; i++) {
+                int previous = mainInlet[i];
+                int next = downstream[i];
+                if (previous < 0 || next < 0 || downstream[next] < 0 || !active(i, flow, sourceFlow, plan)) {
+                    continue;
+                }
+                adjustedX[i] = lerp(x[i], (x[previous] + x[next]) * 0.5, 0.23);
+                adjustedZ[i] = lerp(z[i], (z[previous] + z[next]) * 0.5, 0.23);
+            }
+            System.arraycopy(adjustedX, 0, x, 0, cells);
+            System.arraycopy(adjustedZ, 0, z, 0, cells);
+        }
+
+        for (int i = 0; i < cells; i++) {
+            int previous = mainInlet[i];
+            int next = downstream[i];
+            if (previous < 0 || next < 0 || downstream[next] < 0 || !active(i, flow, sourceFlow, plan)) {
+                continue;
+            }
+            Direction direction = Direction.between(x[previous], z[previous], x[next], z[next]);
+            double grade = (water[previous] - water[next]) / Math.max(18, direction.length * scale);
+            double flat = 1 - smooth(0.018, 0.31, grade);
+            double channelWidth = width(flow[i], water[i]);
+            double wavelength = 475 + 185 * unit(mix(island.seed + 516));
+            double resistance = island.resistance(island.originX + x[i], (int) water[i] - 3, island.originZ + z[i], scale);
+            double amplitude = Math.min(94, sinuosity * lerp(7, Math.min(70, 27 + 0.61 * channelWidth), flat)
+                * lerp(1, 0.50, resistance));
+            double lateral = amplitude * (1.3 * noise(island.seed + 510, x[i], z[i], wavelength)
+                + 0.4 * noise(island.seed + 512, x[i], z[i], wavelength * 0.51));
+            double coastal = lerp(0.60, 1, smooth(SEA, SEA + 5, water[i]));
+            adjustedX[i] = x[i] - direction.z * lateral * coastal;
+            adjustedZ[i] = z[i] + direction.x * lateral * coastal;
+        }
+        System.arraycopy(adjustedX, 0, x, 0, cells);
+        System.arraycopy(adjustedZ, 0, z, 0, cells);
+    }
+
+    private static Direction tangent(double[] x, double[] z, int previous, int current, int next) {
+        if (previous < 0) {
+            return Direction.between(x[current], z[current], x[next], z[next]);
+        }
+        Direction incoming = Direction.between(x[previous], z[previous], x[current], z[current]);
+        if (next < 0) {
+            return incoming;
+        }
+        Direction outgoing = Direction.between(x[current], z[current], x[next], z[next]);
+        Direction direction = Direction.between(0, 0, incoming.x + outgoing.x, incoming.z + outgoing.z);
+        return new Direction(direction.x, direction.z, Math.min(incoming.length, outgoing.length) * 0.88);
+    }
+
+    Channel channel(double worldX, double worldZ) {
+        return channel(worldX, worldZ, Double.NaN);
+    }
+
+    Channel channel(double worldX, double worldZ, double surface) {
+        if (index == null) {
+            return NO_CHANNEL;
+        }
+        double x = worldX - island.originX;
+        double z = worldZ - island.originZ;
+        Match match = MATCH.get();
+        match.reset();
+        match.surface = surface;
+        find(index, match, x, z);
+        if (match.reach == null) return NO_CHANNEL;
+        double carve = (!Double.isNaN(surface) && surface - match.water >= 48.0) ? 0.0 : match.carve;
+        return new Channel(match.influence, match.distance, match.water, match.bedOffset, match.drop,
+            match.directionX, match.directionZ, match.caveCeiling, match.caveDepth,
+            carve, match.passageCore, match.wet);
+    }
+
+    LakeBasins.LakeIndex lakes() {
+        return lakes;
+    }
+
+    List<SourcePoint> undergroundSources() {
+        return undergroundSources;
+    }
+
+    record SourcePoint(double x, double z, int waterY, double dirX, double dirZ) {
+    }
+
+    private Node index(int start, int end, boolean sortX) {
+        double minX = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double minZ = Double.POSITIVE_INFINITY;
+        double maxZ = Double.NEGATIVE_INFINITY;
+        double width = 0;
+        for (int i = start; i < end; i++) {
+            RiverReach segment = indexedSegments[i];
+            minX = Math.min(minX, segment.minX);
+            maxX = Math.max(maxX, segment.maxX);
+            minZ = Math.min(minZ, segment.minZ);
+            maxZ = Math.max(maxZ, segment.maxZ);
+            width = Math.max(width, Math.max(segment.startWidth, segment.endWidth));
+        }
+        Node left = null;
+        Node right = null;
+        if (end - start > 10) {
+            Arrays.sort(indexedSegments, start, end, Comparator.comparingDouble(segment -> sortX ? segment.x : segment.z));
+            int middle = (start + end) / 2;
+            left = index(start, middle, !sortX);
+            right = index(middle, end, !sortX);
+        }
+        double bound = Math.max(width * WIDTH_MARGIN, MIN_WATER_BLEND / scale);
+        return new Node(start, end, minX, maxX, minZ, maxZ, 1 / (bound * bound), left, right);
+    }
+
+    private void find(Node node, Match match, double x, double z) {
+        if (node.distanceSquared(x, z) >= searchLimit) {
+            return;
+        }
+        if (node.left != null) {
+            find(node.left, match, x, z);
+            find(node.right, match, x, z);
+            return;
+        }
+        for (int i = node.start; i < node.end; i++) {
+            RiverReach segment = indexedSegments[i];
+            if (segment.lowerBound(x, z) < searchLimit) {
+                accumulate(segment, match, x, z);
+            }
+        }
+    }
+
+    private void accumulate(RiverReach segment, Match match, double x, double z) {
+        double t = segment.project(x, z);
+        double width = segment.width(t);
+        double offsetX = x - segment.x(t);
+        double offsetZ = z - segment.z(t);
+        double separation = Math.hypot(offsetX, offsetZ);
+        double radius = separation / width;
+        double height = segment.water(t);
+        double bankRun = Math.max(width * (outer - 1),
+            (Double.isNaN(match.surface) ? 32 : lerp(32, 112, smoother(28, 230, match.surface - height))) / scale);
+        if (separation >= width * 1.35 + bankRun) return;
+
+        if (!match.hasGrain) {
+            match.bankGrain = 0.68 * simplex(island.seed + 581, x, z, 104)
+                + 0.32 * simplex(island.seed + 583, x, z, 37);
+            match.bedGrain = simplex(island.seed + 587, x, z, 62);
+            if (!Double.isNaN(match.surface) && terraces > 0) {
+                match.bench = 0.48 + 0.52 * (1 - smooth(0.22, 0.82, Math.abs(simplex(island.seed + 590, x, z, 238))));
+            }
+            match.hasGrain = true;
+        }
+
+        double dx = segment.directionX(t);
+        double dz = segment.directionZ(t);
+        double bank = Math.signum(dx * offsetZ - dz * offsetX);
+        double bend = bank * segment.bankBend(t, width, dx, dz) * asymmetry;
+        double distance = radius / (1 + match.bankGrain * 0.07 + bend * 0.29);
+        double bankDistance = distance * width;
+        double influence = 1 - smoother(CORE_BANK * width, width + bankRun, bankDistance);
+        if (influence <= 0) return;
+        double inside = 1 - smooth(0, width + bankRun, bankDistance);
+        double flow = Math.log1p(segment.flow);
+        double score = inside * inside * (1 + flow * 0.07);
+        double centerDepth = Math.max(0, height - segment.bed(t));
+        double shelf = lerp(0.13, 0.48, wideRiverProfile) - bend * 0.18;
+        double deepWater = 1 - smooth(shelf, 0.97, distance);
+        double pool = segment.plunge(t) * 5.2 * smooth(0.12, 0.40, distance) * (1 - smooth(0.51, 0.88, distance));
+        double waterLine = smooth(0.84, 1.03, distance);
+        double bedOffset = lerp(-0.88 - Math.max(0, centerDepth - 0.88) * deepWater - pool,
+            1.3 + match.bankGrain * 0.58, waterLine);
+        if (distance < 0.20) bedOffset = Math.min(bedOffset, -centerDepth);
+
+        double localOverburden = Double.isNaN(match.surface) ? 0 : Math.max(0, match.surface - height);
+        // Hard mountain protection: if terrain rises > 50 blocks above the river, force cave-river mode
+        // instead of slicing an open canyon through the mountainside.
+        // Ramp forcedTunnel over 36..48 so tunnel is active before open carving fades (zero stone-plug dead zone).
+        double forcedTunnel = Double.isNaN(match.surface) ? 0 : smoother(36, 48, localOverburden);
+        double tunnel = Math.max(segment.tunnel(t), forcedTunnel);
+        double pocket = cavePockets * smooth(0.12, 0.74, match.bankGrain);
+        double effectiveCaveWidth = Math.max(caveWidth, Math.min(48, width * scale * 1.18));
+        double tunnelRadius = lerp(width, Math.min(width * 1.15, effectiveCaveWidth * (0.52 + 0.24 * pocket) / scale),
+            smooth(0.20, 0.70, tunnel));
+        double cross = separation / Math.max(0.001, tunnelRadius);
+        double coreRadius = Math.min(tunnelRadius * 0.78, Math.max(width * 0.42, 4.0 / scale));
+        boolean core = separation < coreRadius && (centerDepth >= 0.85 || tunnel > 0);
+        double bore = tunnel > 0 && cross < 1 ? Math.sqrt(1 - cross * cross) : 0;
+        double ceilingWave = simplex(island.seed + 719, x, z, 11.0) * 1.85
+            + simplex(island.seed + 723, x, z, 4.5) * 0.85;
+        double vault = bore * (Math.max(caveCeiling, 11) * (0.72 + 0.28 * tunnel) * (1 + pocket * 0.55)
+            + 2.2 * match.bedGrain + ceilingWave);
+        if (!Double.isNaN(match.surface) && bore > 0) {
+            // Continuously cap vault height below terrain overburden without any sharp step at a fixed threshold.
+            double minRoof = 4.0 + 2.0 * smooth(10, 28, localOverburden);
+            double softCap = Math.max(2.5, localOverburden - minRoof);
+            if (vault > softCap) {
+                double capBlend = smooth(7, 16, localOverburden);
+                vault = lerp(vault, softCap, capBlend);
+            }
+        }
+        if (core && bore > 0) {
+            double coreMin = 5.0 * smooth(6, 13, localOverburden);
+            vault = Math.max(coreMin, vault);
+        }
+        if (tunnel > 0.35 && vault < 1) influence *= 1 - smooth(0.35, 0.74, tunnel);
+
+
+        boolean covers = segment.coversStation(t, x, z);
+        if (!Double.isNaN(match.surface)) {
+            double floodplain = smooth(0.94, 1.17, distance) * influence;
+            double valley = floodplain * incision * (1 - 0.36 * bend) * lerp(0.44, 1, influence) * (1 + terraces * match.bench);
+            double surface = match.surface;
+            double localGrade = Math.max(0, surface - height);
+            double splice = smoother(width, width + bankRun, bankDistance);
+            // Fade open carving strictly via tunnel (0.22..0.72) so the cave vault is always active
+            // before open cutting stops, and overburden >= 48 (strictly <= 50) guarantees open == 0.
+            double open = 1 - smooth(0.22, 0.72, tunnel);
+            double effBedOffset = bedOffset;
+            if (!covers) {
+                // Past a reach's start/end cap (where wet=false), never carve below water level and fade out quickly
+                // so a downstream reach cannot undercut an upstream waterfall lip or create a hanging water wall.
+                double dirLen = Math.max(1e-8, Math.hypot(dx, dz));
+                double past = Math.abs(offsetX * dx + offsetZ * dz) / dirLen;
+                open *= 1 - smoother(0, Math.max(3.0 / scale, width * 0.40), past);
+                effBedOffset = Math.max(1.25, bedOffset);
+            }
+            double bankOffset = effBedOffset + Math.max(0, bankDistance - width) * scale * 0.24;
+            double shoulder = Math.max(height + 1.15, surface - valley / (1 + localGrade / 140));
+            double target = lerp(height + bankOffset, shoulder, splice);
+            match.carve = Math.max(match.carve, (surface - target) * open);
+        }
+
+        // Among wetted reaches, only geometric proximity chooses the centerline.
+        // Dry banks may shape the valley but cannot replace the water of another reach.
+        boolean wet = ((bedOffset < 0 && tunnel < 0.55) || core || (bore > 0 && bedOffset < 0)) && covers;
+        double priority = wet ? 2 + 1 / (1 + separation) : Math.min(1.9, score);
+        match.competitor = Math.max(match.competitor, Math.min(match.score, priority));
+        if (priority < match.score || priority == match.score && height >= match.water) return;
+        match.score = priority;
+        match.wet = wet;
+        match.reach = segment;
+        match.water = height;
+        match.influence = influence;
+        match.distance = distance;
+        match.bedOffset = bedOffset;
+
+        match.drop = (int) Math.floor(segment.curtainDrop(t, distance));
+        double length = Math.max(1e-8, Math.hypot(dx, dz));
+        match.directionX = dx / length;
+        match.directionZ = dz / length;
+
+        match.caveCeiling = vault;
+        match.caveDepth = core ? centerDepth : Math.max(0, -match.bedOffset) * bore;
+        match.passageCore = core;
+    }
+
+    private int index(int i, int j) {
+        return i + j * side;
+    }
+
+    private double width(double flow, double waterHeight) {
+        double demand = Math.min(1, Math.sqrt(flow / 510));
+        double typical = lerp(minimumWidth, maximumWidth, meanWidth);
+        double width = demand < 0.43
+            ? lerp(minimumWidth, typical, demand / 0.43) : lerp(typical, maximumWidth, (demand - 0.43) / 0.57);
+        double floodplain = 1 - smooth(SEA + 16, SEA + 176, waterHeight);
+        double cap = lerp(Math.min(maximumWidth, 31 / scale), maximumWidth, floodplain);
+        return Math.max(Math.ulp(1.0), Math.min(cap, width));
+    }
+
+    private double channelCut(double flow) {
+        double demand = Math.min(1, Math.sqrt(flow / 570));
+        double typical = lerp(minimumDepth, maximumDepth, meanDepth);
+        return demand < 0.45 ? lerp(minimumDepth, typical, demand / 0.45)
+            : lerp(typical, maximumDepth, (demand - 0.45) / 0.55);
+    }
+
+    record Channel(double influence, double distance, double water, double bedOffset, int waterfallDrop,
+                   double waterfallX, double waterfallZ, double caveCeiling, double caveDepth, double carve,
+                   boolean passageCore, boolean wet) {
+    }
+
+    private record Node(int start, int end, double minX, double maxX, double minZ, double maxZ,
+                        double invWidthSquared, Node left, Node right) {
+        double distanceSquared(double x, double z) {
+            double dx = Math.max(0, Math.max(minX - x, x - maxX));
+            double dz = Math.max(0, Math.max(minZ - z, z - maxZ));
+            return (dx * dx + dz * dz) * invWidthSquared;
+        }
+    }
+
+    private static final class Match {
+        private RiverReach reach;
+        private double score;
+        private double competitor;
+        private double surface;
+        private double carve;
+        private double influence;
+        private double distance;
+        private double water;
+        private boolean wet;
+        private double bedOffset;
+        private int drop;
+        private double directionX;
+        private double directionZ;
+        private double bankGrain;
+        private double bench;
+        private double bedGrain;
+        private double caveCeiling;
+        private double caveDepth;
+        private boolean passageCore;
+        private boolean hasGrain;
+
+        private void reset() {
+            reach = null;
+            score = 0;
+            competitor = 0;
+            surface = Double.NaN;
+            carve = 0;
+            wet = false;
+            bench = 0;
+            hasGrain = false;
+        }
+    }
+
+    private record Direction(double x, double z, double length) {
+        static Direction between(double fromX, double fromZ, double toX, double toZ) {
+            double dx = toX - fromX;
+            double dz = toZ - fromZ;
+            double length = Math.max(Math.ulp(1.0), Math.hypot(dx, dz));
+            return new Direction(dx / length, dz / length, length);
+        }
+
+        Direction forReach(Direction chord, boolean tributary) {
+            double alignment = x * chord.x + z * chord.z;
+            double weight = tributary ? lerp(0.61, 1, smooth(-0.26, 0.75, alignment)) : 1;
+            Direction blended = between(0, 0, lerp(chord.x, x, weight), lerp(chord.z, z, weight));
+            double tributaryHandle = tributary ? lerp(0.41, 1, smooth(-0.48, 0.7, alignment)) : 1;
+            return new Direction(blended.x, blended.z, Math.min(chord.length, length) * tributaryHandle);
+        }
+    }
+}

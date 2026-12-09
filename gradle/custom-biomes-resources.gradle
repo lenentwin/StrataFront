@@ -1,0 +1,166 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
+
+def generatedBiomes = layout.buildDirectory.dir('generated/customBiomes')
+
+tasks.register('generateCustomBiomeResources') {
+    outputs.dir(generatedBiomes)
+    doLast {
+        project.delete(generatedBiomes)
+        def mcVersion = project.property('minecraft_version').toString()
+        def clientJar = new File(gradle.gradleUserHomeDir, "caches/fabric-loom/${mcVersion}/minecraft-client.jar")
+        if (!clientJar.isFile()) {
+            throw new GradleException("Could not locate vanilla Minecraft client JAR at ${clientJar}")
+        }
+
+        def ns = 'stratafront_wgo'
+        def slurper = new JsonSlurper()
+        def write = { String path, Map value ->
+            def file = generatedBiomes.get().file(path).asFile
+            file.parentFile.mkdirs()
+            file.setText(JsonOutput.prettyPrint(JsonOutput.toJson(value)) + '\n', 'UTF-8')
+        }
+
+        def biomeDefs = [
+            [
+                id: 'white_cliffs',
+                base: 'birch_forest',
+                temperature: 0.55,
+                downfall: 0.65,
+                has_precipitation: true,
+                sky: '#8ab8ff',
+                water: '#2e7fb8',
+                grass: '#77b36a',
+                foliage: '#6aa85c'
+            ],
+            [
+                id: 'sea_cliffs',
+                base: 'stony_shore',
+                temperature: 0.45,
+                downfall: 0.70,
+                has_precipitation: true,
+                sky: '#85add9',
+                water: '#296b99',
+                grass: '#749c68',
+                foliage: '#5d8654'
+            ],
+            [
+                id: 'shield',
+                base: 'taiga',
+                temperature: 0.30,
+                downfall: 0.75,
+                has_precipitation: true,
+                sky: '#7ca7e8',
+                water: '#326c9e',
+                grass: '#6b946a',
+                foliage: '#567f58'
+            ],
+            [
+                id: 'desert_oasis',
+                base: 'jungle',
+                temperature: 1.35,
+                downfall: 0.45,
+                has_precipitation: false,
+                sky: '#78b8ff',
+                water: '#29b3b8',
+                grass: '#59c264',
+                foliage: '#44ad50'
+            ],
+            [
+                id: 'bryce_hoodoos',
+                base: 'badlands',
+                temperature: 1.85,
+                downfall: 0.0,
+                has_precipitation: false,
+                sky: '#7cb5ff',
+                water: '#4379b8',
+                grass: '#9c834c',
+                foliage: '#8a7a47'
+            ],
+            [
+                id: 'yosemite_valley',
+                base: 'meadow',
+                temperature: 0.52,
+                downfall: 0.68,
+                has_precipitation: true,
+                sky: '#7fb0ff',
+                water: '#2f82bf',
+                grass: '#6fb364',
+                foliage: '#53994b'
+            ],
+            [
+                id: 'tsingy_spires',
+                base: 'sparse_jungle',
+                temperature: 0.92,
+                downfall: 0.85,
+                has_precipitation: true,
+                sky: '#78b2f5',
+                water: '#2e9e9b',
+                grass: '#4ea854',
+                foliage: '#3a9140'
+            ]
+        ]
+
+        def zip = new ZipFile(clientJar)
+        try {
+            biomeDefs.each { spec ->
+                def entry = zip.getEntry("data/minecraft/worldgen/biome/${spec.base}.json")
+                if (entry == null) {
+                    throw new GradleException("Missing base vanilla biome template: ${spec.base}.json")
+                }
+                def json = slurper.parseText(zip.getInputStream(entry).getText('UTF-8')) as Map
+                json.temperature = spec.temperature
+                json.downfall = spec.downfall
+                json.has_precipitation = spec.has_precipitation
+
+                def attrs = (json.attributes instanceof Map) ? new LinkedHashMap(json.attributes as Map) : new LinkedHashMap()
+                attrs['minecraft:visual/sky_color'] = spec.sky
+                json.attributes = attrs
+
+                def effects = (json.effects instanceof Map) ? new LinkedHashMap(json.effects as Map) : new LinkedHashMap()
+                effects.water_color = spec.water
+                effects.grass_color = spec.grass
+                effects.foliage_color = spec.foliage
+                json.effects = effects
+
+                write("data/${ns}/worldgen/biome/${spec.id}.json", json)
+            }
+        } finally {
+            zip.close()
+        }
+
+        // Append our 7 realistic custom biomes into vanilla biome category & structure tags
+        def allSeven = biomeDefs.collect { "${ns}:${it.id}" }
+        def tags = [
+            'is_overworld': allSeven,
+            'is_forest': ["${ns}:white_cliffs", "${ns}:shield", "${ns}:yosemite_valley"],
+            'is_taiga': ["${ns}:shield"],
+            'is_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:white_cliffs"],
+            'is_hill': ["${ns}:shield", "${ns}:white_cliffs"],
+            'is_badlands': ["${ns}:bryce_hoodoos"],
+            'is_jungle': ["${ns}:tsingy_spires", "${ns}:desert_oasis"],
+            'has_structure/mineshaft': allSeven,
+            'has_structure/mineshaft_mesa': ["${ns}:bryce_hoodoos"],
+            'has_structure/stronghold': allSeven,
+            'has_structure/ruined_portal_standard': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:yosemite_valley", "${ns}:sea_cliffs"],
+            'has_structure/ruined_portal_desert': ["${ns}:desert_oasis"],
+            'has_structure/ruined_portal_jungle': ["${ns}:tsingy_spires"],
+            'has_structure/ruined_portal_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs"],
+            'has_structure/village_desert': ["${ns}:desert_oasis"],
+            'has_structure/village_taiga': ["${ns}:shield"],
+            'has_structure/village_plains': ["${ns}:yosemite_valley"]
+        ]
+        tags.each { tagPath, values ->
+            write("data/minecraft/tags/worldgen/biome/${tagPath}.json", [
+                replace: false,
+                values: values
+            ])
+        }
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn('generateCustomBiomeResources')
+    from(generatedBiomes)
+}

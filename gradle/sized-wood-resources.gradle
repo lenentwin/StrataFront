@@ -1,0 +1,324 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
+def original = layout.projectDirectory.dir('src/main/resources')
+def generated = layout.buildDirectory.dir('generated/sizedWood')
+
+tasks.register('generateSizedWoodResources') {
+    inputs.dir(original)
+    outputs.dir(generated)
+    doLast {
+        project.delete(generated)
+        def template = { String path -> new JsonSlurper().parse(original.file(path).asFile) }
+        def write = { String path, Map value ->
+            def file = generated.get().file(path).asFile
+            file.parentFile.mkdirs()
+            file.setText(JsonOutput.toJson(value) + '\n', 'UTF-8')
+        }
+        def species = [
+            oak: 'дуба', birch: 'берёзы', spruce: 'ели', jungle: 'тропического дерева',
+            acacia: 'акации', dark_oak: 'тёмного дуба', mangrove: 'мангрового дерева',
+            cherry: 'вишни', pale_oak: 'бледного дуба', poplar: 'тополя'
+        ]
+        def widths = [
+            '15':  [1.50, 6, ['PBP'], 1],  '125': [1.25, 5, ['BP'],      1],
+            '075': [0.75, 3, ['BB', 'B '], 4], '05': [0.50, 2, ['B', 'B'], 4]
+        ]
+        def assets = 'assets/stratafront_wgo'
+        def data = 'data/stratafront_wgo'
+        def language = [
+            en_us: ['itemGroup.stratafront_wgo.sized_wood': 'StrataFront Wood'],
+            ru_ru: ['itemGroup.stratafront_wgo.sized_wood': 'Древесина StrataFront']
+        ]
+        def slabs = []
+        def stairs = []
+        def blocks = []
+        def writeModel = { String name, Map model -> write("${assets}/models/block/${name}.json", model) }
+        def face = { String texture, List uv, String cull = null ->
+            def result = [texture: texture, uv: uv]
+            if (cull != null) result.cullface = cull
+            result
+        }
+        def cuboid = { List from, List to, Map faces -> [from: from, to: to, faces: faces] }
+        def fullFaces = { boolean endGrain ->
+            ['down', 'up', 'north', 'south', 'west', 'east'].collectEntries { direction ->
+                [(direction): face(endGrain && direction in ['up', 'down'] ? '#end' : '#side',
+                    [0, 0, 16, 16], direction)]
+            }
+        }
+        // Minecraft stitches textures into an atlas. Split faces at tile boundaries so every UV stays inside its sprite.
+        def intervals = { BigDecimal min, BigDecimal max ->
+            int first = Math.floor(min / 16) as int
+            int last = (Math.ceil(max / 16) as int) - 1
+            (first..last).collect { tile ->
+                int start = 16 * tile
+                [([min, start].max()), ([max, start + 16].min()), start]
+            }
+        }
+        def faceAxes = [down: [0, 2, false, true], up: [0, 2, false, false],
+            north: [0, 1, true, true], south: [0, 1, false, true],
+            west: [2, 1, false, true], east: [2, 1, true, true]]
+        def tiled = { List from, List to, Map faces, boolean horizontalLog = false ->
+            def elements = []
+            faces.each { direction, info ->
+                def (u, v, flipU, flipV) = faceAxes[direction]
+                intervals(from[u], to[u]).each { uRange ->
+                    intervals(from[v], to[v]).each { vRange ->
+                        def patchFrom = from.clone(), patchTo = to.clone()
+                        patchFrom[u] = uRange[0]
+                        patchTo[u] = uRange[1]
+                        patchFrom[v] = vRange[0]
+                        patchTo[v] = vRange[1]
+                        def u0 = uRange[0] - uRange[2], u1 = uRange[1] - uRange[2]
+                        def v0 = vRange[0] - vRange[2], v1 = vRange[1] - vRange[2]
+                        if (flipU) (u0, u1) = [16 - u1, 16 - u0]
+                        if (flipV) (v0, v1) = [16 - v1, 16 - v0]
+                        def mapped = face(info.texture, [u0, v0, u1, v1], info.cullface)
+                        if (horizontalLog && direction in ['west', 'east']) {
+                            mapped = face(info.texture, [v0, u0, v1, u1], info.cullface)
+                            mapped.rotation = direction == 'west' ? 90 : 270
+                        }
+                        elements << cuboid(patchFrom, patchTo, [(direction): mapped])
+                    }
+                }
+            }
+            elements
+        }
+        def footprint = { List from, List to, Map faces, BigDecimal width ->
+            def scale = { value -> 8 + (value - 8) * width }
+            // A face projecting into a different cell must not be culled by the anchor cell's neighbors.
+            faces.each { direction, info ->
+                boolean cap = direction in ['up', 'down']
+                if (width > 1 || !cap) info.remove('cullface')
+            }
+            tiled([scale(from[0]), from[1], scale(from[2])], [scale(to[0]), to[1], scale(to[2])], faces)
+        }
+        def branch = { String raw, String side, String endTex, String finish, String code, BigDecimal edge ->
+            BigDecimal far = 16 - edge
+            String name = "branch_socket_${finish}_${raw}_${code}"
+            def faces = ['north', 'south', 'west', 'east'].collectEntries { direction ->
+                [(direction): face('#side', [edge, far, far, 16])]
+            }
+            faces.down = face('#end', [edge, edge, far, far])
+            writeModel(name, [parent: 'minecraft:block/block',
+                textures: [particle: '#side', side: side, end: endTex],
+                elements: [cuboid([edge, 0, edge], [far, edge, far], faces)]])
+            "stratafront_wgo:block/${name}"
+        }
+        def partModel = { String name, BigDecimal width, String shape, String texture ->
+            def bottom = shape == 'slab_top' ? 8 : 0
+            def top = shape == 'slab_top' || shape == 'slab_double' ? 16 : 8
+            def base = fullFaces(false)
+            if (top < 16) base.up.remove('cullface')
+            if (bottom > 0) base.down.remove('cullface')
+            def elements = footprint([0, bottom, 0], [16, top, 16], base, width)
+            if (shape.startsWith('stairs')) {
+                def startZ = shape == 'stairs_outer' ? 8 : 0
+                def step = [
+                    up: [texture: '#side', cullface: 'up'],
+                    north: [texture: '#side', cullface: startZ == 0 ? 'north' : null],
+                    south: [texture: '#side', cullface: 'south'],
+                    east: [texture: '#side', cullface: 'east'],
+                    west: [texture: '#side']
+                ]
+                elements.addAll(footprint([8, 8, startZ], [16, 16, 16], step, width))
+                if (shape == 'stairs_inner') {
+                    elements.addAll(footprint([0, 8, 8], [8, 16, 16], [
+                        up: [texture: '#side', cullface: 'up'], north: [texture: '#side'],
+                        south: [texture: '#side', cullface: 'south'], west: [texture: '#side', cullface: 'west']
+                    ], width))
+                }
+            }
+            writeModel(name, [parent: 'minecraft:block/block', textures: [particle: '#side', side: texture], elements: elements])
+        }
+
+        species.each { String wood, String russian ->
+            String english = wood.split('_').collect { it.capitalize() }.join(' ')
+            String verticalId = "bark_${wood}_vertical_slab"
+            String barkTex = "minecraft:block/${wood}_log"
+            writeModel(verticalId, [parent: 'minecraft:block/block',
+                textures: [particle: '#side', side: barkTex],
+                elements: [cuboid([0, 0, 0], [16, 16, 8], [
+                    down:  face('#side', [0, 0, 16, 8], 'down'),
+                    up:    face('#side', [0, 0, 16, 8], 'up'),
+                    north: face('#side', [0, 0, 16, 16], 'north'),
+                    south: face('#side', [0, 0, 16, 16]),
+                    west:  face('#side', [0, 0, 8, 16], 'west'),
+                    east:  face('#side', [8, 0, 16, 16], 'east')
+                ])]])
+            write("${assets}/blockstates/${verticalId}.json", [variants: [
+                'facing=north': [model: "stratafront_wgo:block/${verticalId}"],
+                'facing=east':  [model: "stratafront_wgo:block/${verticalId}", y: 90],
+                'facing=south': [model: "stratafront_wgo:block/${verticalId}", y: 180],
+                'facing=west':  [model: "stratafront_wgo:block/${verticalId}", y: 270]
+            ]])
+            write("${data}/recipe/${verticalId}.json", [type: 'minecraft:crafting_shaped', category: 'building',
+                group: 'stratafront_wgo:vertical_bark_slab', key: ['#': "minecraft:${wood}_wood"],
+                pattern: ['#', '#', '#'], result: [id: "stratafront_wgo:${verticalId}", count: 6]])
+            write("${data}/recipe/${verticalId}_to_planks.json", [type: 'minecraft:crafting_shapeless', category: 'building',
+                group: 'planks', ingredients: ["stratafront_wgo:${verticalId}"],
+                result: [id: "minecraft:${wood}_planks", count: 2]])
+            blocks << verticalId
+            language.en_us["block.stratafront_wgo.${verticalId}"] = "${english} Bark Vertical Slab"
+            language.ru_ru["block.stratafront_wgo.${verticalId}"] = "Вертикальная плита из древесины ${russian}"
+
+            widths.each { String code, List values ->
+                def (width, planks, pattern, count) = values
+                String size = width.stripTrailingZeros().toPlainString()
+                ['natural', 'smooth', 'bark'].each { String finish ->
+                    String prefix = "${finish}_${wood}"
+                    String log = "${prefix}_log_${code}"
+                    String raw = finish == 'smooth' ? "stripped_${wood}_log" : "${wood}_log"
+                    String source = finish == 'bark' ? "${wood}_wood" : raw
+                    boolean wide = width > 1
+                    String side = "minecraft:block/${raw}"
+                    String end = finish == 'bark' ? side : "${side}_top"
+                    def faces = fullFaces(true)
+                    def edge = 8 * (1 - width)
+                    writeModel(log, [parent: 'minecraft:block/block', textures: [particle: '#side', side: side, end: end],
+                        elements: footprint([0, 0, 0], [16, 16, 16], faces, width)])
+                    def fromY = width < 1 ? edge : 0
+                    def toY = 16 - fromY
+                    writeModel("${log}_horizontal", [parent: 'minecraft:block/block',
+                        textures: [particle: '#side', side: side, end: end],
+                        elements: tiled([edge, fromY, 0], [16 - edge, toY, 16], [
+                            down: [texture: '#side'], up: [texture: '#side'],
+                            north: [texture: '#end', cullface: wide ? null : 'north'],
+                            south: [texture: '#end', cullface: wide ? null : 'south'],
+                            west: [texture: '#side'], east: [texture: '#side']
+                        ], true)])
+                    def axes = [
+                        'axis=x': [model: "stratafront_wgo:block/${log}_horizontal", y: 90],
+                        'axis=y': [model: "stratafront_wgo:block/${log}"],
+                        'axis=z': [model: "stratafront_wgo:block/${log}_horizontal"]
+                    ]
+                    def blockstate = [variants: axes]
+                    if (width < 1) {
+                        BigDecimal far = 16 - edge
+                        def coreFaces = ['north', 'south', 'west', 'east'].collectEntries { direction ->
+                            [(direction): face('#side', [edge, edge, far, far])]
+                        }
+                        coreFaces.up = face('#end', [edge, edge, far, far])
+                        coreFaces.down = face('#end', [edge, edge, far, far])
+                        writeModel("${log}_core", [parent: 'minecraft:block/block',
+                            textures: [particle: '#side', side: side, end: end],
+                            elements: [cuboid([edge, edge, edge], [far, far, far], coreFaces)]])
+                        def coreAxes = [
+                            x: [model: "stratafront_wgo:block/${log}_core", x: 90, y: 90],
+                            y: [model: "stratafront_wgo:block/${log}_core"],
+                            z: [model: "stratafront_wgo:block/${log}_core", x: 90]
+                        ]
+                        def model = branch(raw, side, end, finish, code, edge)
+                        def socket = [
+                            down: [model: model], south: [model: model, x: 90],
+                            up: [model: model, x: 180], north: [model: model, x: 270],
+                            west: [model: model, x: 90, y: 90], east: [model: model, x: 90, y: 270]
+                        ]
+                        def order = [x: ['down', 'north', 'up', 'south'], y: ['north', 'east', 'south', 'west'],
+                            z: ['down', 'east', 'up', 'west']]
+                        def endDirs = [x: ['west', 'east'], y: ['down', 'up'], z: ['north', 'south']]
+                        def parts = []
+                        order.each { axis, sides ->
+                            parts << [when: [axis: axis], apply: coreAxes[axis]]
+                            parts << [when: [axis: axis, end_neg: 'true'], apply: socket[endDirs[axis][0]]]
+                            parts << [when: [axis: axis, end_pos: 'true'], apply: socket[endDirs[axis][1]]]
+                            sides.eachWithIndex { direction, index ->
+                                String property = "branch_${'abcd'[index]}"
+                                parts << [when: [axis: axis, (property): 'true'], apply: socket[direction]]
+                            }
+                        }
+                        blockstate = [multipart: parts]
+                    }
+                    write("${assets}/blockstates/${log}.json", blockstate)
+                    def key = [B: "minecraft:${source}"]
+                    if (width > 1) key.P = "minecraft:${wood}_planks"
+                    write("${data}/recipe/${log}.json", [type: 'minecraft:crafting_shaped', category: 'building',
+                        group: "stratafront_wgo:log_${code}", key: key, pattern: pattern, result: [id: "stratafront_wgo:${log}", count: count]])
+                    write("${data}/recipe/${log}_to_planks.json", [type: 'minecraft:crafting_shapeless', category: 'building',
+                        group: 'planks', ingredients: ["stratafront_wgo:${log}"], result: [id: "minecraft:${wood}_planks", count: planks]])
+                    blocks << log
+                    String englishLog = [natural: "${english} Log", smooth: "Stripped ${english} Log", bark: "${english} Wood"][finish]
+                    String russianLog = [natural: "Бревно ${russian}", smooth: "Обтёсанное бревно ${russian}", bark: "Древесина ${russian} с корой"][finish]
+                    language.en_us["block.stratafront_wgo.${log}"] = "${englishLog} · ${size}×"
+                    language.ru_ru["block.stratafront_wgo.${log}"] = "${russianLog} · ${size.replace('.', ',')}×"
+
+                    if (finish != 'natural') {
+                        [slab: ['', '_top', '_double'], stairs: ['', '_inner', '_outer']].each { String part, List shapes ->
+                            String base = "${prefix}_${part}"
+                            String id = "${base}_${code}"
+                            shapes.each { suffix -> partModel(id + suffix, width, part + suffix, side) }
+                            def variants = template("${assets}/blockstates/${base}.json")
+                            variants.variants.values().each {
+                                it.model = it.model.replace(base, id)
+                                it.remove('uvlock')
+                            }
+                            write("${assets}/blockstates/${id}.json", variants)
+                            def recipe = template("${data}/recipe/${base}.json")
+                            recipe.key['#'] = "stratafront_wgo:${log}"
+                            recipe.result.id = "stratafront_wgo:${id}"
+                            write("${data}/recipe/${id}.json", recipe)
+                            def scaleRecipes = part == 'slab' ? [
+                                '15':  [['BP'],       1, 3],
+                                '125': [['BPB'],      2, 2],
+                                '075': [['BB', 'B '], 4, 1],
+                                '05':  [['B', 'B'],   4, 1]
+                            ] : [
+                                '15':  [['PBP'],      1, 4],
+                                '125': [['BP'],       1, 3],
+                                '075': [['BB', 'B '], 4, 2],
+                                '05':  [['B', 'B'],   4, 1]
+                            ]
+                            def (partPattern, partCount, partPlanks) = scaleRecipes[code]
+                            def partKey = [B: "stratafront_wgo:${base}"]
+                            if (width > 1) partKey.P = "minecraft:${wood}_planks"
+                            write("${data}/recipe/${id}_from_base.json", [type: 'minecraft:crafting_shaped', category: 'building',
+                                group: "stratafront_wgo:${part}_${code}", key: partKey, pattern: partPattern,
+                                result: [id: "stratafront_wgo:${id}", count: partCount]])
+                            write("${data}/recipe/${id}_to_planks.json", [type: 'minecraft:crafting_shapeless', category: 'building',
+                                group: 'planks', ingredients: ["stratafront_wgo:${id}"],
+                                result: [id: "minecraft:${wood}_planks", count: partPlanks]])
+                            (part == 'slab' ? slabs : stairs).add(id)
+                            blocks << id
+                            language.en_us["block.stratafront_wgo.${id}"] = "${englishLog} ${part.capitalize()} · ${size}×"
+                            language.ru_ru["block.stratafront_wgo.${id}"] =
+                                "${part == 'slab' ? 'Плита' : 'Ступени'} из древесины ${russian} ${finish == 'smooth' ? 'без коры' : 'с корой'} · ${size.replace('.', ',')}×"
+                        }
+                    }
+                }
+            }
+        }
+        blocks.each { id ->
+            write("${assets}/items/${id}.json", [model: [type: 'minecraft:model', model: "stratafront_wgo:block/${id}"]])
+            def loot = template("${data}/loot_table/blocks/bark_oak_${id.contains('_slab_') ? 'slab' : 'stairs'}.json")
+            def entry = loot.pools[0].entries[0]
+            entry.name = "stratafront_wgo:${id}"
+            if (entry.modifier != null) entry.modifier[0].condition.blocks = "stratafront_wgo:${id}"
+            loot.random_sequence = "stratafront_wgo:blocks/${id}"
+            write("${data}/loot_table/blocks/${id}.json", loot)
+        }
+        def addTag = { String path, List ids ->
+            def tag = template(path)
+            tag.values.addAll(ids.collect { "stratafront_wgo:${it}" })
+            write(path, tag)
+        }
+        ['block', 'item'].each { registry ->
+            addTag("data/minecraft/tags/${registry}/wooden_slabs.json", slabs)
+            addTag("data/minecraft/tags/${registry}/wooden_stairs.json", stairs)
+        }
+        addTag("${data}/tags/block/smooth_wood_parts.json", blocks)
+        language.each { locale, entries ->
+            def path = "${assets}/lang/${locale}.json"
+            write(path, template(path) + entries)
+        }
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn('generateSizedWoodResources')
+    // The generator merges the source templates itself.
+    eachFile { resource ->
+        if (resource.file == original.file(resource.path).asFile
+            && generated.get().file(resource.path).asFile.isFile()) resource.exclude()
+    }
+    from(generated)
+}

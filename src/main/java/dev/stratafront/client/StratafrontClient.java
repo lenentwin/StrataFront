@@ -1,52 +1,189 @@
 package dev.stratafront.client;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.Window;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import java.io.File;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Camera;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.network.chat.Component;
 
 /**
- * Client-side utilities for StrataFront, including the seamless 360-degree
- * title-screen panorama capture command ({@code /sfpanorama}).
+ * Client-side utilities for StrataFront, including a Sodium/Iris-safe tick-paced
+ * 360-degree title-screen panorama capture command ({@code /sfpanorama [warmupTicks]}).
+ *
+ * <p>Unlike vanilla's single-frame synchronous {@code grabPanoramixScreenshot}, this rotates
+ * the camera one face at a time and waits several full rendered ticks per direction so Sodium
+ * finishes frustum/chunk visibility updates and Iris settles shader reflections &amp; TAA cleanly
+ * before capturing each 2x-supersampled {@code 2048 -> 1024} face.</p>
  */
 public final class StratafrontClient implements ClientModInitializer {
+    private static final int DEFAULT_WARMUP_TICKS = 10;
+    private static final int CAPTURE_RENDER_SIZE = 2048;
+    private static final int CAPTURE_DOWNSCALE = 2; // 2048 / 2 = crisp 1024x1024
+
+    private static PanoramaSession activeSession;
+
+    private static final class PanoramaSession {
+        final FabricClientCommandSource source;
+        final float origYaw;
+        final float origPitch;
+        final float baseYaw;
+        final int warmupTicks;
+        int face = 0;
+        int ticksOnFace = 0;
+
+        PanoramaSession(FabricClientCommandSource source, float origYaw, float origPitch, int warmupTicks) {
+            this.source = source;
+            this.origYaw = origYaw;
+            this.origPitch = origPitch;
+            this.baseYaw = origYaw;
+            this.warmupTicks = warmupTicks;
+        }
+    }
+
     @Override
     public void onInitializeClient() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             dispatcher.register(ClientCommands.literal("sfpanorama")
-                .executes(ctx -> capturePanorama(ctx.getSource())));
+                .executes(ctx -> startPanorama(ctx.getSource(), DEFAULT_WARMUP_TICKS))
+                .then(ClientCommands.argument("warmupTicks", IntegerArgumentType.integer(2, 40))
+                    .executes(ctx -> startPanorama(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "warmupTicks")))));
             dispatcher.register(ClientCommands.literal("stratafront_panorama")
-                .executes(ctx -> capturePanorama(ctx.getSource())));
+                .executes(ctx -> startPanorama(ctx.getSource(), DEFAULT_WARMUP_TICKS)));
         });
+
+        ClientTickEvents.END_CLIENT_TICK.register(StratafrontClient::onClientTick);
     }
 
-    private static int capturePanorama(FabricClientCommandSource source) {
+    private static int startPanorama(FabricClientCommandSource source, int warmupTicks) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) {
             source.sendError(Component.literal("StrataFront: нужно находиться в мире, чтобы снять панораму."));
             return 0;
         }
-        source.sendFeedback(Component.literal("StrataFront: снимаю бесшовную 360° панораму (6 граней 1024×1024)...")
+        if (activeSession != null) {
+            source.sendError(Component.literal("StrataFront: съёмка панорамы уже идёт, подожди пару секунд."));
+            return 0;
+        }
+        activeSession = new PanoramaSession(source, mc.player.getYRot(), mc.player.getXRot(), warmupTicks);
+        source.sendFeedback(Component.literal(
+            "StrataFront: снимаю 360° панораму пошагово (" + warmupTicks
+                + " тиков прогрева на грань для Sodium/Iris) — не двигай мышкой ~3 сек...")
             .withStyle(ChatFormatting.AQUA));
-
-        mc.execute(() -> {
-            try {
-                File gameDir = mc.gameDirectory;
-                // grabPanoramixScreenshot renders only the world (renderLevel, no HUD), 4x supersampled 4096->1024
-                Component result = mc.grabPanoramixScreenshot(gameDir);
-                File outDir = new File(gameDir, "screenshots");
-                source.sendFeedback(result);
-                source.sendFeedback(
-                    Component.literal("Панорама сохранена (panorama_0..5.png) в: " + outDir.getAbsolutePath())
-                        .withStyle(ChatFormatting.GREEN));
-            } catch (Throwable t) {
-                source.sendError(Component.literal("Ошибка съёмки панорамы: " + t.getMessage()));
-            }
-        });
         return 1;
+    }
+
+    private static void onClientTick(Minecraft mc) {
+        PanoramaSession s = activeSession;
+        if (s == null) return;
+        if (mc.player == null || mc.level == null) {
+            activeSession = null;
+            return;
+        }
+
+        float yaw = faceYaw(s.baseYaw, s.face);
+        float pitch = facePitch(s.face);
+        lockCamera(mc, yaw, pitch);
+
+        s.ticksOnFace++;
+        if (s.ticksOnFace < s.warmupTicks) {
+            return;
+        }
+
+        try {
+            captureFace(mc, s.face);
+        } catch (Throwable t) {
+            restoreCamera(mc, s.origYaw, s.origPitch);
+            s.source.sendError(Component.literal("Ошибка съёмки грани " + s.face + ": " + t.getMessage()));
+            activeSession = null;
+            return;
+        }
+
+        s.face++;
+        s.ticksOnFace = 0;
+
+        if (s.face >= 6) {
+            restoreCamera(mc, s.origYaw, s.origPitch);
+            File outDir = new File(mc.gameDirectory, "screenshots");
+            s.source.sendFeedback(Component.literal(
+                "Готово! Бесшовная панорама (panorama_0..5.png, 1024×1024) сохранена в: " + outDir.getAbsolutePath())
+                .withStyle(ChatFormatting.GREEN));
+            activeSession = null;
+        } else {
+            // Immediately aim at next face so the very next rendered frame starts warming up Sodium/Iris
+            lockCamera(mc, faceYaw(s.baseYaw, s.face), facePitch(s.face));
+        }
+    }
+
+    private static void captureFace(Minecraft mc, int face) {
+        Window window = mc.getWindow();
+        GameRenderer gameRenderer = mc.gameRenderer;
+        RenderTarget target = gameRenderer.mainRenderTarget();
+        Camera camera = gameRenderer.mainCamera();
+        int origW = window.getWidth();
+        int origH = window.getHeight();
+
+        try {
+            gameRenderer.setRenderBlockOutline(false);
+            camera.enablePanoramicMode();
+            window.setWidth(CAPTURE_RENDER_SIZE);
+            window.setHeight(CAPTURE_RENDER_SIZE);
+            target.resize(CAPTURE_RENDER_SIZE, CAPTURE_RENDER_SIZE);
+
+            // Render two passes at the square capture resolution so Iris shader FBOs resize & settle cleanly
+            for (int pass = 0; pass < 2; pass++) {
+                gameRenderer.update(DeltaTracker.ONE);
+                gameRenderer.extract(DeltaTracker.ONE, true);
+                gameRenderer.renderLevel();
+            }
+
+            Screenshot.grab(mc.gameDirectory, "panorama_" + face + ".png", target, CAPTURE_DOWNSCALE, msg -> {});
+        } finally {
+            camera.disablePanoramicMode();
+            gameRenderer.setRenderBlockOutline(true);
+            window.setWidth(origW);
+            window.setHeight(origH);
+            target.resize(origW, origH);
+        }
+    }
+
+    private static void lockCamera(Minecraft mc, float yaw, float pitch) {
+        mc.player.setYRot(yaw);
+        mc.player.setXRot(pitch);
+        mc.player.yRotO = yaw;
+        mc.player.xRotO = pitch;
+    }
+
+    private static void restoreCamera(Minecraft mc, float yaw, float pitch) {
+        if (mc.player != null) {
+            lockCamera(mc, yaw, pitch);
+        }
+    }
+
+    private static float faceYaw(float baseYaw, int face) {
+        return switch (face) {
+            case 1 -> (baseYaw + 90.0f) % 360.0f;
+            case 2 -> (baseYaw + 180.0f) % 360.0f;
+            case 3 -> (baseYaw - 90.0f) % 360.0f;
+            default -> baseYaw;
+        };
+    }
+
+    private static float facePitch(int face) {
+        return switch (face) {
+            case 4 -> -90.0f;
+            case 5 -> 90.0f;
+            default -> 0.0f;
+        };
     }
 }

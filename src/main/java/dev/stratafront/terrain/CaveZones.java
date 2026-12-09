@@ -1,0 +1,56 @@
+package dev.stratafront.terrain;
+
+import static dev.stratafront.terrain.TerrainNoise.*;
+
+/** Stable climate provinces sampled once per column, with zones selected by relative depth. */
+public record CaveZones(TerrainEngine.Column surface, WorldBounds bounds, CaveZoneSettings settings,
+                        double patch, double geothermal, double activity, double flora) {
+    public static CaveZones sample(long seed, int x, int z, TerrainEngine.Column surface,
+                                   WorldBounds bounds, CaveZoneSettings settings) {
+        return new CaveZones(surface, bounds, settings,
+            clamp(0.5 + 0.5 * simplex(seed + 5003, x, z, 260), 0, 1),
+            0.76 * noise(seed + 5011, x, z, 310) + 0.24 * surface.fold(),
+            0.65 * noise(seed + 5013, x, z, 248) + 0.35 * surface.mineral(),
+            noise(seed + 5039, x, z, 12));
+    }
+
+    public Zone at(int y, boolean megacavern) {
+        if (megacavern) return Zone.MEGA;
+        double depth = (surface.height() - (double) y) / (surface.height() - (double) bounds.minY());
+        var weights = settings.weights();
+        if (patch < weights.glacial() && surface.height() - bounds.seaLevel() >= settings.alpineRelief()) {
+            boolean highAlpine = y >= bounds.seaLevel() + 260 && surface.temperature() <= settings.coldThreshold() + 0.25;
+            boolean normalAlpine = depth < 0.82 && surface.temperature() <= settings.coldThreshold();
+            if (highAlpine || normalAlpine) return Zone.GLACIAL;
+        }
+        if (patch < weights.geothermal() && depth > 0.29 && geothermal >= settings.geothermalThreshold()) return Zone.THERMAL;
+        double humidity = surface.humidity() + 0.40 * surface.riverInfluence() + 0.12 * flora;
+        if (patch < weights.wet() && (humidity >= settings.wetThreshold() || surface.underground().present())) return Zone.WET;
+        if (patch < weights.dry() && humidity < settings.dryThreshold()) return Zone.DRY;
+        if (patch < weights.rich() && depth >= settings.richDepth() && activity > -0.10) return Zone.RICH;
+        return Zone.NEUTRAL;
+    }
+
+    public enum Zone { NEUTRAL, WET, DRY, RICH, GLACIAL, THERMAL, MEGA }
+
+    /** Pure-Java surface-to-cave climate coupling (no Pale Caves — Pale Garden is excluded). */
+    public enum SurfaceCaveStyle { NONE, SANDY, LUSH, GLACIAL }
+
+    public static SurfaceCaveStyle surfaceCaveStyle(BiomeKind biome) {
+        return switch (biome) {
+            case DESERT, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> SurfaceCaveStyle.SANDY;
+            case FOREST, BIRCH_FOREST, DARK_FOREST, FLOWER_FOREST, JUNGLE, BAMBOO_JUNGLE,
+                 TSINGY_SPIRES, SWAMP, MANGROVE_SWAMP, YOSEMITE_VALLEY, DESERT_OASIS -> SurfaceCaveStyle.LUSH;
+            case SNOWY_PLAINS, SNOWY_TAIGA, FROZEN_PEAKS, FROZEN_OCEAN, FROZEN_RIVER -> SurfaceCaveStyle.GLACIAL;
+            default -> SurfaceCaveStyle.NONE;
+        };
+    }
+
+    public static Zone coupledZone(Zone base, SurfaceCaveStyle style, int y, boolean mega) {
+        if (mega || base == Zone.THERMAL || base == Zone.RICH) return base;
+        if (style == SurfaceCaveStyle.GLACIAL && y >= 8) return Zone.GLACIAL;
+        if (style == SurfaceCaveStyle.LUSH && y >= -8 && base != Zone.GLACIAL) return Zone.WET;
+        if (style == SurfaceCaveStyle.SANDY && y >= 4) return Zone.DRY;
+        return base;
+    }
+}

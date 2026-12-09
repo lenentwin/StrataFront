@@ -1,0 +1,133 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
+def generatedRecipeAdvancements = layout.buildDirectory.dir('generated/recipeAdvancements')
+
+tasks.register('generateRecipeAdvancements') {
+    dependsOn(
+        'generateSizedWoodResources',
+        'generateGroundClutterResources',
+        'generateExtendedClutterResources',
+        'generateStrataOreResources',
+        'generateWetlandReedResources',
+        'generateCustomBiomeResources'
+    )
+    outputs.dir(generatedRecipeAdvancements)
+
+    doLast {
+        String ns = 'stratafront_wgo'
+        File outRoot = generatedRecipeAdvancements.get().asFile
+        if (outRoot.exists()) outRoot.deleteDir()
+
+        def slurper = new JsonSlurper()
+        def recipeDirs = [
+            file("src/main/resources/data/${ns}/recipe"),
+            layout.buildDirectory.dir("generated/sizedWood/data/${ns}/recipe").get().asFile,
+            layout.buildDirectory.dir("generated/groundClutter/data/${ns}/recipe").get().asFile,
+            layout.buildDirectory.dir("generated/extendedClutter/data/${ns}/recipe").get().asFile,
+            layout.buildDirectory.dir("generated/strataOres/data/${ns}/recipe").get().asFile,
+            layout.buildDirectory.dir("generated/wetlandReeds/data/${ns}/recipe").get().asFile
+        ]
+
+        def collectItems = null
+        collectItems = { Object node, Set<String> sink ->
+            if (node == null) return
+            if (node instanceof String) {
+                if (!node.isBlank()) sink.add(node)
+            } else if (node instanceof Collection) {
+                node.each { collectItems(it, sink) }
+            } else if (node instanceof Map) {
+                if (node.containsKey('item') && node.item instanceof String) {
+                    sink.add(node.item as String)
+                }
+                if (node.containsKey('tag') && node.tag instanceof String) {
+                    String t = node.tag as String
+                    sink.add(t.startsWith('#') ? t : "#${t}")
+                }
+                if (node.containsKey('items')) {
+                    collectItems(node.items, sink)
+                }
+            }
+        }
+
+        int generatedCount = 0
+        recipeDirs.each { File dir ->
+            if (!dir.exists() || !dir.isDirectory()) return
+            dir.listFiles()?.findAll { it.isFile() && it.name.endsWith('.json') }?.each { File recipeFile ->
+                def json = slurper.parse(recipeFile)
+                if (!(json instanceof Map)) return
+
+                Set<String> items = new LinkedHashSet<>()
+                if (json.containsKey('ingredients')) {
+                    collectItems(json.ingredients, items)
+                }
+                if (json.containsKey('ingredient')) {
+                    collectItems(json.ingredient, items)
+                }
+                if (json.containsKey('key') && json.key instanceof Map) {
+                    (json.key as Map).values().each { collectItems(it, items) }
+                }
+                if (items.isEmpty()) return
+
+                String recipeName = recipeFile.name.substring(0, recipeFile.name.length() - 5)
+                String recipeId = "${ns}:${recipeName}"
+                String category = (json.category instanceof String && !((String) json.category).isBlank())
+                    ? (json.category as String)
+                    : 'misc'
+                // Match vanilla advancement recipe subdirectories
+                String advDir = switch (category) {
+                    case 'building' -> 'building_blocks'
+                    case 'blocks' -> 'building_blocks'
+                    case 'redstone' -> 'redstone'
+                    case 'equipment' -> 'combat'
+                    case 'food' -> 'food'
+                    default -> 'misc'
+                }
+
+                Map<String, Object> criteria = new LinkedHashMap<>()
+                List<String> reqRow = new ArrayList<>()
+                criteria.put('has_the_recipe', [
+                    trigger: 'minecraft:recipe_unlocked',
+                    conditions: [
+                        recipes: recipeId
+                    ]
+                ])
+                reqRow.add('has_the_recipe')
+
+                int idx = 0
+                items.each { String itemOrTag ->
+                    String key = "has_ingredient_${idx++}"
+                    criteria.put(key, [
+                        trigger: 'minecraft:inventory_changed',
+                        conditions: [
+                            items: [[
+                                items: itemOrTag
+                            ]]
+                        ]
+                    ])
+                    reqRow.add(key)
+                }
+
+                Map<String, Object> advancement = [
+                    parent: 'minecraft:recipes/root',
+                    criteria: criteria,
+                    requirements: [reqRow],
+                    rewards: [
+                        recipes: [recipeId]
+                    ]
+                ]
+
+                File outFile = new File(outRoot, "data/${ns}/advancement/recipes/${advDir}/${recipeName}.json")
+                outFile.parentFile.mkdirs()
+                outFile.setText(JsonOutput.prettyPrint(JsonOutput.toJson(advancement)), 'UTF-8')
+                generatedCount++
+            }
+        }
+        logger.lifecycle("Generated ${generatedCount} StrataFront recipe-unlock advancements (on ingredient pickup).")
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn('generateRecipeAdvancements')
+    from(generatedRecipeAdvancements)
+}

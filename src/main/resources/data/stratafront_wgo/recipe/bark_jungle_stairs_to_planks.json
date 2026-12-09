@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "building",
+  "group": "stratafront_wgo:reclaimed_bark",
+  "ingredients": [
+    "stratafront_wgo:bark_jungle_stairs"
+  ],
+  "result": {
+    "id": "minecraft:jungle_planks",
+    "count": 3
+  }
+}

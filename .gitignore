@@ -1,0 +1,42 @@
+# Gradle & build outputs
+.gradle/
+build/
+out/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local dev / QA / runtime profiles
+.work/
+run/
+run-packaged/
+logs/
+mods/
+*.log
+*.log.gz
+hs_err_pid*.log
+replay_pid*.log
+
+# Compiled archives outside wrapper
+*.jar
+*.war
+*.nar
+*.ear
+*.zip
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDEs & editors
+.idea/
+.vscode/
+.settings/
+.classpath
+.project
+*.iml
+*.ipr
+*.iws
+*.swp
+*.swo
+*~
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,302 @@
+import groovy.json.JsonOutput
+
+def generatedClutter = layout.buildDirectory.dir('generated/groundClutter')
+
+tasks.register('generateGroundClutterResources') {
+    outputs.dir(generatedClutter)
+    doLast {
+        project.delete(generatedClutter)
+        def write = { String path, Map value ->
+            def file = generatedClutter.get().file(path).asFile
+            file.parentFile.mkdirs()
+            file.setText(JsonOutput.toJson(value) + '\n', 'UTF-8')
+        }
+
+        def ns = 'stratafront_wgo'
+        def assets = "assets/${ns}"
+        def data = "data/${ns}"
+
+        def rnd = { seed ->
+            long z = seed as long
+            z = (z ^ (z >>> 30)) * 0xbf58476d1ce4e5b9L
+            z = (z ^ (z >>> 27)) * 0x94d049bb133111ebL
+            z ^ (z >>> 31)
+        }
+        def unit = { h -> (((h as long) >>> 11) & 0x1fffffffffffffL) / (double) (1L << 53) }
+        def r1 = { v -> Math.round((v as double) * 10.0) / 10.0 }
+        def clamp16 = { v -> Math.max(0.2, Math.min(15.8, v as double)) }
+
+        def makeBox = { List from, List to, String texKey, Double angleY = null, List origin = null ->
+            double fx = r1(clamp16(from[0] as double))
+            double fy = r1(Math.max(0.0, Math.min(15.8, from[1] as double)))
+            double fz = r1(clamp16(from[2] as double))
+            double tx = r1(clamp16(to[0] as double))
+            double ty = r1(Math.max(fy + 0.4, Math.min(16.0, to[1] as double)))
+            double tz = r1(clamp16(to[2] as double))
+            if (tx <= fx + 0.3) tx = r1(Math.min(15.9, fx + 0.8))
+            if (tz <= fz + 0.3) tz = r1(Math.min(15.9, fz + 0.8))
+            def u0 = r1(Math.max(0.0, Math.min(12.0, fx)))
+            def v0 = r1(Math.max(0.0, Math.min(12.0, fz)))
+            def u1 = r1(Math.min(16.0, u0 + Math.max(1.5, tx - fx)))
+            def v1 = r1(Math.min(16.0, v0 + Math.max(1.5, tz - fz)))
+            def hUv = r1(Math.min(16.0, Math.max(1.5, ty - fy)))
+            def faces = [
+                down:  [texture: "#${texKey}", uv: [u0, v0, u1, v1]],
+                up:    [texture: "#${texKey}", uv: [u0, v0, u1, v1]],
+                north: [texture: "#${texKey}", uv: [u0, 0.0, u1, hUv]],
+                south: [texture: "#${texKey}", uv: [u0, 0.0, u1, hUv]],
+                west:  [texture: "#${texKey}", uv: [v0, 0.0, v1, hUv]],
+                east:  [texture: "#${texKey}", uv: [v0, 0.0, v1, hUv]]
+            ]
+            def el = [from: [fx, fy, fz], to: [tx, ty, tz], faces: faces]
+            if (angleY != null && angleY != 0.0) {
+                el.rotation = [
+                    origin: origin ?: [r1((fx + tx) * 0.5), r1(fy), r1((fz + tz) * 0.5)],
+                    axis: 'y',
+                    angle: angleY
+                ]
+            }
+            el
+        }
+
+        def angles = [-45.0, -22.5, 0.0, 22.5, 45.0]
+        def twigAngles = [-45.0, -22.5, 22.5, 45.0]
+
+        // 8 well-spaced anchor slots per layout variant (v0..v2), guaranteeing no overlapping clumps
+        def pebbleAnchors = [
+            [[7.8, 8.2], [4.2, 5.1], [11.6, 10.9], [4.5, 11.8], [11.9, 4.3], [8.3, 3.2], [7.2, 12.9], [2.9, 8.5]],
+            [[8.4, 7.4], [11.5, 5.4], [4.4, 10.8], [11.3, 12.1], [4.1, 4.2], [13.1, 8.6], [7.6, 12.4], [7.4, 3.1]],
+            [[7.3, 8.7], [5.1, 4.3], [11.8, 7.9], [8.5, 12.7], [10.9, 3.8], [3.4, 8.1], [12.1, 11.7], [4.6, 12.4]]
+        ]
+
+        def scatter4Anchors = [
+            [[8.0, 8.0], [4.6, 5.0], [11.6, 10.8], [5.2, 11.8]],
+            [[7.6, 8.4], [11.2, 5.2], [4.8, 10.9], [11.4, 11.6]],
+            [[8.4, 7.5], [5.0, 4.8], [11.5, 8.6], [6.4, 12.2]]
+        ]
+
+        def buildPebbleElements = { count, variant, baseSeed, texCount ->
+            def els = []
+            def slots = pebbleAnchors[variant as int]
+            for (int i = 0; i < (count as int); i++) {
+                long h = rnd((baseSeed as long) + (variant as long) * 131L + i * 37L) as long
+                double cx = slots[i][0] + (unit(h) - 0.5) * 1.4
+                double cz = slots[i][1] + (unit(rnd(h + 1)) - 0.5) * 1.4
+                double w = (i == 0 ? 2.6 : 1.7) + unit(rnd(h + 2)) * (i < 2 ? 1.5 : 1.3)
+                double d = (i == 0 ? 2.3 : 1.6) + unit(rnd(h + 3)) * (i < 2 ? 1.4 : 1.2)
+                double height = (i == 0 ? 1.3 : 0.9) + unit(rnd(h + 4)) * 0.9
+                double ang = angles[(int) (Math.abs(rnd(h + 5)) % angles.size())]
+                String tk = "t${Math.abs(rnd(h + 6)) % texCount}"
+                def orig = [r1(cx), 0.0, r1(cz)]
+                els << makeBox([cx - w * 0.5, 0.0, cz - d * 0.5], [cx + w * 0.5, height, cz + d * 0.5], tk, ang, orig)
+                // Add beveled top cap on larger pebbles so they look genuinely rounded in 3D
+                if (w >= 2.6 && d >= 2.3) {
+                    double capH = height + 0.5 + unit(rnd(h + 7)) * 0.4
+                    els << makeBox([cx - w * 0.34, height, cz - d * 0.34], [cx + w * 0.34, capH, cz + d * 0.34], tk, ang, orig)
+                }
+            }
+            els
+        }
+
+        def buildTwigElements = { count, variant, baseSeed, texCount ->
+            def els = []
+            def slots = scatter4Anchors[variant as int]
+            for (int i = 0; i < (count as int); i++) {
+                long h = rnd((baseSeed as long) + (variant as long) * 173L + i * 53L) as long
+                double cx = slots[i][0] + (unit(h) - 0.5) * 1.6
+                double cz = slots[i][1] + (unit(rnd(h + 1)) - 0.5) * 1.6
+                double len = 6.2 + unit(rnd(h + 2)) * 3.8
+                double thick = 1.0 + unit(rnd(h + 3)) * 0.45
+                double y0 = (i == 1 && count >= 2) ? 0.5 : 0.0
+                double ang = twigAngles[(int) (Math.abs(rnd(h + 4)) % twigAngles.size())]
+                String tk = "t${Math.abs(rnd(h + 5)) % texCount}"
+                boolean alongX = (rnd(h + 6) & 1L) == 0L
+                def orig = [r1(cx), r1(y0), r1(cz)]
+                if (alongX) {
+                    els << makeBox([cx - len * 0.5, y0, cz - thick * 0.5], [cx + len * 0.5, y0 + thick, cz + thick * 0.5], tk, ang, orig)
+                    // Small forked side twig
+                    double forkX = cx + (unit(rnd(h + 7)) - 0.5) * (len * 0.35)
+                    double forkLen = 2.0 + unit(rnd(h + 8)) * 1.8
+                    double dir = (rnd(h + 9) & 1L) == 0L ? 1.0 : -1.0
+                    els << makeBox([forkX - 0.45, y0, Math.min(cz, cz + dir * forkLen)],
+                        [forkX + 0.45, y0 + thick * 0.85, Math.max(cz, cz + dir * forkLen)], tk, ang, orig)
+                } else {
+                    els << makeBox([cx - thick * 0.5, y0, cz - len * 0.5], [cx + thick * 0.5, y0 + thick, cz + len * 0.5], tk, ang, orig)
+                    double forkZ = cz + (unit(rnd(h + 7)) - 0.5) * (len * 0.35)
+                    double forkLen = 2.0 + unit(rnd(h + 8)) * 1.8
+                    double dir = (rnd(h + 9) & 1L) == 0L ? 1.0 : -1.0
+                    els << makeBox([Math.min(cx, cx + dir * forkLen), y0, forkZ - 0.45],
+                        [Math.max(cx, cx + dir * forkLen), y0 + thick * 0.85, forkZ + 0.45], tk, ang, orig)
+                }
+            }
+            els
+        }
+
+        def buildPineconeElements = { count, variant, baseSeed, texCount ->
+            def els = []
+            def slots = scatter4Anchors[variant as int]
+            for (int i = 0; i < (count as int); i++) {
+                long h = rnd((baseSeed as long) + (variant as long) * 197L + i * 61L) as long
+                double cx = slots[i][0] + (unit(h) - 0.5) * 1.8
+                double cz = slots[i][1] + (unit(rnd(h + 1)) - 0.5) * 1.8
+                double ang = angles[(int) (Math.abs(rnd(h + 2)) % angles.size())]
+                String tk0 = "t${Math.abs(rnd(h + 3)) % texCount}"
+                String tk1 = "t${(Math.abs(rnd(h + 3)) + 1) % texCount}"
+                def orig = [r1(cx), 0.0, r1(cz)]
+                // Lying 3-tier pinecone silhouette: base -> fat scaled body -> tapered tip
+                els << makeBox([cx - 0.9, 0.0, cz - 1.7], [cx + 0.9, 1.5, cz - 0.5], tk1, ang, orig)
+                els << makeBox([cx - 1.3, 0.0, cz - 0.7], [cx + 1.3, 2.2, cz + 1.0], tk0, ang, orig)
+                els << makeBox([cx - 0.8, 0.3, cz + 0.9], [cx + 0.8, 1.6, cz + 1.9], tk1, ang, orig)
+            }
+            els
+        }
+
+        def buildSeashellElements = { count, variant, baseSeed, texCount ->
+            def els = []
+            def slots = scatter4Anchors[variant as int]
+            for (int i = 0; i < (count as int); i++) {
+                long h = rnd((baseSeed as long) + (variant as long) * 211L + i * 71L) as long
+                double cx = slots[i][0] + (unit(h) - 0.5) * 1.8
+                double cz = slots[i][1] + (unit(rnd(h + 1)) - 0.5) * 1.8
+                double ang = angles[(int) (Math.abs(rnd(h + 2)) % angles.size())]
+                String tk = "t${Math.abs(rnd(h + 3)) % texCount}"
+                String accent = "t${(Math.abs(rnd(h + 3)) + 1) % texCount}"
+                def orig = [r1(cx), 0.0, r1(cz)]
+                if ((i + variant) % 2 == 0) {
+                    // Fan scallop shell
+                    els << makeBox([cx - 1.7, 0.0, cz - 0.6], [cx + 1.7, 0.9, cz + 1.5], tk, ang, orig)
+                    els << makeBox([cx - 1.0, 0.0, cz - 1.5], [cx + 1.0, 1.3, cz + 0.8], accent, ang, orig)
+                } else {
+                    // Spiral conch shell
+                    els << makeBox([cx - 1.2, 0.0, cz - 1.3], [cx + 1.2, 1.7, cz + 0.5], tk, ang, orig)
+                    els << makeBox([cx - 0.8, 0.0, cz + 0.4], [cx + 0.8, 1.3, cz + 1.5], accent, ang, orig)
+                    els << makeBox([cx - 0.5, 0.2, cz + 1.4], [cx + 0.5, 0.9, cz + 2.2], tk, ang, orig)
+                }
+            }
+            els
+        }
+
+        def defs = [
+            [id: 'stone_pebbles', max: 8, kind: 'pebble', seed: 101L,
+             textures: ['minecraft:block/stone', 'minecraft:block/andesite', 'minecraft:block/cobblestone'],
+             craftOut: 'minecraft:cobblestone', craftCount: 4, craftOutCount: 1],
+            [id: 'river_pebbles', max: 8, kind: 'pebble', seed: 202L,
+             textures: ['minecraft:block/andesite', 'minecraft:block/gravel', 'minecraft:block/tuff', 'minecraft:block/calcite'],
+             craftOut: 'minecraft:gravel', craftCount: 4, craftOutCount: 1],
+            [id: 'mossy_pebbles', max: 8, kind: 'pebble', seed: 303L,
+             textures: ['minecraft:block/mossy_cobblestone', 'minecraft:block/andesite', 'minecraft:block/moss_block'],
+             craftOut: 'minecraft:mossy_cobblestone', craftCount: 4, craftOutCount: 1],
+            [id: 'deepslate_pebbles', max: 8, kind: 'pebble', seed: 404L,
+             textures: ['minecraft:block/deepslate', 'minecraft:block/cobbled_deepslate', 'minecraft:block/tuff'],
+             craftOut: 'minecraft:cobbled_deepslate', craftCount: 4, craftOutCount: 1],
+            [id: 'sandstone_pebbles', max: 8, kind: 'pebble', seed: 505L,
+             textures: ['minecraft:block/sandstone_top', 'minecraft:block/sandstone_bottom', 'minecraft:block/terracotta'],
+             craftOut: 'minecraft:sandstone', craftCount: 4, craftOutCount: 1],
+            [id: 'fallen_twigs', max: 4, kind: 'twig', seed: 606L,
+             textures: ['minecraft:block/oak_log', 'minecraft:block/spruce_log', 'minecraft:block/dark_oak_log'],
+             craftOut: 'minecraft:stick', craftCount: 1, craftOutCount: 1],
+            [id: 'pinecones', max: 4, kind: 'pinecone', seed: 707L,
+             textures: ['minecraft:block/spruce_log', 'minecraft:block/dark_oak_log'],
+             craftOut: 'minecraft:brown_dye', craftCount: 1, craftOutCount: 1],
+            [id: 'seashells', max: 4, kind: 'seashell', seed: 808L,
+             textures: ['minecraft:block/calcite', 'minecraft:block/bone_block_side', 'minecraft:block/pink_terracotta', 'minecraft:block/white_terracotta'],
+             craftOut: 'minecraft:bone_meal', craftCount: 2, craftOutCount: 1]
+        ]
+
+        defs.each { spec ->
+            String id = spec.id
+            int max = spec.max as int
+            List<String> texList = spec.textures as List<String>
+            def texMap = [particle: texList[0]]
+            texList.eachWithIndex { String tex, int idx -> texMap["t${idx}"] = tex }
+
+            def variants = [:]
+            for (int c = 1; c <= max; c++) {
+                def choices = []
+                for (int v = 0; v < 3; v++) {
+                    String modelName = "${id}_${c}_v${v}"
+                    def elements = switch (spec.kind) {
+                        case 'pebble' -> buildPebbleElements(c, v, spec.seed as long, texList.size())
+                        case 'twig' -> buildTwigElements(c, v, spec.seed as long, texList.size())
+                        case 'pinecone' -> buildPineconeElements(c, v, spec.seed as long, texList.size())
+                        default -> buildSeashellElements(c, v, spec.seed as long, texList.size())
+                    }
+                    write("${assets}/models/block/${modelName}.json", [
+                        ambientocclusion: false,
+                        textures: texMap,
+                        elements: elements
+                    ])
+                    [0, 90, 180, 270].each { int rot ->
+                        def entry = [model: "${ns}:block/${modelName}"]
+                        if (rot != 0) entry.y = rot
+                        choices << entry
+                    }
+                }
+                variants["count=${c},waterlogged=false"] = choices
+                variants["count=${c},waterlogged=true"] = choices
+            }
+            write("${assets}/blockstates/${id}.json", [variants: variants])
+
+            // Item 3D model: centered, scaled nicely for GUI / hand / ground
+            int itemPreviewCount = spec.kind == 'pebble' ? 3 : 2
+            String parentBlockModel = "${ns}:block/${id}_${itemPreviewCount}_v0"
+            def itemScale = spec.kind == 'twig' ? 1.55 : 2.15
+            write("${assets}/models/item/${id}.json", [
+                parent: parentBlockModel,
+                display: [
+                    gui: [rotation: [35, 45, 0], translation: [0, 9.5, 0], scale: [itemScale, itemScale, itemScale]],
+                    ground: [rotation: [0, 0, 0], translation: [0, 5.5, 0], scale: [1.35, 1.35, 1.35]],
+                    fixed: [rotation: [90, 0, 0], translation: [0, 0, -9.0], scale: [1.8, 1.8, 1.8]],
+                    firstperson_righthand: [rotation: [20, 35, 0], translation: [0.5, 5.5, 0], scale: [1.05, 1.05, 1.05]],
+                    firstperson_lefthand: [rotation: [20, 35, 0], translation: [0.5, 5.5, 0], scale: [1.05, 1.05, 1.05]],
+                    thirdperson_righthand: [rotation: [55, 30, 0], translation: [0, 5.0, 3.0], scale: [1.15, 1.15, 1.15]],
+                    thirdperson_lefthand: [rotation: [55, 30, 0], translation: [0, 5.0, 3.0], scale: [1.15, 1.15, 1.15]]
+                ]
+            ])
+            write("${assets}/items/${id}.json", [
+                model: [type: 'minecraft:model', model: "${ns}:item/${id}"]
+            ])
+
+            // Loot table (Minecraft 26.3 format): drops exact count 1..max
+            def modifiers = []
+            for (int c = 2; c <= max; c++) {
+                modifiers << [
+                    type: 'minecraft:set_count',
+                    condition: [
+                        type: 'minecraft:match_block',
+                        blocks: "${ns}:${id}",
+                        state: [count: Integer.toString(c)]
+                    ],
+                    count: c
+                ]
+            }
+            modifiers << [type: 'minecraft:explosion_decay']
+            write("${data}/loot_table/blocks/${id}.json", [
+                type: 'minecraft:block',
+                pools: [[
+                    rolls: 1,
+                    entries: [[
+                        type: 'minecraft:item',
+                        name: "${ns}:${id}",
+                        modifier: modifiers
+                    ]]
+                ]],
+                random_sequence: "${ns}:blocks/${id}"
+            ])
+
+            // Practical shapeless crafting recipe
+            def ingredients = (1..(spec.craftCount as int)).collect { "${ns}:${id}" }
+            write("${data}/recipe/${id}_craft.json", [
+                type: 'minecraft:crafting_shapeless',
+                category: 'misc',
+                ingredients: ingredients,
+                result: [id: spec.craftOut, count: spec.craftOutCount]
+            ])
+        }
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn('generateGroundClutterResources')
+    from(generatedClutter)
+}

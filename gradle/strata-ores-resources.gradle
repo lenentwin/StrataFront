@@ -1,0 +1,207 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.awt.image.BufferedImage
+import java.util.zip.ZipFile
+import javax.imageio.ImageIO
+
+def generatedStrataOres = layout.buildDirectory.dir('generated/strataOres')
+
+tasks.register('generateStrataOreResources') {
+    outputs.dir(generatedStrataOres)
+    doLast {
+        project.delete(generatedStrataOres)
+        def mcVersion = project.property('minecraft_version').toString()
+        def clientJar = new File(gradle.gradleUserHomeDir, "caches/fabric-loom/${mcVersion}/minecraft-client.jar")
+        if (!clientJar.isFile()) {
+            throw new GradleException("Could not locate vanilla Minecraft client JAR at ${clientJar}")
+        }
+
+        def ns = 'stratafront_wgo'
+        def assets = "assets/${ns}"
+        def data = "data/${ns}"
+        def slurper = new JsonSlurper()
+
+        def writeJson = { String path, Map value ->
+            def file = generatedStrataOres.get().file(path).asFile
+            file.parentFile.mkdirs()
+            file.setText(JsonOutput.toJson(value) + '\n', 'UTF-8')
+        }
+
+        def hosts = ['andesite', 'diorite', 'granite', 'cobblestone']
+        def ores = [
+            [id: 'coal',     tool: null,               smeltOut: 'minecraft:coal',         xp: 0.1, group: 'coal'],
+            [id: 'iron',     tool: 'needs_stone_tool', smeltOut: 'minecraft:iron_ingot',   xp: 0.7, group: 'iron_ingot'],
+            [id: 'copper',   tool: 'needs_stone_tool', smeltOut: 'minecraft:copper_ingot', xp: 0.7, group: 'copper_ingot'],
+            [id: 'gold',     tool: 'needs_iron_tool',  smeltOut: 'minecraft:gold_ingot',   xp: 1.0, group: 'gold_ingot'],
+            [id: 'redstone', tool: 'needs_iron_tool',  smeltOut: 'minecraft:redstone',     xp: 0.7, group: 'redstone'],
+            [id: 'lapis',    tool: 'needs_stone_tool', smeltOut: 'minecraft:lapis_lazuli', xp: 0.2, group: 'lapis_lazuli'],
+            [id: 'diamond',  tool: 'needs_iron_tool',  smeltOut: 'minecraft:diamond',      xp: 1.0, group: 'diamond'],
+            [id: 'emerald',  tool: 'needs_iron_tool',  smeltOut: 'minecraft:emerald',      xp: 1.0, group: 'emerald']
+        ]
+
+        def allPickaxe = []
+        def needsStone = []
+        def needsIron = []
+        def byOreTag = [:].withDefault { [] }
+
+        def zip = new ZipFile(clientJar)
+        try {
+            def readPng = { String name ->
+                def entry = zip.getEntry("assets/minecraft/textures/block/${name}.png")
+                if (entry == null) throw new GradleException("Missing vanilla texture: ${name}.png")
+                ImageIO.read(zip.getInputStream(entry))
+            }
+
+            Map<String, BufferedImage> hostImgs = [:]
+            hosts.each { h -> hostImgs[h] = readPng(h) }
+
+            ores.each { ore ->
+                String oreId = ore.id
+                BufferedImage oreImg = readPng("${oreId}_ore")
+                int w = oreImg.width
+                int h = oreImg.height
+
+                // Separate genuine vanilla ore nugget pixels directly from the sRGB indexed ore texture.
+                // (Avoid comparing against stone.png, which Java ImageIO decodes via TYPE_BYTE_GRAY ICC gamma!)
+                boolean[][] isOre = new boolean[h][w]
+                int[][] oreLum = new int[h][w]
+                for (int y = 0; y < h; y++) {
+                    for (int x = 0; x < w; x++) {
+                        int oRgb = oreImg.getRGB(x, y)
+                        int or_ = (oRgb >> 16) & 0xFF, og = (oRgb >> 8) & 0xFF, ob = oRgb & 0xFF
+                        int lum = (or_ + og + ob).intdiv(3)
+                        int chroma = Math.max(or_, Math.max(og, ob)) - Math.min(or_, Math.min(og, ob))
+                        oreLum[y][x] = lum
+                        // Coal nuggets are dark charcoal (<=90) against ~105..143 grey stone;
+                        // all 7 other vanilla ores have distinct color chroma (>=14) against neutral grey stone.
+                        isOre[y][x] = (oreId == 'coal') ? (lum <= 90) : (chroma >= 14)
+                    }
+                }
+
+                // Read vanilla 26.3 loot table template for exact Fortune + Silk Touch parity
+                def lootEntry = zip.getEntry("data/minecraft/loot_table/blocks/${oreId}_ore.json")
+                if (lootEntry == null) throw new GradleException("Missing vanilla loot table: ${oreId}_ore.json")
+                String lootTemplate = zip.getInputStream(lootEntry).getText('UTF-8')
+
+                hosts.each { hostId ->
+                    BufferedImage hostImg = hostImgs[hostId]
+                    BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+                    for (int y = 0; y < h; y++) {
+                        for (int x = 0; x < w; x++) {
+                            int oRgb = oreImg.getRGB(x, y)
+                            int hRgb = hostImg.getRGB(x, y)
+                            int or_ = (oRgb >> 16) & 0xFF, og = (oRgb >> 8) & 0xFF, ob = oRgb & 0xFF
+                            int hr = (hRgb >> 16) & 0xFF, hg = (hRgb >> 8) & 0xFF, hb = hRgb & 0xFF
+
+                            if (isOre[y][x]) {
+                                // Genuine ore nugget pixel -> crisp vanilla ore color
+                                out.setRGB(x, y, (0xFF << 24) | (or_ << 16) | (og << 8) | ob)
+                            } else {
+                                boolean adjOre = (x > 0 && isOre[y][x - 1]) || (x + 1 < w && isOre[y][x + 1])
+                                    || (y > 0 && isOre[y - 1][x]) || (y + 1 < h && isOre[y + 1][x])
+                                int oLum = oreLum[y][x]
+                                if (adjOre && oLum <= 112) {
+                                    // Recessed ambient-occlusion shadow rim hugging the vein -> darken host rock
+                                    double factor = Math.max(0.74, 0.86 - (112 - oLum) * 0.004)
+                                    int nr = (int) Math.max(0, Math.min(255, Math.round(hr * factor)))
+                                    int ng = (int) Math.max(0, Math.min(255, Math.round(hg * factor)))
+                                    int nb = (int) Math.max(0, Math.min(255, Math.round(hb * factor)))
+                                    out.setRGB(x, y, (0xFF << 24) | (nr << 16) | (ng << 8) | nb)
+                                } else if (adjOre && oLum >= 142) {
+                                    // Crisp bevel highlight right next to the vein -> gently brighten host rock
+                                    double boost = Math.min(1.16, 1.06 + (oLum - 142) * 0.004)
+                                    int nr = (int) Math.max(0, Math.min(255, Math.round(hr * boost)))
+                                    int ng = (int) Math.max(0, Math.min(255, Math.round(hg * boost)))
+                                    int nb = (int) Math.max(0, Math.min(255, Math.round(hb * boost)))
+                                    out.setRGB(x, y, (0xFF << 24) | (nr << 16) | (ng << 8) | nb)
+                                } else {
+                                    // 100% pure untouched host rock pixel (seamless match with surrounding strata!)
+                                    out.setRGB(x, y, (0xFF << 24) | (hr << 16) | (hg << 8) | hb)
+                                }
+                            }
+                        }
+                    }
+
+                    String blockId = "${hostId}_${oreId}_ore"
+                    def pngFile = generatedStrataOres.get().file("${assets}/textures/block/${blockId}.png").asFile
+                    pngFile.parentFile.mkdirs()
+                    ImageIO.write(out, 'PNG', pngFile)
+
+                    // Model, blockstate, item model, 26.3 item def
+                    writeJson("${assets}/models/block/${blockId}.json", [
+                        parent: 'minecraft:block/cube_all',
+                        textures: [all: "${ns}:block/${blockId}"]
+                    ])
+                    if (oreId == 'redstone') {
+                        writeJson("${assets}/blockstates/${blockId}.json", [
+                            variants: [
+                                'lit=false': [model: "${ns}:block/${blockId}"],
+                                'lit=true':  [model: "${ns}:block/${blockId}"]
+                            ]
+                        ])
+                    } else {
+                        writeJson("${assets}/blockstates/${blockId}.json", [
+                            variants: ['': [model: "${ns}:block/${blockId}"]]
+                        ])
+                    }
+                    writeJson("${assets}/models/item/${blockId}.json", [
+                        parent: "${ns}:block/${blockId}"
+                    ])
+                    writeJson("${assets}/items/${blockId}.json", [
+                        model: [type: 'minecraft:model', model: "${ns}:item/${blockId}"]
+                    ])
+
+                    // Exact vanilla 26.3 loot table (Fortune + Silk Touch self-drop)
+                    String patchedLoot = lootTemplate
+                        .replace("\"minecraft:${oreId}_ore\"", "\"${ns}:${blockId}\"")
+                        .replace("\"minecraft:blocks/${oreId}_ore\"", "\"${ns}:blocks/${blockId}\"")
+                    def lootFile = generatedStrataOres.get().file("${data}/loot_table/blocks/${blockId}.json").asFile
+                    lootFile.parentFile.mkdirs()
+                    lootFile.setText(patchedLoot, 'UTF-8')
+
+                    // Smelting & Blasting recipes (26.3 format)
+                    writeJson("${data}/recipe/${blockId}_smelting.json", [
+                        type: 'minecraft:smelting',
+                        cookingtime: 200,
+                        experience: ore.xp,
+                        group: ore.group,
+                        ingredient: "${ns}:${blockId}",
+                        result: [id: ore.smeltOut]
+                    ])
+                    writeJson("${data}/recipe/${blockId}_blasting.json", [
+                        type: 'minecraft:blasting',
+                        cookingtime: 100,
+                        experience: ore.xp,
+                        group: ore.group,
+                        ingredient: "${ns}:${blockId}",
+                        result: [id: ore.smeltOut]
+                    ])
+
+                    String fullId = "${ns}:${blockId}"
+                    allPickaxe << fullId
+                    if (ore.tool == 'needs_stone_tool') needsStone << fullId
+                    if (ore.tool == 'needs_iron_tool') needsIron << fullId
+                    byOreTag["${oreId}_ores"] << fullId
+                }
+            }
+        } finally {
+            zip.close()
+        }
+
+        // Mining level & ore compatibility tags (block + item)
+        writeJson('data/minecraft/tags/block/mineable/pickaxe.json', [replace: false, values: allPickaxe])
+        writeJson('data/minecraft/tags/block/needs_stone_tool.json', [replace: false, values: needsStone])
+        writeJson('data/minecraft/tags/block/needs_iron_tool.json', [replace: false, values: needsIron])
+        byOreTag.each { tagName, vals ->
+            writeJson("data/minecraft/tags/block/${tagName}.json", [replace: false, values: vals])
+            writeJson("data/minecraft/tags/item/${tagName}.json", [replace: false, values: vals])
+        }
+        writeJson('data/c/tags/block/ores.json', [replace: false, values: allPickaxe])
+        writeJson('data/c/tags/item/ores.json', [replace: false, values: allPickaxe])
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn('generateStrataOreResources')
+    from(generatedStrataOres)
+}

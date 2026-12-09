@@ -1,0 +1,29 @@
+{
+  "required": true,
+  "package": "dev.stratafront.mixin",
+  "plugin": "dev.stratafront.mixin.StratafrontMixinPlugin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "AbstractBoatMixin",
+    "BlockPropertiesAccessor",
+    "ClimateSamplerMixin",
+    "FlowingFluidMixin",
+    "LiquidBlockMixin",
+    "LevelStemMixin",
+    "LithiumWoodCollisionsMixin",
+    "LithiumWoodVoxelSweeperMixin",
+    "OceanMonumentBuildingMixin",
+    "OceanMonumentStructureMixin",
+    "RandomStateMixin",
+    "TreeFeatureMixin",
+    "TreeGrowerMixin",
+    "WoodBlockCollisionsMixin",
+    "WoodPickingMixin"
+  ],
+  "client": [
+    "WorldCreationUiMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

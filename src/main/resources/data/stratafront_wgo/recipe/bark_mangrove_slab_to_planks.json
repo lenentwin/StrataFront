@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "building",
+  "group": "stratafront_wgo:reclaimed_bark",
+  "ingredients": [
+    "stratafront_wgo:bark_mangrove_slab"
+  ],
+  "result": {
+    "id": "minecraft:mangrove_planks",
+    "count": 2
+  }
+}

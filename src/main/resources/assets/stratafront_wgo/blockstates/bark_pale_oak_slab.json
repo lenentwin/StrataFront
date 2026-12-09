@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "stratafront_wgo:block/bark_pale_oak_slab"
+    },
+    "type=double": {
+      "model": "stratafront_wgo:block/bark_pale_oak_slab_double"
+    },
+    "type=top": {
+      "model": "stratafront_wgo:block/bark_pale_oak_slab_top"
+    }
+  }
+}

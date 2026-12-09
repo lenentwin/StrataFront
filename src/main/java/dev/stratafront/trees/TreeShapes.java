@@ -1,0 +1,874 @@
+package dev.stratafront.trees;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.SplittableRandom;
+
+final class TreeShapes {
+    static final int VARIANTS = 30;
+    static final int REACH = 28;
+
+    enum Crown { ROUND, COLUMN, CONIFER, EMERGENT, UMBRELLA, MANGROVE, BLOSSOM }
+
+    enum Wood {
+        OAK(Crown.ROUND, 8, 4.1),
+        BIRCH(Crown.COLUMN, 11, 3.2),
+        SPRUCE(Crown.CONIFER, 15, 3.9),
+        JUNGLE(Crown.EMERGENT, 19, 5.3),
+        ACACIA(Crown.UMBRELLA, 10, 5.1),
+        DARK_OAK(Crown.ROUND, 11, 5.2),
+        MANGROVE(Crown.MANGROVE, 10, 4.5),
+        CHERRY(Crown.BLOSSOM, 11, 4.7),
+        PALE_OAK(Crown.ROUND, 10, 4.3),
+        POPLAR(Crown.COLUMN, 13, 3.4),
+        AZALEA(Crown.ROUND, 7, 3.9);
+
+        final Crown crown;
+        final int height;
+        final double radius;
+
+        Wood(Crown crown, int height, double radius) {
+            this.crown = crown;
+            this.height = height;
+            this.radius = radius;
+        }
+    }
+
+    enum Site {
+        TEMPERATE(1.0, 1.0, 1.0),
+        OPEN(0.82, 1.06, 1.23),
+        ALPINE(0.72, 0.81, 1.27),
+        ANCIENT(1.37, 1.14, 0.86),
+        TROPICAL(1.12, 1.07, 0.97),
+        FLOODPLAIN(0.88, 1.12, 1.25);
+
+        final double height;
+        final double radius;
+        final double lean;
+
+        Site(double height, double radius, double lean) {
+            this.height = height;
+            this.radius = radius;
+            this.lean = lean;
+        }
+    }
+
+    enum Size {
+        SMALL(0.64, 0.62), MEDIUM_SMALL(0.82, 0.79), MEDIUM(1.0, 1.0),
+        MEDIUM_LARGE(1.20, 1.16), LARGE(1.44, 1.32);
+
+        final double height;
+        final double spread;
+
+        Size(double height, double spread) {
+            this.height = height;
+            this.spread = spread;
+        }
+    }
+
+    enum WillowSize {
+        SMALL(7, 3.8, 3), MEDIUM(11, 5.6, 5), LARGE(16, 7.6, 6);
+
+        final int height;
+        final double radius;
+        final int fringe;
+
+        WillowSize(int height, double radius, int fringe) {
+            this.height = height;
+            this.radius = radius;
+            this.fringe = fringe;
+        }
+    }
+
+    enum Material { LOG_X, LOG_Y, LOG_Z, ROOT, LEAVES, BARK_X, BARK_Y, BARK_Z }
+
+    enum Girth { W05, W075, W10, W125, W15 }
+
+    enum Facing {
+        NORTH(0, -1), EAST(1, 0), SOUTH(0, 1), WEST(-1, 0);
+
+        final int x;
+        final int z;
+
+        Facing(int x, int z) {
+            this.x = x;
+            this.z = z;
+        }
+
+        Facing opposite() {
+            return HORIZONTAL[(ordinal() + 2) & 3];
+        }
+    }
+
+    enum Part {
+        FULL(false, null), LOWER_SLAB(false, null), UPPER_SLAB(true, null),
+        LOWER_NORTH(false, Facing.NORTH), LOWER_EAST(false, Facing.EAST),
+        LOWER_SOUTH(false, Facing.SOUTH), LOWER_WEST(false, Facing.WEST),
+        UPPER_NORTH(true, Facing.NORTH), UPPER_EAST(true, Facing.EAST),
+        UPPER_SOUTH(true, Facing.SOUTH), UPPER_WEST(true, Facing.WEST);
+
+        final boolean upper;
+        final Facing facing;
+
+        Part(boolean upper, Facing facing) {
+            this.upper = upper;
+            this.facing = facing;
+        }
+
+        static Part stair(boolean upper, Facing facing) {
+            return PARTS[(upper ? UPPER_NORTH : LOWER_NORTH).ordinal() + facing.ordinal()];
+        }
+    }
+
+    private static final Facing[] HORIZONTAL = Facing.values();
+    private static final Part[] PARTS = Part.values();
+    private static final Girth[] GIRTHS = Girth.values();
+
+    static final byte ROOT_FLAG = 1 << 6;
+
+    record Voxel(int x, int y, int z, Material material, byte detail, byte girth, byte connections) {
+        // A leaf stores its distance; wood stores its local profile in the same slot.
+        int distance() {
+            return detail;
+        }
+
+        Part part() {
+            return PARTS[detail];
+        }
+
+        Girth girthEnum() {
+            return GIRTHS[girth];
+        }
+
+        boolean isRoot() {
+            return (connections & ROOT_FLAG) != 0;
+        }
+    }
+
+    private record Point(int x, int y, int z) {
+        Point move(int dx, int dy, int dz) {
+            return new Point(x + dx, y + dy, z + dz);
+        }
+    }
+
+    private static final Point[] NEIGHBORS = {
+        new Point(-1, 0, 0), new Point(1, 0, 0), new Point(0, -1, 0),
+        new Point(0, 1, 0), new Point(0, 0, -1), new Point(0, 0, 1)
+    };
+
+    private TreeShapes() { }
+
+    static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant) {
+        return create(wood, site, size, biomeSalt, variant, false);
+    }
+
+    static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega) {
+        SplittableRandom random = new SplittableRandom(mix(biomeSalt * 0x759B6A113224F923L
+            ^ wood.ordinal() * 0xB5297A4DC13FF775L ^ variant * 0x9E3779B97F4A7C15L
+            ^ (size.ordinal() - Size.MEDIUM.ordinal()) * 0xAC564B05DBCECE33L));
+        int scaffold = variant % 6;
+        int canopy = variant / 6;
+        int height = Math.max(4, (int) Math.round((wood.height + scaffold % 3 - 1
+            + random.nextDouble(-1.0, 1.0)) * site.height * size.height));
+        double crownRadius = wood.radius * site.radius * size.spread * (0.85 + canopy * 0.072);
+        double heading = random.nextDouble(Math.PI * 2.0);
+        double lean = switch (scaffold) {
+            case 0 -> 0.45;
+            case 1 -> 1.40;
+            case 2 -> 2.20;
+            case 3 -> 3.15;
+            case 4 -> 1.15;
+            default -> 2.75;
+        };
+        lean *= site.lean * (0.6 + size.spread * 0.4);
+        if (wood == Wood.ACACIA) {
+            lean += 1.1;
+        }
+        boolean giantSpruce = wood == Wood.SPRUCE && size == Size.LARGE && (site == Site.ANCIENT || mega);
+        boolean fat2x2 = !giantSpruce && (mega
+            || size == Size.LARGE && (wood == Wood.OAK || wood == Wood.DARK_OAK || wood == Wood.PALE_OAK
+                || wood == Wood.JUNGLE || wood == Wood.CHERRY || wood == Wood.MANGROVE || wood == Wood.SPRUCE)
+            || wood == Wood.JUNGLE && height >= 20);
+        if (giantSpruce) {
+            height = Math.max(26, (int) Math.round(height * 1.32));
+            crownRadius *= 1.28;
+        } else if (fat2x2 && size == Size.LARGE) {
+            height = (int) Math.round(height * 1.15);
+            crownRadius *= 1.15;
+        }
+        Builder tree = new Builder(random);
+        Point[] trunk = new Point[height + 1];
+        trunk[0] = new Point(0, 0, 0);
+        if (giantSpruce) {
+            placeSquare(tree, trunk[0], -1, 1, Girth.W15);
+        } else if (fat2x2) {
+            Girth base = size == Size.LARGE ? Girth.W15 : Girth.W10;
+            placeSquare(tree, trunk[0], 0, 1, base);
+        } else {
+            tree.putWood(trunk[0], Material.LOG_Y, trunkGirth(wood, size, 0.0, false));
+        }
+        for (int y = 1; y <= height; y++) {
+            double progress = (double) y / height;
+            double bend = (giantSpruce ? lean * 0.25 : lean) * progress * progress;
+            double sway = (!giantSpruce && (scaffold == 2 || scaffold == 5)) ? Math.sin(progress * Math.PI) * 1.2 : 0;
+            Point prior = trunk[y - 1];
+            Point next = new Point((int) Math.round(Math.cos(heading) * bend + Math.sin(heading) * sway), y,
+                (int) Math.round(Math.sin(heading) * bend - Math.cos(heading) * sway));
+            trunk[y] = next;
+            if (giantSpruce) {
+                if (progress < 0.34) {
+                    lineSquare(tree, prior, next, -1, 1, Girth.W15);
+                } else if (progress < 0.56) {
+                    lineCross(tree, prior, next, Girth.W125);
+                } else if (progress < 0.78) {
+                    lineSquare(tree, prior, next, 0, 1, Girth.W10);
+                } else {
+                    tree.line(prior, next, progress < 0.90 ? Girth.W075 : Girth.W05);
+                }
+            } else if (fat2x2 && progress < 0.72) {
+                Girth band = size == Size.LARGE
+                    ? (progress < 0.32 ? Girth.W15 : progress < 0.56 ? Girth.W125 : Girth.W10)
+                    : Girth.W10;
+                lineSquare(tree, prior, next, 0, 1, band);
+            } else {
+                Girth girth = trunkGirth(wood, size, progress, false);
+                tree.line(prior, next, girth);
+            }
+        }
+        tree.trunkLength = tree.wood.size();
+        if (wood == Wood.MANGROVE || giantSpruce || fat2x2) {
+            if (wood != Wood.MANGROVE) tree.rootStart = tree.wood.size();
+            roots(tree, trunk, wood == Wood.MANGROVE, heading, scaffold, giantSpruce ? 2.0 : fat2x2 ? 1.35 : 1.0);
+            if (wood != Wood.MANGROVE) tree.rootEnd = tree.wood.size();
+        }
+
+        switch (wood.crown) {
+            case CONIFER -> conifer(tree, trunk, crownRadius, heading, scaffold, canopy, size, giantSpruce);
+            case COLUMN -> column(tree, trunk, crownRadius, heading, scaffold, canopy, size);
+            default -> broadleaf(tree, wood, trunk, crownRadius, heading, scaffold, canopy, size);
+        }
+        return tree.finish();
+    }
+
+    private static void placeSquare(Builder tree, Point origin, int min, int max, Girth girth) {
+        for (int dz = min; dz <= max; dz++) {
+            for (int dx = min; dx <= max; dx++) {
+                tree.putWood(origin.move(dx, 0, dz), Material.LOG_Y, girth);
+            }
+        }
+    }
+
+    private static void lineSquare(Builder tree, Point prior, Point next, int min, int max, Girth girth) {
+        for (int dz = min; dz <= max; dz++) {
+            for (int dx = min; dx <= max; dx++) {
+                tree.line(prior.move(dx, 0, dz), next.move(dx, 0, dz), girth);
+            }
+        }
+    }
+
+    private static void lineCross(Builder tree, Point prior, Point next, Girth girth) {
+        tree.line(prior, next, girth);
+        tree.line(prior.move(1, 0, 0), next.move(1, 0, 0), girth);
+        tree.line(prior.move(-1, 0, 0), next.move(-1, 0, 0), girth);
+        tree.line(prior.move(0, 0, 1), next.move(0, 0, 1), girth);
+        tree.line(prior.move(0, 0, -1), next.move(0, 0, -1), girth);
+    }
+
+    private static Girth trunkGirth(Wood wood, Size size, double progress, boolean inButtress) {
+        if (inButtress) return Girth.W10;
+        boolean slender = wood == Wood.BIRCH || wood == Wood.POPLAR || wood == Wood.ACACIA || wood == Wood.AZALEA;
+        if (slender) {
+            return switch (size) {
+                case SMALL -> Girth.W05;
+                case MEDIUM_SMALL -> progress < 0.35 ? Girth.W075 : Girth.W05;
+                case MEDIUM -> progress < 0.25 ? Girth.W10 : progress < 0.72 ? Girth.W075 : Girth.W05;
+                case MEDIUM_LARGE -> progress < 0.20 ? Girth.W125 : progress < 0.55 ? Girth.W10 : progress < 0.85 ? Girth.W075 : Girth.W05;
+                case LARGE -> progress < 0.26 ? Girth.W15 : progress < 0.55 ? Girth.W125 : progress < 0.80 ? Girth.W10 : Girth.W075;
+            };
+        }
+        return switch (size) {
+            case SMALL -> progress < 0.42 ? Girth.W075 : Girth.W05;
+            case MEDIUM_SMALL -> progress < 0.32 ? Girth.W10 : progress < 0.76 ? Girth.W075 : Girth.W05;
+            case MEDIUM -> progress < 0.24 ? Girth.W125 : progress < 0.64 ? Girth.W10 : progress < 0.88 ? Girth.W075 : Girth.W05;
+            case MEDIUM_LARGE -> progress < 0.20 ? Girth.W15 : progress < 0.48 ? Girth.W125 : progress < 0.78 ? Girth.W10 : Girth.W075;
+            case LARGE -> progress < 0.24 ? Girth.W15 : progress < 0.54 ? Girth.W125 : progress < 0.80 ? Girth.W10 : progress < 0.93 ? Girth.W075 : Girth.W05;
+        };
+    }
+
+    private static Girth limbGirth(Wood wood, Size size) {
+        boolean slender = wood == Wood.BIRCH || wood == Wood.POPLAR || wood == Wood.ACACIA || wood == Wood.AZALEA;
+        if (slender) return size == Size.LARGE ? Girth.W075 : Girth.W05;
+        if (wood == Wood.JUNGLE && size.ordinal() >= Size.MEDIUM_LARGE.ordinal()) {
+            return size == Size.LARGE ? Girth.W125 : Girth.W10;
+        }
+        if (size == Size.LARGE) return Girth.W125;
+        return size == Size.MEDIUM_LARGE ? Girth.W075 : Girth.W05;
+    }
+
+    static int willowScale(double size) {
+        double dial = Math.log(size) / Math.log(2.0);
+        double scale = dial >= 0 ? 1 + 0.72 * dial / (dial + 3.0) : 0.46 + 1.62 / (3.0 - dial);
+        return (int) Math.round(scale * 16);
+    }
+
+    static int willowReach(int sizeUnits) {
+        return (int) Math.ceil(8 + sizeUnits * (14.0 / 16));
+    }
+
+    static Voxel[] willow(WillowSize form, int biomeSalt, int variant, int sizeUnits) {
+        Size age = switch (form) {
+            case SMALL -> Size.SMALL;
+            case MEDIUM -> Size.MEDIUM;
+            case LARGE -> Size.LARGE;
+        };
+        return willow(age, biomeSalt, variant, sizeUnits);
+    }
+
+    static Voxel[] willow(Size age, int biomeSalt, int variant, int sizeUnits) {
+        double scale = sizeUnits / 16.0;
+        int scaffold = variant % 6;
+        int canopy = variant / 6;
+        int baseHeight = switch (age) {
+            case SMALL -> 6;
+            case MEDIUM_SMALL -> 9;
+            case MEDIUM -> 11;
+            case MEDIUM_LARGE -> 14;
+            case LARGE -> 17;
+        };
+        double baseRadius = switch (age) {
+            case SMALL -> 3.4;
+            case MEDIUM_SMALL -> 4.6;
+            case MEDIUM -> 5.6;
+            case MEDIUM_LARGE -> 6.7;
+            case LARGE -> 7.8;
+        };
+        int fringe = switch (age) {
+            case SMALL -> 2;
+            case MEDIUM_SMALL -> 3;
+            case MEDIUM -> 5;
+            case MEDIUM_LARGE -> 5;
+            case LARGE -> 6;
+        };
+        SplittableRandom random = new SplittableRandom(mix(biomeSalt * 0xD6E8FEB86659FD93L
+            ^ (age.ordinal() + 1) * 0xA0761D6478BD642FL ^ variant * 0x632BE59BD9B4E019L));
+        Builder tree = new Builder(random);
+        int height = Math.max(4, (int) Math.round((baseHeight + (scaffold % 3 - 1) * 0.85) * scale));
+        double spread = baseRadius * (0.90 + canopy * 0.065) * scale;
+        double heading = random.nextDouble(Math.PI * 2.0);
+        double lean = scale * (0.8 + scaffold * 0.34);
+        Point[] trunk = new Point[height + 1];
+        trunk[0] = new Point(0, 0, 0);
+        boolean fatWillow = age == Size.LARGE;
+        if (fatWillow) {
+            placeSquare(tree, trunk[0], 0, 1, Girth.W15);
+        } else {
+            tree.putWood(trunk[0], Material.LOG_Y, trunkGirth(Wood.OAK, age, 0.0, false));
+        }
+        for (int y = 1; y <= height; y++) {
+            double progress = y / (double) height;
+            trunk[y] = radial(new Point(0, y, 0), heading, lean * progress * progress, 0);
+            if (fatWillow && progress < 0.65) {
+                Girth band = progress < 0.30 ? Girth.W15 : progress < 0.50 ? Girth.W125 : Girth.W10;
+                lineSquare(tree, trunk[y - 1], trunk[y], 0, 1, band);
+            } else {
+                tree.line(trunk[y - 1], trunk[y], trunkGirth(Wood.OAK, age, progress, false));
+            }
+        }
+        tree.trunkLength = tree.wood.size();
+        if (age.ordinal() >= Size.MEDIUM.ordinal()) {
+            roots(tree, trunk, false, heading, scaffold, fatWillow ? 1.35 : 1.0);
+        }
+        Point crown = trunk[height];
+        tree.leaves(crown.move(0, 1, 0), Math.max(1.75, spread * 0.68), 1.9 + scale * 0.72,
+            Math.max(1.75, spread * 0.65));
+        if (height >= 5) {
+            tree.leaves(trunk[(int) (height * 0.78)], Math.max(1.5, spread * 0.52), 1.6 + scale * 0.55,
+                Math.max(1.5, spread * 0.52));
+        }
+        int arms = switch (age) {
+            case SMALL -> 3;
+            case MEDIUM_SMALL -> 4;
+            case MEDIUM -> 5 + (scaffold % 2);
+            case MEDIUM_LARGE -> 6 + (scaffold % 2);
+            case LARGE -> 7 + (scaffold % 2) + (canopy % 2);
+        };
+        Girth primaryLimb = age == Size.LARGE ? Girth.W10 : age.ordinal() >= Size.MEDIUM.ordinal() ? Girth.W075 : Girth.W05;
+        for (int arm = 0; arm < arms; arm++) {
+            double angle = heading + arm * (2 * Math.PI / arms) + random.nextDouble(-0.2, 0.2);
+            double reach = spread * random.nextDouble(0.83, 1.16);
+            int rootY = Math.max(2, (int) Math.round(height * (0.45 + (arm % 4) * 0.085)));
+            Point base = trunk[Math.min(height - 1, rootY)];
+            int lift = Math.max(1, (int) Math.round(height * (0.24 + (arm % 3) * 0.035)));
+            Point shoulder = radial(base, angle - 0.16, reach * 0.36, lift);
+            Point arc = radial(base, angle, reach * 0.75, lift + Math.max(1, height / 8));
+            Point tip = radial(base, angle + (arm % 2 == 0 ? 0.12 : -0.10), reach, Math.max(0, lift - height / 9));
+            tree.line(base, shoulder, primaryLimb);
+            tree.line(shoulder, arc, age == Size.LARGE ? Girth.W075 : Girth.W05);
+            tree.line(arc, tip, Girth.W05);
+            double cushion = Math.max(1.25, spread * (0.30 + canopy * 0.018));
+            tree.leaves(shoulder.move(0, 1, 0), cushion * 0.95, 1.4 + scale * 0.45, cushion * 0.95);
+            tree.leaves(arc, cushion * 1.18, 1.55 + scale * 0.58, cushion * 1.1);
+            tree.leaves(tip.move(0, 1, 0), cushion, 1.36 + scale * 0.35, cushion);
+            int strands = age == Size.SMALL ? 1 : age == Size.MEDIUM_SMALL ? 2 : 2 + age.ordinal() / 2;
+            for (int strand = 0; strand < strands; strand++) {
+                double lateral = (strand - (strands - 1) / 2.0) * (1.0 + scale * 0.43);
+                Point end = radial(tip, angle + Math.PI / 2, lateral, (strand + arm) % 2);
+                tree.line(tip, end, Girth.W05);
+                int length = (int) Math.round(fringe * Math.sqrt(scale)) + (arm + strand + canopy) % 4 - 1;
+                willowCurtain(tree, end, angle, Math.max(2, Math.min(6, length)), (arm + strand) % 2 == 0);
+            }
+        }
+        return tree.finish();
+    }
+
+    private static void willowCurtain(Builder tree, Point tip, double angle, int length, boolean outward) {
+        int directionX = Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle)) ? (int) Math.signum(Math.cos(angle)) : 0;
+        int directionZ = directionX == 0 ? (int) Math.signum(Math.sin(angle)) : 0;
+        Point previous = tip;
+        for (int step = 1; step <= length && tip.y() > step; step++) {
+            Point down = previous.move(0, -1, 0);
+            tree.leaves.add(down);
+            if (outward && step == 2) {
+                down = down.move(directionX, 0, directionZ);
+                tree.leaves.add(down);
+            }
+            if (step <= 2 && length >= 4) {
+                tree.leaves.add(down.move(-directionZ, 0, directionX));
+            }
+            previous = down;
+        }
+    }
+
+    private static void roots(Builder tree, Point[] trunk, boolean mangrove, double heading, int scaffold, double spreadScale) {
+        int count = 4 + scaffold % 3;
+        for (int index = 0; index < count; index++) {
+            double angle = heading + index * 2.0 * Math.PI / count;
+            Point origin = trunk[Math.min(trunk.length - 1, mangrove ? 3 : spreadScale > 1.5 ? 2 : 1)];
+            Point elbow = radial(origin, angle, (mangrove ? 2.4 : 1.3) * spreadScale, -1);
+            Point foot = radial(origin, angle, (mangrove ? 3.4 + (index + scaffold) % 3 : 2.7) * spreadScale, -origin.y());
+            if (mangrove) {
+                tree.line(origin, elbow, Girth.W075);
+                tree.line(elbow, foot, Girth.W05);
+                tree.putWood(elbow, Material.ROOT, Girth.W10);
+                tree.putWood(foot, Material.ROOT, Girth.W10);
+                tree.putWood(foot.move(0, 1, 0), Material.ROOT, Girth.W10);
+            } else {
+                // Use W10 so finish() profiles ground-level roots into bark slabs and stairs.
+                tree.line(origin, elbow, Girth.W10);
+                tree.line(elbow, foot, Girth.W10);
+            }
+        }
+    }
+
+    private static void conifer(Builder tree, Point[] trunk, double radius, double heading, int scaffold, int canopy,
+                                Size size, boolean giantSpruce) {
+        int height = trunk.length - 1;
+        Girth branchWidth = giantSpruce ? Girth.W10 : size == Size.LARGE ? Girth.W075 : Girth.W05;
+        if (height <= 8 && size != Size.SMALL) {
+            Point low = trunk[Math.min(height, 2 + canopy % 3)];
+            Point tip = radial(low, heading + (canopy + 0.4 * scaffold) * 1.047, 1.45 + canopy * 0.35,
+                scaffold % 2 - 1);
+            tree.line(low, tip, Girth.W05);
+            tree.leaves(tip, 1.38, 1.08, 1.42);
+        }
+        int bottom = Math.max(3, height / (canopy < 2 ? 3 : 2));
+        int step = size.ordinal() <= Size.MEDIUM_SMALL.ordinal() ? 3 : canopy % 2 + 2;
+        for (int y = bottom; y < height; y += step) {
+            double progress = (double) (y - bottom) / (height - bottom);
+            double reach = Math.max(1.25, radius * (1.03 - progress * (0.65 + canopy * 0.05)));
+            double angle = heading + y * 1.12;
+            Point center = trunk[y];
+            tree.leaves(center, reach * 0.82, canopy == 1 ? 2.5 : 1.95, reach * 0.84);
+            if (y + 1 < height) {
+                tree.leaves(trunk[y + 1], reach * 0.62, 1.35, reach * 0.62);
+            }
+            int branches = switch (size) {
+                case SMALL -> progress < 0.5 ? 3 : 2;
+                case MEDIUM_SMALL -> 3;
+                default -> progress < 0.65 ? (giantSpruce ? 5 : 4 + scaffold % 2) : 3;
+            };
+            Girth tierGirth = progress < 0.38 ? branchWidth : Girth.W05;
+            for (int index = 0; index < branches; index++) {
+                Point tip = radial(center, angle + index * Math.PI * 2.0 / branches, reach,
+                    scaffold == 4 && progress < 0.42 ? -1 : 0);
+                tree.line(center, tip, tierGirth);
+                tree.leaves(tip.move(0, 1, 0), 1.65, canopy >= 3 ? 1.54 : 1.14, 1.68);
+            }
+        }
+        tree.leaves(trunk[height].move(0, 1, 0), 1.25, 2.1, 1.25);
+    }
+
+    private static void column(Builder tree, Point[] trunk, double radius, double heading, int scaffold, int canopy, Size size) {
+        int height = trunk.length - 1;
+        int bottom = Math.max(3, (int) (height * (0.44 + canopy * 0.035)));
+        int step = size.ordinal() <= Size.MEDIUM_SMALL.ordinal() ? 3 : 2;
+        for (int y = bottom; y < height; y += step) {
+            double progress = (double) (y - bottom) / (height - bottom);
+            double reach = radius * (0.54 + 0.42 * Math.sin(progress * Math.PI));
+            double core = Math.max(1.25, reach * 0.68);
+            tree.leaves(trunk[y], core, 1.85, core);
+            int count = size == Size.SMALL ? 1 + (y % 2) : size == Size.MEDIUM_SMALL ? 2 : 2 + (scaffold + y) % 2;
+            for (int index = 0; index < count; index++) {
+                double angle = heading + y * (1.01 + canopy * 0.11) + index * Math.PI * 2.0 / count;
+                Point tip = radial(trunk[y], angle, reach * (0.65 + canopy * 0.07), 1 + canopy % 2);
+                tree.line(trunk[y], tip, Girth.W05);
+                double lobe = Math.max(1.18, reach * 0.72);
+                tree.leaves(tip, lobe, 1.7 + canopy * 0.17, lobe);
+            }
+        }
+        if (size.ordinal() >= Size.MEDIUM.ordinal() && canopy >= 2 && height >= 2) {
+            Point top = trunk[height - 2];
+            Point twig = radial(top, heading - canopy * 0.69, 1.7 + scaffold % 3 * 0.36, 3);
+            tree.line(top, twig, Girth.W05);
+            tree.leaves(twig, 1.25, 1.9, 1.25);
+        }
+        double tipRadius = Math.max(1.24, radius * 0.68);
+        tree.leaves(trunk[height].move(0, 1, 0), tipRadius, 2.4 + canopy * 0.28, tipRadius);
+    }
+
+    private static void broadleaf(Builder tree, Wood wood, Point[] trunk, double radius,
+                                  double heading, int scaffold, int canopy, Size size) {
+        Crown crown = wood.crown;
+        int height = trunk.length - 1;
+        int count = switch (size) {
+            case SMALL -> height <= 5 ? 2 : 2 + (scaffold % 2);
+            case MEDIUM_SMALL -> 3 + (scaffold % 2);
+            case MEDIUM -> 4 + (scaffold % 2);
+            case MEDIUM_LARGE -> 5 + (scaffold % 2) + (canopy % 2);
+            case LARGE -> 6 + (scaffold % 3) + (canopy % 2);
+        };
+        double reachMultiplier = switch (crown) {
+            case UMBRELLA -> 1.22;
+            case EMERGENT, BLOSSOM -> 1.07;
+            default -> 0.87;
+        };
+        double crownThickness = switch (crown) {
+            case UMBRELLA -> 1.65;
+            case EMERGENT, MANGROVE -> 2.2;
+            case BLOSSOM -> 2.45;
+            default -> 2.8;
+        };
+        crownThickness *= 0.6 + 0.4 * size.height;
+        Girth primary = limbGirth(wood, size);
+        Girth secondary = size == Size.LARGE ? Girth.W075 : Girth.W05;
+        Point top = trunk[height];
+        tree.leaves(top.move(0, 1, 0), radius * 0.88, crownThickness + canopy * 0.20, radius * 0.84);
+        if (height >= 5) {
+            Point innerMid = trunk[Math.max(2, (int) (height * 0.78))];
+            tree.leaves(innerMid.move(0, 1, 0), radius * 0.72, crownThickness * 0.95, radius * 0.72);
+        }
+        for (int index = 0; index < count; index++) {
+            double ratio = count <= 1 ? 0.5 : (double) index / (count - 1);
+            double start = (size == Size.SMALL ? 0.56 : 0.48) + ratio * 0.32 + (canopy == 4 ? 0.08 : 0.0);
+            Point origin = trunk[Math.min(height - 1, Math.max(2, (int) (height * start)))];
+            double angle = size.ordinal() <= Size.MEDIUM_SMALL.ordinal()
+                ? heading + index * (2 * Math.PI / count) + tree.random.nextDouble(-0.22, 0.22)
+                : heading + index * 2.39996323 + tree.random.nextDouble(-0.2, 0.2);
+            double reach = radius * reachMultiplier * (1.15 - ratio * 0.38) * tree.random.nextDouble(0.85, 1.12);
+            int rise = Math.max(1, (int) ((height - origin.y()) * (crown == Crown.UMBRELLA ? 0.77 : 0.56)));
+            if (size.ordinal() >= Size.MEDIUM.ordinal() && scaffold == 4 && index < 2) {
+                reach *= 1.25;
+                rise += 2;
+            }
+            if (size == Size.SMALL) {
+                Point tip = radial(origin, angle, Math.max(1.5, reach * 0.85), Math.max(1, rise));
+                tree.line(origin, tip, Girth.W05);
+                double lobe = Math.max(1.25, radius * 0.56);
+                tree.leaves(tip.move(0, 1, 0), lobe * 1.1, crownThickness, lobe);
+                continue;
+            }
+            boolean heavyFork = (wood == Wood.JUNGLE && size.ordinal() >= Size.MEDIUM_LARGE.ordinal())
+                || (size == Size.LARGE && (wood == Wood.OAK || wood == Wood.DARK_OAK || wood == Wood.PALE_OAK
+                    || wood == Wood.CHERRY || wood == Wood.MANGROVE));
+            if (heavyFork) {
+                Point shoulder = radial(origin, angle, reach * 0.34, Math.max(1, rise / 3));
+                Point fork = radial(origin, angle, reach * 0.66, Math.max(1, (rise * 2) / 3));
+                Girth midGirth = primary == Girth.W125 ? Girth.W10 : Girth.W075;
+                Girth subGirth = primary == Girth.W125 ? Girth.W075 : Girth.W05;
+                tree.line(origin, shoulder, primary);
+                tree.line(shoulder, fork, midGirth);
+                double spreadAngle = 0.52 + tree.random.nextDouble(-0.08, 0.10);
+                double subReach = Math.max(2.2, reach * 0.48);
+                int subRise = Math.max(1, rise / 3 + 1);
+                Point leftMid = radial(fork, angle - spreadAngle, subReach * 0.52, subRise / 2);
+                Point leftTip = radial(fork, angle - spreadAngle, subReach, subRise);
+                Point rightMid = radial(fork, angle + spreadAngle, subReach * 0.52, subRise / 2);
+                Point rightTip = radial(fork, angle + spreadAngle, subReach, subRise);
+                tree.line(fork, leftMid, subGirth);
+                tree.line(leftMid, leftTip, Girth.W05);
+                tree.line(fork, rightMid, subGirth);
+                tree.line(rightMid, rightTip, Girth.W05);
+                double lobe = radius * (0.48 + canopy * 0.042);
+                tree.leaves(shoulder.move(0, 1, 0), lobe * 0.85, crownThickness * 0.90, lobe * 0.85);
+                tree.leaves(fork.move(0, 1, 0), lobe * 1.05, crownThickness * 0.95, lobe * 1.05);
+                tree.leaves(leftTip.move(0, 1, 0), lobe * 1.12, crownThickness, lobe * 1.05);
+                tree.leaves(rightTip.move(0, 1, 0), lobe * 1.12, crownThickness, lobe * 1.05);
+                continue;
+            }
+            Point elbow = radial(origin, angle, reach * 0.45, rise / 2);
+            Point tip = radial(origin, angle, reach, rise);
+            tree.line(origin, elbow, primary);
+            tree.line(elbow, tip, secondary);
+            double lobe = radius * (0.52 + canopy * 0.045) * (index % 2 == 0 ? 1.05 : 0.92);
+            tree.leaves(elbow.move(0, 1, 0), lobe * 0.82, crownThickness * 0.85, lobe * 0.82);
+            tree.leaves(tip.move(0, 1, 0), lobe * 1.15, crownThickness, lobe);
+            if (size.ordinal() >= Size.MEDIUM_LARGE.ordinal() && (canopy == 2 || canopy == 4)) {
+                Point twig = radial(tip, angle + (index % 2 == 0 ? 1.18 : -1.18), 1.8, 1);
+                tree.line(tip, twig, Girth.W05);
+                tree.leaves(twig, lobe * 0.69, crownThickness * 0.74, lobe * 0.82);
+            }
+        }
+    }
+
+    private static Point radial(Point center, double angle, double distance, int rise) {
+        return center.move((int) Math.round(Math.cos(angle) * distance), rise,
+            (int) Math.round(Math.sin(angle) * distance));
+    }
+
+    static long mix(long value) {
+        value = (value ^ value >>> 30) * 0xBF58476D1CE4E5B9L;
+        value = (value ^ value >>> 27) * 0x94D049BB133111EBL;
+        return value ^ value >>> 31;
+    }
+
+    private record WoodCell(Material material, Girth girth) { }
+
+    private static final class Builder {
+        final SplittableRandom random;
+        final long leafSalt;
+        final Map<Point, WoodCell> wood = new LinkedHashMap<>();
+        final Set<Point> leaves = new HashSet<>();
+        int trunkLength;
+        int rootStart = -1;
+        int rootEnd = -1;
+
+        Builder(SplittableRandom random) {
+            this.random = random;
+            this.leafSalt = random.nextLong();
+        }
+
+        void putWood(Point point, Material material, Girth girth) {
+            wood.put(point, new WoodCell(material, girth));
+        }
+
+        void line(Point start, Point end, Girth girth) {
+            int x = start.x();
+            int y = start.y();
+            int z = start.z();
+            int dx = end.x() - x;
+            int dy = end.y() - y;
+            int dz = end.z() - z;
+            int steps = Math.max(1, Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz))));
+            for (int step = 1; step <= steps; step++) {
+                int nextX = start.x() + Math.round((float) dx * step / steps);
+                int nextY = start.y() + Math.round((float) dy * step / steps);
+                int nextZ = start.z() + Math.round((float) dz * step / steps);
+                if (y != nextY) {
+                    y = nextY;
+                    wood.putIfAbsent(new Point(x, y, z), new WoodCell(Material.LOG_Y, girth));
+                }
+                if (x != nextX) {
+                    x = nextX;
+                    wood.putIfAbsent(new Point(x, y, z), new WoodCell(Material.LOG_X, girth));
+                }
+                if (z != nextZ) {
+                    z = nextZ;
+                    wood.putIfAbsent(new Point(x, y, z), new WoodCell(Material.LOG_Z, girth));
+                }
+            }
+        }
+
+        void leaves(Point center, double rx, double ry, double rz) {
+            int extentX = (int) Math.ceil(rx) + 2;
+            int extentY = (int) Math.ceil(ry) + 2;
+            int extentZ = (int) Math.ceil(rz) + 2;
+            for (int z = -extentZ; z <= extentZ; z++) {
+                for (int y = -extentY; y <= extentY; y++) {
+                    for (int x = -extentX; x <= extentX; x++) {
+                        int wx = center.x() + x;
+                        int wy = center.y() + y;
+                        int wz = center.z() + z;
+                        // Undulate canopy top/bottom so wide crowns never form flat pancake tables.
+                        double topWave = smoothNoise3D(leafSalt ^ 0x3C6EF372FE94F82BL, wx * 0.28, 0.5, wz * 0.28);
+                        double ny = (y - topWave * 1.15) / ry;
+                        double shape = x * x / (rx * rx) + ny * ny + z * z / (rz * rz);
+                        if (shape > 1.55) continue;
+                        double lump = smoothNoise3D(leafSalt, wx * 0.36, wy * 0.44, wz * 0.36);
+                        double fine = hashSigned(leafSalt ^ 0x517CC1B727220A95L, wx, wy, wz);
+                        double warped = shape + lump * 0.48 + fine * 0.22;
+                        if (warped <= 0.65) {
+                            leaves.add(new Point(wx, wy, wz));
+                        } else if (warped <= 1.08) {
+                            double chance = 0.80 - (warped - 0.65) * 0.85;
+                            if (random.nextDouble() < chance) {
+                                leaves.add(new Point(wx, wy, wz));
+                            }
+                        } else if (warped <= 1.32 && lump < -0.10 && random.nextDouble() < 0.35) {
+                            leaves.add(new Point(wx, wy, wz));
+                        }
+                    }
+                }
+            }
+        }
+
+        private void fillCanopyInterior() {
+            if (leaves.isEmpty()) return;
+            Map<Long, int[]> spans = new HashMap<>();
+            for (Point p : leaves) {
+                long col = Integer.toUnsignedLong(p.x()) | ((long) p.z() << 32);
+                int[] span = spans.get(col);
+                if (span == null) {
+                    spans.put(col, new int[] { p.y(), p.y() });
+                } else {
+                    if (p.y() < span[0]) span[0] = p.y();
+                    if (p.y() > span[1]) span[1] = p.y();
+                }
+            }
+            for (Map.Entry<Long, int[]> entry : spans.entrySet()) {
+                int[] span = entry.getValue();
+                int minY = span[0];
+                int maxY = span[1];
+                if (maxY - minY < 2 || maxY - minY > 18) continue;
+                int x = (int) (long) entry.getKey();
+                int z = (int) (entry.getKey() >> 32);
+                for (int y = minY + 1; y < maxY; y++) {
+                    Point p = new Point(x, y, z);
+                    if (!wood.containsKey(p)) {
+                        leaves.add(p);
+                    }
+                }
+            }
+        }
+
+        private static double smoothNoise3D(long seed, double x, double y, double z) {
+            int ix = (int) Math.floor(x);
+            int iy = (int) Math.floor(y);
+            int iz = (int) Math.floor(z);
+            double fx = x - ix;
+            double fy = y - iy;
+            double fz = z - iz;
+            fx = fx * fx * (3 - 2 * fx);
+            fy = fy * fy * (3 - 2 * fy);
+            fz = fz * fz * (3 - 2 * fz);
+            double c000 = hashSigned(seed, ix, iy, iz);
+            double c100 = hashSigned(seed, ix + 1, iy, iz);
+            double c010 = hashSigned(seed, ix, iy + 1, iz);
+            double c110 = hashSigned(seed, ix + 1, iy + 1, iz);
+            double c001 = hashSigned(seed, ix, iy, iz + 1);
+            double c101 = hashSigned(seed, ix + 1, iy, iz + 1);
+            double c011 = hashSigned(seed, ix, iy + 1, iz + 1);
+            double c111 = hashSigned(seed, ix + 1, iy + 1, iz + 1);
+            double c00 = c000 + (c100 - c000) * fx;
+            double c10 = c010 + (c110 - c010) * fx;
+            double c01 = c001 + (c101 - c001) * fx;
+            double c11 = c011 + (c111 - c011) * fx;
+            double c0 = c00 + (c10 - c00) * fy;
+            double c1 = c01 + (c11 - c01) * fy;
+            return c0 + (c1 - c0) * fz;
+        }
+
+        private static double hashSigned(long seed, int x, int y, int z) {
+            long bits = mix(seed ^ x * 0x9E3779B97F4A7C15L ^ y * 0xBF58476D1CE4E5B9L ^ z * 0x94D049BB133111EBL);
+            return ((bits >>> 11) * 0x1.0p-52) - 1.0;
+        }
+
+        private Part profile(Point point) {
+            boolean up = wood.containsKey(point.move(0, 1, 0));
+            boolean down = wood.containsKey(point.move(0, -1, 0));
+            if (up && down) return Part.FULL;
+
+            int sides = 0;
+            Facing first = null;
+            Facing tallSide = null;
+            for (Facing facing : HORIZONTAL) {
+                Point side = point.move(facing.x, 0, facing.z);
+                if (wood.containsKey(side)) {
+                    if (first == null) first = facing;
+                    if (tallSide == null && wood.containsKey(side.move(0, 1, 0))) tallSide = facing;
+                    sides++;
+                }
+            }
+            if (sides >= 3 || up && sides >= 2) return Part.FULL;
+            if (sides > 0 && down) {
+                Facing back = tallSide != null ? tallSide : first;
+                return (tallSide != null || sides == 1) ? Part.stair(false, back) : Part.LOWER_SLAB;
+            }
+            if (sides == 1 && up) return Part.stair(true, first);
+            return up ? Part.UPPER_SLAB : Part.LOWER_SLAB;
+        }
+
+        // Direction ordinals in Minecraft: DOWN=0, UP=1, NORTH=2, SOUTH=3, WEST=4, EAST=5.
+        private byte branchConnections(Point point, Material self) {
+            int mask = 0;
+            if (point.y() == 0 || connects(point.move(0, -1, 0), Material.LOG_Y, self == Material.LOG_Y)) mask |= 1 << 0; // DOWN
+            if (connects(point.move(0, 1, 0), Material.LOG_Y, self == Material.LOG_Y)) mask |= 1 << 1;  // UP
+            if (connects(point.move(0, 0, -1), Material.LOG_Z, self == Material.LOG_Z)) mask |= 1 << 2; // NORTH
+            if (connects(point.move(0, 0, 1), Material.LOG_Z, self == Material.LOG_Z)) mask |= 1 << 3;  // SOUTH
+            if (connects(point.move(-1, 0, 0), Material.LOG_X, self == Material.LOG_X)) mask |= 1 << 4; // WEST
+            if (connects(point.move(1, 0, 0), Material.LOG_X, self == Material.LOG_X)) mask |= 1 << 5;  // EAST
+            return (byte) mask;
+        }
+
+        private boolean connects(Point neighbor, Material expectedAxis, boolean axial) {
+            WoodCell cell = wood.get(neighbor);
+            if (cell == null) return false;
+            if (axial) return true;
+            if (cell.material() == Material.ROOT) return false;
+            if (cell.girth() == Girth.W05 || cell.girth() == Girth.W075) return true;
+            return cell.material() == expectedAxis;
+        }
+
+        Voxel[] finish() {
+            fillCanopyInterior();
+            List<Voxel> result = new ArrayList<>(wood.size() + leaves.size());
+            ArrayDeque<Point> frontier = new ArrayDeque<>();
+            Map<Point, Integer> distance = new HashMap<>();
+            for (Map.Entry<Point, WoodCell> block : wood.entrySet()) {
+                Point point = block.getKey();
+                WoodCell cell = block.getValue();
+                boolean trunk = result.size() < trunkLength;
+                boolean isRoot = !trunk && rootStart >= 0 && result.size() >= rootStart && result.size() < rootEnd;
+                Girth girth = cell.girth();
+                Part detail = (trunk || girth != Girth.W10) ? Part.FULL : profile(point);
+                Material material = trunk ? cell.material() : switch (cell.material()) {
+                    case LOG_X -> Material.BARK_X;
+                    case LOG_Y -> Material.BARK_Y;
+                    case LOG_Z -> Material.BARK_Z;
+                    default -> cell.material();
+                };
+                byte connections = (girth == Girth.W05 || girth == Girth.W075)
+                    ? branchConnections(point, cell.material()) : 0;
+                if (isRoot) connections = (byte) (connections | ROOT_FLAG);
+                result.add(new Voxel(point.x(), point.y(), point.z(), material,
+                    (byte) detail.ordinal(), (byte) girth.ordinal(), connections));
+                leaves.remove(point);
+                if (cell.material() != Material.ROOT) {
+                    frontier.addLast(point);
+                    distance.put(point, 0);
+                }
+            }
+            while (!frontier.isEmpty()) {
+                Point point = frontier.removeFirst();
+                int nextDistance = distance.get(point) + 1;
+                for (Point step : NEIGHBORS) {
+                    Point next = point.move(step.x(), step.y(), step.z());
+                    if (leaves.remove(next)) {
+                        result.add(new Voxel(next.x(), next.y(), next.z(), Material.LEAVES,
+                            (byte) Math.min(7, nextDistance), (byte) Girth.W10.ordinal(), (byte) 0));
+                        if (nextDistance < 12) {
+                            distance.put(next, nextDistance);
+                            frontier.addLast(next);
+                        }
+                    }
+                }
+            }
+            return result.toArray(Voxel[]::new);
+        }
+    }
+}

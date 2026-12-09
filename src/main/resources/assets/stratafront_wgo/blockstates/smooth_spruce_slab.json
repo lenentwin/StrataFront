@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "stratafront_wgo:block/smooth_spruce_slab"
+    },
+    "type=double": {
+      "model": "stratafront_wgo:block/smooth_spruce_slab_double"
+    },
+    "type=top": {
+      "model": "stratafront_wgo:block/smooth_spruce_slab_top"
+    }
+  }
+}

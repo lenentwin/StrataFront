@@ -1,0 +1,5 @@
+package dev.stratafront.terrain;
+
+public enum Rock {
+    STONE, ANDESITE, DIORITE, GRANITE, TUFF, CALCITE, TERRACOTTA, SANDSTONE, RED_SANDSTONE, COBBLESTONE, DEEPSLATE
+}

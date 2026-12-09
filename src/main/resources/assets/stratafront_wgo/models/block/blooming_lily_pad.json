@@ -1,0 +1,8 @@
+{
+  "parent": "stratafront_wgo:block/floating_blossom",
+  "textures": {
+    "particle": "stratafront_wgo:block/blooming_lily_leaf",
+    "leaf": "stratafront_wgo:block/blooming_lily_leaf",
+    "petal": "stratafront_wgo:block/blooming_lily_pad"
+  }
+}

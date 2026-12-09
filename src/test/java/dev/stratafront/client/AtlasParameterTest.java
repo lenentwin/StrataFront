@@ -1,0 +1,94 @@
+package dev.stratafront.client;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.TerrainSettings;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class AtlasParameterTest {
+    @Test
+    void allParametersRoundTripAndHaveTranslations() throws Exception {
+        JsonObject en = loadLang("/assets/stratafront_wgo/lang/en_us.json");
+        JsonObject ru = loadLang("/assets/stratafront_wgo/lang/ru_ru.json");
+        TerrainSettings defaults = TerrainSettings.defaults();
+
+        for (AtlasParameter.Tab tab : AtlasParameter.Tab.values()) {
+            String tabKey = "stratafront_wgo.editor." + tab.key();
+            assertTrue(en.has(tabKey), "Missing en_us translation for " + tabKey);
+            assertTrue(ru.has(tabKey), "Missing ru_ru translation for " + tabKey);
+        }
+
+        for (AtlasParameter parameter : AtlasParameter.values()) {
+            String langKey = "stratafront_wgo.editor." + parameter.key();
+            assertTrue(en.has(langKey), "Missing en_us translation for " + langKey);
+            assertTrue(ru.has(langKey), "Missing ru_ru translation for " + langKey);
+
+            double initial = parameter.read(defaults, BiomeKind.PLAINS);
+            assertTrue(parameter.accepts(initial), "Default value rejected for " + parameter.name() + ": " + initial);
+
+            TerrainSettings rewritten = parameter.write(defaults, BiomeKind.PLAINS, initial);
+            assertEquals(initial, parameter.read(rewritten, BiomeKind.PLAINS), 1e-6,
+                "Round-trip mismatch for " + parameter.name());
+        }
+    }
+
+    @Test
+    void newCaveAndWaterfallParametersPersistThroughAtlas() {
+        TerrainSettings settings = TerrainSettings.defaults();
+        settings = AtlasParameter.CAVE_ROOF_COVER.write(settings, BiomeKind.PLAINS, 20);
+        settings = AtlasParameter.CAVE_WATER_BUFFER.write(settings, BiomeKind.PLAINS, 10);
+        settings = AtlasParameter.MEGACAVERN_SCALE.write(settings, BiomeKind.PLAINS, 640);
+        settings = AtlasParameter.ENTRANCE_MEGA_CHANCE.write(settings, BiomeKind.PLAINS, 0.35);
+        settings = AtlasParameter.WATERFALL_POOL_RADIUS.write(settings, BiomeKind.PLAINS, 22);
+        settings = AtlasParameter.WATERFALL_PRESSURE.write(settings, BiomeKind.PLAINS, 1.8);
+        settings = AtlasParameter.FALL_CHANCE.write(settings, BiomeKind.PLAINS, 0.65);
+
+        assertEquals(20, AtlasParameter.CAVE_ROOF_COVER.read(settings, BiomeKind.PLAINS), 1e-9);
+        assertEquals(10, AtlasParameter.CAVE_WATER_BUFFER.read(settings, BiomeKind.PLAINS), 1e-9);
+        assertEquals(640, AtlasParameter.MEGACAVERN_SCALE.read(settings, BiomeKind.PLAINS), 1e-9);
+        assertEquals(0.35, AtlasParameter.ENTRANCE_MEGA_CHANCE.read(settings, BiomeKind.PLAINS), 1e-9);
+        assertEquals(22, AtlasParameter.WATERFALL_POOL_RADIUS.read(settings, BiomeKind.PLAINS), 1e-9);
+        assertEquals(1.8, AtlasParameter.WATERFALL_PRESSURE.read(settings, BiomeKind.PLAINS), 1e-9);
+        assertEquals(0.65, AtlasParameter.FALL_CHANCE.read(settings, BiomeKind.PLAINS), 1e-9);
+    }
+
+    @Test
+    void signedMinMaxHeightsAndZoneControlsRoundTripThroughAtlasAndCodec() {
+        TerrainSettings settings = TerrainSettings.defaults();
+        settings = AtlasParameter.DEEPSLATE_Y.write(settings, BiomeKind.PLAINS, -32);
+        settings = AtlasParameter.FAULT_MIN_Y.write(settings, BiomeKind.PLAINS, -200);
+        settings = AtlasParameter.MANTLE_MAX_Y.write(settings, BiomeKind.PLAINS, 24);
+        settings = AtlasParameter.LAVA_LAKE_MAX_Y.write(settings, BiomeKind.PLAINS, 90);
+        settings = AtlasParameter.GLACIAL_CAVE_MIN_Y.write(settings, BiomeKind.PLAINS, 120);
+        settings = AtlasParameter.CAVE_RIVER_PROTECTION.write(settings, BiomeKind.PLAINS, 1.5);
+        settings = AtlasParameter.CAVE_ZONE_COLD_THRESHOLD.write(settings, BiomeKind.PLAINS, -0.45);
+        settings = AtlasParameter.CAVE_ZONE_MEGA_DIAMOND.write(settings, BiomeKind.PLAINS, 0.08);
+
+        var encoded = TerrainSettings.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE, settings)
+            .getOrThrow(IllegalStateException::new);
+        TerrainSettings decoded = TerrainSettings.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE, encoded)
+            .getOrThrow(IllegalStateException::new);
+
+        assertEquals(-32, AtlasParameter.DEEPSLATE_Y.read(decoded, BiomeKind.PLAINS), 1e-9);
+        assertEquals(-200, AtlasParameter.FAULT_MIN_Y.read(decoded, BiomeKind.PLAINS), 1e-9);
+        assertEquals(24, AtlasParameter.MANTLE_MAX_Y.read(decoded, BiomeKind.PLAINS), 1e-9);
+        assertEquals(90, AtlasParameter.LAVA_LAKE_MAX_Y.read(decoded, BiomeKind.PLAINS), 1e-9);
+        assertEquals(120, AtlasParameter.GLACIAL_CAVE_MIN_Y.read(decoded, BiomeKind.PLAINS), 1e-9);
+        assertEquals(1.5, AtlasParameter.CAVE_RIVER_PROTECTION.read(decoded, BiomeKind.PLAINS), 1e-9);
+        assertEquals(-0.45, AtlasParameter.CAVE_ZONE_COLD_THRESHOLD.read(decoded, BiomeKind.PLAINS), 1e-9);
+        assertEquals(0.08, AtlasParameter.CAVE_ZONE_MEGA_DIAMOND.read(decoded, BiomeKind.PLAINS), 1e-9);
+    }
+
+    private static JsonObject loadLang(String resource) throws Exception {
+        try (InputStream stream = AtlasParameterTest.class.getResourceAsStream(resource)) {
+            assertNotNull(stream, "Missing resource: " + resource);
+            return JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        }
+    }
+}

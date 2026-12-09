@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "building",
+  "group": "stratafront_wgo:reclaimed_bark",
+  "ingredients": [
+    "stratafront_wgo:bark_pale_oak_stairs"
+  ],
+  "result": {
+    "id": "minecraft:pale_oak_planks",
+    "count": 3
+  }
+}

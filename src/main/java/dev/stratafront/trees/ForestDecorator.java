@@ -2,6 +2,7 @@ package dev.stratafront.trees;
 
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.CaveEntrances;
+import dev.stratafront.terrain.MountainWaterfalls;
 import dev.stratafront.clutter.GroundClutterBlock;
 import dev.stratafront.clutter.SandDriftBlock;
 import dev.stratafront.terrain.TerrainEngine;
@@ -247,20 +248,20 @@ public final class ForestDecorator {
                 if (blockedByStructure(structureBoxes, x, y, z)) {
                     continue;
                 }
-                Plant plant = growth != null ? forest(column, density, growth, seed, x, z, random)
+                Plant plant = growth != null ? forest(terrain, column, density, growth, seed, x, z, random)
                     : willow(terrain, column, x, z, density, willowScale, random, terrain.settings().option(WILLOW_SHORE_REACH));
                 if (plant == null) {
                     continue;
                 }
                 boolean mangrove = plant.wood() == MANGROVE;
                 boolean snowSpruce = plant.wood() == SPRUCE
-                    && column.height() >= TerrainEngine.SEA_LEVEL + 85
-                    && column.temperature() <= -0.15
+                    && column.height() >= TerrainEngine.SEA_LEVEL + 75
                     && ColumnBlocks.isSnowSurface(terrain, seed, column, x, z);
                 if (!snowSpruce && !ColumnBlocks.isTreePlantableSurface(terrain, seed, column, x, z, mangrove)) {
                     continue;
                 }
-                if (isCutByCaveEntrance(terrain, column, x, z)) {
+                if (isCutByCaveEntrance(terrain, column, x, z)
+                    || MountainWaterfalls.carvesColumn(terrain, seed, x, z)) {
                     continue;
                 }
                 // IMPORTANT: never abort a tree based on chunk-local getBlockState(x, y-1, z), because neighboring
@@ -519,30 +520,34 @@ public final class ForestDecorator {
         }
     }
 
-    private static Plant forest(TerrainEngine.Column column, double density, ForestGrowth growth,
+    private static Plant forest(TerrainEngine terrain, TerrainEngine.Column column, double density, ForestGrowth growth,
                                 long seed, int x, int z, long random) {
         String biome = column.biome().key();
+
+        // Sparse-to-moderate alpine spruces strictly on snowy mountain surfaces (SNOW_BLOCK),
+        // favoring flat/moderate snowy mountain ledges & shelves while staying subtle on steep slopes.
+        if (column.height() >= TerrainEngine.SEA_LEVEL + 75
+            && column.waterLevel() <= column.height()
+            && column.slope() <= 1.12
+            && ColumnBlocks.isSnowSurface(terrain, seed, column, x, z)) {
+            double snowPatch = noise(seed ^ 0x510e7aL, x, z, 64);
+            if (snowPatch < 0.12) return null;
+            double slope = column.slope();
+            double baseRate = slope <= 0.48
+                ? 0.22 * (1.0 - slope * 0.45)
+                : 0.09 * Math.clamp(1.0 - (slope - 0.48) * 1.15, 0.22, 1.0);
+            double prob = plantingProbability(baseRate * (0.55 + 0.80 * snowPatch), density);
+            if (unit(TreeShapes.mix(random)) >= prob) return null;
+            int variant = index(random >>> 33, TreeShapes.VARIANTS);
+            double sizeRoll = unit(TreeShapes.mix(random + 409));
+            TreeShapes.Size size = sizeRoll < 0.38 ? TreeShapes.Size.SMALL
+                : (sizeRoll < 0.80 ? TreeShapes.Size.MEDIUM_SMALL : TreeShapes.Size.MEDIUM);
+            Template template = new Template(SPRUCE, ALPINE, size, biome.hashCode(), variant);
+            return new Plant(SPRUCE, 0, forestShape(template));
+        }
+
         Profile profile = FORESTS.get(biome);
         if (profile == null) {
-            // Sparse-to-moderate alpine spruces on snowy winter mountains (strictly verified on SNOW_BLOCK by caller).
-            if ((column.biome() == BiomeKind.FROZEN_PEAKS || column.biome() == BiomeKind.JAGGED_PEAKS
-                || column.biome() == BiomeKind.STONY_PEAKS)
-                && column.height() >= TerrainEngine.SEA_LEVEL + 85
-                && column.temperature() <= -0.15
-                && column.slope() <= 0.56
-                && column.waterLevel() <= column.height()) {
-                double snowPatch = noise(seed ^ 0x510e7aL, x, z, 58);
-                if (snowPatch < 0.34) return null;
-                double suitability = Math.max(0.0, 1.0 - Math.max(0.0, column.slope() - 0.24) * 2.1);
-                double prob = plantingProbability(0.16 * suitability * (0.55 + 1.15 * snowPatch), density);
-                if (unit(TreeShapes.mix(random)) >= prob) return null;
-                int variant = index(random >>> 33, TreeShapes.VARIANTS);
-                double sizeRoll = unit(TreeShapes.mix(random + 409));
-                TreeShapes.Size size = sizeRoll < 0.45 ? TreeShapes.Size.SMALL
-                    : (sizeRoll < 0.86 ? TreeShapes.Size.MEDIUM_SMALL : TreeShapes.Size.MEDIUM);
-                Template template = new Template(SPRUCE, ALPINE, size, biome.hashCode(), variant);
-                return new Plant(SPRUCE, 0, forestShape(template));
-            }
             return null;
         }
         TreeShapes.Wood wood = woodlandSpecies(profile, column, random);

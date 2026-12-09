@@ -2,6 +2,7 @@ package dev.stratafront.world;
 
 import dev.stratafront.clutter.ClutterBlocks;
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.MountainWaterfalls;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.trees.ForestDecorator;
@@ -44,8 +45,11 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
  *    and an intact biome-matched vanilla Minecraft 26.3 abandoned_camp NBT tent with loot, campfire, and log seats.
  */
 public final class HighlandTerraceDecorator {
-    private static final int CAMP_GRID = 128;
-    private static final int CAMP_REACH = 24;
+    private static final int MEADOW_GRID = 128;
+    private static final int MEADOW_REACH = 24;
+    private static final int CAMP_GRID = 192;
+    private static final int CAMP_REACH = 38;
+    private static final int CAMP_MIN_Y = 700;
     private static final int[][] CARDINAL_4 = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final ConcurrentHashMap<String, CachedTent> TENT_CACHE = new ConcurrentHashMap<>();
@@ -62,7 +66,8 @@ public final class HighlandTerraceDecorator {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         placeSlopeSlabs(chunk, terrain, seed, x0, z0, structureBoxes, pos);
-        placeAlpinePocketMeadowsAndCamps(chunk, terrain, seed, x0, z0, structureBoxes, pos);
+        placeAlpinePocketMeadows(chunk, terrain, seed, x0, z0, structureBoxes, pos);
+        placeHighAltitudeCamps(chunk, terrain, seed, x0, z0, structureBoxes, pos);
     }
 
     private static void placeSlopeSlabs(ChunkAccess chunk, TerrainEngine terrain, long seed,
@@ -146,36 +151,35 @@ public final class HighlandTerraceDecorator {
     }
 
     // -------------------------------------------------------------------------
-    // Alpine Grassy Pocket Meadows & Highland Pocket Camps on regular mountains
+    // Alpine Grassy Pocket Meadows on regular rocky mountains
     // -------------------------------------------------------------------------
 
-    private static void placeAlpinePocketMeadowsAndCamps(ChunkAccess chunk, TerrainEngine terrain, long seed,
-                                                         int x0, int z0, List<BoundingBox> structureBoxes,
-                                                         BlockPos.MutableBlockPos pos) {
-        int gx0 = Math.floorDiv(x0 - CAMP_REACH, CAMP_GRID);
-        int gx1 = Math.floorDiv(x0 + 15 + CAMP_REACH, CAMP_GRID);
-        int gz0 = Math.floorDiv(z0 - CAMP_REACH, CAMP_GRID);
-        int gz1 = Math.floorDiv(z0 + 15 + CAMP_REACH, CAMP_GRID);
+    private static void placeAlpinePocketMeadows(ChunkAccess chunk, TerrainEngine terrain, long seed,
+                                                 int x0, int z0, List<BoundingBox> structureBoxes,
+                                                 BlockPos.MutableBlockPos pos) {
+        int gx0 = Math.floorDiv(x0 - MEADOW_REACH, MEADOW_GRID);
+        int gx1 = Math.floorDiv(x0 + 15 + MEADOW_REACH, MEADOW_GRID);
+        int gz0 = Math.floorDiv(z0 - MEADOW_REACH, MEADOW_GRID);
+        int gz1 = Math.floorDiv(z0 + 15 + MEADOW_REACH, MEADOW_GRID);
         int sea = terrain.bounds().seaLevel();
 
         for (int gz = gz0; gz <= gz1; gz++) {
             for (int gx = gx0; gx <= gx1; gx++) {
                 long bits = TerrainNoise.hash(seed ^ 0x7ca39f11L, gx, gz);
-                if (TerrainNoise.unit(bits) > 0.68) continue;
+                if (TerrainNoise.unit(bits) > 0.56) continue;
 
-                int ax = gx * CAMP_GRID + 22 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * (CAMP_GRID - 44));
-                int az = gz * CAMP_GRID + 22 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * (CAMP_GRID - 44));
-                if (ax + CAMP_REACH < x0 || ax - CAMP_REACH > x0 + 15
-                    || az + CAMP_REACH < z0 || az - CAMP_REACH > z0 + 15) {
+                int ax = gx * MEADOW_GRID + 22 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * (MEADOW_GRID - 44));
+                int az = gz * MEADOW_GRID + 22 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * (MEADOW_GRID - 44));
+                if (ax + MEADOW_REACH < x0 || ax - MEADOW_REACH > x0 + 15
+                    || az + MEADOW_REACH < z0 || az - MEADOW_REACH > z0 + 15) {
                     continue;
                 }
 
                 TerrainEngine.Column center = terrain.sample(ax, az);
                 if (center.waterLevel() > center.height() || center.river() || center.lake()) continue;
                 int terraceY = center.height();
-                // Spawn on regular (non-snowy) rocky mountain slopes so barren rock faces get scenic life.
-                if (terraceY < sea + 55 || terraceY > sea + 390) continue;
-                if (center.slope() < 0.16 || center.slope() > 0.88) continue;
+                if (terraceY < sea + 55 || terraceY > sea + 620) continue;
+                if (center.slope() < 0.16 || center.slope() > 0.92) continue;
                 if (center.temperature() < -0.58) continue;
                 if (ColumnBlocks.isSnowSurface(terrain, seed, center, ax, az)) continue;
                 BiomeKind biome = center.biome();
@@ -188,13 +192,60 @@ public final class HighlandTerraceDecorator {
                 };
                 if (!mountainBiome) continue;
                 if (inStructure(structureBoxes, ax, terraceY, az)) continue;
+                if (MountainWaterfalls.carvesColumn(terrain, seed, ax, az)) continue;
 
-                double kindRoll = TerrainNoise.unit(TerrainNoise.mix(bits + 7L));
-                if (kindRoll < 0.35) {
-                    buildCampSlice(chunk, ax, terraceY, az, biome, bits, x0, z0, pos);
-                } else {
-                    buildMeadowSlice(chunk, ax, terraceY, az, biome, bits, x0, z0, pos);
+                buildMeadowSlice(chunk, ax, terraceY, az, biome, bits, x0, z0, pos);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // High-Altitude Mountain Rest Camps (Y >= 700, 2x larger basecamp terrace)
+    // -------------------------------------------------------------------------
+
+    private static void placeHighAltitudeCamps(ChunkAccess chunk, TerrainEngine terrain, long seed,
+                                               int x0, int z0, List<BoundingBox> structureBoxes,
+                                               BlockPos.MutableBlockPos pos) {
+        int gx0 = Math.floorDiv(x0 - CAMP_REACH, CAMP_GRID);
+        int gx1 = Math.floorDiv(x0 + 15 + CAMP_REACH, CAMP_GRID);
+        int gz0 = Math.floorDiv(z0 - CAMP_REACH, CAMP_GRID);
+        int gz1 = Math.floorDiv(z0 + 15 + CAMP_REACH, CAMP_GRID);
+        int maxCampY = chunk.getMaxY() - 28;
+
+        for (int gz = gz0; gz <= gz1; gz++) {
+            for (int gx = gx0; gx <= gx1; gx++) {
+                long bits = TerrainNoise.hash(seed ^ 0x4ca97e19L, gx, gz);
+                if (TerrainNoise.unit(bits) > 0.78) continue;
+
+                // Pick the highest valid mountain point (Y >= 700) among 6 deterministic probes in the cell
+                int bestX = 0;
+                int bestZ = 0;
+                int bestY = Integer.MIN_VALUE;
+                TerrainEngine.Column bestCol = null;
+                for (int i = 0; i < 6; i++) {
+                    int px = gx * CAMP_GRID + 30 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1 + i * 2L)) * (CAMP_GRID - 60));
+                    int pz = gz * CAMP_GRID + 30 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2 + i * 2L)) * (CAMP_GRID - 60));
+                    TerrainEngine.Column col = terrain.sample(px, pz);
+                    if (col.waterLevel() > col.height() || col.river() || col.lake()) continue;
+                    int h = col.height();
+                    if (h < CAMP_MIN_Y || h > maxCampY) continue;
+                    if (col.slope() > 1.25) continue;
+                    if (h > bestY) {
+                        bestY = h;
+                        bestX = px;
+                        bestZ = pz;
+                        bestCol = col;
+                    }
                 }
+                if (bestCol == null) continue;
+                if (bestX + CAMP_REACH < x0 || bestX - CAMP_REACH > x0 + 15
+                    || bestZ + CAMP_REACH < z0 || bestZ - CAMP_REACH > z0 + 15) {
+                    continue;
+                }
+                if (inStructure(structureBoxes, bestX, bestY, bestZ)) continue;
+                if (MountainWaterfalls.carvesColumn(terrain, seed, bestX, bestZ)) continue;
+
+                buildCampSlice(chunk, bestX, bestY, bestZ, bestCol.biome(), bits, x0, z0, pos);
             }
         }
     }
@@ -354,7 +405,7 @@ public final class HighlandTerraceDecorator {
             }
         };
         renderCamp(writer, level, null, ax, terraceY, az, BiomeKind.TAIGA, bits,
-            ax - 14, az - 14, ax + 14, az + 14, level.getMinY() + 2, level.getMaxY() - 3);
+            ax - 26, az - 26, ax + 26, az + 26, level.getMinY() + 2, level.getMaxY() - 3);
     }
 
     private static void buildCampSlice(ChunkAccess chunk, int ax, int terraceY, int az, BiomeKind biome, long bits,
@@ -390,39 +441,42 @@ public final class HighlandTerraceDecorator {
     private static void renderCamp(CampWriter w, WorldGenLevel level, ChunkAccess chunk,
                                    int ax, int terraceY, int az, BiomeKind biome, long bits,
                                    int minX, int minZ, int maxX, int maxZ, int minY, int maxY) {
-        if (terraceY - 7 < minY || terraceY + 14 > maxY) return;
-        double outerR = 12.2;
-        double grassR = 9.4;
-        double lakeCx = ax - 4.6;
-        double lakeCz = az + 0.5;
-        double lakeR = 3.5;
+        if (terraceY - 17 < minY || terraceY + 22 > maxY) return;
+        // 2x spacious high-altitude mountain basecamp so climbers can genuinely stop, shelter, and rest
+        double outerR = 23.0;
+        double grassR = 18.2;
+        double lakeCx = ax - 8.2;
+        double lakeCz = az + 1.0;
+        double lakeR = 6.8;
+        int span = 26;
         BlockState stone = Blocks.STONE.defaultBlockState();
         BlockState andesite = Blocks.ANDESITE.defaultBlockState();
+        BlockState mossyCobble = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
         BlockState stoneSlab = Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM);
         BlockState andesiteSlab = Blocks.ANDESITE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM);
 
-        // 1. Sculpt rocky shelf underneath, flat lush grass terrace, stepped stone-slab rim, and clear alpine lake
-        for (int wz = Math.max(minZ, az - 14); wz <= Math.min(maxZ, az + 14); wz++) {
-            for (int wx = Math.max(minX, ax - 14); wx <= Math.min(maxX, ax + 14); wx++) {
-                double n = TerrainNoise.simplex(bits + 5, wx, wz, 7.5) * 1.10;
+        // 1. Sculpt deep rocky cliff shelf, spacious grassy shelter terrace, stepped stone-slab rim, and alpine pond
+        for (int wz = Math.max(minZ, az - span); wz <= Math.min(maxZ, az + span); wz++) {
+            for (int wx = Math.max(minX, ax - span); wx <= Math.min(maxX, ax + span); wx++) {
+                double n = TerrainNoise.simplex(bits + 5, wx, wz, 11.5) * 2.1;
                 double dist = Math.hypot(wx - ax, wz - az) + n;
                 if (dist > outerR) continue;
 
                 long h = TerrainNoise.mix(bits ^ wx * 0x9e3779b97f4a7c15L ^ wz * 0xd1b54a32d192ed03L);
-                // Tapered stone shelf belly underneath so the terrace rests solidly on the mountainside
-                int belly = (int) Math.max(2, Math.round((1.0 - dist / outerR) * 7.5));
+                // Deep tapered stone shelf belly underneath so the 2x terrace sits solidly on steep Y=700+ peaks
+                int belly = (int) Math.max(3, Math.round((1.0 - dist / outerR) * 16.0));
                 for (int y = terraceY - belly; y < terraceY; y++) {
                     w.set(wx, y, wz, ((h + y) & 3L) == 0L ? andesite : stone);
                 }
-                // Clear headroom above terrace (curved bowl cutout, tall enough for vanilla 8x13x8 tent templates)
-                int clearH = (int) Math.max(5, Math.round((1.0 - (dist / outerR) * 0.55) * 13.5));
+                // Tall arched headroom cutout above the high-mountain camp plateau
+                int clearH = (int) Math.max(7, Math.round((1.0 - (dist / outerR) * 0.48) * 20.0));
                 for (int y = terraceY + 1; y <= terraceY + clearH; y++) {
                     w.set(wx, y, wz, AIR);
                 }
 
                 double lDist = Math.hypot(wx - lakeCx, wz - lakeCz) + n * 0.45;
                 if (lDist <= lakeR) {
-                    int depth = lDist < lakeR - 1.5 ? 2 : 1;
+                    int depth = lDist < lakeR - 3.0 ? 3 : (lDist < lakeR - 1.3 ? 2 : 1);
                     w.set(wx, terraceY - depth - 1, wz, stone);
                     w.set(wx, terraceY - depth, wz, ((h & 1L) == 0L ? Blocks.GRAVEL : Blocks.SAND).defaultBlockState());
                     for (int y = terraceY - depth + 1; y <= terraceY; y++) {
@@ -438,32 +492,35 @@ public final class HighlandTerraceDecorator {
                     }
                 } else if (dist <= grassR) {
                     w.set(wx, terraceY - 1, wz, Blocks.DIRT.defaultBlockState());
-                    w.set(wx, terraceY, wz, Blocks.GRASS_BLOCK.defaultBlockState());
-                    // Leave dry camp pad clean around the vanilla 8x8 tent & campfire
-                    boolean onCampPad = wx >= ax - 2 && wx <= ax + 9 && wz >= az - 3 && wz <= az + 6;
+                    boolean mossySpot = (h & 7L) == 0L && dist > grassR - 3.5;
+                    w.set(wx, terraceY, wz, mossySpot ? Blocks.MOSS_BLOCK.defaultBlockState() : Blocks.GRASS_BLOCK.defaultBlockState());
+                    // Leave generous dry camp pad clean around the vanilla 8x8 tent & twin campfires
+                    boolean onCampPad = wx >= ax - 3 && wx <= ax + 13 && wz >= az - 6 && wz <= az + 8;
                     if (!onCampPad) {
                         double r = TerrainNoise.unit(h);
-                        if (r < 0.14) {
-                            w.set(wx, terraceY + 1, wz, Blocks.SHORT_GRASS.defaultBlockState());
-                        } else if (r < 0.21) {
-                            w.set(wx, terraceY + 1, wz, ((h & 1L) == 0L ? Blocks.OXEYE_DAISY : Blocks.CORNFLOWER).defaultBlockState());
-                        } else if (r < 0.26) {
+                        if (r < 0.16) {
+                            w.set(wx, terraceY + 1, wz, (h & 3L) == 0L
+                                ? Blocks.FERN.defaultBlockState()
+                                : Blocks.SHORT_GRASS.defaultBlockState());
+                        } else if (r < 0.24) {
+                            w.set(wx, terraceY + 1, wz, alpineFlower(h));
+                        } else if (r < 0.29) {
                             w.set(wx, terraceY + 1, wz, ClutterBlocks.STONE_PEBBLES.withCount(2 + (int) (h & 3L), false));
                         }
                     }
                 } else {
-                    // Stepped natural rock-slab rim around the pocket terrace
-                    w.set(wx, terraceY, wz, (h & 1L) == 0L ? stone : andesite);
-                    if (dist >= grassR + 0.6 && dist <= outerR - 0.6 && (h & 3L) != 0L) {
+                    // Wide stepped natural rock-slab rim around the high-altitude basecamp
+                    w.set(wx, terraceY, wz, (h & 3L) == 0L ? mossyCobble : ((h & 1L) == 0L ? stone : andesite));
+                    if (dist >= grassR + 0.8 && dist <= outerR - 0.8 && (h & 3L) != 0L) {
                         w.set(wx, terraceY + 1, wz, (h & 1L) == 0L ? stoneSlab : andesiteSlab);
                     }
                 }
             }
         }
 
-        // 2. Official vanilla Minecraft 26.3 biome-matched abandoned_camp tent NBT (8x8, intact pitched wool-stair roof, west-facing entrance)
-        int tx = ax + 1;
-        int tz = az - 2;
+        // 2. Official vanilla Minecraft 26.3 biome-matched abandoned_camp tent NBT (8x8, intact pitched wool-stair roof)
+        int tx = ax + 3;
+        int tz = az - 4;
         String family = tentFamily(biome);
         int variant = 1 + (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 19L), 10L);
         CachedTent tent = loadVanillaTent(family, variant);
@@ -479,21 +536,33 @@ public final class HighlandTerraceDecorator {
             }
         }
 
-        // 3. Campfire & spruce log seats right outside the west tent entrance overlooking the alpine pond
+        // 3. Cozy campfires & spruce log benches outside the tent and along the alpine pond lookout
         int ty = terraceY + 1;
-        put(w, ax - 1, ty, az + 1, Blocks.CAMPFIRE.defaultBlockState(), minX, minZ, maxX, maxZ);
-        BlockState bench = Blocks.SPRUCE_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.X);
-        put(w, ax - 1, ty, az - 1, bench, minX, minZ, maxX, maxZ);
-        put(w, ax - 1, ty, az + 3, bench, minX, minZ, maxX, maxZ);
+        BlockState benchX = Blocks.SPRUCE_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.X);
+        BlockState benchZ = Blocks.SPRUCE_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.Z);
+        // Primary hearth right outside the west tent entrance
+        put(w, ax, ty, az, Blocks.CAMPFIRE.defaultBlockState(), minX, minZ, maxX, maxZ);
+        put(w, ax, ty, az - 2, benchX, minX, minZ, maxX, maxZ);
+        put(w, ax + 1, ty, az - 2, benchX, minX, minZ, maxX, maxZ);
+        put(w, ax, ty, az + 2, benchX, minX, minZ, maxX, maxZ);
+        put(w, ax + 1, ty, az + 2, benchX, minX, minZ, maxX, maxZ);
+        // Second warming hearth near the southern overlook
+        put(w, ax + 3, ty, az + 9, Blocks.CAMPFIRE.defaultBlockState(), minX, minZ, maxX, maxZ);
+        put(w, ax + 1, ty, az + 9, benchZ, minX, minZ, maxX, maxZ);
+        put(w, ax + 5, ty, az + 9, benchZ, minX, minZ, maxX, maxZ);
 
-        // 4. Three genuine StrataFront custom procedural trees framing the sheltered pond & back corner
+        // 4. Five genuine StrataFront custom procedural trees framing the 2x mountain sanctuary
         String[] species = campTreeSpecies(biome);
         int v0 = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 31L), 30L);
         int v1 = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 37L), 30L);
         int v2 = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 43L), 30L);
-        ForestDecorator.placeCustomTree(level, chunk, new BlockPos(ax - 7, ty, az + 5), species[0], biome.key(), 0, v0, (int) (bits & 3L));
-        ForestDecorator.placeCustomTree(level, chunk, new BlockPos(ax - 4, ty, az - 6), species[1], biome.key(), 1, v1, (int) ((bits >>> 2) & 3L));
-        ForestDecorator.placeCustomTree(level, chunk, new BlockPos(ax + 6, ty, az - 6), species[2], biome.key(), 0, v2, (int) ((bits >>> 4) & 3L));
+        int v3 = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 47L), 30L);
+        int v4 = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 53L), 30L);
+        ForestDecorator.placeCustomTree(level, chunk, new BlockPos(ax - 13, ty, az + 10), species[0], biome.key(), 1, v0, (int) (bits & 3L));
+        ForestDecorator.placeCustomTree(level, chunk, new BlockPos(ax - 8, ty, az - 12), species[1], biome.key(), 1, v1, (int) ((bits >>> 2) & 3L));
+        ForestDecorator.placeCustomTree(level, chunk, new BlockPos(ax + 12, ty, az - 11), species[2], biome.key(), 1, v2, (int) ((bits >>> 4) & 3L));
+        ForestDecorator.placeCustomTree(level, chunk, new BlockPos(ax + 13, ty, az + 8), species[0], biome.key(), 0, v3, (int) ((bits >>> 6) & 3L));
+        ForestDecorator.placeCustomTree(level, chunk, new BlockPos(ax - 15, ty, az - 3), species[1], biome.key(), 0, v4, (int) ((bits >>> 8) & 3L));
     }
 
     private static String[] campTreeSpecies(BiomeKind biome) {

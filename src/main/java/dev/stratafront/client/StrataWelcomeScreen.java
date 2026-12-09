@@ -245,7 +245,7 @@ public final class StrataWelcomeScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        extractBackground(graphics, mouseX, mouseY, delta);
+        // Note: Screen.extractRenderStateWithTooltipAndSubtitles already invokes extractBackground() once per frame.
 
         // Main glass panel & crisp border
         graphics.fill(panelX - 1, panelY - 1, panelX + panelW + 1, panelY + panelH + 1, EDGE);

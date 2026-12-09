@@ -17,6 +17,9 @@
   "entrypoints": {
     "main": [
       "dev.stratafront.Stratafront"
+    ],
+    "client": [
+      "dev.stratafront.client.StratafrontClient"
     ]
   },
   "mixins": [

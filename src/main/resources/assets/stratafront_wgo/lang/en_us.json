@@ -472,5 +472,19 @@
   "block.stratafront_wgo.cobblestone_redstone_ore": "Cobblestone Redstone Ore",
   "block.stratafront_wgo.cobblestone_lapis_ore": "Cobblestone Lapis Lazuli Ore",
   "block.stratafront_wgo.cobblestone_diamond_ore": "Cobblestone Diamond Ore",
-  "block.stratafront_wgo.cobblestone_emerald_ore": "Cobblestone Emerald Ore"
+  "block.stratafront_wgo.cobblestone_emerald_ore": "Cobblestone Emerald Ore",
+  "stratafront_wgo.welcome.title": "Welcome to StrataFront",
+  "stratafront_wgo.welcome.subtitle": "For smooth performance with 1500m mountains and massive worlds, we recommend installing these companion mods:",
+  "stratafront_wgo.welcome.progress": "%s / %s installed",
+  "stratafront_wgo.welcome.all_installed": "%s / %s Ready!",
+  "stratafront_wgo.welcome.installed": "✓ Installed",
+  "stratafront_wgo.welcome.missing": "Recommended",
+  "stratafront_wgo.welcome.ignore": "Ignore & Continue",
+  "stratafront_wgo.welcome.dont_show": "Don't show again",
+  "stratafront_wgo.welcome.mod.lod": "Distant LOD terrain rendering",
+  "stratafront_wgo.welcome.mod.chunky": "Fast world pre-generation",
+  "stratafront_wgo.welcome.mod.c2me": "Multi-threaded chunk generation",
+  "stratafront_wgo.welcome.mod.warpgen": "High-speed worldgen acceleration",
+  "stratafront_wgo.welcome.mod.scalablelux": "Multi-threaded lighting engine",
+  "stratafront_wgo.welcome.mod.lithium": "General server & tick optimization"
 }

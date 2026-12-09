@@ -472,5 +472,19 @@
   "block.stratafront_wgo.cobblestone_redstone_ore": "Булыжниковая редстоуновая руда",
   "block.stratafront_wgo.cobblestone_lapis_ore": "Булыжниковая лазуритовая руда",
   "block.stratafront_wgo.cobblestone_diamond_ore": "Булыжниковая алмазная руда",
-  "block.stratafront_wgo.cobblestone_emerald_ore": "Булыжниковая изумрудная руда"
+  "block.stratafront_wgo.cobblestone_emerald_ore": "Булыжниковая изумрудная руда",
+  "stratafront_wgo.welcome.title": "Добро пожаловать в StrataFront",
+  "stratafront_wgo.welcome.subtitle": "Для комфортной игры с 1500-метровыми горами и огромными мирами рекомендуем установить эти моды:",
+  "stratafront_wgo.welcome.progress": "Установлено %s / %s",
+  "stratafront_wgo.welcome.all_installed": "%s / %s Готово!",
+  "stratafront_wgo.welcome.installed": "✓ Установлен",
+  "stratafront_wgo.welcome.missing": "Рекомендуется",
+  "stratafront_wgo.welcome.ignore": "Проигнорировать",
+  "stratafront_wgo.welcome.dont_show": "Больше не показывать",
+  "stratafront_wgo.welcome.mod.lod": "Дальняя прорисовка (LOD)",
+  "stratafront_wgo.welcome.mod.chunky": "Быстрая предгенерация мира",
+  "stratafront_wgo.welcome.mod.c2me": "Многопоточная генерация чанков",
+  "stratafront_wgo.welcome.mod.warpgen": "Ускорение генерации мира",
+  "stratafront_wgo.welcome.mod.scalablelux": "Многопоточный движок света",
+  "stratafront_wgo.welcome.mod.lithium": "Общая оптимизация тиков"
 }

@@ -21,6 +21,7 @@
     "WoodPickingMixin"
   ],
   "client": [
+    "TitleScreenMixin",
     "WorldCreationUiMixin"
   ],
   "injectors": {

@@ -20,10 +20,9 @@ import net.minecraft.resources.Identifier;
 
 /**
  * Welcome & companion-mod screen shown on first TitleScreen launch.
- * Features two tabs:
- * 1. Core Performance & LOD mods (Voxy/Distant Horizons, Chunky, C2ME, WarpGen, ScalableLux, Lithium)
- * 2. Full Immersion mods (Do a Barrel Roll, Dynamic Surroundings/AmbientSounds, Presence Footsteps, Sound Physics Remastered)
- * Plus a persistent incompatibility notice for conflicting Overworld worldgen overhauls.
+ * Responsive across both large fullscreen viewports and small 854x480 windows:
+ * - Large viewports (height >= 330): 2 tabs (Performance / Immersion) + always-visible incompatibility banner.
+ * - Compact viewports (height < 330): 3 tabs (Performance / Immersion / Incompatible) so cards never overlap.
  */
 public final class StrataWelcomeScreen extends Screen {
     private static final int PAPER = 0xffe6e2d4;
@@ -42,7 +41,7 @@ public final class StrataWelcomeScreen extends Screen {
 
     private static final Identifier STRATA_ICON = Stratafront.id("icon.png");
 
-    private enum Tab { PERFORMANCE, IMMERSION }
+    private enum Tab { PERFORMANCE, IMMERSION, INCOMPATIBLE }
 
     private record ModSlot(
         String title,
@@ -173,17 +172,34 @@ public final class StrataWelcomeScreen extends Screen {
         {"wythers", "William Wythers' Overhauled Overworld"}
     };
 
+    private static final String[] INCOMPATIBLE_BULLETS = {
+        "• Tectonic",
+        "• Terralith",
+        "• JJThunder To The Max",
+        "• Biomes O' Plenty",
+        "• TerraBlender",
+        "• TerraForged (and forks / ReTerraForged)",
+        "• William Wythers' Overhauled Overworld (WWOO)",
+        "• Other global Overworld terrain generators"
+    };
+
     private static boolean shownThisSession;
 
     private final Screen parent;
     private Tab activeTab = Tab.PERFORMANCE;
+    private boolean compact;
     private int panelX;
     private int panelY;
     private int panelW;
     private int panelH;
+    private int headerH;
+    private int pad;
+    private int gapX;
+    private int gapY;
     private int cardW;
     private int cardH;
     private int gridStartY;
+    private int gridBottomY;
     private int incompatY;
     private int incompatH;
 
@@ -244,97 +260,134 @@ public final class StrataWelcomeScreen extends Screen {
 
     @Override
     protected void init() {
-        panelW = Math.min(width - 16, 540);
-        panelH = Math.min(height - 12, 344);
+        compact = height < 330;
+        if (!compact && activeTab == Tab.INCOMPATIBLE) {
+            activeTab = Tab.PERFORMANCE;
+        }
+
+        pad = compact ? 8 : 12;
+        gapX = compact ? 6 : 8;
+        gapY = compact ? 4 : 6;
+
+        panelW = Math.min(width - 12, 540);
+        panelH = Math.min(height - 8, compact ? 310 : 352);
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
 
-        int pad = 12;
-        int gapX = 8;
-        int gapY = 6;
-        int headerH = 50;
-        int tabBarH = 22;
-        incompatH = 44;
-        int footerH = 30;
+        headerH = compact ? 36 : 50;
+        int tabH = compact ? 17 : 18;
+        int footerH = compact ? 24 : 29;
+        incompatH = compact ? 0 : 44;
 
         int tabY = panelY + headerH + 4;
-        int tabW = (panelW - pad * 2 - gapX) / 2;
         int perfInstalled = countInstalled(PERFORMANCE_SLOTS);
         int immInstalled = countInstalled(IMMERSION_SLOTS);
 
-        Button perfTabBtn = Button.builder(
-                Component.translatable("stratafront_wgo.welcome.tab.performance", perfInstalled, PERFORMANCE_SLOTS.size()),
-                btn -> {
-                    activeTab = Tab.PERFORMANCE;
-                    rebuildWidgets();
-                })
-            .bounds(panelX + pad, tabY, tabW, 18)
-            .build();
-        perfTabBtn.active = activeTab != Tab.PERFORMANCE;
-        addRenderableWidget(perfTabBtn);
+        if (compact) {
+            // 3 compact tabs so small 854x480 windows have plenty of breathing room and zero overlaps
+            int innerW = panelW - pad * 2;
+            int tabW = (innerW - gapX * 2) / 3;
+            int rem = innerW - tabW * 3 - gapX * 2;
 
-        Button immTabBtn = Button.builder(
-                Component.translatable("stratafront_wgo.welcome.tab.immersion", immInstalled, IMMERSION_SLOTS.size()),
-                btn -> {
-                    activeTab = Tab.IMMERSION;
-                    rebuildWidgets();
-                })
-            .bounds(panelX + pad + tabW + gapX, tabY, tabW, 18)
-            .build();
-        immTabBtn.active = activeTab != Tab.IMMERSION;
-        addRenderableWidget(immTabBtn);
+            Button perfBtn = Button.builder(
+                    Component.translatable("stratafront_wgo.welcome.tab.performance_short", perfInstalled, PERFORMANCE_SLOTS.size()),
+                    btn -> { activeTab = Tab.PERFORMANCE; rebuildWidgets(); })
+                .bounds(panelX + pad, tabY, tabW, tabH).build();
+            perfBtn.active = activeTab != Tab.PERFORMANCE;
+            addRenderableWidget(perfBtn);
 
-        gridStartY = tabY + tabBarH;
-        incompatY = panelY + panelH - footerH - incompatH - 5;
-        int availGridH = Math.max(96, incompatY - gridStartY - 6);
+            Button immBtn = Button.builder(
+                    Component.translatable("stratafront_wgo.welcome.tab.immersion_short", immInstalled, IMMERSION_SLOTS.size()),
+                    btn -> { activeTab = Tab.IMMERSION; rebuildWidgets(); })
+                .bounds(panelX + pad + tabW + gapX, tabY, tabW, tabH).build();
+            immBtn.active = activeTab != Tab.IMMERSION;
+            addRenderableWidget(immBtn);
 
-        List<ModSlot> slots = activeTab == Tab.PERFORMANCE ? PERFORMANCE_SLOTS : IMMERSION_SLOTS;
-        int rows = (slots.size() + 1) / 2;
-        cardW = (panelW - pad * 2 - gapX) / 2;
-        cardH = Math.max(44, Math.min(58, (availGridH - gapY * (rows - 1)) / rows));
+            Button incBtn = Button.builder(
+                    Component.translatable("stratafront_wgo.welcome.tab.incompat"),
+                    btn -> { activeTab = Tab.INCOMPATIBLE; rebuildWidgets(); })
+                .bounds(panelX + pad + (tabW + gapX) * 2, tabY, tabW + rem, tabH).build();
+            incBtn.active = activeTab != Tab.INCOMPATIBLE;
+            addRenderableWidget(incBtn);
+        } else {
+            int tabW = (panelW - pad * 2 - gapX) / 2;
+            Button perfBtn = Button.builder(
+                    Component.translatable("stratafront_wgo.welcome.tab.performance", perfInstalled, PERFORMANCE_SLOTS.size()),
+                    btn -> { activeTab = Tab.PERFORMANCE; rebuildWidgets(); })
+                .bounds(panelX + pad, tabY, tabW, tabH).build();
+            perfBtn.active = activeTab != Tab.PERFORMANCE;
+            addRenderableWidget(perfBtn);
 
-        for (int i = 0; i < slots.size(); i++) {
-            ModSlot slot = slots.get(i);
-            int col = i % 2;
-            int row = i / 2;
-            int cx = panelX + pad + col * (cardW + gapX);
-            int cy = gridStartY + row * (cardH + gapY);
+            Button immBtn = Button.builder(
+                    Component.translatable("stratafront_wgo.welcome.tab.immersion", immInstalled, IMMERSION_SLOTS.size()),
+                    btn -> { activeTab = Tab.IMMERSION; rebuildWidgets(); })
+                .bounds(panelX + pad + tabW + gapX, tabY, tabW, tabH).build();
+            immBtn.active = activeTab != Tab.IMMERSION;
+            addRenderableWidget(immBtn);
+        }
 
-            int btnY = cy + cardH - 20;
-            if (slot.secondaryUrl() != null) {
-                int bw1 = slot.primaryLabel().length() <= 3 ? 34 : 44;
-                int bw2 = slot.secondaryLabel().length() <= 3 ? 34 : 52;
-                int bx2 = cx + cardW - bw2 - 5;
-                int bx1 = bx2 - bw1 - 3;
-                addRenderableWidget(Button.builder(Component.literal(slot.primaryLabel()),
-                        ConfirmLinkScreen.confirmLink(this, URI.create(slot.primaryUrl())))
-                    .bounds(bx1, btnY, bw1, 15)
-                    .tooltip(Tooltip.create(Component.literal(slot.primaryUrl())))
-                    .build());
-                addRenderableWidget(Button.builder(Component.literal(slot.secondaryLabel()),
-                        ConfirmLinkScreen.confirmLink(this, URI.create(slot.secondaryUrl())))
-                    .bounds(bx2, btnY, bw2, 15)
-                    .tooltip(Tooltip.create(Component.literal(slot.secondaryUrl())))
-                    .build());
-            } else {
-                int bw = 62;
-                int bx = cx + cardW - bw - 5;
-                addRenderableWidget(Button.builder(Component.literal(slot.primaryLabel()),
-                        ConfirmLinkScreen.confirmLink(this, URI.create(slot.primaryUrl())))
-                    .bounds(bx, btnY, bw, 15)
-                    .tooltip(Tooltip.create(Component.literal(slot.primaryUrl())))
-                    .build());
+        gridStartY = tabY + tabH + 4;
+        int footerY = panelY + panelH - footerH + 2;
+        if (compact) {
+            incompatY = footerY - 4;
+            gridBottomY = footerY - 5;
+        } else {
+            incompatY = footerY - incompatH - 6;
+            gridBottomY = incompatY - 6;
+        }
+
+        if (activeTab != Tab.INCOMPATIBLE) {
+            List<ModSlot> slots = activeTab == Tab.PERFORMANCE ? PERFORMANCE_SLOTS : IMMERSION_SLOTS;
+            int rows = (slots.size() + 1) / 2;
+            int availGridH = Math.max(60, gridBottomY - gridStartY);
+            cardW = (panelW - pad * 2 - gapX) / 2;
+            // Strictly fit all rows inside availGridH — NEVER overflow!
+            cardH = Math.min(58, (availGridH - gapY * (rows - 1)) / rows);
+            int btnH = cardH < 40 ? 13 : 15;
+
+            for (int i = 0; i < slots.size(); i++) {
+                ModSlot slot = slots.get(i);
+                int col = i % 2;
+                int row = i / 2;
+                int cx = panelX + pad + col * (cardW + gapX);
+                int cy = gridStartY + row * (cardH + gapY);
+
+                int btnY = cy + cardH - btnH - 3;
+                if (slot.secondaryUrl() != null) {
+                    int bw1 = slot.primaryLabel().length() <= 3 ? 30 : 38;
+                    int bw2 = slot.secondaryLabel().length() <= 3 ? 30 : 48;
+                    int bx2 = cx + cardW - bw2 - 4;
+                    int bx1 = bx2 - bw1 - 3;
+                    addRenderableWidget(Button.builder(Component.literal(slot.primaryLabel()),
+                            ConfirmLinkScreen.confirmLink(this, URI.create(slot.primaryUrl())))
+                        .bounds(bx1, btnY, bw1, btnH)
+                        .tooltip(Tooltip.create(Component.literal(slot.primaryUrl())))
+                        .build());
+                    addRenderableWidget(Button.builder(Component.literal(slot.secondaryLabel()),
+                            ConfirmLinkScreen.confirmLink(this, URI.create(slot.secondaryUrl())))
+                        .bounds(bx2, btnY, bw2, btnH)
+                        .tooltip(Tooltip.create(Component.literal(slot.secondaryUrl())))
+                        .build());
+                } else {
+                    int bw = compact ? 54 : 62;
+                    int bx = cx + cardW - bw - 4;
+                    addRenderableWidget(Button.builder(Component.literal(slot.primaryLabel()),
+                            ConfirmLinkScreen.confirmLink(this, URI.create(slot.primaryUrl())))
+                        .bounds(bx, btnY, bw, btnH)
+                        .tooltip(Tooltip.create(Component.literal(slot.primaryUrl())))
+                        .build());
+                }
             }
         }
 
-        int btnW = Math.min(194, (panelW - 34) / 2);
-        int footerY = panelY + panelH - 25;
-        int totalBtnsW = btnW * 2 + 10;
+        int btnW = Math.min(194, (panelW - pad * 2 - 8) / 2);
+        int footerBtnH = compact ? 18 : 19;
+        int totalBtnsW = btnW * 2 + 8;
         int leftBtnX = panelX + (panelW - totalBtnsW) / 2;
 
         addRenderableWidget(Button.builder(Component.translatable("stratafront_wgo.welcome.ignore"),
                 btn -> onClose())
-            .bounds(leftBtnX, footerY, btnW, 19)
+            .bounds(leftBtnX, footerY, btnW, footerBtnH)
             .build());
 
         addRenderableWidget(Button.builder(Component.translatable("stratafront_wgo.welcome.dont_show"),
@@ -342,7 +395,7 @@ public final class StrataWelcomeScreen extends Screen {
                     savePermanentlyDismissed();
                     onClose();
                 })
-            .bounds(leftBtnX + btnW + 10, footerY, btnW, 19)
+            .bounds(leftBtnX + btnW + 8, footerY, btnW, footerBtnH)
             .build());
     }
 
@@ -369,99 +422,144 @@ public final class StrataWelcomeScreen extends Screen {
         graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, PANEL_BG);
 
         // Header bar
-        int headerH = 50;
         graphics.fill(panelX, panelY, panelX + panelW, panelY + headerH, HEADER_BG);
         graphics.fill(panelX, panelY + headerH, panelX + panelW, panelY + headerH + 1, EDGE);
 
-        int iconX = panelX + 12;
-        int iconY = panelY + 9;
-        graphics.fill(iconX - 1, iconY - 1, iconX + 33, iconY + 33, EDGE);
-        graphics.blit(RenderPipelines.GUI_TEXTURED, STRATA_ICON, iconX, iconY, 0f, 0f, 32, 32, 512, 512, 512, 512);
+        int iconSize = compact ? 24 : 32;
+        int iconX = panelX + pad;
+        int iconY = panelY + (headerH - iconSize) / 2;
+        graphics.fill(iconX - 1, iconY - 1, iconX + iconSize + 1, iconY + iconSize + 1, EDGE);
+        graphics.blit(RenderPipelines.GUI_TEXTURED, STRATA_ICON, iconX, iconY, 0f, 0f, iconSize, iconSize, 512, 512, 512, 512);
 
-        List<ModSlot> slots = activeTab == Tab.PERFORMANCE ? PERFORMANCE_SLOTS : IMMERSION_SLOTS;
-        int installedCount = countInstalled(slots);
+        int textX = iconX + iconSize + 8;
+        graphics.text(font, getTitle(), textX, panelY + (compact ? 6 : 8), PAPER, false);
 
-        int textX = iconX + 42;
-        graphics.text(font, getTitle(), textX, panelY + 8, PAPER, false);
-
-        Component counter = Component.translatable(
-            installedCount == slots.size()
-                ? "stratafront_wgo.welcome.all_installed"
-                : "stratafront_wgo.welcome.progress",
-            installedCount, slots.size());
-        int counterW = font.width(counter) + 10;
-        int counterX = panelX + panelW - counterW - 12;
-        int counterBg = installedCount == slots.size() ? 0x553fa664 : 0x55d49b38;
-        int counterColor = installedCount == slots.size() ? ACCENT : WARN;
-        graphics.fill(counterX, panelY + 6, counterX + counterW, panelY + 18, counterBg);
-        graphics.text(font, counter, counterX + 5, panelY + 8, counterColor, false);
-
-        String subKey = activeTab == Tab.PERFORMANCE
-            ? "stratafront_wgo.welcome.subtitle"
-            : "stratafront_wgo.welcome.subtitle_immersion";
-        int maxSubW = panelW - (textX - panelX) - 14;
-        var wrappedSub = font.split(Component.translatable(subKey), maxSubW);
-        for (int i = 0; i < Math.min(2, wrappedSub.size()); i++) {
-            graphics.text(font, wrappedSub.get(i), textX, panelY + 22 + i * 10, MUTE, false);
+        if (activeTab != Tab.INCOMPATIBLE) {
+            List<ModSlot> slots = activeTab == Tab.PERFORMANCE ? PERFORMANCE_SLOTS : IMMERSION_SLOTS;
+            int installedCount = countInstalled(slots);
+            Component counter = Component.translatable(
+                installedCount == slots.size()
+                    ? "stratafront_wgo.welcome.all_installed"
+                    : "stratafront_wgo.welcome.progress",
+                installedCount, slots.size());
+            int counterW = font.width(counter) + 10;
+            int counterX = panelX + panelW - counterW - pad;
+            int counterBg = installedCount == slots.size() ? 0x553fa664 : 0x55d49b38;
+            int counterColor = installedCount == slots.size() ? ACCENT : WARN;
+            graphics.fill(counterX, panelY + (compact ? 4 : 6), counterX + counterW, panelY + (compact ? 16 : 18), counterBg);
+            graphics.text(font, counter, counterX + 5, panelY + (compact ? 6 : 8), counterColor, false);
         }
 
-        // Mod cards grid
-        int pad = 12;
-        int gapX = 8;
-        int gapY = 6;
-        for (int i = 0; i < slots.size(); i++) {
-            ModSlot slot = slots.get(i);
-            boolean installed = slot.isInstalled();
-            int col = i % 2;
-            int row = i / 2;
-            int cx = panelX + pad + col * (cardW + gapX);
-            int cy = gridStartY + row * (cardH + gapY);
+        String subKey = switch (activeTab) {
+            case PERFORMANCE -> "stratafront_wgo.welcome.subtitle";
+            case IMMERSION -> "stratafront_wgo.welcome.subtitle_immersion";
+            case INCOMPATIBLE -> "stratafront_wgo.welcome.incompat.title";
+        };
+        int maxSubW = panelW - (textX - panelX) - pad;
+        if (compact) {
+            String subLine = Component.translatable(subKey).getString();
+            graphics.text(font, font.plainSubstrByWidth(subLine, maxSubW), textX, panelY + 20,
+                activeTab == Tab.INCOMPATIBLE ? DANGER : MUTE, false);
+        } else {
+            var wrappedSub = font.split(Component.translatable(subKey), maxSubW);
+            for (int i = 0; i < Math.min(2, wrappedSub.size()); i++) {
+                graphics.text(font, wrappedSub.get(i), textX, panelY + 22 + i * 10, MUTE, false);
+            }
+        }
 
-            graphics.fill(cx - 1, cy - 1, cx + cardW + 1, cy + cardH + 1, installed ? OK_EDGE : EDGE);
-            graphics.fill(cx, cy, cx + cardW, cy + cardH, installed ? CARD_OK_BG : CARD_BG);
+        if (activeTab == Tab.INCOMPATIBLE) {
+            // Dedicated full incompatibility panel inside compact viewports
+            int bx0 = panelX + pad;
+            int bx1 = panelX + panelW - pad;
+            int by0 = gridStartY;
+            int by1 = gridBottomY;
+            List<String> detected = detectIncompatibleMods();
+            graphics.fill(bx0 - 1, by0 - 1, bx1 + 1, by1 + 1, DANGER_EDGE);
+            graphics.fill(bx0, by0, bx1, by1, DANGER_BG);
 
-            int infoX;
-            if (slot.primaryIcon() != null) {
-                int ix = cx + 6;
-                int iy = cy + (cardH - 26) / 2;
-                if (slot.secondaryIcon() != null) {
-                    graphics.blit(RenderPipelines.GUI_TEXTURED, slot.primaryIcon(), ix, iy - 1, 0f, 0f, 18, 18, 64, 64, 64, 64);
-                    graphics.blit(RenderPipelines.GUI_TEXTURED, slot.secondaryIcon(), ix + 10, iy + 8, 0f, 0f, 18, 18, 64, 64, 64, 64);
-                } else {
-                    graphics.blit(RenderPipelines.GUI_TEXTURED, slot.primaryIcon(), ix, iy, 0f, 0f, 26, 26, 64, 64, 64, 64);
+            Component warnHeader = detected.isEmpty()
+                ? Component.translatable("stratafront_wgo.welcome.incompat.title")
+                : Component.translatable("stratafront_wgo.welcome.incompat.detected", String.join(", ", detected));
+            graphics.text(font, font.plainSubstrByWidth(warnHeader.getString(), bx1 - bx0 - 12), bx0 + 8, by0 + 7, DANGER, false);
+
+            int colW = (bx1 - bx0 - 20) / 2;
+            int listY = by0 + 22;
+            int lineH = Math.max(11, (by1 - listY - 6) / 4);
+            for (int i = 0; i < INCOMPATIBLE_BULLETS.length; i++) {
+                int col = i / 4;
+                int row = i % 4;
+                int lx = bx0 + 8 + col * (colW + 8);
+                int ly = listY + row * lineH;
+                if (ly + 9 <= by1 - 2) {
+                    graphics.text(font, font.plainSubstrByWidth(INCOMPATIBLE_BULLETS[i], colW), lx, ly, PAPER, false);
                 }
-                infoX = ix + 33;
-            } else {
-                // Intentionally no icon (e.g. WarpGen does not have an icon yet)
-                infoX = cx + 8;
+            }
+        } else {
+            // Mod cards grid (strictly bounded inside [gridStartY .. gridBottomY])
+            List<ModSlot> slots = activeTab == Tab.PERFORMANCE ? PERFORMANCE_SLOTS : IMMERSION_SLOTS;
+            boolean showDesc = cardH >= 41;
+            int modIconSize = cardH < 42 ? 20 : 26;
+
+            for (int i = 0; i < slots.size(); i++) {
+                ModSlot slot = slots.get(i);
+                boolean installed = slot.isInstalled();
+                int col = i % 2;
+                int row = i / 2;
+                int cx = panelX + pad + col * (cardW + gapX);
+                int cy = gridStartY + row * (cardH + gapY);
+
+                graphics.fill(cx - 1, cy - 1, cx + cardW + 1, cy + cardH + 1, installed ? OK_EDGE : EDGE);
+                graphics.fill(cx, cy, cx + cardW, cy + cardH, installed ? CARD_OK_BG : CARD_BG);
+
+                int infoX;
+                if (slot.primaryIcon() != null) {
+                    int ix = cx + 5;
+                    int iy = cy + (cardH - modIconSize) / 2;
+                    if (slot.secondaryIcon() != null) {
+                        int sub = modIconSize - 7;
+                        graphics.blit(RenderPipelines.GUI_TEXTURED, slot.primaryIcon(), ix, iy - 1, 0f, 0f, sub, sub, 64, 64, 64, 64);
+                        graphics.blit(RenderPipelines.GUI_TEXTURED, slot.secondaryIcon(), ix + 8, iy + 7, 0f, 0f, sub, sub, 64, 64, 64, 64);
+                    } else {
+                        graphics.blit(RenderPipelines.GUI_TEXTURED, slot.primaryIcon(), ix, iy, 0f, 0f, modIconSize, modIconSize, 64, 64, 64, 64);
+                    }
+                    infoX = ix + modIconSize + 6;
+                } else {
+                    // Intentionally iconless (WarpGen has no icon yet)
+                    infoX = cx + 7;
+                }
+
+                int maxInfoW = cx + cardW - infoX - 5;
+                graphics.text(font, font.plainSubstrByWidth(slot.title(), maxInfoW), infoX, cy + (showDesc ? 4 : 6), PAPER, false);
+
+                if (showDesc) {
+                    String desc = Component.translatable(slot.descKey()).getString();
+                    graphics.text(font, font.plainSubstrByWidth(desc, maxInfoW), infoX, cy + 14, MUTE, false);
+                }
+
+                Component statusText = Component.translatable(
+                    installed ? "stratafront_wgo.welcome.installed" : "stratafront_wgo.welcome.missing");
+                int statusY = cy + cardH - (cardH < 40 ? 12 : 14);
+                graphics.text(font, statusText, infoX, statusY, installed ? ACCENT : WARN, false);
             }
 
-            int maxInfoW = cx + cardW - infoX - 6;
-            graphics.text(font, font.plainSubstrByWidth(slot.title(), maxInfoW), infoX, cy + 6, PAPER, false);
+            // Always-visible Incompatibility Banner on roomy viewports (height >= 330)
+            if (!compact) {
+                int bx0 = panelX + pad;
+                int bx1 = panelX + panelW - pad;
+                List<String> detected = detectIncompatibleMods();
+                graphics.fill(bx0 - 1, incompatY - 1, bx1 + 1, incompatY + incompatH + 1, DANGER_EDGE);
+                graphics.fill(bx0, incompatY, bx1, incompatY + incompatH, DANGER_BG);
 
-            String desc = Component.translatable(slot.descKey()).getString();
-            graphics.text(font, font.plainSubstrByWidth(desc, maxInfoW), infoX, cy + 16, MUTE, false);
+                Component warnHeader = detected.isEmpty()
+                    ? Component.translatable("stratafront_wgo.welcome.incompat.title")
+                    : Component.translatable("stratafront_wgo.welcome.incompat.detected", String.join(", ", detected));
+                graphics.text(font, font.plainSubstrByWidth(warnHeader.getString(), bx1 - bx0 - 12), bx0 + 6, incompatY + 5, DANGER, false);
 
-            Component statusText = Component.translatable(
-                installed ? "stratafront_wgo.welcome.installed" : "stratafront_wgo.welcome.missing");
-            graphics.text(font, statusText, infoX, cy + cardH - 16, installed ? ACCENT : WARN, false);
-        }
-
-        // Persistent Incompatibility Warning Banner
-        int bx0 = panelX + pad;
-        int bx1 = panelX + panelW - pad;
-        List<String> detected = detectIncompatibleMods();
-        graphics.fill(bx0 - 1, incompatY - 1, bx1 + 1, incompatY + incompatH + 1, DANGER_EDGE);
-        graphics.fill(bx0, incompatY, bx1, incompatY + incompatH, DANGER_BG);
-
-        Component warnHeader = detected.isEmpty()
-            ? Component.translatable("stratafront_wgo.welcome.incompat.title")
-            : Component.translatable("stratafront_wgo.welcome.incompat.detected", String.join(", ", detected));
-        graphics.text(font, font.plainSubstrByWidth(warnHeader.getString(), bx1 - bx0 - 12), bx0 + 6, incompatY + 5, DANGER, false);
-
-        var wrappedIncompat = font.split(Component.translatable("stratafront_wgo.welcome.incompat.list"), bx1 - bx0 - 12);
-        for (int i = 0; i < Math.min(2, wrappedIncompat.size()); i++) {
-            graphics.text(font, wrappedIncompat.get(i), bx0 + 6, incompatY + 17 + i * 10, PAPER, false);
+                var wrappedIncompat = font.split(Component.translatable("stratafront_wgo.welcome.incompat.list"), bx1 - bx0 - 12);
+                for (int i = 0; i < Math.min(2, wrappedIncompat.size()); i++) {
+                    graphics.text(font, wrappedIncompat.get(i), bx0 + 6, incompatY + 17 + i * 10, PAPER, false);
+                }
+            }
         }
 
         super.extractRenderState(graphics, mouseX, mouseY, delta);

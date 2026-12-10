@@ -474,7 +474,10 @@
   "block.stratafront_wgo.cobblestone_diamond_ore": "Cobblestone Diamond Ore",
   "block.stratafront_wgo.cobblestone_emerald_ore": "Cobblestone Emerald Ore",
   "stratafront_wgo.welcome.title": "Welcome to StrataFront",
-  "stratafront_wgo.welcome.subtitle": "For smooth performance with 1500m mountains and massive worlds, we recommend installing these companion mods:",
+  "stratafront_wgo.welcome.subtitle": "For smooth performance with 1500m mountains and massive worlds, we recommend these companion mods:",
+  "stratafront_wgo.welcome.subtitle_immersion": "Optional audio & flight mods for maximum immersion in StrataFront worlds:",
+  "stratafront_wgo.welcome.tab.performance": "Performance & LOD (%s/%s)",
+  "stratafront_wgo.welcome.tab.immersion": "Full Immersion (%s/%s)",
   "stratafront_wgo.welcome.progress": "%s / %s installed",
   "stratafront_wgo.welcome.all_installed": "%s / %s Ready!",
   "stratafront_wgo.welcome.installed": "✓ Installed",
@@ -486,5 +489,12 @@
   "stratafront_wgo.welcome.mod.c2me": "Multi-threaded chunk generation",
   "stratafront_wgo.welcome.mod.warpgen": "High-speed worldgen acceleration",
   "stratafront_wgo.welcome.mod.scalablelux": "Multi-threaded lighting engine",
-  "stratafront_wgo.welcome.mod.lithium": "General server & tick optimization"
+  "stratafront_wgo.welcome.mod.lithium": "General server & tick optimization",
+  "stratafront_wgo.welcome.mod.barrel_roll": "Realistic elytra flight physics",
+  "stratafront_wgo.welcome.mod.ambient": "Rich biome & weather ambience",
+  "stratafront_wgo.welcome.mod.footsteps": "Detailed surface footstep audio",
+  "stratafront_wgo.welcome.mod.sound_physics": "Realistic cave & canyon reverb",
+  "stratafront_wgo.welcome.incompat.title": "⚠ Incompatible with Overworld worldgen overhauls:",
+  "stratafront_wgo.welcome.incompat.detected": "⚠ Incompatible mod(s) detected: %s",
+  "stratafront_wgo.welcome.incompat.list": "Tectonic, Terralith, JJThunder To The Max, Biomes O' Plenty, TerraBlender, TerraForged (& forks), William Wythers' Overhauled Overworld, etc."
 }

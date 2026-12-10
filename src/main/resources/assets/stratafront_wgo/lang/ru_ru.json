@@ -474,7 +474,10 @@
   "block.stratafront_wgo.cobblestone_diamond_ore": "Булыжниковая алмазная руда",
   "block.stratafront_wgo.cobblestone_emerald_ore": "Булыжниковая изумрудная руда",
   "stratafront_wgo.welcome.title": "Добро пожаловать в StrataFront",
-  "stratafront_wgo.welcome.subtitle": "Для комфортной игры с 1500-метровыми горами и огромными мирами рекомендуем установить эти моды:",
+  "stratafront_wgo.welcome.subtitle": "Для комфортной игры с 1500-метровыми горами и огромными мирами рекомендуем эти моды:",
+  "stratafront_wgo.welcome.subtitle_immersion": "Моды на звук и полёт для полного погружения в мир StrataFront:",
+  "stratafront_wgo.welcome.tab.performance": "Оптимизация и LOD (%s/%s)",
+  "stratafront_wgo.welcome.tab.immersion": "Полное погружение (%s/%s)",
   "stratafront_wgo.welcome.progress": "Установлено %s / %s",
   "stratafront_wgo.welcome.all_installed": "%s / %s Готово!",
   "stratafront_wgo.welcome.installed": "✓ Установлен",
@@ -486,5 +489,12 @@
   "stratafront_wgo.welcome.mod.c2me": "Многопоточная генерация чанков",
   "stratafront_wgo.welcome.mod.warpgen": "Ускорение генерации мира",
   "stratafront_wgo.welcome.mod.scalablelux": "Многопоточный движок света",
-  "stratafront_wgo.welcome.mod.lithium": "Общая оптимизация тиков"
+  "stratafront_wgo.welcome.mod.lithium": "Общая оптимизация тиков",
+  "stratafront_wgo.welcome.mod.barrel_roll": "Реалистичная физика полёта на элитрах",
+  "stratafront_wgo.welcome.mod.ambient": "Атмосферные звуки биомов и природы",
+  "stratafront_wgo.welcome.mod.footsteps": "Реалистичные шаги по поверхностям",
+  "stratafront_wgo.welcome.mod.sound_physics": "Акустика и эхо в пещерах и каньонах",
+  "stratafront_wgo.welcome.incompat.title": "⚠ Несовместимо с модами на генерацию мира:",
+  "stratafront_wgo.welcome.incompat.detected": "⚠ Обнаружен несовместимый мод: %s",
+  "stratafront_wgo.welcome.incompat.list": "Tectonic, Terralith, JJThunder To The Max, Biomes O' Plenty, TerraBlender, TerraForged (и его форки), William Wythers' Overhauled Overworld и прочие."
 }

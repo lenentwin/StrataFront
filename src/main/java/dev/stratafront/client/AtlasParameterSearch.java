@@ -43,6 +43,52 @@ final class AtlasParameterSearch {
         int footerY
     ) {}
 
+    record ButtonSlot(int x, int width) {}
+
+    record LayerBarLayout(boolean compact, List<ButtonSlot> slots) {}
+
+    record MapFooterLayout(ButtonSlot center, ButtonSlot measure, ButtonSlot copy, ButtonSlot cancel) {}
+
+    static LayerBarLayout computeLayerBar(int startX, int mapWidth, int layerCount) {
+        if (layerCount <= 0) return new LayerBarLayout(false, List.of());
+        if (mapWidth < 390) {
+            int navW = 20;
+            int gap = 2;
+            int midW = Math.max(24, mapWidth - navW * 2 - gap * 2);
+            return new LayerBarLayout(true, List.of(
+                new ButtonSlot(startX, navW),
+                new ButtonSlot(startX + navW + gap, midW),
+                new ButtonSlot(startX + navW + gap + midW + gap, navW)
+            ));
+        }
+        int gap = 2;
+        int area = mapWidth - (layerCount - 1) * gap;
+        List<ButtonSlot> slots = new ArrayList<>(layerCount);
+        for (int i = 0; i < layerCount; i++) {
+            int x = startX + i * gap + i * area / layerCount;
+            int w = (i + 1) * area / layerCount - i * area / layerCount;
+            slots.add(new ButtonSlot(x, w));
+        }
+        return new LayerBarLayout(false, List.copyOf(slots));
+    }
+
+    static MapFooterLayout computeMapFooter(int startX, int mapWidth) {
+        int gap = 3;
+        int area = Math.max(4, mapWidth - gap * 3);
+        int[] xs = new int[4];
+        int[] ws = new int[4];
+        for (int i = 0; i < 4; i++) {
+            xs[i] = startX + i * gap + i * area / 4;
+            ws[i] = (i + 1) * area / 4 - i * area / 4;
+        }
+        return new MapFooterLayout(
+            new ButtonSlot(xs[0], ws[0]),
+            new ButtonSlot(xs[1], ws[1]),
+            new ButtonSlot(xs[2], ws[2]),
+            new ButtonSlot(xs[3], ws[3])
+        );
+    }
+
     static EditorLayout computeLayout(int screenWidth, int screenHeight, boolean biomeTab, boolean searching) {
         int panelWidth = Math.clamp(screenWidth / 3 + 22, 152, 238);
         int panelX = screenWidth - MARGIN - panelWidth;

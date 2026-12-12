@@ -115,6 +115,21 @@ public final class AtlasScreen extends Screen {
     private TerrainEngine previewTerrain;
     private boolean texturePresent;
     private boolean renderError;
+    private boolean measureMode;
+    private boolean measureHasStart;
+    private int measureAx;
+    private int measureAy;
+    private int measureAz;
+    private boolean measureHasEnd;
+    private int measureBx;
+    private int measureBy;
+    private int measureBz;
+    private boolean hoverValid;
+    private int hoverBlockX;
+    private int hoverBlockY;
+    private int hoverBlockZ;
+    private Component mapToast = Component.empty();
+    private long mapToastUntilNanos;
 
     public AtlasScreen(CreateWorldScreen parent, WorldCreationContext context) {
         super(label("title"));
@@ -161,17 +176,32 @@ public final class AtlasScreen extends Screen {
             button(x, 29 + i / perRow * 22, w, label(item.key()), () -> selectTab(item)).active = item != tab;
         }
         AtlasRaster.Layer[] layers = AtlasRaster.Layer.values();
-        int layerGap = 3;
-        int layerArea = mapWidth - (layers.length - 1) * layerGap;
-        for (int i = 0; i < layers.length; i++) {
-            AtlasRaster.Layer option = layers[i];
-            int lx = MARGIN + i * layerGap + i * layerArea / layers.length;
-            int lw = (i + 1) * layerArea / layers.length - i * layerArea / layers.length;
-            button(lx, 74, lw, label(layerKey(option)), () -> {
-                layer = option;
-                requestMap();
-                rebuildWidgets();
-            }).active = option != layer;
+        AtlasParameterSearch.LayerBarLayout layerBar = AtlasParameterSearch.computeLayerBar(MARGIN, mapWidth, layers.length);
+        if (layerBar.compact()) {
+            var slots = layerBar.slots();
+            button(slots.get(0).x(), 74, slots.get(0).width(), Component.literal("‹"), () -> cycleLayer(-1))
+                .setTooltip(Tooltip.create(label("layer_prev")));
+            Component currentTitle = Component.translatable(
+                "stratafront_wgo.editor.layer_compact",
+                label(layerKey(layer)),
+                layer.ordinal() + 1,
+                layers.length
+            );
+            button(slots.get(1).x(), 74, slots.get(1).width(), currentTitle, () -> cycleLayer(1))
+                .setTooltip(Tooltip.create(label("legend." + layerKey(layer).substring(6))));
+            button(slots.get(2).x(), 74, slots.get(2).width(), Component.literal("›"), () -> cycleLayer(1))
+                .setTooltip(Tooltip.create(label("layer_next")));
+        } else {
+            var slots = layerBar.slots();
+            for (int i = 0; i < layers.length; i++) {
+                AtlasRaster.Layer option = layers[i];
+                var slot = slots.get(i);
+                Button b = button(slot.x(), 74, slot.width(), label(layerKey(option)), () -> {
+                    selectLayer(option);
+                });
+                b.active = option != layer;
+                b.setTooltip(Tooltip.create(label("legend." + layerKey(option).substring(6))));
+            }
         }
 
         int half = (panelWidth - 4) / 2;
@@ -194,14 +224,31 @@ public final class AtlasScreen extends Screen {
             heightTier.tooltipKey(), heightTier.minY(), heightTier.maxY(), heightTier.height())));
 
         int footer = layout.footerY();
-        button(MARGIN, footer, Math.min(88, mapWidth / 2 - 2), label("center"), () -> {
+        AtlasParameterSearch.MapFooterLayout mapFooter = AtlasParameterSearch.computeMapFooter(MARGIN, mapWidth);
+        button(mapFooter.center().x(), footer, mapFooter.center().width(), label("center"), () -> {
             centerX = 0;
             centerZ = 0;
             span = MAP_DEFAULT_SPAN;
             requestMap();
         });
-        int cancelWidth = Math.min(88, mapWidth / 2 - 2);
-        button(MARGIN + mapWidth - cancelWidth, footer, cancelWidth, label("cancel"), this::onClose);
+        boolean measuringNow = measureMode || measureHasStart;
+        Button measureBtn = button(
+            mapFooter.measure().x(),
+            footer,
+            mapFooter.measure().width(),
+            measuringNow ? Component.literal("✓ ").append(label("measure")) : label("measure"),
+            this::toggleMeasureMode
+        );
+        measureBtn.setTooltip(Tooltip.create(label("measure.help")));
+        Button copyBtn = button(
+            mapFooter.copy().x(),
+            footer,
+            mapFooter.copy().width(),
+            label("copy_coords"),
+            this::copyMapCoordinates
+        );
+        copyBtn.setTooltip(Tooltip.create(label("copy_coords.help")));
+        button(mapFooter.cancel().x(), footer, mapFooter.cancel().width(), label("cancel"), this::onClose);
         button(panelX, footer, half, label("reset"), this::reset);
         applyButton = button(panelX + half + 4, footer, panelWidth - half - 4, label("apply"), this::apply);
         applyButton.active = invalid.isEmpty();
@@ -370,6 +417,86 @@ public final class AtlasScreen extends Screen {
         searchQuery = "";
         searchPage = 0;
         rebuildWidgets();
+    }
+
+    private void cycleLayer(int delta) {
+        AtlasRaster.Layer[] layers = AtlasRaster.Layer.values();
+        selectLayer(layers[Math.floorMod(layer.ordinal() + delta, layers.length)]);
+    }
+
+    private void selectLayer(AtlasRaster.Layer next) {
+        if (layer == next) return;
+        layer = next;
+        WorldBounds bounds = heightTier.toWorldBounds();
+        if (rendered != null && previewTerrain != null
+            && previewTerrain.settings().equals(settings) && previewTerrain.bounds().equals(bounds)
+            && pending == null && revision == scheduledRevision
+            && Math.abs(rendered.view().x() - centerX) < 1e-6
+            && Math.abs(rendered.view().z() - centerZ) < 1e-6
+            && Math.abs(rendered.view().span() - span) < 1e-6) {
+            install(AtlasRaster.recolor(rendered, previewTerrain, layer));
+        } else {
+            requestMap();
+        }
+        rebuildWidgets();
+    }
+
+    private void toggleMeasureMode() {
+        if (measureMode || measureHasStart) {
+            measureMode = false;
+            measureHasStart = false;
+            measureHasEnd = false;
+        } else {
+            measureMode = true;
+            if (layer == AtlasRaster.Layer.RELIEF_3D) {
+                layer = AtlasRaster.Layer.BIOMES;
+                requestMap();
+            }
+        }
+        rebuildWidgets();
+    }
+
+    private void copyMapCoordinates() {
+        int tx;
+        int ty;
+        int tz;
+        if (hoverValid) {
+            tx = hoverBlockX;
+            ty = hoverBlockY;
+            tz = hoverBlockZ;
+        } else if (measureHasStart) {
+            tx = measureHasEnd ? measureBx : measureAx;
+            ty = measureHasEnd ? measureBy : measureAy;
+            tz = measureHasEnd ? measureBz : measureAz;
+        } else {
+            tx = (int) Math.round(centerX);
+            tz = (int) Math.round(centerZ);
+            if (rendered != null) {
+                AtlasRaster.View view = rendered.view();
+                ty = rendered.at(view.width() / 2, view.height() / 2).height();
+            } else {
+                ty = TerrainEngine.SEA_LEVEL;
+            }
+        }
+        String cmd = AtlasRaster.formatTeleportCommand(tx, ty, tz);
+        minecraft.keyboardHandler.setClipboard(cmd);
+        mapToast = Component.translatable("stratafront_wgo.editor.coords_copied", cmd);
+        mapToastUntilNanos = System.nanoTime() + 2_500_000_000L;
+    }
+
+    private void setMeasurePoint(int bx, int by, int bz) {
+        if (!measureHasStart || measureHasEnd) {
+            measureHasStart = true;
+            measureHasEnd = false;
+            measureAx = bx;
+            measureAy = by;
+            measureAz = bz;
+        } else {
+            measureHasEnd = true;
+            measureBx = bx;
+            measureBy = by;
+            measureBz = bz;
+        }
     }
 
     private void pageSettings(int direction) {
@@ -1008,6 +1135,11 @@ public final class AtlasScreen extends Screen {
             int y = MAP_TOP + 8;
             graphics.fill(MARGIN + 5, y - 3, MARGIN + 13 + font.width(status), y + 11, 0xd5152326);
             graphics.text(font, status, MARGIN + 9, y, PAPER, false);
+        } else if (!mapToast.getString().isEmpty() && System.nanoTime() < mapToastUntilNanos) {
+            int y = MAP_TOP + 8;
+            int tw = Math.min(mapWidth - 36, font.width(mapToast) + 8);
+            graphics.fill(MARGIN + 5, y - 3, MARGIN + 5 + tw, y + 11, 0xd5152326);
+            drawClipped(graphics, mapToast, MARGIN + 9, y, tw - 8, ACCENT);
         }
 
         int base = MAP_TOP + mapHeight + 7;
@@ -1072,31 +1204,159 @@ public final class AtlasScreen extends Screen {
             }
         }
 
-        if (!insideMap(mouseX, mouseY) || mouseX < mapX || mouseX >= mapX + drawnWidth ||
-            mouseY < mapY || mouseY >= mapY + drawnHeight) {
+        boolean hovering = insideMap(mouseX, mouseY) && mouseX >= mapX && mouseX < mapX + drawnWidth
+            && mouseY >= mapY && mouseY < mapY + drawnHeight;
+        int ix = 0;
+        int iz = 0;
+        int cursorBx = 0;
+        int cursorBy = 0;
+        int cursorBz = 0;
+        TerrainEngine.Column cell = null;
+        if (hovering) {
+            ix = mapIndex(mouseX - mapX, drawnWidth, view.width());
+            iz = mapIndex(mouseY - mapY, drawnHeight, view.height());
+            cell = rendered.at(ix, iz);
+            cursorBx = view.blockX(ix + 0.5);
+            cursorBz = view.blockZ(iz + 0.5);
+            cursorBy = Math.max(cell.height(), cell.waterLevel());
+            hoverValid = true;
+            hoverBlockX = cursorBx;
+            hoverBlockY = cursorBy;
+            hoverBlockZ = cursorBz;
+        } else {
+            hoverValid = false;
+        }
+
+        // Draw 2D map distance measurement line & markers
+        if (layer != AtlasRaster.Layer.RELIEF_3D && measureHasStart) {
+            int ax = mapScreenX(measureAx);
+            int ay = mapScreenY(measureAz);
+            graphics.enableScissor(MARGIN, MAP_TOP, right, bottom);
+            drawMarker(graphics, ax, ay, 0xff76f0e6);
+            if (measureHasEnd || hovering) {
+                int targetX = measureHasEnd ? measureBx : cursorBx;
+                int targetY = measureHasEnd ? measureBy : cursorBy;
+                int targetZ = measureHasEnd ? measureBz : cursorBz;
+                int bx = measureHasEnd ? mapScreenX(measureBx) : mouseX;
+                int by = measureHasEnd ? mapScreenY(measureBz) : mouseY;
+                drawDashedLine(graphics, ax, ay, bx, by, 0xff76f0e6);
+                drawMarker(graphics, bx, by, 0xffffd54f);
+                Component distTag = formatDistanceComponent(
+                    AtlasRaster.horizontalDistance(measureAx, measureAz, targetX, targetZ),
+                    targetY - measureAy
+                );
+                int tw = Math.min(mapWidth - 16, font.width(distTag) + 6);
+                int mx = Math.clamp((ax + bx) / 2 - tw / 2, MARGIN + 4, right - tw - 4);
+                int my = Math.clamp((ay + by) / 2 - 12, MAP_TOP + 4, bottom - 14);
+                graphics.fill(mx - 1, my - 1, mx + tw + 1, my + 10, 0xd8152326);
+                drawClipped(graphics, distTag, mx + 3, my, tw - 6, 0xff76f0e6);
+            }
+            graphics.disableScissor();
+        }
+
+        if (!hovering) {
             Component widthLabel = Component.translatable("stratafront_wgo.editor.width", (int) span);
             graphics.fill(MARGIN + 5, bottom - 17, MARGIN + 13 + font.width(widthLabel), bottom - 4, 0xbc152326);
             graphics.text(font, widthLabel, MARGIN + 9, bottom - 14, PAPER, false);
             return;
         }
-        int ix = mapIndex(mouseX - mapX, drawnWidth, view.width());
-        int iz = mapIndex(mouseY - mapY, drawnHeight, view.height());
-        TerrainEngine.Column cell = rendered.at(ix, iz);
+
         Component coordinates = Component.translatable("stratafront_wgo.editor.coordinates",
-            view.blockX(ix + 0.5), view.blockZ(iz + 0.5), cell.height());
-        Component biome = biomeName(cell.biome());
-        Component water = cell.waterfall() ?
-            Component.translatable("stratafront_wgo.editor.waterfall", cell.waterfallDrop()) :
-            cell.waterLevel() > cell.height() ? Component.translatable("stratafront_wgo.editor.water", cell.waterLevel()) : Component.empty();
-        int infoHeight = water.getString().isEmpty() ? 24 : 34;
-        int y = mouseY > bottom - 46 ? MAP_TOP + 28 : bottom - 5 - infoHeight;
-        int w = Math.min(mapWidth - 10, Math.max(Math.max(font.width(coordinates), font.width(biome)), font.width(water)) + 8);
+            cursorBx, cursorBz, cell.height());
+        Component primaryTitle = biomeName(cell.biome());
+        Component extra = Component.empty();
+        int extraColor = 0xff9ad6df;
+        if (layer == AtlasRaster.Layer.PROVINCES) {
+            TerrainEngine.GeologicalProvince prov = rendered.provinceAt(ix, iz);
+            if (prov != null) {
+                extra = Component.translatable("stratafront_wgo.editor.province_label",
+                    label(AtlasRaster.provinceKey(prov)));
+                extraColor = 0xffe8d6a8;
+            }
+        } else if (layer == AtlasRaster.Layer.SLOPE) {
+            extra = Component.translatable("stratafront_wgo.editor.slope_value",
+                String.format(Locale.ROOT, "%.2f", cell.slope()),
+                AtlasRaster.slopeDegrees(cell.slope()));
+            extraColor = 0xfff0c47a;
+        } else if (layer == AtlasRaster.Layer.WATER_DEPTH && cell.waterLevel() > cell.height()) {
+            extra = Component.translatable("stratafront_wgo.editor.water_depth",
+                cell.waterLevel() - cell.height(), cell.waterLevel());
+        } else if (cell.waterfall()) {
+            extra = Component.translatable("stratafront_wgo.editor.waterfall", cell.waterfallDrop());
+        } else if (cell.waterLevel() > cell.height()) {
+            extra = Component.translatable("stratafront_wgo.editor.water", cell.waterLevel());
+        }
+
+        Component measureLine = Component.empty();
+        if (layer != AtlasRaster.Layer.RELIEF_3D && measureHasStart) {
+            measureLine = formatDistanceComponent(
+                AtlasRaster.horizontalDistance(measureAx, measureAz, cursorBx, cursorBz),
+                cursorBy - measureAy
+            );
+        }
+
+        int lines = 2 + (extra.getString().isEmpty() ? 0 : 1) + (measureLine.getString().isEmpty() ? 0 : 1);
+        int infoHeight = 4 + lines * 10;
+        int y = mouseY > bottom - infoHeight - 16 ? MAP_TOP + 28 : bottom - 5 - infoHeight;
+        int maxTextW = Math.max(font.width(coordinates), font.width(primaryTitle));
+        if (!extra.getString().isEmpty()) maxTextW = Math.max(maxTextW, font.width(extra));
+        if (!measureLine.getString().isEmpty()) maxTextW = Math.max(maxTextW, font.width(measureLine));
+        int w = Math.min(mapWidth - 10, maxTextW + 8);
         graphics.fill(MARGIN + 5, y, MARGIN + 5 + w, y + infoHeight, 0xdd152326);
-        drawClipped(graphics, biome, MARGIN + 9, y + 3, w - 8, ACCENT);
-        drawClipped(graphics, coordinates, MARGIN + 9, y + 13, w - 8, PAPER);
-        if (infoHeight > 24) drawClipped(graphics, water, MARGIN + 9, y + 23, w - 8, 0xff9ad6df);
+        int rowY = y + 3;
+        drawClipped(graphics, primaryTitle, MARGIN + 9, rowY, w - 8, ACCENT);
+        rowY += 10;
+        drawClipped(graphics, coordinates, MARGIN + 9, rowY, w - 8, PAPER);
+        if (!extra.getString().isEmpty()) {
+            rowY += 10;
+            drawClipped(graphics, extra, MARGIN + 9, rowY, w - 8, extraColor);
+        }
+        if (!measureLine.getString().isEmpty()) {
+            rowY += 10;
+            drawClipped(graphics, measureLine, MARGIN + 9, rowY, w - 8, 0xff76f0e6);
+        }
         graphics.fill(mouseX - 1, mouseY, mouseX + 2, mouseY + 1, 0xccffffff);
         graphics.fill(mouseX, mouseY - 1, mouseX + 1, mouseY + 2, 0xccffffff);
+    }
+
+    private int mapScreenX(double worldX) {
+        return MARGIN + mapWidth / 2 + (int) Math.round((worldX - centerX) * mapWidth / span);
+    }
+
+    private int mapScreenY(double worldZ) {
+        return MAP_TOP + mapHeight / 2 + (int) Math.round((worldZ - centerZ) * mapWidth / span);
+    }
+
+    private static void drawMarker(GuiGraphicsExtractor graphics, int cx, int cy, int color) {
+        graphics.fill(cx - 4, cy - 1, cx + 5, cy + 2, 0xff152326);
+        graphics.fill(cx - 1, cy - 4, cx + 2, cy + 5, 0xff152326);
+        graphics.fill(cx - 3, cy, cx + 4, cy + 1, color);
+        graphics.fill(cx, cy - 3, cx + 1, cy + 4, color);
+    }
+
+    private static void drawDashedLine(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, int color) {
+        double dist = Math.hypot(x1 - x0, y1 - y0);
+        int steps = Math.max(1, (int) Math.ceil(dist / 4.0));
+        for (int i = 0; i <= steps; i++) {
+            double t = (double) i / steps;
+            int px = (int) Math.round(x0 + (x1 - x0) * t);
+            int py = (int) Math.round(y0 + (y1 - y0) * t);
+            graphics.fill(px - 1, py - 1, px + 1, py + 1, (i & 1) == 0 ? color : 0xaa152326);
+        }
+    }
+
+    private static Component formatDistanceComponent(double blocks, int deltaY) {
+        int rounded = (int) Math.round(blocks);
+        String dyStr = (deltaY >= 0 ? "+" : "") + deltaY;
+        if (rounded >= 1000) {
+            return Component.translatable(
+                "stratafront_wgo.editor.measure_distance_km",
+                rounded,
+                String.format(Locale.ROOT, "%.2f", blocks / 1000.0),
+                dyStr
+            );
+        }
+        return Component.translatable("stratafront_wgo.editor.measure_distance", rounded, dyStr);
     }
 
     private void drawClipped(GuiGraphicsExtractor graphics, Component text, int x, int y, int maxWidth, int color) {
@@ -1126,7 +1386,18 @@ public final class AtlasScreen extends Screen {
             }
             return true;
         }
-        if (!presetChooser && event.button() == InputConstants.MOUSE_BUTTON_LEFT && insideMap(event.x(), event.y())) {
+        if (!presetChooser && event.button() == InputConstants.MOUSE_BUTTON_LEFT
+            && insideMap(event.x(), event.y())) {
+            if ((event.hasShiftDown() || measureMode) && rendered != null && layer != AtlasRaster.Layer.RELIEF_3D) {
+                AtlasRaster.View view = rendered.view();
+                int ix = mapIndex(event.x() - MARGIN, mapWidth, view.width());
+                int iz = mapIndex(event.y() - MAP_TOP, mapHeight, view.height());
+                TerrainEngine.Column c = rendered.at(ix, iz);
+                setMeasurePoint(view.blockX(ix + 0.5), Math.max(c.height(), c.waterLevel()), view.blockZ(iz + 0.5));
+                setFocused(null);
+                rebuildWidgets();
+                return true;
+            }
             mapDrag = true;
             mapPanning = false;
             dragX = event.x();
@@ -1186,6 +1457,16 @@ public final class AtlasScreen extends Screen {
                 return true;
             }
         }
+        if (!presetChooser && !(getFocused() instanceof EditBox)) {
+            if (event.key() == InputConstants.KEY_C || event.isCopy()) {
+                copyMapCoordinates();
+                return true;
+            }
+            if (event.key() == InputConstants.KEY_M) {
+                toggleMeasureMode();
+                return true;
+            }
+        }
         return super.keyPressed(event);
     }
 
@@ -1233,6 +1514,13 @@ public final class AtlasScreen extends Screen {
         if (renamingPreset != null) {
             renamingPreset = null;
             presetName = "";
+            rebuildWidgets();
+            return;
+        }
+        if (!presetChooser && (measureMode || measureHasStart)) {
+            measureMode = false;
+            measureHasStart = false;
+            measureHasEnd = false;
             rebuildWidgets();
             return;
         }

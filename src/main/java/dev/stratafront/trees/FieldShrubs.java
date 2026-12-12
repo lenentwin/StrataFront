@@ -1,6 +1,7 @@
 package dev.stratafront.trees;
 
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.world.StructurePlacementRules;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -12,6 +13,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 public final class FieldShrubs {
     private static final int GRID = 8;
@@ -122,6 +124,10 @@ public final class FieldShrubs {
     private FieldShrubs() { }
 
     static void place(ChunkAccess chunk, TerrainEngine terrain, long seed) {
+        place(chunk, terrain, seed, List.of());
+    }
+
+    static void place(ChunkAccess chunk, TerrainEngine terrain, long seed, List<BoundingBox> structureBoxes) {
         double density = terrain.settings().fieldShrubDensity();
         if (density <= 0) return;
 
@@ -142,6 +148,7 @@ public final class FieldShrubs {
                 TerrainEngine.Column anchor = terrain.sample(x, z);
                 BiomeSpec spec = biomeSpec(anchor.biome().key());
                 if (spec == null || anchor.waterLevel() > anchor.height() || anchor.slope() > 0.50) continue;
+                if (blockedByStructure(structureBoxes, x, anchor.height() + 1, z, 2)) continue;
                 if (anchor.biome() == dev.stratafront.terrain.BiomeKind.TSINGY_SPIRES
                     && terrain.tsingyLiftAt(x, z, anchor) >= 1.1) {
                     continue;
@@ -163,6 +170,7 @@ public final class FieldShrubs {
                     TerrainEngine.Column ground = bx == x && bz == z ? anchor : terrain.sample(bx, bz);
                     if (ground.waterLevel() > ground.height() || Math.abs(ground.height() - anchor.height()) > 1) continue;
                     int y = ground.height() + 1;
+                    if (blockedByStructure(structureBoxes, bx, y, bz, 1)) continue;
                     BlockState below = chunk.getBlockState(position.set(bx, y - 1, bz));
                     boolean soil = below.is(BlockTags.DIRT) || below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.PODZOL)
                         || below.is(Blocks.COARSE_DIRT) || below.is(Blocks.ROOTED_DIRT) || below.is(Blocks.DIRT) || below.is(Blocks.MUD);
@@ -181,6 +189,19 @@ public final class FieldShrubs {
                 }
             }
         }
+    }
+
+    private static boolean blockedByStructure(List<BoundingBox> boxes, int x, int y, int z, int padXZ) {
+        if (boxes.isEmpty()) return false;
+        for (int i = 0; i < boxes.size(); i++) {
+            BoundingBox b = boxes.get(i);
+            if (StructurePlacementRules.withinBox(
+                b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ(),
+                x, y, z, padXZ, 2, 4)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static void placeShowcase(WorldGenLevel level, BlockPos origin, Palette palette, int variant) {

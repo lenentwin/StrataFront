@@ -466,7 +466,7 @@ final class Island {
 
     /** Single-pass evaluation of coastal plateau drop height and signed inland depth (avoids duplicate simplex work). */
     CoastalSample sampleCoastal(double x, double z) {
-        if (coastalPlateauMax < 1.0 || landFill >= 0.99) return CoastalSample.NONE;
+        if (landFill >= 0.99) return CoastalSample.NONE;
         double relativeX = x - centerX;
         double relativeZ = z - centerZ;
         double localX = relativeX * cosRotation + relativeZ * sinRotation;
@@ -484,8 +484,9 @@ final class Island {
             + simplex(seed + 109, coastX, coastZ, 135) * 0.0028);
         double inland = coastline - Math.sqrt(r2);
         if (inland < -0.045 || inland > 0.085) return CoastalSample.NONE;
+        // Beaches use the signed coastline even when the plateau has no uplift.
         double province = plateauProvince(coastX, coastZ);
-        if (province <= 0.15) return CoastalSample.NONE;
+        if (coastalPlateauMax < 1.0 || province <= 0.15) return new CoastalSample(0, inland);
         double lift = coastalPlateauLift(coastX, coastZ, province);
         double drop = (lift + Math.max(0, plainsFloor - TerrainEngine.SEA_LEVEL) * 0.55) * verticalScale;
         return new CoastalSample(drop, inland);

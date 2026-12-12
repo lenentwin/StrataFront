@@ -131,6 +131,27 @@ final class CoastalReliefTest {
         assertTrue(engine.nearSurf(-3235, 3153));
     }
 
+    @Test
+    void zeroPlateauRetainsOrdinaryBeachesOnlyNextToTheSea() {
+        var settings = TerrainSettings.defaults().withOption(WorldOption.COASTAL_PLATEAU_MAX, 0);
+        var terrain = new TerrainEngine(REGRESSION_SEED, settings);
+        int beaches = 0;
+        for (int z = 4800; z <= 5000; z += 4) {
+            for (int x = -27340; x <= -27100; x += 2) {
+                var c = terrain.sample(x, z);
+                assertEquals(0.0, c.coastalDrop());
+                assertNotEquals(SEA_CLIFFS, c.biome());
+                assertNotEquals(WHITE_CLIFFS, c.biome());
+                if (isShore(c.biome())) {
+                    beaches++;
+                    assertTrue(hasWater(terrain, x, z, 28));
+                }
+            }
+        }
+        assertTrue(beaches > 20);
+        assertFalse(isShore(terrain.sample(-26177, 3514).biome()));
+    }
+
     private static boolean isShore(BiomeKind b) {
         return b == SEA_CLIFFS || b == WHITE_CLIFFS || b == BEACH || b == STONY_SHORE;
     }

@@ -108,14 +108,16 @@ final class AtlasPresetTest {
         assertTrue(maxY > 2500, "Gigaphilia 4K Sky must generate colossal peaks above Y=2500, got " + maxY);
         assertTrue(maxY <= 3775, "Gigaphilia peaks must remain safely under +3792 ceiling, got " + maxY);
 
-        // Verify shareable SF1: preset code round-trip with pinned spawn coordinates
+        // Verify shareable SF2: preset code round-trip with pinned spawn coordinates
         TerrainSettings custom = AtlasPreset.GIGAPHILIA.settings()
             .withOption(WorldOption.SPAWN_CUSTOM, 1)
             .withOption(WorldOption.SPAWN_X, 1234)
             .withOption(WorldOption.SPAWN_Z, -5678);
-        String code = AtlasPresetLibrary.encodeShareCode(custom);
-        assertTrue(code.startsWith("SF1:"), "Share code must start with SF1:");
-        assertEquals(custom, AtlasPresetLibrary.decodeShareCode(code));
+        String code = AtlasPresetLibrary.encodeShareCode(custom, AtlasHeightTier.ABYSS_4K);
+        assertTrue(code.startsWith("SF2:"));
+        var decoded = AtlasPresetLibrary.decodeShareCode(code);
+        assertEquals(custom, decoded.settings());
+        assertEquals(AtlasHeightTier.ABYSS_4K, decoded.resolveHeight(AtlasHeightTier.STANDARD));
 
         // Verify 3D Atlas Relief layer renders cleanly
         var raster = AtlasRaster.render(engine, new AtlasRaster.View(0, 0, 12000, 96, 64, AtlasRaster.Layer.RELIEF_3D), () -> false);

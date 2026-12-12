@@ -511,8 +511,8 @@
   "stratafront_wgo.editor.ocean_relief.help": "Выраженность (0..2) глубоководных впадин, подводных каньонов, подводных гор, коралловых атоллов и барьерных островков.",
   "stratafront_wgo.editor.preset_copy_code": "Копировать код",
   "stratafront_wgo.editor.preset_paste_code": "Вставить код",
-  "stratafront_wgo.editor.preset_code_copied": "Код пресета (SF1:...) скопирован в буфер!",
+  "stratafront_wgo.editor.preset_code_copied": "Код пресета (SF2:...) скопирован в буфер!",
   "stratafront_wgo.editor.preset_code_loaded": "Пресет загружен из буфера обмена!",
-  "stratafront_wgo.editor.preset_code_invalid": "Некорректный код пресета SF1 в буфере.",
+  "stratafront_wgo.editor.preset_code_invalid": "Некорректный код пресета SF1/SF2 в буфере.",
   "stratafront_wgo.editor.spawn_pinned": "Спавн (%s, %s)"
 }

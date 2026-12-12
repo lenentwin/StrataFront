@@ -21,6 +21,13 @@ public final class StrataHeightBypass {
 
     private StrataHeightBypass() {}
 
+    // Leave room for StrataGenerator's 12 steps of 32 blocks and the containing chunk.
+    public static final int SPAWN_LIMIT = SAFE_HORIZONTAL_LIMIT - 400;
+
+    public static int spawnCoordinate(double position) {
+        return Math.clamp(Math.round(position), -SPAWN_LIMIT, SPAWN_LIMIT);
+    }
+
     public static boolean fitsInVanillaSectionByte(int sectionY) {
         return sectionY >= Byte.MIN_VALUE && sectionY <= Byte.MAX_VALUE;
     }

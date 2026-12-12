@@ -11,6 +11,39 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasRasterTest {
     @Test
+    void copiedCoordinatesUseAirAboveTheActualSurfaceAndLiquids() {
+        var engine = new TerrainEngine(2236296070635946539L, TerrainSettings.defaults());
+        assertEquals(64, AtlasRaster.teleportY(engine, -3235, 3161));
+        assertEquals(69, AtlasRaster.teleportY(engine, -2137, 2902));
+        assertEquals(64, AtlasRaster.teleportY(engine, -1809, 4018));
+        assertEquals(64, AtlasRaster.teleportY(new TerrainEngine(42, TerrainSettings.defaults()), -5190, 7472));
+    }
+
+    @Test
+    void rulerOnlyEmitsTicksInsideTheViewport() {
+        for (int sign : new int[]{-1, 1}) {
+            var ticks = AtlasRaster.visibleTicks(-sign * 6_000_000, 30, sign * 6_000_000, 30, 0, 0, 240, 80);
+            assertTrue(ticks.last() - ticks.first() >= 58 && ticks.last() - ticks.first() <= 60);
+        }
+        var outside = AtlasRaster.visibleTicks(10, -20, 200, -20, 0, 0, 230, 160);
+        assertTrue(outside.first() > outside.last());
+        var vertical = AtlasRaster.visibleTicks(10, 300, 10, -100, 0, 0, 240, 80);
+        assertEquals(20, vertical.last() - vertical.first());
+    }
+
+    @Test
+    void mapExtentsAndImportedSpawnLeaveRoomForSnappingAtWorldEdge() {
+        double extent = 65_536;
+        for (int sign : new int[]{-1, 1}) {
+            double center = AtlasRaster.clampCenter(sign * 29_950_000, extent);
+            assertTrue(Math.abs(center) + extent / 2 + 384 + 15 < 8_000_000);
+            int pin = dev.stratafront.world.StrataHeightBypass.spawnCoordinate(sign * 1.0e20);
+            assertEquals(sign * 7_999_600, pin);
+        }
+        assertEquals(42, dev.stratafront.world.StrataHeightBypass.spawnCoordinate(42));
+    }
+
+    @Test
     void allSevenLayersRenderDistinctValidRasters() {
         TerrainEngine terrain = new TerrainEngine(2236296070635946539L, TerrainSettings.defaults());
         int w = 96;

@@ -586,7 +586,7 @@
   "stratafront_wgo.editor.measure_distance": "Dist %s blk · ΔY %s",
   "stratafront_wgo.editor.measure_distance_km": "Dist %s blk (%s km) · ΔY %s",
   "stratafront_wgo.editor.copy_coords": "Copy",
-  "stratafront_wgo.editor.copy_coords.help": "Copy /tp command for the hovered map point or center (C).",
+  "stratafront_wgo.editor.copy_coords.help": "C copies /tp above the hovered point. This button uses a ruler point or the center. Height excludes trees and buildings.",
   "stratafront_wgo.editor.coords_copied": "Copied: %s",
   "stratafront_wgo.editor.water_depth": "Depth %s blk (surface Y %s)",
   "stratafront_wgo.editor.slope_value": "Slope %s (%s°)",
@@ -595,5 +595,14 @@
   "stratafront_wgo.editor.province.dolomite_limestone": "Dolomite Limestone",
   "stratafront_wgo.editor.province.red_orogen": "Red Orogen",
   "stratafront_wgo.editor.province.basalt_shield": "Basalt Shield",
-  "stratafront_wgo.editor.province.slate_highlands": "Slate Highlands"
+  "stratafront_wgo.editor.province.slate_highlands": "Slate Highlands",
+  "stratafront_wgo.editor.hint_short": "Zoom · M ruler · C copy",
+  "stratafront_wgo.editor.measure_short": "%s blocks · ΔY %s",
+  "stratafront_wgo.editor.legend.biomes.short": "Water · land · peaks",
+  "stratafront_wgo.editor.legend.height.short": "Lowlands → peaks",
+  "stratafront_wgo.editor.legend.rivers.short": "Rivers and lakes",
+  "stratafront_wgo.editor.legend.slope.short": "Flat → cliffs",
+  "stratafront_wgo.editor.legend.provinces.short": "Rock provinces",
+  "stratafront_wgo.editor.legend.water_depth.short": "Shoal → shelf → deep",
+  "stratafront_wgo.editor.legend.relief_3d.short": "3D terrain"
 }

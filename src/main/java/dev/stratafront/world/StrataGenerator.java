@@ -107,8 +107,8 @@ public final class StrataGenerator extends ChunkGenerator {
     public ChunkPos getOrigin(RandomState randomState) {
         TerrainEngine terrain = source.terrain(randomState.seed());
         if (source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM) >= 0.5) {
-            int px = (int) Math.round(source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_X));
-            int pz = (int) Math.round(source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_Z));
+            int px = StrataHeightBypass.spawnCoordinate(source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_X));
+            int pz = StrataHeightBypass.spawnCoordinate(source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_Z));
             // Snap cleanly to the nearest dry land within a tiny radius if the user clicked just off-shore
             TerrainEngine.Column pinned = terrain.sample(px, pz);
             if (pinned.waterLevel() < pinned.height()) {

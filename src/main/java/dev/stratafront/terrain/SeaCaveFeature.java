@@ -2,6 +2,7 @@ package dev.stratafront.terrain;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import static dev.stratafront.terrain.TerrainNoise.*;
 import static dev.stratafront.terrain.WorldOption.*;
@@ -11,13 +12,18 @@ final class SeaCaveFeature implements CaveFeature {
     private static final int CELL = 160;
     private static final int MAX_RADIUS = 72;
 
+    private static final int REACH = 44;
+    private static final int[][] AXES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    private final AtomicReferenceArray<Survey> cache = new AtomicReferenceArray<>(1024);
+    private final TerrainEngine terrain;
     private final CaveContext ctx;
     private final double scale;
     private final double chance;
     private final int minY;
     private final int maxY;
 
-    SeaCaveFeature(CaveContext ctx, TerrainSettings world) {
+    SeaCaveFeature(CaveContext ctx, TerrainSettings world, TerrainEngine terrain) {
+        this.terrain = terrain;
         this.ctx = ctx;
         this.scale = clamp(world.option(SEA_CAVE_SCALE), 0, 4);
         this.chance = clamp(world.option(SEA_CAVE_CHANCE), 0, 1);
@@ -26,7 +32,8 @@ final class SeaCaveFeature implements CaveFeature {
     }
 
     boolean enabled() {
-        return scale > 0.01 && chance > 0.001;
+        int sea = ctx.bounds.seaLevel();
+        return terrain != null && scale > 0.01 && chance > 0.001 && minY <= sea && maxY >= sea + 6;
     }
 
     @Override
@@ -45,7 +52,7 @@ final class SeaCaveFeature implements CaveFeature {
         int effMin = Math.max(bottom, minY);
         int effMax = Math.min(ceiling, maxY);
         if (effMax - effMin < 4) return;
-        if (surface.height() < sea + 12 || surface.height() > sea + 90) return;
+        if (surface.height() < sea + 12) return;
         if (surface.waterLevel() > surface.height()) return;
 
         Prepared[] seaCaves = prepared != null ? (Prepared[]) prepared : collect(x, z, x, z);
@@ -73,6 +80,19 @@ final class SeaCaveFeature implements CaveFeature {
     }
 
     private Prepared[] collect(int minX, int minZ, int maxX, int maxZ) {
+        return collect(minX, minZ, maxX, maxZ, false);
+    }
+
+    List<Site> sitesIn(int x, int z, int endX, int endZ) {
+        if (!enabled()) return List.of();
+        Prepared[] prepared = collect(x, z, endX, endZ, true);
+        if (prepared == null) return List.of();
+        List<Site> sites = new ArrayList<>(prepared.length);
+        for (Prepared p : prepared) sites.add(p.site);
+        return sites;
+    }
+
+    private Prepared[] collect(int minX, int minZ, int maxX, int maxZ, boolean centersOnly) {
         int gx0 = Math.floorDiv(minX - MAX_RADIUS, CELL);
         int gx1 = Math.floorDiv(maxX + MAX_RADIUS, CELL);
         int gz0 = Math.floorDiv(minZ - MAX_RADIUS, CELL);
@@ -89,15 +109,66 @@ final class SeaCaveFeature implements CaveFeature {
                 double rz = clamp((8 + 8 * unit(mix(bits + 4))) * scale, 4, 40);
                 double maxR = Math.max(rx, rz) * 1.25;
                 if (!CaveContext.circleIntersectsBox(cx, cz, maxR, minX, minZ, maxX, maxZ)) continue;
-                double angle = unit(mix(bits + 5)) * Math.PI;
+                int x = (int) Math.round(cx), z = (int) Math.round(cz);
+                if (centersOnly && (x < minX || x > maxX || z < minZ || z > maxZ)) continue;
+                int index = (int) bits & (cache.length() - 1);
+                Survey survey = cache.get(index);
+                if (survey == null || survey.x != x || survey.z != z) {
+                    survey = new Survey(x, z, survey(x, z));
+                    cache.set(index, survey);
+                }
+                Site site = survey.site;
+                if (site == null) continue;
                 double roofAmp = (7.5 + 4.5 * unit(mix(bits + 6))) * sqrtScale;
                 if (list == null) list = new ArrayList<>(2);
-                list.add(new Prepared(cx, cz, rx, rz, maxR * maxR, Math.cos(angle), Math.sin(angle), roofAmp));
+                list.add(new Prepared(cx, cz, rx, rz, maxR * maxR, site.dx, site.dz, roofAmp, site));
             }
         }
         return list == null ? null : list.toArray(Prepared[]::new);
     }
 
     private record Prepared(double cx, double cz, double rx, double rz, double maxRSq,
-                            double cos, double sin, double roofAmp) {}
+                            double cos, double sin, double roofAmp, Site site) {}
+
+    private record Survey(int x, int z, Site site) {}
+    record Site(int x, int z, int dx, int dz, int distance, CaveEntrances.Passage passage) {}
+
+    // Surface columns never query caves. Both the chamber and its mouth share this immutable survey.
+    private Site survey(int x, int z) {
+        int sea = ctx.bounds.seaLevel();
+        if (terrain.inlandAt(x, z) > 0.06) return null;
+        var center = terrain.sample(x, z);
+        if (center.height() < sea + Math.max(12, ctx.settings.cover() + 6)) return null;
+        directions:
+        for (int[] axis : AXES) {
+            int dx = axis[0], dz = axis[1];
+            if (!terrain.sample(x + REACH * dx, z + REACH * dz).seaWater()) continue;
+            int face = -1;
+            for (int i = 0; i <= REACH; i++) {
+                var c = terrain.sample(x + i * dx, z + i * dz);
+                if (c.lake() || c.river() || c.underground().present()) continue directions;
+                if (!c.seaWater()) {
+                    if (c.height() >= sea + 3) face = i;
+                    continue;
+                }
+                if (face < 6) continue directions;
+                for (int j = 1; j <= 10; j++) {
+                    if (!terrain.sample(x + (i + j) * dx, z + (i + j) * dz).seaWater()) continue directions;
+                }
+                // Place the portal at the wall, leaving a low beach between it and the tide intact.
+                int y = sea + 4;
+                var mouth = new CaveEntrances.Passage(x + dx * (face + 1), z + dz * (face + 1), y,
+                    x, z, y, 4.5, false, true, 0);
+                for (int j = 0; j <= face; j++) {
+                    int px = x + dx * j, pz = z + dz * j;
+                    var col = terrain.sample(px, pz);
+                    var opening = mouth.sample(px, pz, col, ctx.bounds);
+                    if (opening == null || !opening.contains(y) || !opening.contains(y + 1)
+                            || (j <= face / 2 && col.height() < y + 6)) continue directions;
+                }
+                return new Site(x, z, dx, dz, i, mouth);
+            }
+        }
+        return null;
+    }
 }

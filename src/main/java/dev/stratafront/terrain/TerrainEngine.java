@@ -114,7 +114,7 @@ public final class TerrainEngine {
     public TerrainEngine(long seed, TerrainSettings settings, WorldBounds bounds) {
         this.bounds = bounds;
         this.settings = settings;
-        caves = new TectonicCaveGenerator(seed, bounds, settings, this::surfaceHeight);
+        caves = new TectonicCaveGenerator(seed, bounds, settings, this::surfaceHeight, this);
         entrances = new CaveEntrances(seed, this);
         this.seed = seed;
         scale = settings.effectiveScale();

@@ -39,9 +39,44 @@ final class AtlasPresetLibrary {
         return new AtlasPresetLibrary(FabricLoader.getInstance().getConfigDir().resolve("stratafront_wgo-presets.json"));
     }
 
+    Path backupFile() {
+        return file.resolveSibling(file.getFileName().toString() + ".bak");
+    }
+
     List<Entry> read() throws IOException {
-        if (Files.notExists(file)) return List.of();
-        try (var reader = Files.newBufferedReader(file)) {
+        List<Entry> entries = readFrom(file);
+        if (Files.exists(file) && Files.notExists(backupFile())) {
+            try {
+                writeAtomically(backupFile(), entries);
+            } catch (IOException ignored) {
+                // Best-effort seed of backup file on first valid read.
+            }
+        }
+        return entries;
+    }
+
+    boolean canRestoreBackup() {
+        Path backup = backupFile();
+        if (Files.notExists(backup)) return false;
+        try {
+            readFrom(backup);
+            return true;
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    List<Entry> restoreLastValid() throws IOException {
+        Path backup = backupFile();
+        if (Files.notExists(backup)) throw new IOException("No preset backup available");
+        List<Entry> entries = readFrom(backup);
+        writeAtomically(file, entries);
+        return entries;
+    }
+
+    private static List<Entry> readFrom(Path source) throws IOException {
+        if (Files.notExists(source)) return List.of();
+        try (var reader = Files.newBufferedReader(source)) {
             var root = JsonParser.parseReader(reader).getAsJsonObject();
             int version = root.get("version").getAsInt();
             if (version != 1 && version != 2) throw new IOException("Unsupported preset library version");
@@ -59,12 +94,73 @@ final class AtlasPresetLibrary {
     }
 
     Optional<List<Entry>> saveNew(String name, TerrainSettings settings, AtlasHeightTier tier) throws IOException {
-        name = name.strip();
+        name = name == null ? "" : name.strip();
         if (!validName(name)) throw new IllegalArgumentException("Invalid preset name");
         List<Entry> entries = new ArrayList<>(read());
         if (contains(entries, name)) return Optional.empty();
         entries.add(new Entry(name, new Preset(settings, Optional.of(tier))));
+        writeWithBackup(entries);
+        return Optional.of(List.copyOf(entries));
+    }
 
+    Optional<List<Entry>> rename(String currentName, String newName) throws IOException {
+        String stripped = newName == null ? "" : newName.strip();
+        if (!validName(stripped)) throw new IllegalArgumentException("Invalid preset name");
+        List<Entry> entries = new ArrayList<>(read());
+        int index = indexOf(entries, currentName);
+        if (index < 0) throw new IOException("Preset not found");
+        for (int i = 0; i < entries.size(); i++) {
+            if (i != index && entries.get(i).name().equalsIgnoreCase(stripped)) {
+                return Optional.empty();
+            }
+        }
+        entries.set(index, new Entry(stripped, entries.get(index).preset()));
+        writeWithBackup(entries);
+        return Optional.of(List.copyOf(entries));
+    }
+
+    List<Entry> duplicate(String sourceName) throws IOException {
+        List<Entry> entries = new ArrayList<>(read());
+        int index = indexOf(entries, sourceName);
+        if (index < 0) throw new IOException("Preset not found");
+        Entry source = entries.get(index);
+        String copyName = uniqueCopyName(entries, source.name());
+        entries.add(index + 1, new Entry(copyName, source.preset()));
+        writeWithBackup(entries);
+        return List.copyOf(entries);
+    }
+
+    List<Entry> delete(String name) throws IOException {
+        List<Entry> entries = new ArrayList<>(read());
+        int index = indexOf(entries, name);
+        if (index < 0) throw new IOException("Preset not found");
+        entries.remove(index);
+        writeWithBackup(entries);
+        return List.copyOf(entries);
+    }
+
+    static String uniqueCopyName(List<Entry> entries, String baseName) {
+        String stem = baseName.strip().replaceFirst("\\s+\\(\\d+\\)$", "");
+        if (stem.isBlank()) stem = baseName.strip();
+        for (int n = 2; n < 10_000; n++) {
+            String suffix = " (" + n + ")";
+            int maxStem = MAX_NAME_LENGTH - suffix.length();
+            String prefix = stem.length() > maxStem ? stem.substring(0, maxStem).stripTrailing() : stem;
+            if (prefix.isBlank()) prefix = "Preset";
+            String candidate = prefix + suffix;
+            if (validName(candidate) && !contains(entries, candidate)) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("Could not allocate unique preset copy name");
+    }
+
+    private void writeWithBackup(List<Entry> entries) throws IOException {
+        writeAtomically(file, entries);
+        writeAtomically(backupFile(), entries);
+    }
+
+    private static void writeAtomically(Path target, List<Entry> entries) throws IOException {
         var root = new JsonObject();
         root.addProperty("version", 2);
         var values = new JsonArray(entries.size());
@@ -74,21 +170,21 @@ final class AtlasPresetLibrary {
             values.add(item);
         }
         root.add("presets", values);
-        Files.createDirectories(file.getParent());
-        Path temporary = Files.createTempFile(file.getParent(), "stratafront_wgo-presets-", ".tmp");
+        Path parent = target.getParent();
+        if (parent != null) Files.createDirectories(parent);
+        Path temporary = Files.createTempFile(parent, "stratafront_wgo-presets-", ".tmp");
         try {
             try (var writer = Files.newBufferedWriter(temporary)) {
                 JSON.toJson(root, writer);
             }
             try {
-                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException ignored) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
             }
         } finally {
             Files.deleteIfExists(temporary);
         }
-        return Optional.of(List.copyOf(entries));
     }
 
     static boolean validName(String name) {
@@ -162,8 +258,16 @@ final class AtlasPresetLibrary {
         }
     }
 
+    private static int indexOf(List<Entry> entries, String name) {
+        if (name == null) return -1;
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).name().equalsIgnoreCase(name)) return i;
+        }
+        return -1;
+    }
+
     private static boolean contains(List<Entry> entries, String name) {
-        return entries.stream().anyMatch(entry -> entry.name().equalsIgnoreCase(name));
+        return indexOf(entries, name) >= 0;
     }
 
     record Entry(String name, Preset preset) {}

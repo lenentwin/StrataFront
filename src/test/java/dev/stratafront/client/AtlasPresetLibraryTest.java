@@ -76,6 +76,78 @@ final class AtlasPresetLibraryTest {
         }
     }
 
+    @Test
+    void renameDuplicateAndDeletePreserveOrderAndRejectDuplicates() throws IOException {
+        var path = temp.resolve("managed.json");
+        var library = new AtlasPresetLibrary(path);
+        library.saveNew("Alpine", AtlasPreset.EXTREME_HILLS.settings(), AtlasHeightTier.TALL).orElseThrow();
+        library.saveNew("Coast", AtlasPreset.CHILL.settings(), AtlasHeightTier.STANDARD).orElseThrow();
+
+        // Duplicate name rejected without altering file
+        var beforeDup = Files.readAllBytes(path);
+        assertTrue(library.rename("Alpine", "coast").isEmpty());
+        assertArrayEquals(beforeDup, Files.readAllBytes(path));
+
+        // Case-only rename on same entry succeeds, and full rename keeps position
+        var caseRenamed = library.rename("Alpine", "alpine").orElseThrow();
+        assertEquals("alpine", caseRenamed.get(0).name());
+        var renamed = library.rename("alpine", "Peaks").orElseThrow();
+        assertEquals("Peaks", renamed.get(0).name());
+        assertEquals("Coast", renamed.get(1).name());
+
+        // Duplicate creates unique numbered copies right after source and preserves height tier
+        var dup1 = library.duplicate("Peaks");
+        assertEquals(3, dup1.size());
+        assertEquals("Peaks (2)", dup1.get(1).name());
+        assertEquals(AtlasHeightTier.TALL, dup1.get(1).preset().resolveHeight(AtlasHeightTier.COMPACT));
+        assertEquals(AtlasPreset.EXTREME_HILLS.settings(), dup1.get(1).preset().settings());
+
+        var dup2 = library.duplicate("Peaks (2)");
+        assertEquals(4, dup2.size());
+        assertEquals("Peaks (3)", dup2.get(2).name());
+
+        // Max-length preset name still produces valid unique copy within 48 chars
+        String longName = "X".repeat(AtlasPresetLibrary.MAX_NAME_LENGTH);
+        library.saveNew(longName, TerrainSettings.defaults(), AtlasHeightTier.COMPACT).orElseThrow();
+        var afterLongDup = library.duplicate(longName);
+        String longCopy = afterLongDup.getLast().name();
+        assertTrue(AtlasPresetLibrary.validName(longCopy), "Copy name must stay valid: " + longCopy);
+        assertTrue(longCopy.length() <= AtlasPresetLibrary.MAX_NAME_LENGTH);
+        assertTrue(longCopy.endsWith(" (2)"));
+
+        // Delete removes target and preserves remaining presets
+        var afterDelete = library.delete("Peaks (2)");
+        assertTrue(afterDelete.stream().noneMatch(e -> e.name().equals("Peaks (2)")));
+        assertEquals(afterDelete, library.read());
+        assertThrows(IOException.class, () -> library.delete("Missing"));
+    }
+
+    @Test
+    void backupRestoresLastValidLibraryAfterPrimaryCorruption() throws IOException {
+        var path = temp.resolve("recover.json");
+        var library = new AtlasPresetLibrary(path);
+        library.saveNew("First", AtlasPreset.CHILL.settings(), AtlasHeightTier.DEEP).orElseThrow();
+        var expected = library.saveNew("Second", AtlasPreset.SMALL_WORLD.settings(), AtlasHeightTier.COMPACT).orElseThrow();
+        assertTrue(Files.exists(library.backupFile()));
+
+        // Corrupt primary JSON
+        Files.writeString(path, "{ broken json");
+        assertThrows(IOException.class, library::read);
+        assertTrue(library.canRestoreBackup());
+
+        // Restore recovers last valid state and repairs primary file
+        var restored = library.restoreLastValid();
+        assertEquals(expected, restored);
+        assertEquals(expected, library.read());
+
+        // Corrupting both primary and backup fails cleanly without replacing primary
+        Files.writeString(path, "corrupt-primary");
+        Files.writeString(library.backupFile(), "corrupt-backup");
+        assertFalse(library.canRestoreBackup());
+        assertThrows(IOException.class, library::restoreLastValid);
+        assertEquals("corrupt-primary", Files.readString(path));
+    }
+
     static String compressed(String text) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var gzip = new GZIPOutputStream(bytes)) {

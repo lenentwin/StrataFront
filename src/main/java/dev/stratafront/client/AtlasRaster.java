@@ -1,6 +1,8 @@
 package dev.stratafront.client;
 
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.world.StrataHeightBypass;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
@@ -53,6 +55,44 @@ final class AtlasRaster {
         return "/tp @s " + x + " " + y + " " + z;
     }
 
+    static int teleportY(TerrainEngine terrain, int x, int z) {
+        var c = terrain.sample(x, z);
+        int surface = Math.max(c.height(), c.waterLevel());
+        if (c.biome() == BiomeKind.VOLCANIC_CALDERA
+                || terrain.settings().rule(BiomeKind.VOLCANIC_CALDERA).weight() == 0) {
+            surface = Math.max(surface, terrain.volcanoActiveLavaY(x, z));
+        }
+        return Math.min(surface + 1, terrain.bounds().maxY() - 2);
+    }
+
+    static double clampCenter(double position, double extent) {
+        double max = Math.max(0, StrataHeightBypass.SPAWN_LIMIT - Math.ceil(extent / 2));
+        return Math.clamp(position, -max, max);
+    }
+
+    record Ticks(int first, int last, int count) {}
+
+    // Clip the parameter interval before emitting GUI quads. A long ruler can span
+    // millions of off-screen pixels after zooming, even when both ends are invisible.
+    static Ticks visibleTicks(int x0, int y0, int x1, int y1, int left, int top, int width, int height) {
+        double dx = (double) x1 - x0, dy = (double) y1 - y0;
+        int count = Math.max(1, (int) Math.ceil(Math.hypot(dx, dy) / 4));
+        double start = 0, end = 1;
+        if (dx != 0) {
+            double a = (left - x0) / dx, b = (left + width - x0) / dx;
+            start = Math.max(start, Math.min(a, b));
+            end = Math.min(end, Math.max(a, b));
+        } else if (x0 < left || x0 > left + width) return new Ticks(1, 0, count);
+        if (dy != 0) {
+            double a = (top - y0) / dy, b = (top + height - y0) / dy;
+            start = Math.max(start, Math.min(a, b));
+            end = Math.min(end, Math.max(a, b));
+        } else if (y0 < top || y0 > top + height) return new Ticks(1, 0, count);
+        // Include dashes exactly on the clip edge despite the division above rounding by one ulp.
+        return new Ticks((int) Math.ceil(Math.nextDown(start * count)),
+            (int) Math.floor(Math.nextUp(end * count)), count);
+    }
+
     static int slopeDegrees(double slope) {
         return (int) Math.round(Math.toDegrees(Math.atan(Math.max(0.0, slope))));
     }
@@ -77,6 +117,10 @@ final class AtlasRaster {
             int bz = view.blockZ(z + 0.5);
             int rowOff = z * stride;
             for (int x = 0; x <= width; x++) {
+                if ((x & 31) == 0 && (aborted.get() || canceled.getAsBoolean())) {
+                    aborted.set(true);
+                    return;
+                }
                 int bx = view.blockX(x + 0.5);
                 columns[rowOff + x] = terrain.sample(bx, bz);
                 if (provinces != null) {

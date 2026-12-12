@@ -13,12 +13,12 @@
 ## Highlights
 
 - **Continental Geology & Mountain Relief** — Macro-continent islands with folded geological rock strata, hardness-aware erosion, strata-matched ore variants, craggy domain-warped ridges, glacial cirques, and **2–3 tectonic mountain rifts** per range.
-- **Custom Geo-Biomes & Coastlines** — Full datapack biomes (`White Cliffs`, `Sea Cliffs`, `Shield`, `Desert Oasis`, `Bryce Hoodoos`, `Yosemite Valley`, `Tsingy Spires`) alongside vanilla Overworld biomes, plus coastal sea arches, caves, and sea stacks.
+- **Custom Geo-Biomes & Coastlines** — Eight datapack biomes (`Bryce Hoodoos`, `Desert Oasis`, `Sea Cliffs`, `Canadian Shield`, `Tsingy Spires`, `Volcanic Caldera`, `White Cliffs`, `Yosemite Valley`) alongside vanilla Overworld biomes, plus coastal sea arches, caves, and sea stacks.
 - **Watershed Hydrology & Alpine Waterfalls** — Monotonic drainage networks with configurable river width (up to 1500 blocks) and length, headwater source lakes, smooth 8-level sloped rivers with adapted boat physics, underground cave rivers with karst columns, and self-contained **100–650 block** alpine lake-to-lake waterfalls.
 - **Analytical Tectonic Caves** — Column-analytical `O(1)` underground geology featuring karst galleries, mountain rifts, high-altitude glacial caverns, breakdown chambers with underground lakes, vadose shafts, lava tubes, sea caves, deep mantle caverns, and multi-block speleothems.
 - **Procedural Forests & Sized Wood** — 12 tree species × 30 procedural forms × 5 maturity tiers with terrain-hugging roots, sparse snow-only alpine spruces, sapling & village integration, fallen trunks with tapered multi-size stumps, and **`1.5×` / `1.25×` / `0.75×` / `0.5×`** wood blocks (logs, auto-connecting branches, slabs, stairs, vertical bark slabs) with custom selection/collision support (including Lithium compatibility).
 - **Alpine Meadows, Camps & Ambient Clutter** — Grassy alpine pocket meadows on rocky mountains, Highland Pocket Camps with alpine ponds and vanilla biome tents, stepped rock-slab terraces, mossy boulders, mushrooms, pebbles, reeds, and granular sand drifts.
-- **Live World Atlas Editor** — Configure ~200 terrain, climate, river, cave, ore, and biome parameters live on a pan/zoom map during world creation, choose from 10 built-in presets, or save your own to `config/stratafront-presets.json`.
+- **Live World Atlas Editor** — Configure ~200 terrain, climate, river, cave, ore, and biome parameters live on a pan/zoom map during world creation, choose from 7 built-in presets, or save your own to `config/stratafront_wgo-presets.json`.
 - **Quality of Life & Performance** — Terrain-graded vanilla structures and grounded Ocean Monuments, instant recipe-book unlocks on ingredient pickup (all 874 recipes), and compatibility with C2ME and ScalableLux.
 
 ---
@@ -39,8 +39,8 @@
 3. Click **Customize** to open the **Atlas**:
    - Drag with the left mouse button to pan and scroll to zoom.
    - Click on any biome to inspect or tune its parameters.
-   - Pick a built-in preset (`Stratafront`, `Small World`, `Huge Biomes`, `Extreme Hills`, `Mountains`, `Infinite Plains`, `Huge Rivers`, `Realistic`, `Alpine Lakes`, `Willow Country`) or enter custom values and click **Apply**.
-4. Save custom presets via **World Presets → My Presets → Save** (`config/stratafront-presets.json`). World settings are stored per-world; seeds are configured independently.
+   - Pick a built-in preset (`StrataFront`, `Chill`, `Small World`, `Extended 2K`, `Gigaphilia 4K`, `Extreme Hills`, `Infinite Plains`) or enter custom values and click **Apply**.
+4. Save custom presets via **World Presets → My Presets → Save** (`config/stratafront_wgo-presets.json`). Saved presets and SF2 codes include world height. Older presets and SF1 codes keep your current height. Set the seed separately.
 
 ---
 

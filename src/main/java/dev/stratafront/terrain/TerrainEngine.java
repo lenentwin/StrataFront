@@ -560,7 +560,8 @@ public final class TerrainEngine {
                 // Stratovolcanoes claim the dedicated VOLCANIC_CALDERA custom biome (with lava or turquoise crater lakes)
                 Island.VolcanoSample vs = island.sampleVolcano(sampleX, sampleZ);
                 if (vs.influence() > 0.30) {
-                    biome = VOLCANIC_CALDERA;
+                    // Biome weights change labels and surfaces, not the crater or its fluid.
+                    if (settings.rule(VOLCANIC_CALDERA).weight() > 0) biome = VOLCANIC_CALDERA;
                     if (vs.inCaldera() && !vs.active() && surface < vs.fluidY()) {
                         waterLevel = vs.fluidY();
                         lake = true;
@@ -586,7 +587,12 @@ public final class TerrainEngine {
                     double chalkPatch = simplex(seed + 533, climateX, climateZ, 2100) + 0.16 * cliffWarp;
                     boolean chalkClimate = temperature > -0.35 && temperature < 0.50 && humidity > -0.10
                         && chalkPatch > 0.08 && mountainUplift < 26.0 && surface < SEA_LEVEL + 165;
-                    biome = chalkClimate ? WHITE_CLIFFS : SEA_CLIFFS;
+                    if (chalkClimate && settings.rule(WHITE_CLIFFS).weight() > 0) {
+                        biome = WHITE_CLIFFS;
+                    } else if (settings.rule(SEA_CLIFFS).weight() > 0) {
+                        biome = SEA_CLIFFS;
+                    }
+                    // If neither fits, retain the underlying land biome.
                 } else if (surface < shoreLimit && inland <= shoreInlandMax && nearOpenSea(x, z, 24, 17)) {
                     biome = choose(coast, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
                 } else if (surface > summitLimit - 160 * smoother(0.51, 1.12, slope)) {

@@ -152,6 +152,40 @@ final class CoastalReliefTest {
         assertFalse(isShore(terrain.sample(-26177, 3514).biome()));
     }
 
+    @Test
+    void zeroWeightSuppressesDirectAssignmentsWithoutFlatteningTerrain() {
+        var zero = new TerrainSettings.BiomeRule(0, 1, 1, 0, 0);
+        var base = TerrainSettings.defaults().withOption(WorldOption.VOLCANO_FREQUENCY, 1);
+        var disabled = base.withRule(SEA_CLIFFS, zero).withRule(WHITE_CLIFFS, zero)
+            .withRule(VOLCANIC_CALDERA, zero);
+        var json = com.mojang.serialization.JsonOps.INSTANCE;
+        var restored = TerrainSettings.CODEC.parse(json, TerrainSettings.CODEC
+            .encodeStart(json, disabled).getOrThrow()).getOrThrow();
+        assertEquals(disabled, restored);
+        var original = new TerrainEngine(42L, base);
+        var allOff = new TerrainEngine(42L, restored);
+        assertEquals(WHITE_CLIFFS, original.sample(-6452, -12500).biome());
+        assertEquals(SEA_CLIFFS, new TerrainEngine(42L, base.withRule(WHITE_CLIFFS, zero))
+            .sample(-6452, -12500).biome());
+        assertEquals(WHITE_CLIFFS, new TerrainEngine(42L, base.withRule(SEA_CLIFFS, zero))
+            .sample(-6452, -12500).biome());
+        assertFalse(isShore(allOff.sample(-6452, -12500).biome()));
+        assertEquals(VOLCANIC_CALDERA, original.sample(-1839, -6465).biome());
+        for (int x = -1970; x <= -1710; x += 2) {
+            var a = original.sample(x, -6465);
+            var b = allOff.sample(x, -6465);
+            assertNotEquals(VOLCANIC_CALDERA, b.biome());
+            assertEquals(a.height(), b.height());
+            assertEquals(a.waterLevel(), b.waterLevel());
+            assertEquals(original.volcanoActiveLavaY(x, -6465), allOff.volcanoActiveLavaY(x, -6465));
+        }
+        var normal = new TerrainEngine(REGRESSION_SEED, TerrainSettings.defaults());
+        var off = new TerrainEngine(REGRESSION_SEED, TerrainSettings.defaults().withRule(SEA_CLIFFS, zero));
+        assertEquals(SEA_CLIFFS, normal.sample(-27178, 4900).biome());
+        assertNotEquals(SEA_CLIFFS, off.sample(-27178, 4900).biome());
+        assertEquals(normal.sample(-27178, 4900).height(), off.sample(-27178, 4900).height());
+    }
+
     private static boolean isShore(BiomeKind b) {
         return b == SEA_CLIFFS || b == WHITE_CLIFFS || b == BEACH || b == STONY_SHORE;
     }

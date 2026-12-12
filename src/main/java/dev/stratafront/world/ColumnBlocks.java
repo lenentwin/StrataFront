@@ -92,7 +92,9 @@ public final class ColumnBlocks {
         waterfallFoot = column.waterfall() ? Math.max(height + 1, column.waterLevel() - column.waterfallDrop()) :
             column.waterLevel();
         waterCap = column.waterfall() && suppliedByLip() ? SPILLING_WATER : slopedRiverCap();
-        volcanoLavaLevel = column.biome() == BiomeKind.VOLCANIC_CALDERA ? terrain.volcanoActiveLavaY(x, z) : TerrainEngine.NO_WATER;
+        boolean checkCrater = column.biome() == BiomeKind.VOLCANIC_CALDERA
+            || (!submerged && terrain.settings().rule(BiomeKind.VOLCANIC_CALDERA).weight() == 0);
+        volcanoLavaLevel = checkCrater ? terrain.volcanoActiveLavaY(x, z) : TerrainEngine.NO_WATER;
         SurfaceLayer layer = computeSurfaceLayer(terrain, seed, column, x, z);
         surface = layer.surface();
         subsoil = layer.subsoil();

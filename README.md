@@ -16,10 +16,10 @@
 - **Custom Geo-Biomes & Coastlines** — Eight datapack biomes (`Bryce Hoodoos`, `Desert Oasis`, `Sea Cliffs`, `Canadian Shield`, `Tsingy Spires`, `Volcanic Caldera`, `White Cliffs`, `Yosemite Valley`) alongside vanilla Overworld biomes, plus coastal sea arches, caves, and sea stacks.
 - **Watershed Hydrology & Alpine Waterfalls** — Monotonic drainage networks with configurable river width (up to 1500 blocks) and length, headwater source lakes, smooth 8-level sloped rivers with adapted boat physics, underground cave rivers with karst columns, and self-contained **100–650 block** alpine lake-to-lake waterfalls.
 - **Analytical Tectonic Caves** — Column-analytical `O(1)` underground geology featuring karst galleries, mountain rifts, high-altitude glacial caverns, breakdown chambers with underground lakes, vadose shafts, lava tubes, sea caves, deep mantle caverns, and multi-block speleothems.
-- **Procedural Forests & Sized Wood** — 12 tree species × 30 procedural forms × 5 maturity tiers with terrain-hugging roots, sparse snow-only alpine spruces, sapling & village integration, fallen trunks with tapered multi-size stumps, and **`1.5×` / `1.25×` / `0.75×` / `0.5×`** wood blocks (logs, auto-connecting branches, slabs, stairs, vertical bark slabs) with custom selection/collision support (including Lithium compatibility).
+- **Procedural Forests & Sized Wood** — 12 tree species × 30 procedural forms × 5 maturity tiers with terrain-hugging roots, sparse snow-only alpine spruces, sapling & village integration, fallen trunks with tapered multi-size stumps, and **`1.5×` / `1.25×` / `0.75×` / `0.5×`** wood blocks (logs, auto-connecting branches, slabs, stairs, vertical bark slabs) with custom selection/collision support.
 - **Alpine Meadows, Camps & Ambient Clutter** — Grassy alpine pocket meadows on rocky mountains, Highland Pocket Camps with alpine ponds and vanilla biome tents, stepped rock-slab terraces, mossy boulders, mushrooms, pebbles, reeds, and granular sand drifts.
-- **Live World Atlas Editor** — Configure ~200 terrain, climate, river, cave, ore, and biome parameters live on a pan/zoom map during world creation, choose from 7 built-in presets, or save your own to `config/stratafront_wgo-presets.json`.
-- **Quality of Life & Performance** — Terrain-graded vanilla structures and grounded Ocean Monuments, instant recipe-book unlocks on ingredient pickup (all 874 recipes), and compatibility with C2ME and ScalableLux.
+- **Live World Atlas Editor** — Configure ~200 terrain, climate, river, cave, ore, and biome parameters live on a pan/zoom map during world creation, search settings in English or Russian, choose from 7 built-in presets, or save/rename/duplicate/delete your own in `config/stratafront_wgo-presets.json` (with automatic `.bak` recovery).
+- **Quality of Life & Performance** — Terrain-graded vanilla structures, grounded Ocean Monuments, and instant recipe-book unlocks on ingredient pickup (all 874 recipes).
 
 ---
 
@@ -61,11 +61,20 @@ Point `JAVA_HOME` to **JDK 25** and run:
 
 ---
 
+## Compatibility
+
+- **Incompatible with other global Overworld terrain/biome overhauls:** Tectonic, Terralith, JJThunder To The Max, Biomes O' Plenty, TerraBlender, TerraForged / ReTerraForged, William Wythers' Overhauled Overworld (WWOO), and similar Overworld generators.
+- **Third-party optimization/visual mods:** Tested independently by pack/profile maintainers; verify combinations on a backup copy of your world.
+
+---
+
 ## Documentation
 
 - [Project Overview & Architecture (RU)](docs/PROJECT_OVERVIEW.md)
 - [Geomorphology, Settings & Coordinates (RU)](docs/geomorphology-0.5.md)
 - [Tectonic Caves, Waterfalls & World Bounds (RU)](docs/tectonic-0.6.md)
+- [Updating Existing Worlds (RU)](docs/UPDATING.ru.md)
+- [Bug Report Template (RU)](docs/BUG_REPORT.ru.md)
 
 ---
 

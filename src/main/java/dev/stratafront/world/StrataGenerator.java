@@ -372,10 +372,8 @@ public final class StrataGenerator extends ChunkGenerator {
         TerrainEngine.Column centerCol = terrain.sample(cx, cz);
 
         boolean isVillage = path.startsWith("village");
-        boolean isMansion = path.equals("mansion");
         boolean isIgloo = path.equals("igloo");
         boolean isSwampHut = path.equals("swamp_hut");
-        boolean isAbandonedCamp = path.startsWith("abandoned_camp");
         boolean isPortal = path.startsWith("ruined_portal");
         boolean isTrailRuins = path.equals("trail_ruins");
         List<StructurePiece> pieces = start.getPieces();
@@ -429,10 +427,11 @@ public final class StrataGenerator extends ChunkGenerator {
             return buildings == 0 || badBuildings * 4 <= buildings;
         }
 
-        int maxAllowedBury = isMansion ? 5 : isAbandonedCamp ? 3 : 4;
-        int maxAllowedDrop = isMansion ? 10 : isAbandonedCamp ? 3 : 8;
-        int maxAllowedRelief = isMansion ? 12 : isAbandonedCamp ? 5 : 9;
-        double maxAllowedSlope = isMansion ? 0.60 : isAbandonedCamp ? 0.36 : 0.56;
+        StructurePlacementRules.SurfaceLimits limits = StructurePlacementRules.surfaceLimits(path);
+        int maxAllowedBury = limits.maxBury();
+        int maxAllowedDrop = limits.maxDrop();
+        int maxAllowedRelief = limits.maxRelief();
+        double maxAllowedSlope = limits.maxSlope();
 
         for (StructurePiece piece : pieces) {
             BoundingBox pb = piece.getBoundingBox();

@@ -2,6 +2,12 @@ package dev.stratafront.world;
 
 import com.mojang.brigadier.CommandDispatcher;
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.CliffSearch;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import dev.stratafront.terrain.MountainWaterfalls;
 import dev.stratafront.terrain.TerrainEngine;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -35,6 +41,7 @@ public final class StrataLocateCommand {
                 .then(Commands.literal("rift").executes(ctx -> locateRift(ctx.getSource())))
                 .then(Commands.literal("cherry_valley").executes(ctx -> locateBiome(ctx.getSource(), BiomeKind.CHERRY_GROVE, "Cherry Valley")))
                 .then(Commands.literal("tsingy").executes(ctx -> locateBiome(ctx.getSource(), BiomeKind.TSINGY_SPIRES, "Tsingy Spires")))
+                .then(Commands.literal("cancel").executes(ctx -> cancelSearch(ctx.getSource())))
                 .then(Commands.literal("cliff").executes(ctx -> locateCoastalCliff(ctx.getSource())))
                 .then(Commands.literal("trench").executes(ctx -> locateOceanFeature(ctx.getSource(), true)))
                 .then(Commands.literal("atoll").executes(ctx -> locateOceanFeature(ctx.getSource(), false)))
@@ -155,27 +162,64 @@ public final class StrataLocateCommand {
         return 0;
     }
 
+    private record SearchKey(net.minecraft.server.MinecraftServer server, Object sender) {
+        static SearchKey of(CommandSourceStack source) {
+            var entity = source.getEntity();
+            return new SearchKey(source.getServer(), entity == null ? source.getTextName() : entity.getUUID());
+        }
+    }
+
+    private static final ConcurrentHashMap<SearchKey, Object> ACTIVE = new ConcurrentHashMap<>();
+    private static final ThreadPoolExecutor SEARCHES = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(4), Thread.ofPlatform().daemon().name("StrataFront-locate").factory());
+
+    private static int cancelSearch(CommandSourceStack source) {
+        boolean cancelled = ACTIVE.remove(SearchKey.of(source)) != null;
+        source.sendSuccess(() -> Component.literal(cancelled ? "Поиск отменён." : "Нет активного поиска."), false);
+        return cancelled ? 1 : 0;
+    }
+
     private static int locateCoastalCliff(CommandSourceStack source) {
         TerrainEngine engine = engineFor(source);
         if (engine == null) return 0;
-        BlockPos p = BlockPos.containing(source.getPosition());
-        int step = 96;
-        for (int r = 0; r <= 140; r++) {
-            for (int dz = -r; dz <= r; dz++) {
-                for (int dx = -r; dx <= r; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
-                    int x = p.getX() + dx * step;
-                    int z = p.getZ() + dz * step;
-                    TerrainEngine.Column col = engine.sample(x, z);
-                    if (col.biome() == BiomeKind.WHITE_CLIFFS || col.biome() == BiomeKind.SEA_CLIFFS) {
-                        return sendFound(source, col.biome() == BiomeKind.WHITE_CLIFFS ? "Белые скалы" : "Морские скалы",
-                            p, x, col.height() + 12, z);
-                    }
-                }
-            }
+        var from = BlockPos.containing(source.getPosition());
+        var key = SearchKey.of(source);
+        var token = new Object();
+        if (ACTIVE.putIfAbsent(key, token) != null) {
+            source.sendFailure(Component.literal("Идёт поиск. Для отмены — /strata locate cancel"));
+            return 0;
         }
-        source.sendFailure(Component.literal("[StrataFront] Прибрежные скалы не найдены в радиусе 13 км."));
-        return 0;
+        try {
+            SEARCHES.execute(() -> {
+                try {
+                    var hit = CliffSearch.find(engine, from.getX(), from.getZ(), 13_440,
+                        () -> ACTIVE.get(key) != token || !key.server.isRunning());
+                    if (!key.server.isRunning()) {
+                        ACTIVE.remove(key, token);
+                        return;
+                    }
+                    key.server.execute(() -> {
+                        if (!ACTIVE.remove(key, token)) return;
+                        var entity = source.getEntity();
+                        if (entity != null && (entity.isRemoved() || entity.level() != source.getLevel())) return;
+                        hit.ifPresentOrElse(h -> sendFound(source, h.biome() == BiomeKind.WHITE_CLIFFS
+                                ? "Белые скалы" : "Морские скалы", from, h.x(), h.y() + 12, h.z()),
+                            () -> source.sendFailure(Component.literal("Прибрежные скалы не найдены в радиусе 13 км.")));
+                    });
+                } catch (RuntimeException error) {
+                    if (ACTIVE.remove(key, token) && key.server.isRunning()) {
+                        key.server.execute(() -> source.sendFailure(Component.literal("Ошибка поиска скал.")));
+                    }
+                    System.getLogger("StrataFront").log(System.Logger.Level.ERROR, "Cliff search failed", error);
+                }
+            });
+        } catch (RejectedExecutionException full) {
+            ACTIVE.remove(key, token);
+            source.sendFailure(Component.literal("Очередь поиска заполнена. Повтори позже."));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.literal("Ищу скалы… Для отмены — /strata locate cancel"), false);
+        return 1;
     }
 
     private static int locateOceanFeature(CommandSourceStack source, boolean trench) {

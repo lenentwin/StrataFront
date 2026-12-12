@@ -447,7 +447,7 @@ final class Island {
         double seamount = smoother(0.38, 0.86, mountField) * deepSea;
         if (seamount > 0.0) {
             double peakLift = seamount * 68.0 * oceanRelief;
-            // Ring-shaped lagoon dip inside broad high seamounts creates real coral atolls!
+            // Keep the old depression in the summit of a submerged seamount.
             double atollLagoon = smoother(0.76, 0.96, seamount) * 14.0 * oceanRelief;
             floor += Math.max(0.0, peakLift - atollLagoon);
         }
@@ -456,6 +456,7 @@ final class Island {
         floor += (5.0 * simplex(worldSeed + 1415, x, z, 360.0) + 2.2 * simplex(worldSeed + 1416, x, z, 110.0))
             * deepSea * oceanRelief;
 
+        floor = OceanAtolls.shape(worldSeed, x, z, floor, inland, oceanRelief);
         double clamped = clamp(floor, -58.0, TerrainEngine.SEA_LEVEL + 11.0);
         return lerp(LOW_SEA_FLOOR, clamped, edge);
     }

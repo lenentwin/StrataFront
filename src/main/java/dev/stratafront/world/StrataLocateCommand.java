@@ -182,6 +182,15 @@ public final class StrataLocateCommand {
         TerrainEngine engine = engineFor(source);
         if (engine == null) return 0;
         BlockPos p = BlockPos.containing(source.getPosition());
+        if (!trench) {
+            var hit = engine.nearestAtoll(p.getX(), p.getZ(), 15_360);
+            if (hit.isEmpty()) {
+                source.sendFailure(Component.literal("[StrataFront] Атолл с лагуной не найден в радиусе 15 км."));
+                return 0;
+            }
+            var atoll = hit.get();
+            return sendFound(source, "Атолл (лагуна)", p, atoll.x(), TerrainEngine.SEA_LEVEL + 4, atoll.z());
+        }
         int step = 128;
         for (int r = 0; r <= 120; r++) {
             for (int dz = -r; dz <= r; dz++) {
@@ -191,11 +200,8 @@ public final class StrataLocateCommand {
                     int z = p.getZ() + dz * step;
                     if (engine.inlandAt(x, z) > -0.10) continue;
                     TerrainEngine.Column col = engine.sample(x, z);
-                    if (trench && col.height() <= -50) {
+                    if (col.height() <= -50) {
                         return sendFound(source, "Глубоководная впадина (дно Y=" + col.height() + ")", p, x, TerrainEngine.SEA_LEVEL + 4, z);
-                    }
-                    if (!trench && col.height() >= TerrainEngine.SEA_LEVEL - 8 && col.height() <= TerrainEngine.SEA_LEVEL + 12) {
-                        return sendFound(source, "Коралловый атолл / подводная гора", p, x, Math.max(TerrainEngine.SEA_LEVEL + 4, col.height() + 4), z);
                     }
                 }
             }

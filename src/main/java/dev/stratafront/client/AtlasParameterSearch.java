@@ -1,0 +1,191 @@
+package dev.stratafront.client;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Bilingual (English + Russian) search index and responsive layout calculator for Atlas settings.
+ * Pure Java so both matching and screen-size layout bounds are verified in headless JUnit tests.
+ */
+final class AtlasParameterSearch {
+    static final int MARGIN = 12;
+    static final int MAP_TOP = 103;
+    static final int ROW_HEIGHT = 19;
+    static final int SEARCH_HEIGHT = 16;
+
+    private static final List<Indexed> INDEX = buildIndex();
+
+    private AtlasParameterSearch() {}
+
+    record EditorLayout(
+        int panelWidth,
+        int panelX,
+        int mapWidth,
+        int mapHeight,
+        int controlsX,
+        int controlsWidth,
+        int searchY,
+        int searchHeight,
+        int biomeRowY,
+        int fieldsStartY,
+        int rowHeight,
+        int fit,
+        int pagerY,
+        int footerY
+    ) {}
+
+    static EditorLayout computeLayout(int screenWidth, int screenHeight, boolean biomeTab, boolean searching) {
+        int panelWidth = Math.clamp(screenWidth / 3 + 22, 152, 238);
+        int panelX = screenWidth - MARGIN - panelWidth;
+        int mapWidth = Math.max(70, panelX - MARGIN - 10);
+        int mapHeight = Math.max(55, screenHeight - MAP_TOP - 57);
+        int footerY = screenHeight - 27;
+        int pagerY = footerY - 40;
+        int controlsX = panelX + 6;
+        int controlsWidth = panelWidth - 12;
+        int searchY = MAP_TOP + 4;
+        int biomeRowY = searchY + SEARCH_HEIGHT + 4;
+        int fieldsStartY = biomeTab && !searching ? biomeRowY + 24 : biomeRowY;
+        int fit = Math.max(1, (footerY - fieldsStartY - 43) / ROW_HEIGHT);
+        return new EditorLayout(
+            panelWidth, panelX, mapWidth, mapHeight,
+            controlsX, controlsWidth, searchY, SEARCH_HEIGHT,
+            biomeRowY, fieldsStartY, ROW_HEIGHT, fit, pagerY, footerY
+        );
+    }
+
+    static List<AtlasParameter> search(String rawQuery) {
+        String normalized = normalize(rawQuery);
+        if (normalized.isEmpty()) return List.of();
+        String[] tokens = normalized.split(" ");
+        List<Scored> matches = new ArrayList<>();
+        for (Indexed entry : INDEX) {
+            int rank = entry.rank(normalized, tokens);
+            if (rank >= 0) {
+                matches.add(new Scored(entry.parameter(), rank));
+            }
+        }
+        matches.sort(Comparator.comparingInt(Scored::rank).thenComparingInt(s -> s.parameter().ordinal()));
+        List<AtlasParameter> result = new ArrayList<>(matches.size());
+        for (Scored scored : matches) {
+            result.add(scored.parameter());
+        }
+        return List.copyOf(result);
+    }
+
+    static int pageOf(AtlasParameter parameter, int pageSize) {
+        List<AtlasParameter> params = parameter.tab().parameters();
+        int idx = params.indexOf(parameter);
+        return idx < 0 ? 0 : idx / Math.max(1, pageSize);
+    }
+
+    static String normalize(String text) {
+        if (text == null) return "";
+        String lower = text.strip().toLowerCase(Locale.ROOT).replace('ё', 'е');
+        if (lower.isEmpty()) return "";
+        StringBuilder out = new StringBuilder(lower.length());
+        boolean prevSpace = false;
+        for (int i = 0; i < lower.length(); i++) {
+            char c = lower.charAt(i);
+            if (Character.isWhitespace(c) || c == '_' || c == '-' || c == '/' || c == ',' || c == '.') {
+                if (!prevSpace && !out.isEmpty()) {
+                    out.append(' ');
+                    prevSpace = true;
+                }
+            } else {
+                out.append(c);
+                prevSpace = false;
+            }
+        }
+        int len = out.length();
+        if (len > 0 && out.charAt(len - 1) == ' ') out.setLength(len - 1);
+        return out.toString();
+    }
+
+    private static List<Indexed> buildIndex() {
+        Map<String, String> en = loadLang("/assets/stratafront_wgo/lang/en_us.json");
+        Map<String, String> ru = loadLang("/assets/stratafront_wgo/lang/ru_ru.json");
+        List<Indexed> entries = new ArrayList<>(AtlasParameter.values().length);
+        for (AtlasParameter parameter : AtlasParameter.values()) {
+            String key = "stratafront_wgo.editor." + parameter.key();
+            String tabKey = "stratafront_wgo.editor." + parameter.tab().key();
+            String enLabel = normalize(en.getOrDefault(key, ""));
+            String ruLabel = normalize(ru.getOrDefault(key, ""));
+            String enTab = normalize(en.getOrDefault(tabKey, ""));
+            String ruTab = normalize(ru.getOrDefault(tabKey, ""));
+            String keyNorm = normalize(parameter.key());
+            String combined = String.join(" ", enLabel, ruLabel, keyNorm, enTab, ruTab);
+            entries.add(new Indexed(parameter, enLabel, ruLabel, keyNorm, combined));
+        }
+        return List.copyOf(entries);
+    }
+
+    private static Map<String, String> loadLang(String resource) {
+        try (InputStream stream = AtlasParameterSearch.class.getResourceAsStream(resource)) {
+            if (stream == null) return Map.of();
+            JsonObject obj = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+            var map = new java.util.HashMap<String, String>(obj.size());
+            for (var entry : obj.entrySet()) {
+                JsonElement val = entry.getValue();
+                if (val.isJsonPrimitive()) {
+                    map.put(entry.getKey(), val.getAsString());
+                }
+            }
+            return Map.copyOf(map);
+        } catch (Exception ignored) {
+            return Map.of();
+        }
+    }
+
+    private record Scored(AtlasParameter parameter, int rank) {}
+
+    private record Indexed(
+        AtlasParameter parameter,
+        String enLabel,
+        String ruLabel,
+        String keyNorm,
+        String combined
+    ) {
+        int rank(String query, String[] tokens) {
+            if (enLabel.equals(query) || ruLabel.equals(query) || keyNorm.equals(query)) return 0;
+            if (enLabel.startsWith(query) || ruLabel.startsWith(query)) return 1;
+            if (allTokensMatchWordStart(enLabel, tokens) || allTokensMatchWordStart(ruLabel, tokens)) return 2;
+            if (allTokensContained(enLabel, tokens) || allTokensContained(ruLabel, tokens)) return 3;
+            if (allTokensContained(combined, tokens)) return 4;
+            return -1;
+        }
+
+        private static boolean allTokensContained(String haystack, String[] tokens) {
+            if (haystack.isEmpty()) return false;
+            for (String token : tokens) {
+                if (!haystack.contains(token)) return false;
+            }
+            return true;
+        }
+
+        private static boolean allTokensMatchWordStart(String haystack, String[] tokens) {
+            if (haystack.isEmpty()) return false;
+            String[] words = haystack.split(" ");
+            for (String token : tokens) {
+                boolean hit = false;
+                for (String word : words) {
+                    if (word.startsWith(token)) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (!hit) return false;
+            }
+            return true;
+        }
+    }
+}

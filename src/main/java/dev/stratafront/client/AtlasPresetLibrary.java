@@ -26,6 +26,8 @@ import net.fabricmc.loader.api.FabricLoader;
 
 final class AtlasPresetLibrary {
     static final int MAX_NAME_LENGTH = 48;
+    static final int MAX_SHARE_CHARS = 65_536;
+    static final int MAX_PRESET_BYTES = 512 * 1024;
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private final Path file;
 
@@ -124,15 +126,19 @@ final class AtlasPresetLibrary {
     static String encodeShareCode(TerrainSettings settings, AtlasHeightTier tier) throws IOException {
         var tree = writePreset(new Preset(settings, Optional.of(tier)));
         byte[] utf8 = tree.toString().getBytes(StandardCharsets.UTF_8);
+        if (utf8.length > MAX_PRESET_BYTES) throw new IOException("Preset exceeds byte limit");
         var out = new ByteArrayOutputStream();
         try (var gz = new GZIPOutputStream(out)) {
             gz.write(utf8);
         }
-        return "SF2:" + Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray());
+        String code = "SF2:" + Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray());
+        if (code.length() > MAX_SHARE_CHARS) throw new IOException("Preset code too long");
+        return code;
     }
 
     static Preset decodeShareCode(String raw) throws IOException {
         if (raw == null) throw new IOException("Empty preset code");
+        if (raw.length() > MAX_SHARE_CHARS) throw new IOException("Preset code too long");
         String trimmed = raw.strip();
         boolean legacy = trimmed.startsWith("SF1:");
         if (!legacy && !trimmed.startsWith("SF2:")) throw new IOException("Unknown share code");
@@ -140,9 +146,11 @@ final class AtlasPresetLibrary {
             byte[] compressed = Base64.getUrlDecoder().decode(trimmed.substring(4));
             byte[] utf8;
             try (var gz = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
-                utf8 = gz.readAllBytes();
+                utf8 = gz.readNBytes(MAX_PRESET_BYTES + 1);
+                if (utf8.length > MAX_PRESET_BYTES) throw new IOException("Preset exceeds byte limit");
             }
-            JsonElement parsed = JsonParser.parseString(new String(utf8, StandardCharsets.UTF_8));
+            String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString();
+            JsonElement parsed = JsonParser.parseString(text);
             if (legacy) {
                 var old = new JsonObject();
                 old.add("settings", parsed);

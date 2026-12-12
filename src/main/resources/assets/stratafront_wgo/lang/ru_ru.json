@@ -586,7 +586,7 @@
   "stratafront_wgo.editor.measure_distance": "Дист. %s бл. · ΔY %s",
   "stratafront_wgo.editor.measure_distance_km": "Дист. %s бл. (%s км) · ΔY %s",
   "stratafront_wgo.editor.copy_coords": "Коорд.",
-  "stratafront_wgo.editor.copy_coords.help": "Скопировать команду /tp для точки под курсором или центра (C).",
+  "stratafront_wgo.editor.copy_coords.help": "C копирует /tp над точкой карты. Кнопка берёт метку линейки или центр. Высота рассчитана до появления деревьев и построек.",
   "stratafront_wgo.editor.coords_copied": "Скопировано: %s",
   "stratafront_wgo.editor.water_depth": "Глубина %s бл. (вода Y %s)",
   "stratafront_wgo.editor.slope_value": "Уклон %s (%s°)",
@@ -595,5 +595,14 @@
   "stratafront_wgo.editor.province.dolomite_limestone": "Доломитовый известняк",
   "stratafront_wgo.editor.province.red_orogen": "Красный ороген",
   "stratafront_wgo.editor.province.basalt_shield": "Базальтовый щит",
-  "stratafront_wgo.editor.province.slate_highlands": "Сланцевое нагорье"
+  "stratafront_wgo.editor.province.slate_highlands": "Сланцевое нагорье",
+  "stratafront_wgo.editor.hint_short": "Колесо · M линейка · C копия",
+  "stratafront_wgo.editor.measure_short": "%s бл. · ΔY %s",
+  "stratafront_wgo.editor.legend.biomes.short": "Вода · суша · горы",
+  "stratafront_wgo.editor.legend.height.short": "Низины → вершины",
+  "stratafront_wgo.editor.legend.rivers.short": "Реки и озёра",
+  "stratafront_wgo.editor.legend.slope.short": "Равнина → обрыв",
+  "stratafront_wgo.editor.legend.provinces.short": "Геопровинции",
+  "stratafront_wgo.editor.legend.water_depth.short": "Мель → шельф → глубина",
+  "stratafront_wgo.editor.legend.relief_3d.short": "Объёмный рельеф"
 }

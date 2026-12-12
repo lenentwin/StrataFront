@@ -28,6 +28,14 @@ import net.minecraft.server.level.ServerLevel;
 public final class StrataLocateCommand {
     private StrataLocateCommand() {}
 
+    private static net.minecraft.network.chat.MutableComponent message(String key, Object... args) {
+        return Component.translatable("stratafront_wgo.command." + key, args);
+    }
+
+    private static String decimal(double value) {
+        return String.format(java.util.Locale.ROOT, "%.2f", value);
+    }
+
     public static void register() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> registerCommands(dispatcher));
     }
@@ -39,8 +47,8 @@ public final class StrataLocateCommand {
                 .then(Commands.literal("volcano").executes(ctx -> locateVolcano(ctx.getSource())))
                 .then(Commands.literal("waterfall").executes(ctx -> locateWaterfall(ctx.getSource())))
                 .then(Commands.literal("rift").executes(ctx -> locateRift(ctx.getSource())))
-                .then(Commands.literal("cherry_valley").executes(ctx -> locateBiome(ctx.getSource(), BiomeKind.CHERRY_GROVE, "Cherry Valley")))
-                .then(Commands.literal("tsingy").executes(ctx -> locateBiome(ctx.getSource(), BiomeKind.TSINGY_SPIRES, "Tsingy Spires")))
+                .then(Commands.literal("cherry_valley").executes(ctx -> locateBiome(ctx.getSource(), BiomeKind.CHERRY_GROVE, message("cherry"))))
+                .then(Commands.literal("tsingy").executes(ctx -> locateBiome(ctx.getSource(), BiomeKind.TSINGY_SPIRES, message("tsingy"))))
                 .then(Commands.literal("cancel").executes(ctx -> cancelSearch(ctx.getSource())))
                 .then(Commands.literal("cliff").executes(ctx -> locateCoastalCliff(ctx.getSource())))
                 .then(Commands.literal("trench").executes(ctx -> locateOceanFeature(ctx.getSource(), true)))
@@ -61,7 +69,7 @@ public final class StrataLocateCommand {
         if (level != null && level.getChunkSource().getGenerator() instanceof StrataGenerator gen) {
             return gen.terrain(level.getSeed());
         }
-        source.sendFailure(Component.literal("[StrataFront] Команда работает только в мире StrataFront."));
+        source.sendFailure(message("wrong_world"));
         return null;
     }
 
@@ -75,11 +83,9 @@ public final class StrataLocateCommand {
         double incision = engine.mountainIncisionAt(p.getX(), p.getZ());
         double vInf = engine.volcanoInfluenceAt(p.getX(), p.getZ());
         var b = engine.bounds();
-        source.sendSuccess(() -> Component.literal(String.format(
-            "[StrataFront] Biome=%s | Province=%s | SurfaceY=%d (bounds %d..%d) | Slope=%.2f | Uplift=%.0f | Couloir=%.2f | Volcano=%.2f",
-            col.biome().id(), prov.name().toLowerCase(), col.height(), b.minY(), b.maxY(),
-            col.slope(), uplift, incision, vInf
-        )).withStyle(ChatFormatting.AQUA), false);
+        source.sendSuccess(() -> message("info", col.biome().id(), prov.name().toLowerCase(java.util.Locale.ROOT),
+            col.height(), b.minY(), b.maxY() - 1, decimal(col.slope()), Math.round(uplift), decimal(incision),
+            decimal(vInf)).withStyle(ChatFormatting.AQUA), false);
         return 1;
     }
 
@@ -89,10 +95,10 @@ public final class StrataLocateCommand {
         BlockPos p = BlockPos.containing(source.getPosition());
         int[] hit = engine.nearestVolcano(p.getX(), p.getZ(), 3);
         if (hit == null) {
-            source.sendFailure(Component.literal("[StrataFront] Вулкан не найден (проверь Volcano Frequency > 0)."));
+            source.sendFailure(message("no_volcano"));
             return 0;
         }
-        String kind = hit[3] == 1 ? "Активный вулкан (лавовая кальдера)" : "Спящий вулкан (кратерное озеро)";
+        Component kind = hit[3] == 1 ? message("active") : message("dormant");
         return sendFound(source, kind, p, hit[0], hit[1] + 24, hit[2]);
     }
 
@@ -102,10 +108,10 @@ public final class StrataLocateCommand {
         BlockPos p = BlockPos.containing(source.getPosition());
         int[] hit = engine.nearestRift(p.getX(), p.getZ(), 2);
         if (hit == null) {
-            source.sendFailure(Component.literal("[StrataFront] Горный разлом не найден."));
+            source.sendFailure(message("no_rift"));
             return 0;
         }
-        return sendFound(source, "Тектонический горный разлом", p, hit[0], hit[1] + 20, hit[2]);
+        return sendFound(source, message("rift"), p, hit[0], hit[1] + 20, hit[2]);
     }
 
     private static int locateWaterfall(CommandSourceStack source) {
@@ -134,13 +140,13 @@ public final class StrataLocateCommand {
             if (best != null) break;
         }
         if (best == null) {
-            source.sendFailure(Component.literal("[StrataFront] Мега-водопад не найден поблизости."));
+            source.sendFailure(message("no_falls"));
             return 0;
         }
-        return sendFound(source, "Мега-водопад (перепад " + best.drop() + " бл.)", p, best.upperX(), best.upperWaterY() + 8, best.upperZ());
+        return sendFound(source, message("falls", best.drop()), p, best.upperX(), best.upperWaterY() + 8, best.upperZ());
     }
 
-    private static int locateBiome(CommandSourceStack source, BiomeKind target, String label) {
+    private static int locateBiome(CommandSourceStack source, BiomeKind target, Component label) {
         TerrainEngine engine = engineFor(source);
         if (engine == null) return 0;
         BlockPos p = BlockPos.containing(source.getPosition());
@@ -158,7 +164,7 @@ public final class StrataLocateCommand {
                 }
             }
         }
-        source.sendFailure(Component.literal("[StrataFront] " + label + " не найден в радиусе 13 км."));
+        source.sendFailure(message("no_biome", label));
         return 0;
     }
 
@@ -175,7 +181,7 @@ public final class StrataLocateCommand {
 
     private static int cancelSearch(CommandSourceStack source) {
         boolean cancelled = ACTIVE.remove(SearchKey.of(source)) != null;
-        source.sendSuccess(() -> Component.literal(cancelled ? "Поиск отменён." : "Нет активного поиска."), false);
+        source.sendSuccess(() -> cancelled ? message("cancel") : message("idle"), false);
         return cancelled ? 1 : 0;
     }
 
@@ -186,7 +192,7 @@ public final class StrataLocateCommand {
         var key = SearchKey.of(source);
         var token = new Object();
         if (ACTIVE.putIfAbsent(key, token) != null) {
-            source.sendFailure(Component.literal("Идёт поиск. Для отмены — /strata locate cancel"));
+            source.sendFailure(message("busy"));
             return 0;
         }
         try {
@@ -203,22 +209,22 @@ public final class StrataLocateCommand {
                         var entity = source.getEntity();
                         if (entity != null && (entity.isRemoved() || entity.level() != source.getLevel())) return;
                         hit.ifPresentOrElse(h -> sendFound(source, h.biome() == BiomeKind.WHITE_CLIFFS
-                                ? "Белые скалы" : "Морские скалы", from, h.x(), h.y() + 12, h.z()),
-                            () -> source.sendFailure(Component.literal("Прибрежные скалы не найдены в радиусе 13 км.")));
+                                ? message("white") : message("sea"), from, h.x(), h.y() + 12, h.z()),
+                            () -> source.sendFailure(message("no_cliff")));
                     });
                 } catch (RuntimeException error) {
                     if (ACTIVE.remove(key, token) && key.server.isRunning()) {
-                        key.server.execute(() -> source.sendFailure(Component.literal("Ошибка поиска скал.")));
+                        key.server.execute(() -> source.sendFailure(message("error")));
                     }
                     System.getLogger("StrataFront").log(System.Logger.Level.ERROR, "Cliff search failed", error);
                 }
             });
         } catch (RejectedExecutionException full) {
             ACTIVE.remove(key, token);
-            source.sendFailure(Component.literal("Очередь поиска заполнена. Повтори позже."));
+            source.sendFailure(message("full"));
             return 0;
         }
-        source.sendSuccess(() -> Component.literal("Ищу скалы… Для отмены — /strata locate cancel"), false);
+        source.sendSuccess(() -> message("search"), false);
         return 1;
     }
 
@@ -229,11 +235,11 @@ public final class StrataLocateCommand {
         if (!trench) {
             var hit = engine.nearestAtoll(p.getX(), p.getZ(), 15_360);
             if (hit.isEmpty()) {
-                source.sendFailure(Component.literal("[StrataFront] Атолл с лагуной не найден в радиусе 15 км."));
+                source.sendFailure(message("no_atoll"));
                 return 0;
             }
             var atoll = hit.get();
-            return sendFound(source, "Атолл (лагуна)", p, atoll.x(), TerrainEngine.SEA_LEVEL + 4, atoll.z());
+            return sendFound(source, message("atoll"), p, atoll.x(), TerrainEngine.SEA_LEVEL + 4, atoll.z());
         }
         int step = 128;
         for (int r = 0; r <= 120; r++) {
@@ -245,12 +251,12 @@ public final class StrataLocateCommand {
                     if (engine.inlandAt(x, z) > -0.10) continue;
                     TerrainEngine.Column col = engine.sample(x, z);
                     if (col.height() <= -50) {
-                        return sendFound(source, "Глубоководная впадина (дно Y=" + col.height() + ")", p, x, TerrainEngine.SEA_LEVEL + 4, z);
+                        return sendFound(source, message("trench", col.height()), p, x, TerrainEngine.SEA_LEVEL + 4, z);
                     }
                 }
             }
         }
-        source.sendFailure(Component.literal("[StrataFront] Океанский объект не найден в радиусе 15 км."));
+        source.sendFailure(message("no_trench"));
         return 0;
     }
 
@@ -267,16 +273,16 @@ public final class StrataLocateCommand {
                     int z = p.getZ() + dz * step;
                     if (engine.geologicalProvinceAt(x, z) == target && engine.mountainUpliftAt(x, z) > 60.0) {
                         TerrainEngine.Column col = engine.sample(x, z);
-                        return sendFound(source, "Геопровинция " + target.name().toLowerCase(), p, x, col.height() + 16, z);
+                        return sendFound(source, message("province", target.name().toLowerCase(java.util.Locale.ROOT)), p, x, col.height() + 16, z);
                     }
                 }
             }
         }
-        source.sendFailure(Component.literal("[StrataFront] Провинция " + target.name().toLowerCase() + " не найдена."));
+        source.sendFailure(message("no_province", target.name().toLowerCase(java.util.Locale.ROOT)));
         return 0;
     }
 
-    private static int sendFound(CommandSourceStack source, String label, BlockPos from, int x, int y, int z) {
+    private static int sendFound(CommandSourceStack source, Component label, BlockPos from, int x, int y, int z) {
         int dist = (int) Math.round(Math.hypot(x - from.getX(), z - from.getZ()));
         String tp = "/tp @s " + x + " " + y + " " + z;
         Component coords = Component.literal("[" + x + ", " + y + ", " + z + "]")
@@ -284,8 +290,8 @@ public final class StrataLocateCommand {
                 .withColor(ChatFormatting.GREEN)
                 .withUnderlined(true)
                 .withClickEvent(new ClickEvent.SuggestCommand(tp))
-                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Нажми для " + tp))));
-        source.sendSuccess(() -> Component.literal("[StrataFront] " + label + " (" + dist + " бл.): ")
+                .withHoverEvent(new HoverEvent.ShowText(message("hover", tp))));
+        source.sendSuccess(() -> message("found", label, dist)
             .withStyle(ChatFormatting.GOLD).append(coords), false);
         return 1;
     }

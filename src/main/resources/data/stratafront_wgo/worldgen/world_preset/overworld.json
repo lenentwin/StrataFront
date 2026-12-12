@@ -4,7 +4,11 @@
       "type": "stratafront_wgo:overworld",
       "generator": {
         "type": "stratafront_wgo:terrain",
-        "biome_source": {}
+        "biome_source": {
+          "settings": {
+            "algorithm_version": 1
+          }
+        }
       }
     },
     "minecraft:the_nether": {

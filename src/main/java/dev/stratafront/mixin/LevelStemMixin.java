@@ -15,7 +15,9 @@ abstract class LevelStemMixin {
     @Inject(method = "<init>", at = @At("RETURN"))
     private void stratafront$bindBounds(Holder<DimensionType> type, ChunkGenerator generator, CallbackInfo ci) {
         if (generator instanceof StrataGenerator stratafront) {
-            stratafront.bindDimension(type.value());
+            // Holder may still be unbound during parallel RegistryDataLoader world_preset decoding;
+            // bindDimensionHolder binds immediately if ready, or resolves lazily once bound.
+            stratafront.bindDimensionHolder(type);
         }
     }
 }

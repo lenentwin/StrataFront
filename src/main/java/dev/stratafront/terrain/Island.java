@@ -45,13 +45,27 @@ final class Island {
     private final double coastalPlateauMax;
     private final RidgeSpec[] ridges;
     private final MountainRift[] rifts;
+    private final MountainErosionField mountainField;
+    private final double dipCos;
+    private final double dipSin;
+    private final double oceanRelief;
+    private final VolcanoSpec volcano;
+    private static final ThreadLocal<double[]> SAMPLE_SCRATCH = ThreadLocal.withInitial(() -> new double[8]);
 
     private record RidgeSpec(double offX, double offZ, double cos, double sin,
                              double strength, double widthScale, double stretch,
                              double halfSpan, boolean coastal, long salt) {}
 
-    private record MountainRift(double cx, double cz, double cos, double sin,
-                                double halfLength, double halfWidth, double depth, long salt) {}
+    record MountainRift(double cx, double cz, double cos, double sin,
+                        double halfLength, double halfWidth, double depth, long salt) {}
+
+    record VolcanoSpec(double worldX, double worldZ, double radius, double calderaRadius,
+                       double baseElevation, double height, double calderaDepth, double notchAngle,
+                       boolean active, long salt) {}
+
+    record VolcanoSample(double influence, double calderaMask, double lavaChannel, boolean inCaldera, boolean active, int fluidY) {
+        static final VolcanoSample NONE = new VolcanoSample(0.0, 0.0, 0.0, false, false, TerrainEngine.NO_WATER);
+    }
 
     Island(long worldSeed, int cellX, int cellZ, TerrainSettings settings) {
         this(worldSeed, cellX, cellZ, settings, TerrainEngine.DEFAULT_BOUNDS);
@@ -179,10 +193,271 @@ final class Island {
             double riftDepth = (110.0 + unit(mix(fSalt + 6)) * 130.0) * Math.min(1.6, mountains);
             rifts[r] = new MountainRift(cx, cz, Math.cos(ang), Math.sin(ang), halfLen, halfWid, riftDepth, fSalt);
         }
+
+        // Regional tectonic dip direction (for Dolomite / Cuesta asymmetric cliff faces)
+        double dipAngle = unit(mix(seed + 881L)) * (Math.PI * 2.0);
+        this.dipCos = Math.cos(dipAngle);
+        this.dipSin = Math.sin(dipAngle);
+        this.oceanRelief = clamp(settings.option(OCEAN_RELIEF), 0.0, 2.0);
+
+        // Precompute continent-scale eroded mountain geomorphology (Stream-Power + Thermal + Glacial Cirques)
+        if (mountains > 0.001) {
+            this.mountainField = new MountainErosionField(
+                seed, originX, originZ, erosion, peakShape, scale, this::sampleTectonicUplift);
+        } else {
+            this.mountainField = null;
+        }
+
+        // Rare monumental tectonic stratovolcano with broad concave skirt, jagged caldera rim & real lava/water crater lake
+        double volcanoFreq = clamp(settings.option(VOLCANO_FREQUENCY), 0.0, 1.0);
+        if (mountains > 0.05 && volcanoFreq > 0.001 && unit(mix(seed + 911L)) < volcanoFreq) {
+            long vSalt = mix(seed + 913L);
+            double vAng = unit(mix(vSalt + 1)) * (Math.PI * 2.0);
+            double vDist = 0.24 + 0.36 * unit(mix(vSalt + 2));
+            double vLocalX = Math.cos(vAng) * radiusX * vDist;
+            double vLocalZ = Math.sin(vAng) * radiusZ * vDist;
+            double vWorldX = centerX + vLocalX * cosRotation - vLocalZ * sinRotation;
+            double vWorldZ = centerZ + vLocalX * sinRotation + vLocalZ * cosRotation;
+            double headroom = Math.max(180.0, (maxSolidY - TerrainEngine.SEA_LEVEL - 120.0) / Math.max(0.25, verticalScale));
+            // Sample the real base mountain+apron height underneath so the caldera floor & lava lake ALWAYS sit accurately!
+            double baseMtn = mountainField != null && !mountainField.isEmpty()
+                ? mountainField.sampleUpliftFast(vWorldX, vWorldZ) : 0.0;
+            double baseElev = TerrainEngine.SEA_LEVEL + 42.0 + baseMtn * 0.55;
+            // Broad Fuji/Etna footprint (radius ~2.2x height) so flanks sweep naturally into the surrounding world!
+            double vHeight = clamp((200.0 + unit(mix(vSalt + 5)) * 150.0) * Math.min(1.25, mountains), 130.0, headroom * 0.50);
+            double vRadius = clamp((vHeight * 2.45 + unit(mix(vSalt + 3)) * 140.0) / Math.max(0.55, Math.sqrt(scale)), 380.0, 920.0);
+            double vCalderaR = vRadius * (0.18 + 0.05 * unit(mix(vSalt + 4)));
+            double vCalderaDepth = clamp(vHeight * (0.42 + 0.08 * unit(mix(vSalt + 6))), 68.0, 165.0);
+            double vNotch = unit(mix(vSalt + 7)) * (Math.PI * 2.0);
+            boolean vActive = unit(mix(vSalt + 8)) < 0.52;
+            this.volcano = new VolcanoSpec(vWorldX, vWorldZ, vRadius, vCalderaR, baseElev, vHeight, vCalderaDepth, vNotch, vActive, vSalt);
+        } else {
+            this.volcano = null;
+        }
     }
 
     int ridgeCount() {
         return ridges.length;
+    }
+
+    /** Eroded mountain uplift above the lowland/plateau apron (in blocks; 0 outside true mountain ranges). */
+    double mountainUplift(double x, double z) {
+        if (mountains <= 0.001 || mountainField == null || mountainField.isEmpty()) return 0.0;
+        return mountainField.sampleUpliftFast(x, z) * verticalScale;
+    }
+
+    /** Fluvial & glacial couloir incision [0..1] from the continent erosion solver (0 outside mountains). */
+    double mountainIncision(double x, double z) {
+        if (mountains <= 0.001 || mountainField == null || mountainField.isEmpty()) return 0.0;
+        return mountainField.sampleIncisionFast(x, z);
+    }
+
+    VolcanoSpec volcano() {
+        return volcano;
+    }
+
+    double[] riftWorldCenters() {
+        double[] out = new double[rifts.length * 2];
+        for (int i = 0; i < rifts.length; i++) {
+            double lx = rifts[i].cx;
+            double lz = rifts[i].cz;
+            out[i * 2] = centerX + lx * cosRotation - lz * sinRotation;
+            out[i * 2 + 1] = centerZ + lx * sinRotation + lz * cosRotation;
+        }
+        return out;
+    }
+
+    /** Evaluates stratovolcano influence, caldera mask, glowing lava fissure channels, and guaranteed crater fluid level. */
+    VolcanoSample sampleVolcano(double x, double z) {
+        if (volcano == null) return VolcanoSample.NONE;
+        double dx = x - volcano.worldX;
+        double dz = z - volcano.worldZ;
+        double dist2 = dx * dx + dz * dz;
+        double maxR = volcano.radius * 1.32;
+        if (dist2 > maxR * maxR) return VolcanoSample.NONE;
+        double dist = Math.sqrt(dist2);
+        // Organic irregular footprint (2D domain-warped simplex, NEVER periodic sin(5*ang) cupcake pleats!)
+        double warpR = 1.0 + 0.16 * simplex(volcano.salt + 21, x, z, volcano.radius * 0.58)
+            + 0.06 * simplex(volcano.salt + 22, x, z, volcano.radius * 0.24);
+        double r = dist / (volcano.radius * warpR);
+        if (r >= 1.24) return VolcanoSample.NONE;
+
+        double inf = 1.0 - smoother(0.18, 1.16, r);
+        double calRatio = volcano.calderaRadius / volcano.radius;
+        double calderaMask = 1.0 - smoother(calRatio * 0.65, calRatio * 1.18, r);
+        // Strictly inside the inner caldera wall (where rim terrain already towers well above fluidY)
+        boolean inCaldera = r < calRatio * 0.95;
+
+        // 2 narrow, monotonically downhill winding lava-flow gullies on the outer flanks of active volcanoes
+        double ang = Math.atan2(dz, dx);
+        double lavaChannel = lavaChannelMask(r, dist, ang, calRatio);
+
+        int fluidY = TerrainEngine.NO_WATER;
+        if (inCaldera) {
+            // Caldera floor sits at baseElevation + height - calderaDepth; fluid fills 20-26 blocks above floor,
+            // staying strictly below the lowest point of the 360-degree watertight caldera rim & breach saddle!
+            double floorUnscaled = volcano.baseElevation + volcano.height - volcano.calderaDepth;
+            double fluidUnscaled = floorUnscaled + volcanoFluidRise();
+            fluidY = (int) Math.floor(TerrainEngine.SEA_LEVEL + (fluidUnscaled - TerrainEngine.SEA_LEVEL) * verticalScale);
+        }
+        return new VolcanoSample(inf, calderaMask, lavaChannel, inCaldera, volcano.active, fluidY);
+    }
+
+    private double volcanoFluidRise() {
+        return volcano.active ? 20.0 : 26.0;
+    }
+
+    /**
+     * Evaluates 2 narrow, monotonically downhill winding lava-flow gullies on the outer flanks
+     * of an active stratovolcano (pure radial meander so channels never fold sideways into T-elbows).
+     */
+    private double lavaChannelMask(double r, double dist, double ang, double calRatio) {
+        if (!volcano.active || r <= calRatio * 1.02 || r >= 0.84) return 0.0;
+        double startFade = smoother(calRatio * 1.02, calRatio * 1.18, r);
+        double endFade = 1.0 - smoother(0.56, 0.84, r);
+        double alongFade = startFade * endFade;
+        if (alongFade <= 0.001) return 0.0;
+
+        // Narrow natural lava stream (~4..9 world blocks molten core + cooled obsidian/basalt levees)
+        double progress = clamp((r - calRatio * 1.04) / Math.max(0.05, 0.80 - calRatio * 1.04), 0.0, 1.0);
+        double coreHalfBlocks = lerp(4.8, 2.1, progress);
+        double bankHalfBlocks = coreHalfBlocks + lerp(4.0, 2.2, progress);
+        double rRaw = dist / volcano.radius;
+
+        double d0 = radialChannelDistBlocks(rRaw, dist, ang, volcano.notchAngle, volcano.salt + 31L);
+        double d1 = radialChannelDistBlocks(rRaw, dist, ang, volcano.notchAngle + 2.25, volcano.salt + 47L);
+        double bestDist = Math.min(d0, d1);
+        if (bestDist >= bankHalfBlocks) return 0.0;
+
+        double core = 1.0 - smoother(coreHalfBlocks * 0.45, coreHalfBlocks * 1.05, bestDist);
+        double bank = 1.0 - smoother(coreHalfBlocks * 0.75, bankHalfBlocks, bestDist);
+        return clamp((core * 0.62 + bank * 0.38) * alongFade, 0.0, 1.0);
+    }
+
+    private double radialChannelDistBlocks(double rRaw, double dist, double ang, double baseAng, long chSalt) {
+        double meander = 0.095 * simplex(chSalt + 1L, rRaw * 300.0, 17.0, 145.0)
+            + 0.040 * simplex(chSalt + 2L, rRaw * 300.0, 91.0, 58.0);
+        double dAng = Math.abs(Math.atan2(Math.sin(ang - (baseAng + meander)), Math.cos(ang - (baseAng + meander))));
+        return dAng * dist * scale;
+    }
+
+    /**
+     * Blends the stratovolcano organically into {@code apron + range}:
+     * broad concave skirt peaking right at the jagged caldera rim (guaranteeing a 360-degree watertight basin
+     * with ZERO floating lava/water dam walls!), deep sunken crater bowl, miniature central cinder-cone island,
+     * and recessed narrow volcanic lava gullies flanked by cooled basalt levees.
+     */
+    private double applyVolcano(double x, double z, double terrainHeight) {
+        if (volcano == null) return terrainHeight;
+        double dx = x - volcano.worldX;
+        double dz = z - volcano.worldZ;
+        double dist2 = dx * dx + dz * dz;
+        double maxR = volcano.radius * 1.32;
+        if (dist2 > maxR * maxR) return terrainHeight;
+        double dist = Math.sqrt(dist2);
+        double warpR = 1.0 + 0.16 * simplex(volcano.salt + 21, x, z, volcano.radius * 0.58)
+            + 0.06 * simplex(volcano.salt + 22, x, z, volcano.radius * 0.24);
+        double r = dist / (volcano.radius * warpR);
+        if (r >= 1.24) return terrainHeight;
+
+        double calR = volcano.calderaRadius / volcano.radius;
+
+        // 1) Broad concave Fuji/Etna stratovolcano cone peaking right at the caldera rim (r == calR)
+        double rOuter = Math.max(0.0, r - calR) / Math.max(0.15, 1.18 - calR);
+        double t = clamp(1.0 - rOuter, 0.0, 1.0);
+        double concaveCone = t * t * (0.35 + 0.65 * Math.pow(t, 0.65)) * volcano.height;
+
+        // 2) Organic eroded ridges & rough volcanic crags (2D multi-octave ridged noise, ZERO periodic pleats!)
+        double cragA = 1.0 - Math.abs(simplex(volcano.salt + 23, x, z, 145.0));
+        double cragB = 1.0 - Math.abs(simplex(volcano.salt + 24, x * 0.86 - z * 0.51, x * 0.51 + z * 0.86, 62.0));
+        double rimRough = (cragA * cragA - 0.35) * 18.0 + (cragB * cragB - 0.35) * 6.5;
+        double flankEnv = smoother(calR * 0.65, calR * 1.15, r) * (1.0 - smoother(0.74, 1.12, r));
+
+        // 3) Asymmetric crater rim peak + breach saddle strictly bounded ABOVE the crater lake level (zero leaks!)
+        double ang = Math.atan2(dz, dx);
+        double rimRing = smoother(calR * 0.86, calR * 1.04, r) * (1.0 - smoother(calR * 1.10, calR * 1.85, r));
+        double angDiff = Math.atan2(Math.sin(ang - volcano.notchAngle), Math.cos(ang - volcano.notchAngle));
+        double lakeHeadroom = Math.max(24.0, volcano.calderaDepth - volcanoFluidRise());
+        double maxNotch = Math.min(volcano.calderaDepth * 0.34, lakeHeadroom * 0.45);
+        double breachNotch = (1.0 - smoother(0.12, 0.46, Math.abs(angDiff))) * rimRing * maxNotch;
+
+        // 4) Deep circular sunken caldera bowl strictly enclosed inside r < 0.94 * calR + central cinder cone!
+        double calderaBowl = 1.0 - smoother(calR * 0.45, calR * 0.94, r);
+        double craterCut = calderaBowl * volcano.calderaDepth;
+        double centerCone = 1.0 - smoother(0.0, calR * 0.32, r);
+        double centralIsland = centerCone * centerCone * (volcano.active ? 34.0 : 44.0);
+        if (volcano.active && r < calR * 0.09) {
+            centralIsland -= (1.0 - smoother(0.0, calR * 0.09, r)) * 12.0;
+        }
+
+        double volcanoSurface = volcano.baseElevation + concaveCone + rimRough * flankEnv
+            - craterCut - breachNotch + centralIsland;
+
+        // 5) Carve recessed lava gullies with subtle cooled basalt levees along active flank channels
+        double lavaCh = lavaChannelMask(r, dist, ang, calR);
+        if (lavaCh > 0.02) {
+            double trench = smoother(0.42, 0.78, lavaCh) * 5.2;
+            double levee = smoother(0.05, 0.32, lavaCh) * (1.0 - smoother(0.38, 0.66, lavaCh)) * 2.2;
+            volcanoSurface += levee - trench;
+        }
+
+        // Smoothly merge outer skirt above surrounding terrain, while keeping caldera + full rim strictly watertight!
+        double skirtBlend = 1.0 - smoother(0.68, 1.18, r);
+        double mergedOuter = lerp(terrainHeight, smoothMaximum(terrainHeight, volcanoSurface, 52.0), skirtBlend);
+        double calderaOverride = 1.0 - smoother(calR * 1.05, calR * 1.45, r);
+        return lerp(mergedOuter, volcanoSurface, calderaOverride);
+    }
+
+    /** Living ocean bathymetry: continental shelf canyons, abyssal subduction trenches, seamounts & coral atolls. */
+    private double oceanFloor(double x, double z, double inland, double edge) {
+        double shelfT = clamp(-inland / Math.max(0.01, 0.16 * coastShelf), 0.0, 1.0);
+        // Finite non-zero slope right off the waterline (eliminates flat 63.99 puddle & ReliefGrid shoreline squares)
+        double shelfCurve = lerp(shelfT * (1.55 - 0.55 * shelfT), smoother(0.0, 1.0, shelfT), 0.35);
+        double depth = (TerrainEngine.SEA_LEVEL - LOW_SEA_FLOOR) * shelfCurve;
+        // Stretch the first two submerged blocks without moving the zero crossing.
+        // Depth stays strictly increasing. At 50 blocks the original shelf and its
+        // derivative are recovered, so deep basins and seamounts keep their shape.
+        if (depth < 50.0) {
+            double remaining = 1.0 - depth / 50.0;
+            depth *= 1.0 - 0.60 * remaining * remaining;
+        }
+        double shelf = TerrainEngine.SEA_LEVEL - depth;
+        if (oceanRelief <= 0.001) {
+            return lerp(LOW_SEA_FLOOR, shelf, edge);
+        }
+        double deepSea = smoother(0.06, 0.24, -inland);
+        double shelfBand = smoother(0.02, 0.08, -inland) * (1.0 - smoother(0.14, 0.26, -inland));
+        double floor = shelf;
+
+        // 1) Abyssal subduction trenches along curved oceanic arcs (dipping down to Y = -58)
+        double twx = x + 340.0 * simplex(worldSeed + 1401, x, z, 2800.0);
+        double twz = z + 340.0 * simplex(worldSeed + 1402, x + 517.0, z - 291.0, 2800.0);
+        double trenchLine = Math.abs(simplex(worldSeed + 1403, twx, twz, 3600.0));
+        double trench = (1.0 - smoother(0.025, 0.13, trenchLine)) * deepSea;
+        floor -= trench * 14.0 * oceanRelief;
+
+        // 2) Submarine canyons cutting across the continental shelf drop-off
+        double canyonLine = Math.abs(simplex(worldSeed + 1405, x, z, 520.0));
+        double subCanyon = (1.0 - smoother(0.04, 0.22, canyonLine)) * shelfBand;
+        floor -= subCanyon * 16.0 * oceanRelief;
+
+        // 3) Mid-ocean volcanic seamounts & coral atoll rings (shallow turquoise shelves & rare barrier islets)
+        double mountField = simplex(worldSeed + 1411, x, z, 1180.0) * 0.72
+            + simplex(worldSeed + 1412, x, z, 420.0) * 0.28;
+        double seamount = smoother(0.38, 0.86, mountField) * deepSea;
+        if (seamount > 0.0) {
+            double peakLift = seamount * 68.0 * oceanRelief;
+            // Ring-shaped lagoon dip inside broad high seamounts creates real coral atolls!
+            double atollLagoon = smoother(0.76, 0.96, seamount) * 14.0 * oceanRelief;
+            floor += Math.max(0.0, peakLift - atollLagoon);
+        }
+
+        // 4) Gentle abyssal plain ripples so seabed is never a flat plane
+        floor += (5.0 * simplex(worldSeed + 1415, x, z, 360.0) + 2.2 * simplex(worldSeed + 1416, x, z, 110.0))
+            * deepSea * oceanRelief;
+
+        double clamped = clamp(floor, -58.0, TerrainEngine.SEA_LEVEL + 11.0);
+        return lerp(LOW_SEA_FLOOR, clamped, edge);
     }
 
     record CoastalSample(double drop, double inland) {
@@ -264,9 +539,8 @@ final class Island {
         double margin = Math.min(Math.min(x - originX, originX + SIZE - x), Math.min(z - originZ, originZ + SIZE - z));
         double edge = smoother(145, 780, margin);
         double plain = landFill > 0 ? plains(x, z) : TerrainEngine.SEA_LEVEL;
-        double floor = lerp(LOW_SEA_FLOOR, plain, landFill);
         if (edge == 0 || nx * nx + nz * nz > 2.25) {
-            return floor;
+            return lerp(oceanFloor(x, z, -1.0, 1.0), plain, landFill);
         }
 
         double distance = Math.sqrt(nx * nx + nz * nz);
@@ -279,8 +553,8 @@ final class Island {
             + simplex(seed + 109, coastX, coastZ, 135) * 0.0028);
         double inland = coastline - distance;
         if (inland <= 0) {
-            double shelf = lerp(TerrainEngine.SEA_LEVEL, LOW_SEA_FLOOR, smoother(0, 0.18 * coastShelf, -inland));
-            double coast = lerp(LOW_SEA_FLOOR, shelf, edge);
+            double floor = lerp(LOW_SEA_FLOOR, plain, landFill);
+            double coast = oceanFloor(x, z, inland, edge);
             return blendLandFill(floor, coast);
         }
 
@@ -299,34 +573,80 @@ final class Island {
         double plateauLift = province > 0 ? coastalPlateauLift(coastX, coastZ, province) : 0;
         double piedmont = plain + plateauLift + Math.min(relief, 9)
             * (14 + uplift * (18 + 34 * heterogeneity) + lowHills * (0.45 + 0.55 * heterogeneity) + lowlandDetail);
-        // Elevated coastal plateaus drop abruptly into dramatic 30-50+ block sea cliffs instead of tapering gently
-        double apronWidth = lerp(0.19 * coastApron, 0.016, province);
-        double apron = lerp(TerrainEngine.SEA_LEVEL, piedmont, smoother(0, apronWidth, inland));
+        double apron = coastalApron(x, z, inland, province, piedmont);
 
         double range = 0;
-        if (mountains > 0) {
-            for (int i = 0; i < ridges.length; i++) {
-                RidgeSpec spec = ridges[i];
-                double candidate = evaluateRidge(spec, localX, localZ, coastX, coastZ, x, z, inland, apron);
-                if (candidate > 0 && i == 0) {
-                    candidate *= ridgeConnection(localX - spec.offX, localZ - spec.offZ);
+        if (mountains > 0 && mountainField != null && !mountainField.isEmpty()) {
+            double[] scratch = SAMPLE_SCRATCH.get();
+            mountainField.sample(x, z, scratch);
+            double eroded = scratch[0];
+            if (eroded > 0.05) {
+                double dhdx = scratch[1];
+                double dhdz = scratch[2];
+                double incision = scratch[3];
+                range = shapeErodedMountain(eroded, dhdx, dhdz, incision, localX, localZ, coastX, coastZ, x, z, apron);
+                if (range > 42 && rifts.length > 0) {
+                    range = applyMountainRifts(localX, localZ, range, apron);
                 }
-                if (candidate > 0) {
-                    range = range == 0 ? candidate : smoothMaximum(range, candidate, 58);
-                }
-            }
-            if (range > 42 && rifts.length > 0) {
-                range = applyMountainRifts(localX, localZ, range, apron);
             }
         }
-        double height = TerrainEngine.SEA_LEVEL + (apron + range - TerrainEngine.SEA_LEVEL) * verticalScale;
-        double summit = Math.min(maxSolidY, 1450 + 550 * Math.max(0, mountains - 1));
-        if (height > summit - 125) {
-            double excess = height - summit + 125;
-            height = summit - 125 + excess / (1 + excess / 195);
+        double combined = apron + range;
+        if (volcano != null) {
+            combined = applyVolcano(x, z, combined);
+        }
+        double height = TerrainEngine.SEA_LEVEL + (combined - TerrainEngine.SEA_LEVEL) * verticalScale;
+        // Gentle asymptotic peak cap only near the true world ceiling so Standard (1728) & Post-2032 4K/6K worlds soar naturally
+        double ceiling = maxSolidY > 1800.0
+            ? (maxSolidY - 12.0)
+            : Math.min(maxSolidY - 8.0, 1480.0 + 480.0 * Math.max(0.0, mountains - 1.0));
+        double capStart = ceiling - 90.0;
+        if (height > capStart) {
+            double excess = height - capStart;
+            height = capStart + 90.0 * Math.tanh(excess / 140.0);
         }
         double surface = lerp(LOW_SEA_FLOOR, Math.min(maxSolidY, height), edge);
+        double floor = landFill > 0 ? lerp(LOW_SEA_FLOOR, plain, landFill) : LOW_SEA_FLOOR;
         return blendLandFill(floor, surface);
+    }
+
+    /**
+     * One continuous rise from surf to plateau. A small positive island field can
+     * also be a local minimum far inland. Require a sign change towards the sea,
+     * then interpolate the crossing distance in world blocks. No crossing means
+     * a full plateau, never a trench along an inland contour.
+     */
+    private double coastalApron(double x, double z, double inland, double province, double piedmont) {
+        double sea = TerrainEngine.SEA_LEVEL;
+        double width = lerp(0.082 * coastApron, 0.016, province);
+        double t = clamp(inland / width, 0, 1);
+        double rise = lerp(t * (1.85 - 0.85 * t), smoother(0, 1, t), province);
+        double cliff = smoother(0.16, 0.70, province) * smoother(0, 22, coastalPlateauMax)
+            * (1 - smoother(0.65, 1, landFill));
+        if (cliff > 0) {
+            double face = 1;
+            if (inland < 0.04) {
+                double seaward = 0;
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        if (dx == 0 && dz == 0) continue;
+                        double step = (dx != 0 && dz != 0 ? 34 : 48) / scale;
+                        seaward = Math.min(seaward, inlandAt(x + dx * step, z + dz * step));
+                    }
+                }
+                if (seaward < 0) {
+                    double distance = 48 * inland / (inland - seaward);
+                    double wx = x * scale, wz = z * scale;
+                    double weathering = simplex(seed + 341, wx, wz, 126) * 0.65
+                        + simplex(seed + 343, wx, wz, 42) * 0.25 + simplex(seed + 344, wx, wz, 15) * 0.10;
+                    double cove = smoother(-0.65, 0.70, weathering);
+                    double toe = 1.5 + 6 * cove;
+                    double span = clamp((10 + 19 * cove) * Math.sqrt(coastApron), 8, 36);
+                    face = lerp(smoother(toe, toe + span, distance), 1, smoother(0.022, 0.04, inland));
+                }
+            }
+            rise = lerp(rise, face, cliff);
+        }
+        return lerp(sea, Math.max(sea, piedmont), rise);
     }
 
     private double blendLandFill(double floor, double surface) {
@@ -360,121 +680,217 @@ final class Island {
         return smoothMaximum(floor, TerrainEngine.SEA_LEVEL + 5.2 + 0.72 * waves, 8) + lowlandRelief * micro;
     }
 
-    private double evaluateRidge(RidgeSpec spec, double localX, double localZ, double warpX, double warpZ,
-                                 double x, double z, double inland, double apron) {
-        // Coastal-reaching ridges can run almost right up to the ocean edge (dramatic coastal mountains & fjords)
-        double interior = spec.coastal ? smoother(0.008, 0.14, inland) : smoother(0.05, 0.28, inland);
-        if (interior == 0) {
-            return 0;
+    /**
+     * Evaluates the broad tectonic massif uplift field used to seed {@link MountainErosionField}.
+     * Breaks each ridge belt into irregular multi-peak tectonic massifs with domain warping,
+     * Musgrave ridged multifractal peaks, broad piedmont aprons, and geological province styles
+     * (Alpine horns, Dolomite/Cuesta tilted slabs, eroded folded highlands).
+     */
+    private void sampleTectonicUplift(double x, double z, double[] out) {
+        double relativeX = x - centerX;
+        double relativeZ = z - centerZ;
+        double localX = relativeX * cosRotation + relativeZ * sinRotation;
+        double localZ = relativeZ * cosRotation - relativeX * sinRotation;
+        double nx = localX / radiusX;
+        double nz = localZ / radiusZ;
+        double margin = Math.min(Math.min(x - originX, originX + SIZE - x), Math.min(z - originZ, originZ + SIZE - z));
+        double edge = smoother(260, 960, margin);
+        if (edge <= 0.0 || nx * nx + nz * nz > 1.95) {
+            out[0] = 0.0;
+            out[1] = 0.5;
+            out[2] = 0.5;
+            return;
         }
-        double dx = localX - spec.offX;
-        double dz = localZ - spec.offZ;
-        double rx = dx * spec.cos + dz * spec.sin;
-        double rz = dz * spec.cos - dx * spec.sin;
-        double endTaper = 1 - smoother(spec.halfSpan * 0.72, spec.halfSpan * 1.18, Math.abs(rx));
-        if (endTaper <= 0) {
-            return 0;
+        double coastX = localX + boundaryWarp * (270 * simplex(seed + 104, localX, localZ, 3250)
+            + 82 * simplex(seed + 105, localX, localZ, 930));
+        double coastZ = localZ + boundaryWarp * 170 * simplex(seed + 106, localX, localZ, 2460);
+        double coastline = 1 + coastRoughness * (simplex(seed + 101, coastX, coastZ, 2710) * 0.19
+            + simplex(seed + 102, coastX, coastZ, 870) * 0.075
+            + simplex(seed + 103, coastX, coastZ, 262) * 0.017);
+        double inland = coastline - Math.sqrt(nx * nx + nz * nz);
+        if (inland <= 0.008) {
+            out[0] = 0.0;
+            out[1] = 0.5;
+            out[2] = 0.5;
+            return;
         }
-        long rs = spec.salt;
-        // A folded backbone controls crest continuity. Branches leave the same backbone, rise
-        // through a saddle and taper away, so broad ridges survive variation at shorter wavelengths.
-        double along = rx / Math.max(1e-3, spec.stretch);
-        double crest = 1120 * simplex(rs + 120, along, 410, 4510)
-            + 380 * simplex(rs + 121, along, 1270, 1970)
-            + 145 * heterogeneity * simplex(rs + 125, along, 270, 760)
-            + 78 * simplex(rs + 181, warpX, warpZ, 360)
-            + 28 * simplex(rs + 182, warpX, warpZ, 128);
-        double crestOffset = rz - crest;
-        if (Math.abs(crestOffset) > 4400 * spec.widthScale + 2200) {
-            return 0;
-        }
-        double asymmetry = simplex(rs + 132, along, crest * 0.45, 2960);
-        double mass = simplex(rs + 122, along, 170, 3260);
-        double insideWidth = lerp(1080, 1680, smoother(0.10, 0.65, inland)) * spec.widthScale;
-        double width = clamp(insideWidth * (1 + 0.19 * mass + 0.24 * asymmetry * Math.tanh(crestOffset / 360))
-            * lerp(1, 0.78, erosion) * Math.exp(-0.39 * peakShape), 36, SIZE * 0.66);
-        double province = simplex(rs + 151, warpX, warpZ, 2900);
-        double needles = smoother(0.06, 0.53, province) * smoother(0.25, 0.77,
-            0.5 + 0.5 * simplex(rs + 152, warpX, warpZ, 820));
-        double rolling = 1 - smoother(-0.49, -0.02, province);
-        double localSharpness = clamp(massifVariation * (needles - rolling * 0.55), -0.8, 1);
-        double ridge = ridgeProfile(crestOffset, width * (1 - 0.25 * localSharpness));
-        ridge = Math.pow(ridge, 1 + localSharpness * 0.85);
-        double elevation = 715 + 880 * smoother(-0.49, 0.59, mass + 0.30);
-        double backbone = ridge * elevation;
 
-        double branch = smoother(-0.32, 0.67, simplex(rs + 126, along, 2530, 1810));
-        double branchOffset = crestOffset - (420 + 1860 * branch) * spec.widthScale * (0.52 + 0.52 * asymmetry);
-        double wing = spurStrength * ridgeProfile(branchOffset, (450 + width * 0.43)) * branch * (385 + 248 * mass);
-        double backBranch = smoother(-0.12, 0.72, simplex(rs + 127, along, -1240, 2260));
-        double backOffset = crestOffset + (490 + 1380 * backBranch) * spec.widthScale * (0.84 - 0.39 * asymmetry);
-        double shoulder = spurStrength * ridgeProfile(backOffset, (540 + width * 0.38)) * backBranch * (420 - 162 * mass);
-        double foothillMask = 1 - smoother(width * 0.62, width * 0.96 + 2190 * spec.widthScale, Math.abs(crestOffset));
-        double foreland = smoother(-0.42, 0.64, simplex(rs + 133, warpX * 0.71, warpZ, 1180));
-        double hillRise = foothills * foothillMask * (1 - 0.78 * ridge) * (12 + 96 * foreland);
-        double upland = smoothMaximum(smoothMaximum(backbone, wing, 45), shoulder, 35) + hillRise;
-        // Tiny positive tails from smooth maxima must fade with their parent range.
-        upland *= (1 - smoother(width * 0.87 + 1500 * spec.widthScale, width * 0.96 + 2490 * spec.widthScale, Math.abs(crestOffset))) * endTaper;
+        // Domain-warped tectonic coordinates so mountain chains curve, fork, and cluster organically
+        double warpX = coastX + 420.0 * simplex(seed + 711, localX, localZ, 2350)
+            + 165.0 * simplex(seed + 712, localX, localZ, 890);
+        double warpZ = coastZ + 420.0 * simplex(seed + 713, localX, localZ, 2350)
+            + 165.0 * simplex(seed + 714, localX, localZ, 890);
 
-        double base = upland * mountains * ridgeStrength * spec.strength * interior;
-        double activeSlope = slopeComplexity * smoother(36, 370, base);
-        if (activeSlope == 0) {
+        // Multi-scale Musgrave ridged multifractal creates irregular peaks, cols, and radiating spurs
+        double macroRidges = ridgedMultifractal(seed + 721, warpX, warpZ, 1950.0, 4, 2.15);
+        double clusterMod = 0.42 + 0.58 * smoother(-0.35, 0.55, simplex(seed + 729, warpX, warpZ, 2650));
+
+        // Geological province blend: alpine (>0.55) vs Dolomite cuesta (<0.45)
+        double alpineWeight = smoother(-0.38, 0.48, simplex(seed + 735, warpX, warpZ, 3100));
+
+        // Scale peak amplitude gracefully to the active world height tier (Classic 384, Standard 1792, or Post-2032 Titan/Gigaphilia 4K..6K!)
+        double headroom = Math.max(140.0, (maxSolidY - TerrainEngine.SEA_LEVEL - 90.0) / Math.max(0.25, verticalScale));
+        double tierScale = headroom <= 1550.0
+            ? clamp(headroom / 1180.0, 0.18, 1.0)
+            : clamp(headroom / 1180.0, 1.0, 3.2);
+
+        double range = 0.0;
+        for (int i = 0; i < ridges.length; i++) {
+            RidgeSpec spec = ridges[i];
+            double interior = spec.coastal ? smoother(0.008, 0.16, inland) : smoother(0.045, 0.28, inland);
+            if (interior <= 0.0) continue;
+
+            double dx = localX - spec.offX;
+            double dz = localZ - spec.offZ;
+            double rx = dx * spec.cos + dz * spec.sin;
+            double rz = dz * spec.cos - dx * spec.sin;
+            double endTaper = 1.0 - smoother(spec.halfSpan * 0.65, spec.halfSpan * 1.22, Math.abs(rx));
+            if (endTaper <= 0.0) continue;
+
+            long rs = spec.salt;
+            double along = rx / Math.max(1e-3, spec.stretch);
+            double crest = 1080 * simplex(rs + 120, along, 410, 4200)
+                + 420 * simplex(rs + 121, along, 1270, 1780)
+                + 190 * heterogeneity * simplex(rs + 125, along, 270, 740);
+            double crestOffset = rz - crest;
+            double maxFoot = 4800.0 * spec.widthScale + 2400.0;
+            if (Math.abs(crestOffset) > maxFoot) continue;
+
+            // Broad tectonic belt envelope (wide enough for full dendritic watersheds + foothill fans!)
+            double beltWidth = clamp(lerp(1520.0, 2350.0, smoother(0.08, 0.65, inland)) * spec.widthScale
+                * Math.exp(-0.22 * peakShape), 240.0, SIZE * 0.55);
+
+            // Tectonic dip asymmetry (Dolomite/Cuesta style: steeper scarp on one flank, gentler dip on the other)
+            double asym = simplex(rs + 132, along, crest * 0.45, 2600);
+            double cuestaFactor = (1.0 - alpineWeight) * 0.42;
+            double effWidth = beltWidth * (1.0 + (0.28 * asym + cuestaFactor) * Math.tanh(crestOffset / 520.0));
+            double normDist = Math.abs(crestOffset) / Math.max(180.0, effWidth);
+            if (normDist >= 1.35) continue;
+
+            // Concave broad envelope (gentle foothills rising smoothly into steep tectonic cores)
+            double env = 1.0 - smoother(0.0, 1.28, normDist);
+            double concaveEnv = env * env * (0.45 + 0.55 * env);
+
+            // Break the continuous belt into distinct massifs & passes instead of one uniform wall
+            double massifMask = 0.28 + 0.72 * smoother(-0.30, 0.58,
+                simplex(rs + 122, along, 170, 2650) + 0.35 * simplex(rs + 126, warpX, warpZ, 1180));
+
+            // Combine broad massif core with fractal ridged summits & broad foothill apron
+            double peakCore = concaveEnv * (0.34 + 0.66 * macroRidges) * massifMask * clusterMod;
+            double foothillApron = foothills * env * (1.0 - concaveEnv) * (0.45 + 0.55 * macroRidges) * 0.22;
+            double candidate = (peakCore * 1120.0 + foothillApron * 420.0)
+                * tierScale * mountains * ridgeStrength * spec.strength * interior * endTaper;
+            if (i == 0 && candidate > 0.0) {
+                candidate *= ridgeConnection(localX - spec.offX, localZ - spec.offZ);
+            }
+            if (candidate > 0.0) {
+                range = range == 0.0 ? candidate : smoothMaximum(range, candidate, 75.0 * tierScale);
+            }
+        }
+
+        // Rock hardness field on the island grid (controls differential erosion & steep cliffs!)
+        double worldX = (x - TerrainEngine.ORIGIN_X) * scale;
+        double worldZ = (z - TerrainEngine.ORIGIN_Z) * scale;
+        double rock = TerrainEngine.bedrockResistance(worldSeed, worldX, TerrainEngine.SEA_LEVEL + range, worldZ);
+        double provinceRock = clamp(rock * 0.72 + 0.28 * (0.5 + 0.5 * simplex(seed + 741, warpX, warpZ, 1600)), 0.15, 1.0);
+
+        out[0] = Math.max(0.0, range * edge);
+        out[1] = provinceRock;
+        out[2] = alpineWeight;
+    }
+
+    /**
+     * Adds sub-grid gradient-aligned micro-geomorphology (downhill rock chutes/couloirs,
+     * Swiss derivative-weighted alpine crags, dipping Dolomite/Cuesta strata ledges, and ravines)
+     * directly on top of the eroded {@link MountainErosionField} surface.
+     */
+    private double shapeErodedMountain(double base, double dhdx, double dhdz, double incision,
+                                       double localX, double localZ, double warpX, double warpZ,
+                                       double x, double z, double apron) {
+        double activeSlope = slopeComplexity * smoother(22.0, 240.0, base);
+        if (activeSlope <= 0.0) {
             return base;
         }
+
         double worldX = (x - TerrainEngine.ORIGIN_X) * scale;
         double worldZ = (z - TerrainEngine.ORIGIN_Z) * scale;
         double rock = TerrainEngine.bedrockResistance(worldSeed, worldX, apron + base, worldZ);
-        double moisture = 0.48 + 0.38 * simplex(seed + 138, warpX, warpZ, 1052);
-        double ribs = 1 - smoother(0.07, 0.44, Math.abs(simplex(seed + 123, warpX, warpZ * 0.69, 299)));
-        double incision = 1 - smoother(0.12, 0.52, Math.abs(simplex(seed + 124, warpX, warpZ * 0.40, 236)));
-        double glacial = smoother(0.38, 0.74, moisture) * smoother(623, 1190, apron + base)
-            * smoother(0.26, 0.72, incision);
-        double ledges = simplex(seed + 139, warpX, warpZ, 107) + 0.32 * simplex(seed + 141, localX, localZ, 47);
-        // Break up mathematically smooth mountain cones with ridged multifractal aretes, asymmetric spurs, and cirque bowls
-        double r1 = 1.0 - Math.abs(simplex(rs + 183, warpX * 0.92, warpZ * 1.08, 175));
-        double r2 = 1.0 - Math.abs(simplex(rs + 184, warpX * 1.14, warpZ * 0.86, 68));
-        double aretes = (r1 * r1 * 32.0 + r2 * r2 * 16.0) * terrainDetail * smoother(65, 340, base);
-        double cirque = smoother(0.30, 0.78, simplex(rs + 185, warpX, warpZ, 295))
-            * smoother(110, 390, base) * (1.0 - 0.55 * rock) * 44.0;
-        double crag = rock * (ribs * 52 + terrainDetail * ledges * 26) + aretes;
-        double scour = ((1 - rock) * (14 + 91 * erosion) * moisture + 36 * glacial) * incision + cirque;
-        double talus = (1 - rock) * erosion * 27 * ribs * (1 - smoother(160, 510, base));
-        double shaped = base + activeSlope * (crag - scour + talus);
-        double uplands = smoother(115, 370, base);
-        // Fault scarps cross the ridge on oblique, warped planes. The exposed side is steep,
-        // with a broad foot that merges with the rest of the massif.
-        double fault = simplex(seed + 153, warpX * 0.72 + warpZ * 0.36, warpZ * 1.49, 340);
-        double fracture = simplex(seed + 154, warpX, warpZ, 96) * 0.11;
-        double scarp = smoother(-0.022, 0.038, fault + fracture)
-            * (1 - smoother(0.19, 0.64, fault)) - 0.22 * smoother(-0.37, -0.022, fault);
-        double wallProvince = smoother(1 - 2 * cliffFrequency, 1.28 - 2 * cliffFrequency,
-            simplex(seed + 155, warpX, warpZ, 1540) + (rock - 0.54) * 0.9);
-        if (cliffFrequency > 0) shaped += uplands * cliffHeight * wallProvince * scarp;
 
-        // Benches occur in massive rock provinces. Each ledge retains a small drainage
-        // gradient and is broken by gullies, so neighboring slopes don't follow contour rings.
-        if (shelfHeight >= 1 && shelfSize > 0 && shelfFrequency > 0) {
+        // Smooth C1-bounded downhill vector (passes smoothly through 0 across every ridge crest & valley trough
+        // — NEVER divides by tiny gradMag, completely eliminating 1-block razor fins & discontinuity walls!)
+        double gradMag = Math.hypot(dhdx, dhdz);
+        double slopeSteep = smoother(0.10, 0.58, gradMag / Math.max(0.5, scale));
+        double softNorm = Math.hypot(gradMag, 0.55 * Math.max(0.5, scale));
+        double dirX = -dhdx / softNorm;
+        double dirZ = -dhdz / softNorm;
+
+        // 1) Gentle C1-continuous downhill-advected rock ribs & alpine facets (zero sign-flip jumps!)
+        double advX = warpX + dirX * 14.0;
+        double advZ = warpZ + dirZ * 14.0;
+        double[] gradScratch = SAMPLE_SCRATCH.get();
+        // Clean 3-octave derivative-weighted Swiss ridged multifractal: crisp granite facets on peaks,
+        // naturally smooth concave scree & snow bowls in eroded valleys
+        double ridgeMask = (1.0 - 0.58 * incision) * smoother(35.0, 240.0, base);
+        double swiss = swissRidged(seed + 821, advX, advZ, 260.0, 3, 10.0, 0.58, gradScratch);
+        double alpineFacets = (swiss - 0.42) * 30.0 * ridgeMask * terrainDetail * (0.65 + 0.50 * rock);
+
+        // Secondary meso-scale rock buttresses & shallow avalanche chutes on steep faces
+        double buttress = 1.0 - Math.abs(simplex(seed + 811, advX, advZ, 175.0));
+        double microChute = 1.0 - Math.abs(simplex(seed + 812, advX * 0.92 + advZ * 0.38, advZ * 0.92 - advX * 0.38, 84.0));
+        double couloirDetail = ((buttress * buttress - 0.38) * 12.0 + (microChute * microChute - 0.35) * 4.0)
+            * slopeSteep * terrainDetail * (0.55 + 0.55 * rock);
+        double valleyScour = incision * slopeSteep * (9.0 + 13.0 * erosion) * (1.10 - 0.50 * rock) * (1.0 - buttress);
+
+        // 2) Tectonic Dip-Slope Cuesta & Stratified Rock Bands (Dolomites / Rockies asymmetry!)
+        // Uses smooth C1 dirX/dirZ so crest transitions are completely seamless
+        double dipFacing = dirX * dipCos + dirZ * dipSin;
+        double scarpExposure = smoother(-0.15, 0.65, dipFacing) * slopeSteep;
+        double strataBand = simplex(seed + 831, warpX * 0.85, warpZ * 0.85, 115.0) * 0.65
+            + simplex(seed + 832, localX, localZ, 52.0) * 0.25;
+        double strataCrag = rock * scarpExposure * (10.0 + 8.0 * terrainDetail) * strataBand;
+
+        // Scale micro-relief proportionally to mountain height so Classic (384) & Colossal (1792) both stay balanced
+        double heightScale = clamp(base / 320.0, 0.22, 1.25);
+        double shaped = base + activeSlope * heightScale * (alpineFacets + couloirDetail - valleyScour + strataCrag);
+
+        // 3) Oblique geological fault scarps on high rock massifs (broad enough to stay natural, never 1-block walls)
+        double uplands = smoother(95.0, 310.0, base);
+        if (cliffFrequency > 0.0 && uplands > 0.0) {
+            double fault = simplex(seed + 153, warpX * 0.72 + warpZ * 0.36, warpZ * 1.49, 360);
+            double fracture = simplex(seed + 154, warpX, warpZ, 108) * 0.10;
+            double scarp = smoother(-0.075, 0.095, fault + fracture)
+                * (1 - smoother(0.22, 0.66, fault)) - 0.20 * smoother(-0.40, -0.075, fault);
+            double wallProvince = smoother(1 - 2 * cliffFrequency, 1.28 - 2 * cliffFrequency,
+                simplex(seed + 155, warpX, warpZ, 1540) + (rock - 0.54) * 0.9);
+            shaped += uplands * cliffHeight * 0.44 * heightScale * wallProvince * scarp * (0.55 + 0.45 * scarpExposure);
+        }
+
+        // 4) Stratified rock benches / Dolomite ledges on exposed steep rock walls
+        if (shelfHeight >= 1 && shelfSize > 0 && shelfFrequency > 0 && uplands > 0.0) {
             double benchProvince = smoother(1 - 2 * shelfFrequency, 1.25 - 2 * shelfFrequency,
-                simplex(seed + 157, warpX, warpZ, 1720) + 0.10 * ledges);
-            double benchSlope = 18 * simplex(seed + 158, warpX, warpZ, 640) + 6 * simplex(seed + 159, warpX, warpZ, 337);
+                simplex(seed + 157, warpX, warpZ, 1720) + 0.12 * strataBand);
+            double dipTilt = (localX * dipCos + localZ * dipSin) * 0.045;
+            double benchSlope = dipTilt + 16 * simplex(seed + 158, warpX, warpZ, 640)
+                + 5 * simplex(seed + 159, warpX, warpZ, 337);
             double levels = (shaped - benchSlope) / shelfHeight;
             double floor = Math.floor(levels);
             double fraction = levels - floor;
-            double ledgeWidth = 0.37 * Math.tanh(shelfSize * 1.28);
-            double terrace = (floor + lerp(fraction, smoother(ledgeWidth, 1 - ledgeWidth, fraction), 0.96))
+            double ledgeWidth = 0.35 * Math.tanh(shelfSize * 1.25);
+            double terrace = (floor + lerp(fraction, smoother(ledgeWidth, 1 - ledgeWidth, fraction), 0.90))
                 * shelfHeight + benchSlope;
-            shaped = lerp(shaped, terrace, uplands * benchProvince * (1 - 0.84 * wallProvince));
+            double benchWeight = uplands * benchProvince * (0.25 + 0.45 * scarpExposure) * (1.0 - 0.65 * incision) * slopeSteep;
+            shaped = lerp(shaped, terrace, clamp(benchWeight, 0.0, 0.42));
         }
 
-        // Narrow tributary gullies deepen toward a structural weakness, without filling
-        // neighboring ground. Irregular shoulders and talus remain outside the incision.
-        if (gorgeDepth > 0) {
-            double line = Math.abs(simplex(seed + 161, warpX * 0.60, warpZ + 0.4 * warpX, 520) + 0.09 * ledges);
-            double ravine = 1 - smoother(0.011 * gorgeWidth, 0.17 * gorgeWidth, line);
+        // 5) Narrow structural gorges deepening along geological fracture lines (natural V-chasm width)
+        if (gorgeDepth > 0 && uplands > 0.0) {
+            double line = Math.abs(simplex(seed + 161, warpX * 0.60, warpZ + 0.4 * warpX, 520) + 0.09 * strataBand);
+            double ravine = 1 - smoother(0.032 * gorgeWidth, 0.22 * gorgeWidth, line);
             double run = smoother(-0.28, 0.43, simplex(seed + 162, warpX, warpZ, 870));
-            shaped -= uplands * gorgeDepth * ravine * run * lerp(1, 0.55, rock);
+            shaped -= uplands * gorgeDepth * 0.56 * heightScale * ravine * run * lerp(1, 0.55, rock);
         }
-        return Math.max(0, shaped);
+
+        return Math.max(0.0, shaped);
     }
 
     // Each transverse pass crosses the backbone, shoulders and tributary spurs.

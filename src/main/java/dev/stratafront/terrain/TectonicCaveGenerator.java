@@ -230,6 +230,10 @@ public final class TectonicCaveGenerator {
         return mountainRifts.nearRift(x, z);
     }
 
+    boolean nearGlacialCavern(int x, int z) {
+        return glacialCaverns.nearGlacial(x, z);
+    }
+
     int mountainRiftBaseFloor(MountainRift rift, double aboveSea, int effMin, int effMax, double cathedralH) {
         return mountainRifts.baseFloor(rift, aboveSea, effMin, effMax, cathedralH);
     }

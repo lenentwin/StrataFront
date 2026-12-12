@@ -43,7 +43,7 @@ public final class TerrainEngine {
         new Climate(BAMBOO_JUNGLE,    0.87,  0.83, 2200, 0.00),
         new Climate(SWAMP,            0.24,  0.68, 2100, 0.13),
         new Climate(MANGROVE_SWAMP,   0.63,  0.75, 1820, 0.09),
-        new Climate(CHERRY_GROVE,     0.25,  0.20, 2300, 0.04),
+        new Climate(CHERRY_GROVE,     0.08,  0.24, 2100, 0.09),
         new Climate(GROVE,           -0.46,  0.44, 2300, 0.06),
         new Climate(SNOWY_PLAINS,    -0.72, -0.21, 3900, 0.10),
         // StrataFront 0.11.0 signature realistic geo-biomes (note: DAPPLED_FOREST and Pale Garden excluded)
@@ -51,8 +51,7 @@ public final class TerrainEngine {
         new Climate(DESERT_OASIS,     0.78, -0.62,  950, -0.18),
         new Climate(BRYCE_HOODOOS,    0.88, -0.44, 1850, 0.01),
         new Climate(YOSEMITE_VALLEY,  0.08,  0.22, 1900, 0.02),
-        new Climate(TSINGY_SPIRES,    0.72,  0.58, 1700, 0.00),
-        new Climate(WHITE_CLIFFS,     0.06,  0.32, 1750, -0.12)
+        new Climate(TSINGY_SPIRES,    0.72,  0.58, 1550, -0.02)
     };
     private static final Climate[] PEAKS = {
         new Climate(JAGGED_PEAKS, -0.39, 0.30, 2000, 0.09),
@@ -69,6 +68,14 @@ public final class TerrainEngine {
     private static final Climate[] STREAM = {
         new Climate(RIVER, 0.30, 0.20, 2900, 0.10), new Climate(FROZEN_RIVER, -0.88, 0.20, 2100, 0.00)
     };
+
+    public enum GeologicalProvince {
+        ALPINE_GRANITE,
+        DOLOMITE_LIMESTONE,
+        RED_OROGEN,
+        BASALT_SHIELD,
+        SLATE_HIGHLANDS
+    }
 
     private static final Rock[] FOLD = {
         Rock.STONE, Rock.ANDESITE, Rock.STONE, Rock.DIORITE, Rock.GRANITE, Rock.STONE,
@@ -112,7 +119,8 @@ public final class TerrainEngine {
         this.seed = seed;
         scale = settings.effectiveScale();
         reliefGrid = ThreadLocal.withInitial(() -> new ReliefGrid(scale, settings.mountains() > 0));
-        duneHeight = Math.min(HEIGHT, settings.landscape().duneHeight());
+        int verticalBudget = Math.max(HEIGHT, bounds.height());
+        duneHeight = Math.min(verticalBudget, settings.landscape().duneHeight());
         boundaryWarp = Math.min(4, settings.natural().boundaryWarp());
         temperatureScale = clamp(settings.option(TEMPERATURE_NOISE_SCALE), 0.02, 100);
         humidityScale = clamp(settings.option(HUMIDITY_NOISE_SCALE), 0.02, 100);
@@ -124,7 +132,7 @@ public final class TerrainEngine {
         habitatWeight = clamp(settings.option(BIOME_HABITAT_WEIGHT), 0, 20);
         heatWeight = clamp(settings.option(BIOME_TEMPERATURE_WEIGHT), 0, 20);
         wetWeight = clamp(settings.option(BIOME_HUMIDITY_WEIGHT), 0, 20);
-        peakThreshold = clamp(settings.option(BIOME_PEAK_THRESHOLD), 0, HEIGHT);
+        peakThreshold = clamp(settings.option(BIOME_PEAK_THRESHOLD), 0, verticalBudget);
         rockExposure = clamp(settings.option(ROCK_EXPOSURE), 0, 5);
         deepslateY = clamp(settings.option(DEEPSLATE_Y), -2000, 2000);
         strataThickness = clamp(settings.option(STRATA_THICKNESS), 8, 200);
@@ -160,6 +168,123 @@ public final class TerrainEngine {
         return cell(sx, sz).island.inlandAt(sx, sz);
     }
 
+    public double mountainUpliftAt(int x, int z) {
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        return cell(sx, sz).island.mountainUplift(sx, sz);
+    }
+
+    public double mountainIncisionAt(int x, int z) {
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        return cell(sx, sz).island.mountainIncision(sx, sz);
+    }
+
+    public double volcanoInfluenceAt(int x, int z) {
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        return cell(sx, sz).island.sampleVolcano(sx, sz).influence();
+    }
+
+    public double volcanoLavaChannelAt(int x, int z) {
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        return cell(sx, sz).island.sampleVolcano(sx, sz).lavaChannel();
+    }
+
+    public boolean isVolcanoActiveAt(int x, int z) {
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        Island.VolcanoSample vs = cell(sx, sz).island.sampleVolcano(sx, sz);
+        return vs.influence() > 0.12 && vs.active();
+    }
+
+    public int volcanoActiveLavaY(int x, int z) {
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        Island.VolcanoSample vs = cell(sx, sz).island.sampleVolcano(sx, sz);
+        return (vs.inCaldera() && vs.active()) ? vs.fluidY() : NO_WATER;
+    }
+
+    /** Macro-scale regional geological province (~4800-block domain-warped tectonic belts). */
+    public GeologicalProvince geologicalProvinceAt(int x, int z) {
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        double wx = sx + 520.0 * simplex(seed + 1511L, sx, sz, 4200.0);
+        double wz = sz + 520.0 * simplex(seed + 1513L, sx + 731.0, sz - 419.0, 4200.0);
+        double a = simplex(seed + 1517L, wx, wz, 5400.0);
+        double b = simplex(seed + 1519L, wx + 1300.0, wz - 900.0, 4900.0);
+        if (a > 0.34) return GeologicalProvince.DOLOMITE_LIMESTONE;
+        if (a < -0.36 && b > -0.10) return GeologicalProvince.RED_OROGEN;
+        if (b < -0.34) return GeologicalProvince.BASALT_SHIELD;
+        if (b > 0.34) return GeologicalProvince.SLATE_HIGHLANDS;
+        return GeologicalProvince.ALPINE_GRANITE;
+    }
+
+    /** Finds nearest stratovolcano caldera center (in world block coords [x, y, z, active01]), or null if none in range. */
+    public int[] nearestVolcano(int originBlockX, int originBlockZ, int maxCellRadius) {
+        double sx = originBlockX / scale + ORIGIN_X;
+        double sz = originBlockZ / scale + ORIGIN_Z;
+        int baseCx = (int) Math.floor(sx / Island.SIZE);
+        int baseCz = (int) Math.floor(sz / Island.SIZE);
+        double bestDist2 = Double.POSITIVE_INFINITY;
+        int[] best = null;
+        for (int r = 0; r <= maxCellRadius; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                    Island isl = cell(((double) (baseCx + dx) + 0.5) * Island.SIZE,
+                        ((double) (baseCz + dz) + 0.5) * Island.SIZE).island;
+                    Island.VolcanoSpec v = isl.volcano();
+                    if (v == null) continue;
+                    int wx = (int) Math.round((v.worldX() - ORIGIN_X) * scale);
+                    int wz = (int) Math.round((v.worldZ() - ORIGIN_Z) * scale);
+                    double d2 = (double) (wx - originBlockX) * (wx - originBlockX) + (double) (wz - originBlockZ) * (wz - originBlockZ);
+                    if (d2 < bestDist2) {
+                        bestDist2 = d2;
+                        int wy = sample(wx, wz).height();
+                        best = new int[]{wx, wy, wz, v.active() ? 1 : 0};
+                    }
+                }
+            }
+            if (best != null && bestDist2 < (double) ((r + 1) * Island.SIZE * scale) * ((r + 1) * Island.SIZE * scale) * 0.25) {
+                break;
+            }
+        }
+        return best;
+    }
+
+    /** Finds nearest tectonic mountain rift center (world block coords [x, y, z]), or null if none in range. */
+    public int[] nearestRift(int originBlockX, int originBlockZ, int maxCellRadius) {
+        double sx = originBlockX / scale + ORIGIN_X;
+        double sz = originBlockZ / scale + ORIGIN_Z;
+        int baseCx = (int) Math.floor(sx / Island.SIZE);
+        int baseCz = (int) Math.floor(sz / Island.SIZE);
+        double bestDist2 = Double.POSITIVE_INFINITY;
+        int[] best = null;
+        for (int r = 0; r <= maxCellRadius; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                    Island isl = cell(((double) (baseCx + dx) + 0.5) * Island.SIZE,
+                        ((double) (baseCz + dz) + 0.5) * Island.SIZE).island;
+                    double[] pts = isl.riftWorldCenters();
+                    for (int i = 0; i < pts.length; i += 2) {
+                        int wx = (int) Math.round((pts[i] - ORIGIN_X) * scale);
+                        int wz = (int) Math.round((pts[i + 1] - ORIGIN_Z) * scale);
+                        double d2 = (double) (wx - originBlockX) * (wx - originBlockX) + (double) (wz - originBlockZ) * (wz - originBlockZ);
+                        if (d2 < bestDist2) {
+                            bestDist2 = d2;
+                            best = new int[]{wx, sample(wx, wz).height(), wz};
+                        }
+                    }
+                }
+            }
+            if (best != null) break;
+        }
+        return best;
+    }
+
     int surfaceHeight(int x, int z) {
         Cell saved = lastCell.get();
         try {
@@ -192,6 +317,54 @@ public final class TerrainEngine {
         return settings;
     }
 
+    /**
+     * Evaluates the limestone karst elevation lift (in blocks) for a {@link BiomeKind#TSINGY_SPIRES} column.
+     * Shared across terrain carving, limestone stratification, and forest/shrub placement so spires stay bare
+     * sculptural rock while the winding canyon corridors remain open, navigable tropical forest floors.
+     */
+    public double tsingyLiftAt(int x, int z, Column column) {
+        if (column.biome() != TSINGY_SPIRES) return 0.0;
+        return tsingySpireLift(seed, x, z, column.slope(), column.ecotone(), column.riverInfluence(), column.lakeInfluence());
+    }
+
+    public static double tsingySpireLift(long seed, int x, int z, double slope, double ecotone,
+                                         double channelInfluence, double lakeInfluence) {
+        double waterMask = (1.0 - smoother(0.08, 0.30, channelInfluence)) * (1.0 - smoother(0.06, 0.28, lakeInfluence));
+        double slopeMask = 1.0 - smoother(0.22, 0.54, slope);
+        double borderMask = 1.0 - smoother(0.16, 0.86, ecotone);
+        double env = waterMask * slopeMask * borderMask;
+        if (env <= 0.001) return 0.0;
+
+        // 1. Macro zoning: domain-warped navigable tropical canyon network (~12-20 blocks wide)
+        //    plus broad karst massif islands (~110-block scale), leaving ~58-64% walkable forest floor.
+        double wx = x + 22.0 * simplex(seed + 620, x, z, 96.0);
+        double wz = z + 22.0 * simplex(seed + 621, x + 317.0, z - 193.0, 96.0);
+        double canyonField = Math.abs(simplex(seed + 622, wx, wz, 135.0));
+        double canyonMask = smoother(0.17, 0.35, canyonField);
+        double massifField = 0.5 + 0.5 * simplex(seed + 623, wx, wz, 110.0);
+        double massifMask = smoother(0.36, 0.66, massifField);
+        double zone = massifMask * canyonMask;
+        if (zone <= 0.001) return 0.0;
+
+        // 2. Jointed limestone towers & fluted karst fins (5-9 blocks wide at base, separated by walkable clefts)
+        double u = x * 0.82 - z * 0.57;
+        double v = x * 0.57 + z * 0.82;
+        double jointA = Math.abs(simplex(seed + 624, u, v * 0.58, 40.0));
+        double jointB = Math.abs(simplex(seed + 625, u * 0.62, v, 36.0));
+        double towerBody = smoother(0.08, 0.62, jointA) * smoother(0.08, 0.60, jointB);
+
+        // 3. Vertical rainwater fluting (rillenkarren) and organic massif height modulation (14..27 blocks)
+        double flute = 0.5 + 0.5 * simplex(seed + 626, u * 1.05, v * 0.90, 22.0);
+        double pinnacle = towerBody * (0.60 + 0.40 * smoother(0.18, 0.86, flute));
+        double heightVar = 0.68 + 0.48 * (0.5 + 0.5 * simplex(seed + 627, x, z, 54.0));
+        double apron = smoother(0.04, 0.34, zone) * smoother(0.04, 0.24, Math.min(jointA, jointB)) * 1.6;
+
+        double rawLift = (apron + pinnacle * zone * heightVar * 25.0) * env;
+        // Subtle horizontal karst bedding ledges on mid-height flanks for authentic limestone profile
+        double ledge = 0.48 * Math.sin(rawLift * 0.82) * smoother(2.5, 6.5, rawLift) * (1.0 - smoother(16.0, 24.0, rawLift));
+        return Math.max(0.0, rawLift - ledge);
+    }
+
     public Column sample(int x, int z) {
         int slot = (x & COLUMN_CACHE_MASK) | ((z & COLUMN_CACHE_MASK) << 8);
         CachedColumn cached = columnCache.get(slot);
@@ -203,7 +376,46 @@ public final class TerrainEngine {
         return computed;
     }
 
+    /** For sand spilling onto neighbouring land biomes, keep only a narrow fringe. */
+    public boolean nearSurf(int x, int z) {
+        return inlandAt(x, z) <= 0.06 && nearOpenSea(x, z, 12, 8);
+    }
+
+    // Probe at the requested radius, then confirm that water continues seaward.
+    private boolean nearOpenSea(int x, int z, int reach, int diagonal) {
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                int step = dx != 0 && dz != 0 ? diagonal : reach;
+                int px = x + dx * step, pz = z + dz * step;
+                if (submergedShelf(px, pz) && submergedShelf(px + dx * 16, pz + dz * 16)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean submergedShelf(int x, int z) {
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        Island island = cell(sx, sz).island;
+        if (island.inlandAt(sx, sz) >= 0) return false;
+        ReliefGrid grid = reliefGrid.get();
+        grid.sample(island, sx, sz, scale);
+        double bed = grid.height();
+        if (bed >= SEA_LEVEL) return false;
+        // Deep ocean is always flooded. On the shallow shelf, karst and hoodoos
+        // can raise the bed above sea level. Resolve the final water column without
+        // assigning shore biomes recursively or caching an unfinished biome.
+        return bed < SEA_LEVEL - 9 || computeColumn(x, z, false).seaWater();
+    }
+
     Column computeColumn(int x, int z) {
+        return computeColumn(x, z, true);
+    }
+
+    private Column computeColumn(int x, int z, boolean classifyShore) {
         double sampleX = x / scale + ORIGIN_X;
         double sampleZ = z / scale + ORIGIN_Z;
         Cell cell = cell(sampleX, sampleZ);
@@ -258,12 +470,17 @@ public final class TerrainEngine {
             double regionalHumidity = humidity;
             humidity = terrainHumidity(humidity, slope, channelInfluence, lakeShoreline);
             // Water changes the local undergrowth, but a single bank cannot redraw a climate region.
-            selected = choose(land, PLAINS, climateX, climateZ, temperature, lerp(regionalHumidity, humidity, 0.40), raw, slope);
+            double mountainUplift = island.mountainUplift(sampleX, sampleZ);
+            selected = choose(land, PLAINS, climateX, climateZ, temperature, lerp(regionalHumidity, humidity, 0.40), raw, slope, mountainUplift);
             biome = selected.biome();
-            // Signature geo-biome micro-relief sculpting (Desert Oasis, Bryce Hoodoos, Tsingy Spires, Yosemite Valley)
-            if (biome == DESERT_OASIS && channelInfluence < 0.2 && lakeInfluence < 0.2 && raw > SEA_LEVEL + 4) {
+            // Signature geo-biome micro-relief sculpting (always smoothly tapered by ecotone, water & slope — NEVER hard biome-edge walls!)
+            if (biome == DESERT_OASIS && channelInfluence < 0.25 && lakeInfluence < 0.25 && raw > SEA_LEVEL + 4) {
+                double oasisEnv = (1.0 - smoother(0.15, 0.88, selected.ecotone()))
+                    * (1.0 - smoother(0.08, 0.25, channelInfluence))
+                    * (1.0 - smoother(0.06, 0.25, lakeInfluence))
+                    * (1.0 - smoother(0.22, 0.48, slope));
                 double oasisPocket = 0.5 + 0.5 * simplex(seed + 601, x, z, 52.0);
-                double dip = smoother(0.56, 0.86, oasisPocket) * 7.5;
+                double dip = smoother(0.56, 0.86, oasisPocket) * 7.5 * oasisEnv;
                 surface -= dip;
                 if (dip > 3.2 && slope < 0.32) {
                     int oasisWater = (int) Math.floor(raw - 3.0);
@@ -273,23 +490,24 @@ public final class TerrainEngine {
                         lakeFlora = Math.max(lakeFlora, 0.72);
                     }
                 }
-            } else if (biome == BRYCE_HOODOOS && channelInfluence < 0.25 && lakeInfluence < 0.25) {
-                double cellRidge = Math.abs(simplex(seed + 611, x, z, 26.0)) * 0.65
-                    + Math.abs(simplex(seed + 612, x, z, 11.5)) * 0.35;
-                double spire = Math.pow(smoother(0.32, 0.76, cellRidge), 1.65);
-                double stepped = Math.floor(spire * 6.0) / 6.0 * 0.45 + spire * 0.55;
-                surface += stepped * 22.0 * (1.0 - smooth(0.45, 1.1, slope));
-            } else if (biome == TSINGY_SPIRES && channelInfluence < 0.25 && lakeInfluence < 0.25) {
-                double needleA = 1.0 - Math.abs(simplex(seed + 621, x, z, 14.0));
-                double needleB = 1.0 - Math.abs(simplex(seed + 622, x * 1.15, z * 0.92, 9.5));
-                double spike = Math.pow(clamp(needleA * needleB, 0.0, 1.0), 2.8);
-                surface += spike * 20.0 * (1.0 - smooth(0.50, 1.15, slope));
-            } else if (biome == YOSEMITE_VALLEY && slope > 0.36 && slope < 1.4) {
-                // Accentuate sheer granite monolith walls around a calm forested valley floor
-                surface += smoother(0.36, 0.95, slope) * 18.0;
+            } else if (biome == BRYCE_HOODOOS && channelInfluence < 0.28 && lakeInfluence < 0.28) {
+                double bryceEnv = (1.0 - smoother(0.15, 0.88, selected.ecotone()))
+                    * (1.0 - smoother(0.08, 0.28, channelInfluence))
+                    * (1.0 - smoother(0.06, 0.28, lakeInfluence))
+                    * (1.0 - smoother(0.26, 0.62, slope));
+                if (bryceEnv > 0.001) {
+                    double cellRidge = Math.abs(simplex(seed + 611, x, z, 28.0)) * 0.65
+                        + Math.abs(simplex(seed + 612, x, z, 13.5)) * 0.35;
+                    double spire = Math.pow(smoother(0.32, 0.78, cellRidge), 1.65);
+                    double terraced = spire - 0.035 * Math.sin(spire * 6.0 * Math.PI * 2.0) * smoother(0.08, 0.28, spire);
+                    surface += Math.max(0.0, terraced) * 20.0 * bryceEnv;
+                }
+            } else if (biome == TSINGY_SPIRES && channelInfluence < 0.30 && lakeInfluence < 0.28) {
+                surface += tsingySpireLift(seed, x, z, slope, selected.ecotone(), channelInfluence, lakeInfluence);
             }
-            if (duneHeight > 0 && selected.dryLandscape() > 0 && biome != DESERT_OASIS) {
-                double duneCover = selected.dryLandscape() * lerp(1, 0.42, selected.redSediments());
+            if (duneHeight > 0 && selected.dryLandscape() > 0) {
+                double oasisDamp = biome == DESERT_OASIS ? smoother(0.20, 0.90, selected.ecotone()) : 1.0;
+                double duneCover = selected.dryLandscape() * lerp(1, 0.42, selected.redSediments()) * oasisDamp;
                 surface += dunes(sampleX, sampleZ) * duneCover * (1 - smooth(0.15, 0.55, slope))
                     * smooth(SEA_LEVEL + 2, SEA_LEVEL + 30, raw) * (1 - Math.max(channelInfluence, lakeInfluence));
             }
@@ -338,18 +556,38 @@ public final class TerrainEngine {
             if (surface < SEA_LEVEL && waterLevel == NO_WATER) {
                 waterLevel = SEA_LEVEL;
                 biome = choose(water, OCEAN, climateX, climateZ, temperature, humidity, raw, slope).biome();
-            } else if (waterLevel == NO_WATER) {
+            } else {
+                // Stratovolcanoes claim the dedicated VOLCANIC_CALDERA custom biome (with lava or turquoise crater lakes)
+                Island.VolcanoSample vs = island.sampleVolcano(sampleX, sampleZ);
+                if (vs.influence() > 0.30) {
+                    biome = VOLCANIC_CALDERA;
+                    if (vs.inCaldera() && !vs.active() && surface < vs.fluidY()) {
+                        waterLevel = vs.fluidY();
+                        lake = true;
+                        river = false;
+                    }
+                }
+            }
+            if (classifyShore && waterLevel == NO_WATER && biome != VOLCANIC_CALDERA) {
                 double boundary = simplex(seed + 519, climateX, climateZ, 380) * boundaryWarp;
-                double shoreLimit = SEA_LEVEL + 4.5 + 2.8 * boundary;
+                double shoreLimit = SEA_LEVEL + 2.6 + 1.4 * boundary;
+                double shoreInlandMax = 0.022 + 0.008 * boundary;
                 double summitLimit = peakThreshold + 126 * temperature + 61 * boundary;
-                if (coastalDrop >= 29.0 && inland >= -0.004 && inland <= 0.048
-                    && (surface >= SEA_LEVEL + 12 || (inland >= 0.0 && slope >= 0.20) || (inland >= 0.004 && surface >= SEA_LEVEL + 1))) {
+                double cliffWarp = simplex(seed + 537, climateX, climateZ, 96);
+                double dropLimit = 29.0 + 6.5 * boundary + 3.8 * cliffWarp;
+                double inlandMax = 0.048 + 0.013 * boundary + 0.007 * cliffWarp;
+                if (coastalDrop >= dropLimit && inland >= -0.004 && inland <= inlandMax
+                    && mountainUplift < 68.0
+                    && (surface >= SEA_LEVEL + 16 || (inland >= 0.0 && slope >= 0.28)
+                        || (inland >= 0.003 && surface >= SEA_LEVEL + 2 && slope >= 0.22))
+                    && nearOpenSea(x, z, 56, 39)) {
                     // Dramatic >=30 block coastal plateau drop -> dedicated SEA_CLIFFS or WHITE_CLIFFS biome
-                    // including the rocky shingle foot right below the cliff wall (never on offshore flat shoals).
-                    double chalkPatch = simplex(seed + 533, climateX, climateZ, 2100);
-                    boolean chalkClimate = temperature > -0.35 && temperature < 0.50 && humidity > -0.10 && chalkPatch > 0.08;
+                    // with noise-feathered boundaries; towering coastal mountain massifs keep their mountain biomes.
+                    double chalkPatch = simplex(seed + 533, climateX, climateZ, 2100) + 0.16 * cliffWarp;
+                    boolean chalkClimate = temperature > -0.35 && temperature < 0.50 && humidity > -0.10
+                        && chalkPatch > 0.08 && mountainUplift < 26.0 && surface < SEA_LEVEL + 165;
                     biome = chalkClimate ? WHITE_CLIFFS : SEA_CLIFFS;
-                } else if (surface < shoreLimit) {
+                } else if (surface < shoreLimit && inland <= shoreInlandMax && nearOpenSea(x, z, 24, 17)) {
                     biome = choose(coast, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
                 } else if (surface > summitLimit - 160 * smoother(0.51, 1.12, slope)) {
                     biome = choose(peaks, biome, climateX, climateZ, temperature, humidity, surface, slope).biome();
@@ -463,14 +701,16 @@ public final class TerrainEngine {
         }
 
         int depth = column.height() - y;
-        if (column.dryLandscape() > 0.04 && depth < 75 && y > 45) {
+        if (column.dryLandscape() > 0.04 && column.temperature() > 0.25 && depth < 75 && y > 45) {
             double sediment = smoother(0.04, 0.88, column.dryLandscape())
                 * (1 - smoother(16, 51 + 24 * column.deposition(), depth));
             double localChance = sediment + 0.28 * column.fold() * (1 - sediment) * sediment;
             double grain = unit(hash(grainSeed, x, z));
             if (grain < localChance) {
                 int band = Math.floorMod(stratum, 5);
-                boolean red = unit(hash(seed ^ 0xD17E50L, x >> 2, z >> 2)) < column.redSediments();
+                // 3D-warped sediment domain (prevents vertical 4x4 sandstone/terracotta stripes on deep cave walls)
+                double redNoise = 0.5 + 0.5 * simplex(seed ^ 0xD17E50L, x * 0.5 + y * 0.25, z * 0.5 - y * 0.20, 28.0);
+                boolean red = redNoise < column.redSediments();
                 if (red) {
                     return band == 0 ? Rock.RED_SANDSTONE : Rock.TERRACOTTA;
                 }
@@ -515,6 +755,11 @@ public final class TerrainEngine {
 
     private Selection choose(List<Candidate> candidates, BiomeKind fallback, double x, double z, double temperature,
                              double humidity, double height, double slope) {
+        return choose(candidates, fallback, x, z, temperature, humidity, height, slope, 0.0);
+    }
+
+    private Selection choose(List<Candidate> candidates, BiomeKind fallback, double x, double z, double temperature,
+                             double humidity, double height, double slope, double mountainUplift) {
         if (candidates.size() == 1) {
             BiomeKind biome = candidates.getFirst().biome();
             return switch (biome) {
@@ -536,7 +781,7 @@ public final class TerrainEngine {
         for (Candidate candidate : candidates) {
             double heat = temperature - candidate.temperature();
             double wet = humidity - candidate.humidity();
-            double habitat = habitat(candidate.biome(), height, slope);
+            double habitat = habitat(candidate.biome(), height, slope, mountainUplift);
             double climateFit = terrestrial
                 ? (1 - 0.82 * smoother(0.24, 0.68, Math.abs(heat)) * Math.min(1, heatWeight))
                     * (1 - 0.60 * smoother(0.32, 0.86, Math.abs(wet)) * Math.min(1, wetWeight))
@@ -616,19 +861,27 @@ public final class TerrainEngine {
         return magnitude <= 4 ? magnitude * magnitude : 16 + 8 * Math.log1p(magnitude - 4);
     }
 
-    private static double habitat(BiomeKind biome, double height, double slope) {
+    private static double habitat(BiomeKind biome, double height, double slope, double mountainUplift) {
         return switch (biome) {
             case PLAINS -> 0.08 - 0.53 * smooth(0.11, 0.46, slope) - 0.40 * smooth(210, 470, height);
             case MEADOW -> -0.10 + 0.22 * smooth(108, 310, height) - 0.33 * smooth(0.18, 0.55, slope);
-            case CHERRY_GROVE, GROVE -> -0.43 + 0.55 * smooth(113, 281, height);
+            case CHERRY_GROVE -> {
+                // Strictly bound to real mountain massifs (mountainUplift > 25) on gentle valleys, saddles & benches!
+                // Never spawns on coastal plateaus, flat hills, lowlands, or sheer cliffs.
+                double inMountains = smoother(20.0, 72.0, mountainUplift);
+                double elevation = smooth(135, 225, height) * (1.0 - smooth(420, 560, height));
+                double gentleRelief = 1.0 - smooth(0.20, 0.50, slope);
+                yield -0.62 + 0.92 * inMountains * elevation * gentleRelief - 0.36 * smooth(0.40, 0.78, slope);
+            }
+            case GROVE -> -0.43 + 0.55 * smooth(113, 281, height);
             case SWAMP, MANGROVE_SWAMP -> 0.04 - 0.82 * smooth(71, 155, height) - 0.70 * smooth(0.03, 0.33, slope);
             case DESERT -> -0.33 * smooth(190, 335, height) - 0.24 * smooth(0.19, 0.56, slope);
             case DESERT_OASIS -> -0.35 * smooth(150, 260, height) - 0.65 * smooth(0.08, 0.32, slope);
             case BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> 0.20 * smooth(90, 260, height);
             case SHIELD -> 0.14 * smooth(80, 220, height) - 0.20 * smooth(0.32, 0.72, slope);
             case YOSEMITE_VALLEY -> -0.18 + 0.38 * smooth(115, 290, height) - 0.15 * smooth(0.65, 1.25, slope);
-            case TSINGY_SPIRES -> 0.12 * smooth(78, 220, height);
-            case WHITE_CLIFFS -> -0.25 + 0.44 * smooth(0.22, 0.72, slope) * (1 - smooth(240, 440, height));
+            case TSINGY_SPIRES -> 0.14 * smooth(68, 125, height) * (1.0 - smooth(155, 235, height))
+                - 0.54 * smooth(0.24, 0.58, slope);
             case DEEP_OCEAN -> 0.78 * (1 - smooth(0, 46, height)) - 0.44;
             case FROZEN_OCEAN -> 0.03;
             case STONY_SHORE -> 0.49 * smooth(0.02, 0.15, slope);
@@ -730,6 +983,10 @@ public final class TerrainEngine {
                          double waterfallZ, double ecotone, double dryLandscape, double redSediments,
                          double weatheredSlope, double deposition, double lakeFlora, UndergroundRiver underground,
                          boolean river, double hydraulicHead, double coastalDrop) {
+        public boolean seaWater() {
+            return waterLevel == SEA_LEVEL && height < SEA_LEVEL && !lake && !river;
+        }
+
         public boolean waterfall() {
             return waterfallDrop > 0;
         }

@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
 final class BiomeAndOresOverhaulTest {
     private static final String[] CUSTOM_BIOMES = {
         "white_cliffs", "sea_cliffs", "shield", "desert_oasis",
-        "bryce_hoodoos", "yosemite_valley", "tsingy_spires"
+        "bryce_hoodoos", "yosemite_valley", "tsingy_spires", "volcanic_caldera"
     };
     private static final String[] NEW_CLUTTER = {
         "red_mushroom_cluster", "brown_mushroom_cluster",

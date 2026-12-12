@@ -148,10 +148,11 @@ public final class CaveEntrances {
                     }
                 } else if (mega && large == null && column.slope() >= 0.70
                     && column.height() > terrain.bounds().seaLevel() + config.megaDiameter()
-                    && !terrain.caves().nearMountainRift(x, z)) {
-                    int radius = config.megaDiameter() / 2;
-                    large = surveyedMouth(x, z, column.height() - radius - 5, radius,
-                        Math.max(config.megaRelief(), config.megaDiameter() + 8), true);
+                    && !terrain.caves().nearMountainRift(x, z)
+                    && !terrain.caves().nearGlacialCavern(x, z)) {
+                    int radius = Math.min(24, config.megaDiameter() / 2);
+                    large = surveyedMouth(x, z, column.height() - radius - 8, radius,
+                        Math.max(config.megaRelief(), radius * 2 + 12), true);
                 } else if (karstHill && hillsidePortal == null && riverPortal == null && large == null
                     && column.slope() >= 0.26 && column.waterLevel() <= column.height() && !column.lake()
                     && column.height() > terrain.bounds().seaLevel() + 10
@@ -437,7 +438,7 @@ public final class CaveEntrances {
         if (effMax - effMin < 10) return null;
         double cathedralH = clamp((42 + 0.36 * aboveSea) * Math.sqrt(clamp(terrain.settings().option(WorldOption.MOUNTAIN_CAVE_SCALE), 0.1, 4)), 36, 480);
         int floorY = caves.mountainRiftBaseFloor(rift, aboveSea, effMin, effMax, cathedralH);
-        int radius = (int) Math.round(clamp((11 + aboveSea / 240.0) * portalScale, 5, 28));
+        int radius = (int) Math.round(clamp((10 + aboveSea / 280.0) * portalScale, 5, 20));
         int joinY = Math.min(effMax - 4, floorY + radius);
         return boreGrandMountainPortal(rift.cx(), rift.cz(), joinY, radius, rift.angle(), 77);
     }
@@ -464,7 +465,7 @@ public final class CaveEntrances {
         if (effMax - effMin < 10) return null;
         double domeH = clamp((36 + 0.26 * Math.max(0, aboveSea - 140)) * Math.sqrt(clamp(terrain.settings().option(WorldOption.GLACIAL_CAVE_SCALE), 0.1, 4)), 26, 320);
         int floorY = caves.glacialBaseFloor(g, aboveSea, effMin, effMax, domeH);
-        int radius = (int) Math.round(clamp((11 + Math.max(0, aboveSea - 140) / 260.0) * portalScale, 5, 26));
+        int radius = (int) Math.round(clamp((10 + Math.max(0, aboveSea - 140) / 300.0) * portalScale, 5, 20));
         int joinY = Math.min(effMax - 4, floorY + radius);
         return boreGrandMountainPortal(g.cx(), g.cz(), joinY, radius, g.angle(), 93);
     }
@@ -486,18 +487,18 @@ public final class CaveEntrances {
                 if (col.lake() || col.waterLevel() > col.height()) break;
                 if (col.underground().present()) continue;
 
-                int exitY = Math.max(joinY - 18, col.height() - 2);
+                int exitY = Math.max(joinY - 18, col.height() - Math.min(6, Math.max(2, radius / 3)));
                 int delta = exitY - joinY;
                 if (delta > 64 || delta < -20) continue;
                 if (Math.abs(delta) > dist * 0.46) continue;
-                if (col.height() > exitY + 4) continue;
+                if (col.height() > exitY + Math.max(4, radius / 2)) continue;
 
                 var outer = terrain.sample(round(ex + dx * 16), round(ez + dz * 16));
                 if (outer.lake() || outer.underground().present()) continue;
                 if (Math.max(outer.height(), outer.waterLevel()) > exitY - 4) continue;
 
                 var mid = terrain.sample(round(cx + dx * (dist * 0.5)), round(cz + dz * (dist * 0.5)));
-                if (mid.height() < (joinY + exitY) / 2 + radius) break;
+                if (mid.height() < (joinY + exitY) / 2 + radius + 6) break;
 
                 double score = dist + Math.abs(delta) * 0.6 - axisAlign * 38;
                 if (score < bestScore) {
@@ -569,7 +570,7 @@ public final class CaveEntrances {
             this.mega = mega;
             this.surfaceMouth = surfaceMouth;
             double length = Math.max(1e-6, Math.hypot(x1 - x0, z1 - z0));
-            this.mouthU = Math.min(0.45, 22.0 / length);
+            this.mouthU = Math.min(0.28, 16.0 / length);
             for (int i = 0; i <= STEPS; i++) {
                 double u = (double) i / STEPS;
                 // Keep lateral bend zero at both endpoints (u <= 0.08 and u >= 0.88)
@@ -607,29 +608,32 @@ public final class CaveEntrances {
             // Multi-octave rock roughness breaks up the geometric cylinder into fractured, eroded strata.
             double wallNoise = simplex(0x41B29E31L, px, pz, 11.5) * 0.65 + simplex(0x7C903D5FL, px, pz, 4.7) * 0.35;
             double strataNoise = simplex(0x1F8A24B3L, px, pz, 8.0) * 0.60 + simplex(0x5E31C9A7L, px, pz, 3.6) * 0.40;
-            double mouthFlare = surfaceMouth ? (1.0 - smoother(0.0, Math.min(0.55, mouthU + 0.10), u)) : 0.0;
-            double localWidth = baseWidth * (1.0 + 0.26 * wallNoise + mouthFlare * (0.20 + 0.16 * strataNoise));
-            localWidth = Math.max(baseWidth * 0.62, localWidth);
+            double mouthFlare = surfaceMouth ? (1.0 - smoother(0.0, Math.min(0.42, mouthU + 0.08), u)) : 0.0;
+            double localWidth = baseWidth * (1.0 + 0.24 * wallNoise + mouthFlare * (0.14 + 0.10 * strataNoise));
+            localWidth = Math.max(baseWidth * 0.64, localWidth);
             if (nearest >= localWidth * localWidth) return null;
 
-            double norm = Math.sqrt(Math.max(0.0, 1.0 - nearest / (localWidth * localWidth)));
+            // Smooth parabolic arch profile (zero infinite-slope cliff jump at the outer rim r -> localWidth)
+            double edge = Math.max(0.0, 1.0 - nearest / (localWidth * localWidth));
+            double archRoof = Math.pow(edge, 0.76);
+            double archFloor = Math.pow(edge, 0.84);
             double center = lerp(y[station], y[station + 1], at);
             // Asymmetric cave profile: flatter terraced floor + rougher, higher fractured rock arch.
-            double floorDrop = norm * (mega ? baseWidth * 0.64 : baseWidth * 0.50) + strataNoise * 1.15;
+            double floorDrop = archFloor * (mega ? Math.min(18.0, baseWidth * 0.56) : baseWidth * 0.48) + strataNoise * 1.15 * archFloor;
             floorDrop = Math.max(1.2, Math.round(floorDrop * 0.65) / 0.65);
-            double roofRise = Math.pow(norm, 0.78) * (mega ? baseWidth * 1.08 : baseWidth * 0.86)
-                + wallNoise * 1.65 + strataNoise * 0.85 + mouthFlare * 1.35 * norm;
+            double roofRise = archRoof * (mega ? Math.min(26.0, baseWidth * 0.90) : baseWidth * 0.84)
+                + (wallNoise * 1.50 + strataNoise * 0.80 + mouthFlare * 1.10) * archRoof;
             int min = Math.max(bounds.minY() + 8, (int) Math.ceil(center - floorDrop));
             int naturalMax = (int) Math.floor(center + roofRise);
-            int surfaceTop = Math.max(surface.height(), surface.waterLevel());
-            // For surface mouths, break cleanly through any hillside or riverbank across the portal (u <= mouthU)
-            // without being clipped by a submerged riverbed, and restore a 2-block roof cover deeper inside.
-            double roofEnd = Math.min(0.65, mouthU + 0.14);
+            // For surface mouths, break cleanly through the cliff face across the outer portal (u <= mouthU)
+            // and restore a solid multi-block rock arch cover inside the mountain (never paper-thin 2-block snow curtains).
+            int innerCover = mega ? 8 : 2;
+            double roofEnd = Math.min(0.55, mouthU + 0.16);
             int roofCap = !surfaceMouth
-                ? surface.height() - 2
+                ? surface.height() - innerCover
                 : u <= mouthU
                     ? naturalMax
-                    : (int) Math.round(lerp(Math.max(naturalMax, surfaceTop + 3), surface.height() - 2, smoother(mouthU, roofEnd, u)));
+                    : (int) Math.round(lerp(naturalMax, surface.height() - innerCover, smoother(mouthU, roofEnd, u)));
             int max = Math.min(roofCap, naturalMax);
             if (!mega && surfaceMouth && u <= Math.min(0.16, mouthU)) min = Math.max(min, (int) y[0] - 2);
             // Never carve below surface river water, and only protect an underground river if the passage

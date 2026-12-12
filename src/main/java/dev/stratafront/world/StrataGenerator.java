@@ -9,15 +9,18 @@ import dev.stratafront.terrain.WorldBounds;
 import net.minecraft.world.level.dimension.DimensionType;
 import dev.stratafront.trees.ForestDecorator;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.LongStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
@@ -45,6 +48,7 @@ import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.chunk.Strategy;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -67,7 +71,14 @@ public final class StrataGenerator extends ChunkGenerator {
     ).apply(instance, StrataGenerator::new));
 
     private static final Strategy<BlockState> BLOCK_PALETTE = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+    private static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
+    private static final ThreadLocal<SectionFillScratch> SECTION_SCRATCH = ThreadLocal.withInitial(SectionFillScratch::new);
     private final StrataBiomeSource source;
+
+    private static final class SectionFillScratch {
+        final BlockState[] palette = new BlockState[16];
+        final long[] packed4Bit = new long[256];
+    }
 
     public StrataGenerator(StrataBiomeSource source) {
         super(source, new VanillaDecoration()::get);
@@ -76,6 +87,10 @@ public final class StrataGenerator extends ChunkGenerator {
 
     public TerrainSettings settings() {
         return source.settings();
+    }
+
+    public TerrainEngine terrain(long seed) {
+        return source.terrain(seed);
     }
 
     public StrataGenerator withSettings(TerrainSettings updated) {
@@ -90,6 +105,29 @@ public final class StrataGenerator extends ChunkGenerator {
     @Override
     public ChunkPos getOrigin(RandomState randomState) {
         TerrainEngine terrain = source.terrain(randomState.seed());
+        if (source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM) >= 0.5) {
+            int px = (int) Math.round(source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_X));
+            int pz = (int) Math.round(source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_Z));
+            // Snap cleanly to the nearest dry land within a tiny radius if the user clicked just off-shore
+            TerrainEngine.Column pinned = terrain.sample(px, pz);
+            if (pinned.waterLevel() < pinned.height()) {
+                return new ChunkPos(Math.floorDiv(px, 16), Math.floorDiv(pz, 16));
+            }
+            for (int r = 1; r <= 12; r++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    for (int dx = -r; dx <= r; dx++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                        int bx = px + dx * 32;
+                        int bz = pz + dz * 32;
+                        TerrainEngine.Column c = terrain.sample(bx, bz);
+                        if (c.waterLevel() < c.height() && c.height() >= getSeaLevel() + 1) {
+                            return new ChunkPos(Math.floorDiv(bx, 16), Math.floorDiv(bz, 16));
+                        }
+                    }
+                }
+            }
+            return new ChunkPos(Math.floorDiv(px, 16), Math.floorDiv(pz, 16));
+        }
         int bestX = 0;
         int bestZ = 0;
         double bestScore = Double.NEGATIVE_INFINITY;
@@ -134,14 +172,25 @@ public final class StrataGenerator extends ChunkGenerator {
                 }
             }
             int lastSection = chunk.getSectionIndex(Math.min(top, chunk.getMaxY()));
+            SectionFillScratch scratch = SECTION_SCRATCH.get();
+            LevelChunkSection[] chunkSections = chunk.getSections();
             for (int index = 0; index <= lastSection; index++) {
-                LevelChunkSection section = chunk.getSection(index);
+                LevelChunkSection section = chunkSections[index];
                 int startY = chunk.getMinY() + index * 16;
-                if (section.hasOnlyAir() && uniformDeepslate(columns, startY)) {
-                    // A single-valued palette preserves biomes and avoids 4096 identical writes.
-                    chunk.getSections()[index] = new LevelChunkSection(
-                        new PalettedContainer<>(Blocks.DEEPSLATE.defaultBlockState(), BLOCK_PALETTE), section.getBiomes());
-                    continue;
+                if (section.hasOnlyAir()) {
+                    if (uniformDeepslate(columns, startY)) {
+                        chunkSections[index] = new LevelChunkSection(
+                            new PalettedContainer<>(Blocks.DEEPSLATE.defaultBlockState(), BLOCK_PALETTE), section.getBiomes());
+                        continue;
+                    }
+                    if (uniformWater(columns, startY)) {
+                        chunkSections[index] = new LevelChunkSection(
+                            new PalettedContainer<>(Blocks.WATER.defaultBlockState(), BLOCK_PALETTE), section.getBiomes());
+                        continue;
+                    }
+                    if (tryDirectFillSection(chunkSections, index, section, columns, startY, scratch)) {
+                        continue;
+                    }
                 }
                 section.acquire();
                 try {
@@ -274,8 +323,7 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     private static boolean isExemptSurfaceStructure(String path) {
-        return path.equals("trail_ruins")
-            || path.equals("buried_treasure")
+        return path.equals("buried_treasure")
             || path.equals("monument")
             || path.equals("ruined_portal_ocean")
             || path.startsWith("shipwreck")
@@ -336,12 +384,32 @@ public final class StrataGenerator extends ChunkGenerator {
         boolean isSwampHut = path.equals("swamp_hut");
         boolean isAbandonedCamp = path.startsWith("abandoned_camp");
         boolean isPortal = path.startsWith("ruined_portal");
+        boolean isTrailRuins = path.equals("trail_ruins");
         List<StructurePiece> pieces = start.getPieces();
         if (pieces.isEmpty()) return true;
 
         // Land surface structures must NEVER spawn over water as if water were empty air (except stilted swamp huts on shallow water).
         if (!isSwampHut && centerCol.waterLevel() > centerCol.height()) {
             return false;
+        }
+        if (isTrailRuins) {
+            // Trail ruins must stay buried in gentle lowland/foothill forests — NEVER poking out of sheer alpine cliffs!
+            if (centerCol.slope() > 0.34 || centerCol.height() > TerrainEngine.SEA_LEVEL + 135) {
+                return false;
+            }
+            int minH = centerCol.height();
+            int maxH = centerCol.height();
+            int[] xs = { box.minX(), box.maxX() };
+            int[] zs = { box.minZ(), box.maxZ() };
+            for (int px : xs) {
+                for (int pz : zs) {
+                    TerrainEngine.Column c = terrain.sample(px, pz);
+                    if (c.waterLevel() > c.height() || c.slope() > 0.44) return false;
+                    minH = Math.min(minH, c.height());
+                    maxH = Math.max(maxH, c.height());
+                }
+            }
+            return (maxH - minH) <= 14;
         }
         if (isSwampHut && centerCol.waterLevel() > centerCol.height() + 4) {
             return false;
@@ -450,6 +518,90 @@ public final class StrataGenerator extends ChunkGenerator {
         return true;
     }
 
+    private static boolean uniformWater(ColumnBlocks[] columns, int startY) {
+        for (ColumnBlocks column : columns) {
+            if (!column.uniformWater(startY)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Direct-fills an empty section into a 4-bit packed buffer (or 0-bit uniform palette for any
+     * single solid block), avoiding 4096 {@code setBlockState} calls and intermediate resizes.
+     * Falls back cleanly to {@code setBlockState} if a section exceeds 16 distinct states.
+     */
+    private static boolean tryDirectFillSection(
+            LevelChunkSection[] chunkSections,
+            int sectionIndex,
+            LevelChunkSection existing,
+            ColumnBlocks[] columns,
+            int startY,
+            SectionFillScratch scratch
+    ) {
+        BlockState[] palette = scratch.palette;
+        long[] packed = scratch.packed4Bit;
+        int paletteSize = 0;
+        BlockState lastState = null;
+        int lastId = -1;
+
+        for (int y = 0; y < 16; y++) {
+            int worldY = startY + y;
+            int yRow = y << 4;
+            for (int z = 0; z < 16; z++) {
+                int colRow = z << 4;
+                long word = 0L;
+                for (int x = 0; x < 16; x++) {
+                    ColumnBlocks col = columns[colRow + x];
+                    BlockState state = worldY <= col.top() ? col.at(worldY) : AIR_STATE;
+                    int id;
+                    if (state == lastState) {
+                        id = lastId;
+                    } else {
+                        id = -1;
+                        for (int i = 0; i < paletteSize; i++) {
+                            if (palette[i] == state) {
+                                id = i;
+                                break;
+                            }
+                        }
+                        if (id < 0) {
+                            if (paletteSize >= 16) {
+                                return false;
+                            }
+                            id = paletteSize;
+                            palette[paletteSize++] = state;
+                        }
+                        lastState = state;
+                        lastId = id;
+                    }
+                    word |= ((long) id) << (x << 2);
+                }
+                packed[yRow | z] = word;
+            }
+        }
+
+        if (paletteSize == 1) {
+            BlockState only = palette[0];
+            if (only == AIR_STATE) {
+                return true; // Already an empty air section
+            }
+            chunkSections[sectionIndex] = new LevelChunkSection(
+                new PalettedContainer<>(only, BLOCK_PALETTE), existing.getBiomes());
+            return true;
+        }
+
+        List<BlockState> entries = List.of(Arrays.copyOf(palette, paletteSize));
+        var unpacked = PalettedContainer.unpack(
+            BLOCK_PALETTE,
+            new PalettedContainerRO.PackedData<>(entries, Optional.of(LongStream.of(Arrays.copyOf(packed, 256))))
+        );
+        if (unpacked.isSuccess()) {
+            chunkSections[sectionIndex] = new LevelChunkSection(unpacked.getOrThrow(), existing.getBiomes());
+            return true;
+        }
+        return false;
+    }
+
     private static void markFallingWater(ProtoChunk chunk, TerrainEngine terrain, ColumnBlocks[] columns, int x0, int z0) {
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
@@ -492,6 +644,10 @@ public final class StrataGenerator extends ChunkGenerator {
 
     public void bindDimension(DimensionType type) {
         source.bindBounds(new WorldBounds(type.minY(), type.minY() + type.height(), TerrainEngine.SEA_LEVEL));
+    }
+
+    public void bindDimensionHolder(Holder<DimensionType> type) {
+        source.bindDimensionHolder(type);
     }
 
     @Override

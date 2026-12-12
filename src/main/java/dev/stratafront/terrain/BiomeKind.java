@@ -19,7 +19,8 @@ public enum BiomeKind {
     DESERT_OASIS("stratafront_wgo", 0x4ca66b),
     BRYCE_HOODOOS("stratafront_wgo", 0xc86e46),
     YOSEMITE_VALLEY("stratafront_wgo", 0x5a8c58),
-    TSINGY_SPIRES("stratafront_wgo", 0x4b7054);
+    TSINGY_SPIRES("stratafront_wgo", 0x4b7054),
+    VOLCANIC_CALDERA("stratafront_wgo", 0x524844);
 
     private final String namespace;
     private final String key = name().toLowerCase(Locale.ROOT);

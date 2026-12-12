@@ -95,9 +95,10 @@ public final class AmbientClutterDecorator {
                     continue;
                 }
 
-                // A2. Wind-sculpted Snow Drifts (SNOW layers 1..8) in cold/snowy biomes (Big Globe style)
-                if (isSnowy(biome) && slope <= 0.44 && (below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.SNOW_BLOCK)
-                    || below.is(Blocks.STONE) || below.is(Blocks.PODZOL))) {
+                // A2. Wind-sculpted Snow Drifts & Alpine Couloir Snow Feathering (SNOW layers 1..6)
+                boolean alpineSnowZone = surfaceY > terrain.bounds().seaLevel() + 120 && below.is(Blocks.SNOW_BLOCK);
+                if ((isSnowy(biome) || alpineSnowZone) && slope <= 0.52 && (below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.SNOW_BLOCK)
+                    || below.is(Blocks.STONE) || below.is(Blocks.PODZOL) || below.is(Blocks.ANDESITE) || below.is(Blocks.DIORITE))) {
                     double driftWave = patch(seed ^ 0x510df1L, (int) (bx * 1.3 + bz * 0.4), (int) (bz * 0.65 - bx * 0.25), 14.0);
                     if (driftWave > 0.36) {
                         int layers = 1 + (int) Math.clamp(Math.round((driftWave - 0.36) * 8.5), 0, 5);
@@ -247,6 +248,15 @@ public final class AmbientClutterDecorator {
                 }
 
                 if (isBroadleafForest(biome)) {
+                    if (biome == BiomeKind.CHERRY_GROVE && below.is(Blocks.GRASS_BLOCK) && !underTree
+                        && cluster > 0.44 && roll < 0.22) {
+                        BlockState petals = forestLitter(biome, h);
+                        if (petals != null) chunk.setBlockState(pos.set(bx, y, bz), petals);
+                        continue;
+                    }
+                    if (biome == BiomeKind.TSINGY_SPIRES && terrain.tsingyLiftAt(bx, bz, col) >= 1.4) {
+                        continue;
+                    }
                     if (underTree && roll < 0.14) {
                         int cnt = 1 + (int) (unit(mix(h + 15)) * 3.5);
                         chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false));
@@ -350,6 +360,12 @@ public final class AmbientClutterDecorator {
         if (inStructure(structureBoxes, bx, surfaceY + 1, bz)) return;
 
         BiomeKind biome = col.biome();
+        // Never drop logs, stumps, or extra boulders onto Tsingy limestone spire flanks; keep canyon paths clear
+        if (biome == BiomeKind.TSINGY_SPIRES) {
+            if (terrain.tsingyLiftAt(bx, bz, col) >= 1.2 || pick >= 0.24) {
+                return;
+            }
+        }
         // Washed-up weathered beach driftwood logs adorned with starfish, seashells, coral rubble & sand drifts
         if (biome == BiomeKind.BEACH && col.slope() <= 0.24 && pick < 0.28) {
             placeBeachDriftwood(chunk, terrain, bx, bz, x0, z0, bits, pos);

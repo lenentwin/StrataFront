@@ -51,6 +51,22 @@ final class GlacialCavernFeature implements CaveFeature {
         return list;
     }
 
+    boolean nearGlacial(int x, int z) {
+        if (!ctx.settings.enabled() || !enabled()) return false;
+        int gx = Math.floorDiv(x, CELL);
+        int gz = Math.floorDiv(z, CELL);
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                var g = cavernForCell(gx + dx, gz + dz);
+                if (g == null) continue;
+                double rx = x - g.cx(), rz = z - g.cz();
+                double limit = Math.max(g.baseRx(), g.baseRz()) * 1.45 + 64;
+                if (rx * rx + rz * rz <= limit * limit) return true;
+            }
+        }
+        return false;
+    }
+
     int baseFloor(TectonicCaveGenerator.GlacialCavern g, double aboveSea, int effMin, int effMax, double domeH) {
         double naturalFloor = ctx.bounds.seaLevel() + g.tierFrac() * aboveSea;
         double maxFloor = Math.max(effMin, effMax - Math.min(domeH * 0.45, 24));
@@ -83,8 +99,10 @@ final class GlacialCavernFeature implements CaveFeature {
                        TerrainEngine.Column surface, int bottom, int ceiling, double dryScale,
                        double wallRough, Object prepared) {
         if (prepared == EMPTY_SLICE || !enabled()) return;
+        int safeCover = Math.max(ctx.settings.cover(), 10 + (int) Math.round(surface.slope() * 14.0));
+        int slopeCeiling = Math.min(ceiling, surface.height() - safeCover);
         int effMin = Math.max(bottom, minY);
-        int effMax = Math.min(ceiling, maxY);
+        int effMax = Math.min(slopeCeiling, maxY);
         if (effMax - effMin < 8) return;
 
         Prepared[] glacials = prepared != null ? (Prepared[]) prepared : collect(x, z, x, z, surface.height());
@@ -94,7 +112,11 @@ final class GlacialCavernFeature implements CaveFeature {
         double wobble = 1.0 + 0.20 * wallRough;
         double invWobble2 = 1.0 / (wobble * wobble);
         for (Prepared g : glacials) {
-            if (surface.temperature() > coldLimit && g.anchorAboveSea < 320) continue;
+            // Smooth temperature fade instead of a hard binary cutoff (prevents 100-block sheer vertical guillotine walls)
+            double coldFade = g.anchorAboveSea >= 320
+                ? 1.0
+                : 1.0 - smoother(coldLimit - 0.14, coldLimit + 0.08, surface.temperature());
+            if (coldFade <= 0.02) continue;
             double ox = x - g.cx, oz = z - g.cz;
             if (ox * ox + oz * oz > g.maxRSq) continue;
             double lx = ox * g.cos + oz * g.sin;
@@ -102,7 +124,8 @@ final class GlacialCavernFeature implements CaveFeature {
             double r2 = ((lx * lx) / (g.rx * g.rx) + (lz * lz) / (g.rz * g.rz)) * invWobble2;
             if (r2 >= 1.0) continue;
 
-            double arch = Math.pow(1.0 - r2, 0.62);
+            // Smooth rounded dome profile (exponent 0.90 eliminates vertical cookie-cutter rim walls)
+            double arch = Math.pow(1.0 - r2, 0.90) * coldFade;
             double floorY = g.baseFloor + (10 + 0.02 * g.aboveSnow) * r2 * r2
                 + Math.pow(Math.max(0, 1.0 - r2 * 1.5), 1.6) * (4.5 + 4.5 * unit(mix(g.bits + 8)))
                 + 2.2 * wallRough;

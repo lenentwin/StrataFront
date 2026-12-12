@@ -5,7 +5,7 @@ import java.util.function.BooleanSupplier;
 
 final class AtlasRaster {
     enum Layer {
-        BIOMES, HEIGHT, RIVERS
+        BIOMES, HEIGHT, RIVERS, RELIEF_3D
     }
 
     record View(double x, double z, double span, int width, int height, Layer layer) {
@@ -50,6 +50,10 @@ final class AtlasRaster {
             }
         }
         int[] pixels = new int[width * height];
+        if (view.layer() == Layer.RELIEF_3D) {
+            render3D(pixels, columns, width, height, stride, view, terrain);
+            return new Raster(view, pixels, columns);
+        }
         for (int z = 0; z < height; z++) {
             for (int x = 0; x < width; x++) {
                 TerrainEngine.Column c = columns[z * stride + x];
@@ -59,6 +63,64 @@ final class AtlasRaster {
             }
         }
         return new Raster(view, pixels, columns);
+    }
+
+    /** Back-to-front tilted 3D relief projection with sky gradient, atmospheric haze, snow & volcano calderas. */
+    private static void render3D(int[] pixels, TerrainEngine.Column[] columns, int width, int height,
+                                 int stride, View view, TerrainEngine terrain) {
+        int skyTop = 0x3b6ea5;
+        int skyHorizon = 0xb8d4e8;
+        for (int py = 0; py < height; py++) {
+            int rowCol = 0xff000000 | blend(skyTop, skyHorizon, Math.pow((double) py / Math.max(1, height - 1), 0.75));
+            int rowOff = py * width;
+            for (int px = 0; px < width; px++) {
+                pixels[rowOff + px] = rowCol;
+            }
+        }
+        double maxElev = Math.max(420.0, Math.min(2600.0, terrain.bounds().maxY() * 0.72));
+        double vertPixels = height * 0.44;
+        double groundTop = height * 0.24;
+        double groundSpan = height * 0.76;
+        for (int z = 0; z < height; z++) {
+            double depthT = (double) z / Math.max(1, height - 1);
+            double haze = Math.pow(1.0 - depthT, 1.8) * 0.52;
+            int baseRow = (int) Math.round(groundTop + depthT * groundSpan);
+            int rowFloor = Math.min(height - 1, baseRow + 2);
+            for (int x = 0; x < width; x++) {
+                TerrainEngine.Column c = columns[z * stride + x];
+                int dx = columns[z * stride + x + 1].height() - c.height();
+                int dz = columns[(z + 1) * stride + x].height() - c.height();
+                double shadow = Math.clamp((dx * 0.85 + dz * 0.55) / Math.max(1.0, view.step()) * 0.52, -0.42, 0.38);
+                int y = c.height();
+                boolean wet = c.waterLevel() > y;
+                int surfY = wet ? c.waterLevel() : y;
+                int topColor;
+                int sideColor;
+                if (wet) {
+                    boolean ocean = c.waterLevel() == TerrainEngine.SEA_LEVEL && c.riverInfluence() < 0.32;
+                    topColor = ocean
+                        ? blend(OCEAN_SHALLOW, OCEAN_DEPTH, (c.waterLevel() - y) / 90.0)
+                        : (c.lake() ? LAKE : RIVER);
+                    sideColor = blend(topColor, 0x0f2536, 0.35);
+                } else {
+                    int base = c.biome().color();
+                    if (y > 460) {
+                        base = blend(base, SNOW, Math.clamp((y - 460.0) / 360.0, 0.0, 0.92));
+                    } else if (c.slope() > 0.42) {
+                        base = blend(base, 0x8a8982, Math.clamp((c.slope() - 0.42) * 1.4, 0.0, 0.78));
+                    }
+                    topColor = shadow >= 0 ? blend(base, 0xfff2d6, shadow) : blend(base, 0x162436, -shadow);
+                    sideColor = blend(topColor, 0x262b30, 0.38);
+                }
+                int litTop = 0xff000000 | blend(topColor, skyHorizon, haze);
+                int litSide = 0xff000000 | blend(sideColor, skyHorizon, haze);
+                double elevNorm = Math.clamp((surfY - TerrainEngine.SEA_LEVEL) / maxElev, -0.05, 1.35);
+                int topRow = Math.clamp(baseRow - (int) Math.round(elevNorm * vertPixels), 0, height - 1);
+                for (int py = topRow; py <= rowFloor; py++) {
+                    pixels[py * width + x] = (py - topRow <= 1) ? litTop : litSide;
+                }
+            }
+        }
     }
 
     private static int color(TerrainEngine.Column c, int dx, int dz, View view) {

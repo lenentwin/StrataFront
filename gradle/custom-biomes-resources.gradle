@@ -99,6 +99,17 @@ tasks.register('generateCustomBiomeResources') {
                 water: '#2e9e9b',
                 grass: '#4ea854',
                 foliage: '#3a9140'
+            ],
+            [
+                id: 'volcanic_caldera',
+                base: 'stony_peaks',
+                temperature: 1.25,
+                downfall: 0.15,
+                has_precipitation: true,
+                sky: '#8e8580',
+                water: '#2b5860',
+                grass: '#6e6a52',
+                foliage: '#5d6346'
             ]
         ]
 
@@ -136,7 +147,7 @@ tasks.register('generateCustomBiomeResources') {
             'is_overworld': allSeven,
             'is_forest': ["${ns}:white_cliffs", "${ns}:shield", "${ns}:yosemite_valley"],
             'is_taiga': ["${ns}:shield"],
-            'is_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:white_cliffs"],
+            'is_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:white_cliffs", "${ns}:volcanic_caldera"],
             'is_hill': ["${ns}:shield", "${ns}:white_cliffs"],
             'is_badlands': ["${ns}:bryce_hoodoos"],
             'is_jungle': ["${ns}:tsingy_spires", "${ns}:desert_oasis"],
@@ -146,7 +157,7 @@ tasks.register('generateCustomBiomeResources') {
             'has_structure/ruined_portal_standard': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:yosemite_valley", "${ns}:sea_cliffs"],
             'has_structure/ruined_portal_desert': ["${ns}:desert_oasis"],
             'has_structure/ruined_portal_jungle': ["${ns}:tsingy_spires"],
-            'has_structure/ruined_portal_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs"],
+            'has_structure/ruined_portal_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:volcanic_caldera"],
             'has_structure/village_desert': ["${ns}:desert_oasis"],
             'has_structure/village_taiga': ["${ns}:shield"],
             'has_structure/village_plains': ["${ns}:yosemite_valley"]

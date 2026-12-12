@@ -108,13 +108,17 @@ public final class MountainWaterfalls {
         // Anchor upperWaterY below the LOWEST natural perimeter rim so the upper lake sits nestled INTO the mountain
         // (never perched as an artificial cylindrical stone tower sticking above a narrow ridge!)
         int minRimH = bestY;
+        int maxRimH = bestY;
         for (int k = 0; k < 8; k++) {
             double ang = k * (Math.PI / 4.0);
             int rx = (int) Math.round(bestX + Math.cos(ang) * (upperR + 2.0));
             int rz = (int) Math.round(bestZ + Math.sin(ang) * (upperR + 2.0));
             int rh = terrain.sample(rx, rz).height();
             if (rh < minRimH) minRimH = rh;
+            if (rh > maxRimH) maxRimH = rh;
         }
+        // Reject razor-thin knife peaks where the terrain drops wildly on all sides (prevents hanging bowls!)
+        if (bestY - minRimH > 46) return null;
         int upperWaterY = Math.min(maxY - 20, minRimH - 2);
         if (upperWaterY < sea + 120) return null;
 
@@ -138,17 +142,29 @@ public final class MountainWaterfalls {
         int lowerX = (int) Math.round(lipX + bestDirX * (lowerR * 0.88));
         int lowerZ = (int) Math.round(lipZ + bestDirZ * (lowerR * 0.88));
 
+        // Sample actual terrain around the lower plunge pool so lowerWaterY integrates into the real valley floor
+        // instead of blasting an unnatural 400m cylindrical shaft or floating as a stone cylinder above a slope!
+        int lowerCenterH = terrain.sample(lowerX, lowerZ).height();
+        int minLowerRimH = lowerCenterH;
+        for (int k = 0; k < 6; k++) {
+            double ang = k * (Math.PI / 3.0);
+            int rx = (int) Math.round(lowerX + Math.cos(ang) * (lowerR * 0.85));
+            int rz = (int) Math.round(lowerZ + Math.sin(ang) * (lowerR * 0.85));
+            TerrainEngine.Column rc = terrain.sample(rx, rz);
+            if (rc.river() || rc.lake() || rc.waterLevel() > rc.height()) return null;
+            if (rc.height() < minLowerRimH) minLowerRimH = rc.height();
+        }
         int minLowerWaterY = sea + 14;
-        int avail = upperWaterY - minLowerWaterY;
-        if (avail < MIN_DROP) return null;
-
-        int maxDrop = Math.min(MAX_DROP, avail);
-        int natDrop = Math.max(0, upperWaterY - bestNatLower);
-        double u = TerrainNoise.unit(TerrainNoise.mix(bits + 34L));
-        // Natural distribution across [100..700]: mostly 120..360m scenic drops, with rare colossal 450..700m falls
-        int rolledDrop = MIN_DROP + (int) Math.round(Math.pow(u, 1.45) * (maxDrop - MIN_DROP));
-        int drop = Math.max(MIN_DROP, Math.min(maxDrop, Math.max(natDrop, rolledDrop)));
+        // Nestle lowerWaterY naturally right into the lower slope/valley (at most ~22 blocks recessed, never floating!)
+        int naturalLowerWaterY = Math.max(minLowerWaterY, Math.min(lowerCenterH - 4, minLowerRimH + 6));
+        int naturalDrop = upperWaterY - naturalLowerWaterY;
+        // Allow up to 48 blocks of scenic amphitheater incision beyond natural terrain, never a 350m borehole!
+        int maxNaturalDrop = Math.min(MAX_DROP, upperWaterY - minLowerWaterY);
+        if (naturalDrop < MIN_DROP - 38) return null;
+        int drop = Math.max(MIN_DROP, Math.min(maxNaturalDrop, Math.min(naturalDrop + 38, Math.max(naturalDrop, MIN_DROP))));
         int lowerWaterY = upperWaterY - drop;
+        // Guard against floating dam wall on the downhill side (never > 16 blocks above lowest lower-rim terrain)
+        if (lowerWaterY > minLowerRimH + 16) return null;
         if (!hasSolidFoundation(terrain, lowerX, lowerZ, lowerWaterY)) return null;
 
         // Cave passage boring directly out of the lower plunge-pool shoreline back into the mountain core
@@ -163,8 +179,8 @@ public final class MountainWaterfalls {
         double caveSlope = 0.16 + TerrainNoise.unit(TerrainNoise.mix(bits + 38L)) * 0.14;  // slopes down into deep caves
 
         // Exact world bounding box covering upper lake, 3D rough lower amphitheater, and full cave tunnel
-        int uSpan = (int) Math.ceil(upperR + 14.0);
-        int lSpan = (int) Math.ceil(lowerR + 30.0);
+        int uSpan = (int) Math.ceil(upperR + 22.0);
+        int lSpan = (int) Math.ceil(lowerR + 34.0);
         double caveEndX = lowerX + caveDirX * (lowerR + caveLength);
         double caveEndZ = lowerZ + caveDirZ * (lowerR + caveLength);
         int cPad = (int) Math.ceil(caveRadius + 14.0);
@@ -209,9 +225,9 @@ public final class MountainWaterfalls {
                 if (s == null) continue;
                 if (x < s.minX() || x > s.maxX() || z < s.minZ() || z > s.maxZ()) continue;
                 double uDist = Math.hypot(x - s.upperX(), z - s.upperZ());
-                if (uDist <= s.upperRadius() + 10.0) return true;
+                if (uDist <= s.upperRadius() + 20.0) return true;
                 double lDist = Math.hypot(x - s.lowerX(), z - s.lowerZ());
-                if (lDist <= s.lowerRadius() + 30.0) return true;
+                if (lDist <= s.lowerRadius() + 34.0) return true;
             }
         }
         return false;

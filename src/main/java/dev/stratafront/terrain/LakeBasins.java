@@ -346,7 +346,21 @@ final class LakeBasins {
             double trench = Math.min(depth * 1.25 + 2, Math.min(meters * 0.28, 1.4 + depth + depthVariation));
             double inland = Math.max(0, 1 - distance) * meters;
             double bowl = smoother(0, Math.max(2, (1 - shelf * 0.40) * meters), inland);
-            double target = water + 0.25 - (trench + 0.25) * bowl;
+            // The broad bowl reaches water level very slowly on kilometre-wide
+            // lakes. Give the first submerged block a local, metre-scale profile.
+            // Stay inside the surveyed rim and keep both the deep bed and islets.
+            double shelfCut = 0;
+            if (meters > 40 && inland > 0 && bowl < 1) {
+                double broad = smoother(40, 160, meters);
+                double inset = 0;
+                if (inland < 20) {
+                    double ripple = 0.72 * simplex(shape.grain() + 89, x * scale, z * scale, 74)
+                        + 0.28 * simplex(shape.grain() + 97, x * scale, z * scale, 23);
+                    inset = broad * (4 + 4 * clamp(ripple, -1, 1));
+                }
+                shelfCut = broad * Math.min(1.7, trench * 0.70) * smooth(0, 10, inland - inset);
+            }
+            double target = water + 0.25 - lerp(shelfCut, trench + 0.25, bowl);
             if (shape.major() >= 95 && unit(mix(shape.grain() + 71)) < 0.64 * islands && distance < 0.78) {
                 target = Math.max(target, islet(u, v, undulation, mix(shape.grain() + 73), 1));
                 if (shape.major() >= 158 && unit(mix(shape.grain() + 79)) < 0.62 * islands) {

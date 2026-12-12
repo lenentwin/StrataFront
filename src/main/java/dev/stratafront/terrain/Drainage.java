@@ -600,12 +600,15 @@ final class Drainage {
 
     private void accumulate(RiverReach segment, Match match, double x, double z) {
         double t = segment.project(x, z);
+        double height = segment.water(t);
         double width = segment.width(t);
+        if (segment.delta != null && height >= SEA && height < SEA + 1 && segment.tunnel(t) < 0.01) {
+            width *= segment.delta.flare(x, z);
+        }
         double offsetX = x - segment.x(t);
         double offsetZ = z - segment.z(t);
         double separation = Math.hypot(offsetX, offsetZ);
         double radius = separation / width;
-        double height = segment.water(t);
         double bankRun = Math.max(width * (outer - 1),
             (Double.isNaN(match.surface) ? 32 : lerp(32, 112, smoother(28, 230, match.surface - height))) / scale);
         if (separation >= width * 1.35 + bankRun) return;
@@ -676,9 +679,9 @@ final class Drainage {
 
         boolean covers = segment.coversStation(t, x, z);
         if (segment.delta != null && covers && tunnel == 0 && height >= SEA && height < SEA + 1
-                && distance < 0.75 && bedOffset < 0) {
-            double raised = segment.delta.deposit(x, z, bedOffset);
-            bedOffset = lerp(raised, bedOffset, smoother(0.52, 0.75, distance));
+                && bedOffset < 0) {
+            double raised = segment.delta.deposit(x, z, bedOffset, distance);
+            bedOffset = lerp(raised, bedOffset, smoother(0.92, 1.04, distance));
             if (bedOffset >= 0) core = false;
         }
         if (!Double.isNaN(match.surface)) {

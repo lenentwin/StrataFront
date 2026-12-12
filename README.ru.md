@@ -40,11 +40,20 @@
 
 ---
 
+## Совместимость
+
+- **Несовместим с другими глобальными генераторами Верхнего мира:** Tectonic, Terralith, JJThunder To The Max, Biomes O' Plenty, TerraBlender, TerraForged / ReTerraForged, William Wythers' Overhauled Overworld (WWOO) и аналогичные моды.
+- **Сторонние моды оптимизации и графики:** проверяй на резервной копии мира в своём профиле.
+
+---
+
 ## Документация
 
 - [Обзор архитектуры проекта](docs/PROJECT_OVERVIEW.md)
 - [Изменения, архитектура, список настроек и координаты](docs/geomorphology-0.5.md)
 - [Настройки пещер, водопадов и границ мира](docs/tectonic-0.6.md)
+- [Памятка по обновлению существующих миров](docs/UPDATING.ru.md)
+- [Шаблон отчёта об ошибке](docs/BUG_REPORT.ru.md)
 
 ---
 

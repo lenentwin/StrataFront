@@ -77,6 +77,7 @@ public final class AtlasScreen extends Screen {
     private String renamingPreset;
     private String pendingDeletePreset;
     private boolean libraryReadFailed;
+    private boolean backupAvailable;
     private Component presetStatus = Component.empty();
     private int presetPage;
     private String searchQuery = "";
@@ -609,7 +610,7 @@ public final class AtlasScreen extends Screen {
             label(renaming ? "preset_rename_apply" : "preset_save"),
             renaming ? this::applyRenamePreset : this::savePreset
         );
-        primary.active = (renaming || invalid.isEmpty()) && AtlasPresetLibrary.validName(presetName.strip());
+        primary.active = !libraryReadFailed && (renaming || invalid.isEmpty()) && AtlasPresetLibrary.validName(presetName.strip());
         if (!renaming && !invalid.isEmpty()) primary.setTooltip(Tooltip.create(label("invalid_number")));
         if (renaming) {
             button(x0 + gridWidth - cancelRenameW, 57, cancelRenameW, Component.literal("×"), () -> {
@@ -621,14 +622,14 @@ public final class AtlasScreen extends Screen {
         name.setResponder(value -> {
             presetName = value;
             presetStatus = Component.empty();
-            primary.active = (renaming || invalid.isEmpty()) && AtlasPresetLibrary.validName(value.strip());
+            primary.active = !libraryReadFailed && (renaming || invalid.isEmpty()) && AtlasPresetLibrary.validName(value.strip());
         });
 
         int shareHalf = (gridWidth - 8) / 2;
         button(x0, 81, shareHalf, label("preset_copy_code"), this::copyShareCode);
         button(x0 + shareHalf + 8, 81, gridWidth - shareHalf - 8, label("preset_paste_code"), this::pasteShareCode);
 
-        if (libraryReadFailed && presetLibrary.canRestoreBackup()) {
+        if (libraryReadFailed && backupAvailable) {
             button(x0, 107, gridWidth, label("preset_restore_backup"), this::restorePresetBackup);
             return;
         }
@@ -712,6 +713,7 @@ public final class AtlasScreen extends Screen {
         } catch (IOException error) {
             customPresets = List.of();
             libraryReadFailed = true;
+            backupAvailable = presetLibrary.canRestoreBackup();
             presetStatus = label("preset_read_error");
             Stratafront.LOGGER.warn("Could not read custom world presets", error);
         }
@@ -736,7 +738,7 @@ public final class AtlasScreen extends Screen {
             libraryReadFailed = false;
             renamingPreset = null;
             presetName = "";
-            presetStatus = label("preset_renamed");
+            presetStatus = label(presetLibrary.backupWriteFailed() ? "preset_backup_warning" : "preset_renamed");
             rebuildWidgets();
         } catch (IOException | IllegalArgumentException error) {
             presetStatus = label("preset_write_error");
@@ -749,7 +751,7 @@ public final class AtlasScreen extends Screen {
             customPresets = presetLibrary.duplicate(sourceName);
             libraryReadFailed = false;
             renamingPreset = null;
-            presetStatus = label("preset_duplicated");
+            presetStatus = label(presetLibrary.backupWriteFailed() ? "preset_backup_warning" : "preset_duplicated");
             rebuildWidgets();
         } catch (IOException error) {
             presetStatus = label("preset_write_error");
@@ -764,7 +766,7 @@ public final class AtlasScreen extends Screen {
             libraryReadFailed = false;
             int lastPage = Math.max(0, (customPresets.size() - 1) / customPresetPageSize());
             presetPage = Math.min(presetPage, lastPage);
-            presetStatus = label("preset_deleted");
+            presetStatus = label(presetLibrary.backupWriteFailed() ? "preset_backup_warning" : "preset_deleted");
         } catch (IOException error) {
             presetStatus = label("preset_write_error");
             Stratafront.LOGGER.warn("Could not delete custom world preset", error);
@@ -818,7 +820,7 @@ public final class AtlasScreen extends Screen {
             libraryReadFailed = false;
             presetPage = (customPresets.size() - 1) / customPresetPageSize();
             presetName = "";
-            presetStatus = label("preset_saved");
+            presetStatus = label(presetLibrary.backupWriteFailed() ? "preset_backup_warning" : "preset_saved");
             rebuildWidgets();
         } catch (IOException | IllegalArgumentException error) {
             presetStatus = label("preset_write_error");
@@ -1066,7 +1068,7 @@ public final class AtlasScreen extends Screen {
             }
             graphics.text(font, label("preset_picker_title"), x + 12, 12, PAPER, false);
             if (customPresetTab) {
-                if (customPresets.isEmpty() && !(libraryReadFailed && presetLibrary.canRestoreBackup())) {
+                if (customPresets.isEmpty() && !libraryReadFailed) {
                     graphics.text(font, label("preset_empty"), x + 12, 112, MUTE, false);
                 }
                 int lastCustomPage = Math.max(0, (customPresets.size() - 1) / customPresetPageSize());

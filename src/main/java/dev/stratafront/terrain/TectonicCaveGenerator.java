@@ -28,6 +28,11 @@ public final class TectonicCaveGenerator {
     private static final Column EMPTY = new Column(new Interval[0], null, 0, 0f, 0, false, 0, 0);
 
     private final CaveContext ctx;
+    private final SeaCaveFeature seaCaves;
+
+    List<SeaCaveFeature.Site> seaCavesIn(int x, int z, int endX, int endZ) {
+        return seaCaves.sitesIn(x, z, endX, endZ);
+    }
     private final double caveRiverProtection;
     private final MountainRiftFeature mountainRifts;
     private final GlacialCavernFeature glacialCaverns;
@@ -47,6 +52,11 @@ public final class TectonicCaveGenerator {
     }
 
     public TectonicCaveGenerator(long seed, WorldBounds bounds, TerrainSettings world, IntBinaryOperator surfaceHeightSampler) {
+        this(seed, bounds, world, surfaceHeightSampler, null);
+    }
+
+    TectonicCaveGenerator(long seed, WorldBounds bounds, TerrainSettings world,
+                          IntBinaryOperator surfaceHeightSampler, TerrainEngine terrain) {
         this.ctx = new CaveContext(seed, bounds, world, surfaceHeightSampler);
         this.caveRiverProtection = clamp(world.option(CAVE_RIVER_PROTECTION), 0, 4);
 
@@ -58,7 +68,7 @@ public final class TectonicCaveGenerator {
         VadoseShaftFeature shafts = new VadoseShaftFeature(ctx, world);
         this.tectonicFaults = new TectonicFaultFeature(ctx, world);
         LavaTubeFeature lavaTubes = new LavaTubeFeature(ctx, world);
-        SeaCaveFeature seaCaves = new SeaCaveFeature(ctx, world);
+        seaCaves = new SeaCaveFeature(ctx, world, terrain);
         this.mantleCaverns = new MantleCavernFeature(ctx, world);
 
         List<CaveFeature> enabled = new ArrayList<>(10);

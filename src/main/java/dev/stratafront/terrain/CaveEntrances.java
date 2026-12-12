@@ -79,6 +79,11 @@ public final class CaveEntrances {
         int tileMinZ = gz * TILE;
         List<Passage> result = null;
 
+        for (var site : terrain.caves().seaCavesIn(tileMinX, tileMinZ, tileMinX + TILE - 1, tileMinZ + TILE - 1)) {
+            if (result == null) result = new ArrayList<>(2);
+            result.add(site.passage());
+        }
+
         // 1. Giant mountain rift-caverns: guarantee EXACTLY ONE wide monumental entrance from the exterior mountainside.
         for (var rift : terrain.caves().mountainRiftsIn(tileMinX, tileMinZ, tileMinX + TILE, tileMinZ + TILE)) {
             Passage grand = surveyedMountainRiftPortal(rift);

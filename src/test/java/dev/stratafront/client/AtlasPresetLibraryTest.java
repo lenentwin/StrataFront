@@ -55,6 +55,27 @@ final class AtlasPresetLibraryTest {
         assertEquals(AtlasHeightTier.COMPACT, entries.getLast().preset().resolveHeight(AtlasHeightTier.DEEP));
     }
 
+    @Test
+    void invalidInputCannotReplaceTheLibrary() throws IOException {
+        var path = temp.resolve("damaged.json");
+        Files.writeString(path, "{\"version\":2,\"presets\":[{\"name\":\"bad\",\"height_tier\":\"unknown\",\"settings\":{}}]}");
+        var bytes = Files.readAllBytes(path);
+        var library = new AtlasPresetLibrary(path);
+        assertThrows(IOException.class, () -> library.saveNew("extra", TerrainSettings.defaults(), AtlasHeightTier.STANDARD));
+        assertArrayEquals(bytes, Files.readAllBytes(path));
+    }
+
+    @Test
+    void rejectsUnsupportedMalformedAndOversizedCodes() throws IOException {
+        for (String code : new String[]{null, "SF3:abc", "SF2:!", "SF1:AA",
+                "SF2:" + compressed("{}"), "SF2:" + compressed("{\"height_tier\":\"other\",\"settings\":{}}"),
+                "SF1:" + compressed("[]"), "SF1:" + compressed("{"),
+                "SF1:" + compressed(" ".repeat(AtlasPresetLibrary.MAX_PRESET_BYTES) + "{}"),
+                "SF1:" + "A".repeat(AtlasPresetLibrary.MAX_SHARE_CHARS)}) {
+            assertThrows(IOException.class, () -> AtlasPresetLibrary.decodeShareCode(code));
+        }
+    }
+
     static String compressed(String text) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var gzip = new GZIPOutputStream(bytes)) {

@@ -318,7 +318,7 @@ public final class AtlasScreen extends Screen {
         for (int row = 0; row < perPage && row + presetPage * perPage < customPresets.size(); row++) {
             var preset = customPresets.get(row + presetPage * perPage);
             Component title = Component.literal(font.plainSubstrByWidth(preset.name(), gridWidth - 14));
-            button(x0, 107 + row * 22, gridWidth, title, () -> loadPreset(preset.preset()))
+            button(x0, 107 + row * 22, gridWidth, title, () -> loadPreset(preset.preset(), true))
                 .setTooltip(Tooltip.create(Component.literal(preset.name())));
         }
         presetNavigation(x0, gridWidth, lastPage);
@@ -385,7 +385,7 @@ public final class AtlasScreen extends Screen {
             String raw = minecraft.keyboardHandler.getClipboard();
             var decoded = AtlasPresetLibrary.decodeShareCode(raw);
             presetStatus = label("preset_code_loaded");
-            loadPreset(decoded);
+            loadPreset(decoded, false);
         } catch (IOException error) {
             presetStatus = label("preset_code_invalid");
         }
@@ -420,13 +420,13 @@ public final class AtlasScreen extends Screen {
         rebuildWidgets();
     }
 
-    private void loadPreset(AtlasPresetLibrary.Preset preset) {
+    private void loadPreset(AtlasPresetLibrary.Preset preset, boolean closeChooser) {
         settings = preset.settings();
         heightTier = preset.resolveHeight(heightTier);
         selectedPreset = detectPreset(settings, heightTier);
         drafts.clear();
         invalid.clear();
-        presetChooser = false;
+        if (closeChooser) presetChooser = false;
         pendingWarningPreset = null;
         requestMap();
         rebuildWidgets();

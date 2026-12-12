@@ -36,6 +36,21 @@ final class AtlasParameterTest {
             assertEquals(initial, parameter.read(rewritten, BiomeKind.PLAINS), 1e-6,
                 "Round-trip mismatch for " + parameter.name());
         }
+
+        for (String extraKey : new String[]{
+            "stratafront_wgo.command.algorithm_version",
+            "stratafront_wgo.command.algorithm_legacy",
+            "stratafront_wgo.editor.preset_rename",
+            "stratafront_wgo.editor.preset_duplicate_action",
+            "stratafront_wgo.editor.preset_delete_title",
+            "stratafront_wgo.editor.preset_restore_backup",
+            "stratafront_wgo.editor.search_hint",
+            "stratafront_wgo.editor.search_return",
+            "stratafront_wgo.editor.search_no_results"
+        }) {
+            assertTrue(en.has(extraKey), "Missing en_us translation for " + extraKey);
+            assertTrue(ru.has(extraKey), "Missing ru_ru translation for " + extraKey);
+        }
     }
 
     @Test

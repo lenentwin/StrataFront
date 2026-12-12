@@ -26,6 +26,7 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -74,8 +75,24 @@ public final class AtlasScreen extends Screen {
     private final AtlasPresetLibrary presetLibrary = AtlasPresetLibrary.inProfile();
     private List<AtlasPresetLibrary.Entry> customPresets = List.of();
     private String presetName = "";
+    private String renamingPreset;
+    private String pendingDeletePreset;
+    private boolean libraryReadFailed;
     private Component presetStatus = Component.empty();
     private int presetPage;
+    private String searchQuery = "";
+    private int searchPage;
+    private int searchPages;
+    private boolean focusSearchOnInit;
+    private int searchCursor;
+    private EditBox searchBox;
+    private List<AtlasParameter> searchMatches = List.of();
+    private FieldKey lastFocusedField;
+    private FieldKey previousFocusedField;
+    private FieldKey highlightedField;
+    private FieldKey focusFieldOnInit;
+    private int biomeRowY = MAP_TOP + 5;
+    private int pagerY;
     private Button applyButton;
     private double centerX;
     private double centerZ;
@@ -123,10 +140,15 @@ public final class AtlasScreen extends Screen {
         }
         int previousWidth = mapWidth;
         int previousHeight = mapHeight;
-        panelWidth = Math.clamp(width / 3 + 22, 152, 238);
-        panelX = width - MARGIN - panelWidth;
-        mapWidth = Math.max(70, panelX - MARGIN - 10);
-        mapHeight = Math.max(55, height - MAP_TOP - 57);
+        boolean biome = tab == AtlasParameter.Tab.BIOMES;
+        boolean searching = !searchQuery.isBlank();
+        AtlasParameterSearch.EditorLayout layout = AtlasParameterSearch.computeLayout(width, height, biome, searching);
+        panelWidth = layout.panelWidth();
+        panelX = layout.panelX();
+        mapWidth = layout.mapWidth();
+        mapHeight = layout.mapHeight();
+        biomeRowY = layout.biomeRowY();
+        pagerY = layout.pagerY();
         AtlasParameter.Tab[] tabs = AtlasParameter.Tab.values();
         int tabSpacing = 3;
         int perRow = (tabs.length + 1) / 2;
@@ -156,6 +178,8 @@ public final class AtlasScreen extends Screen {
         button(panelX, 74, half, label("presets"), () -> {
             presetChooser = true;
             presetPage = 0;
+            renamingPreset = null;
+            pendingDeletePreset = null;
             presetStatus = Component.empty();
             if (customPresetTab) readPresets();
             rebuildWidgets();
@@ -169,7 +193,7 @@ public final class AtlasScreen extends Screen {
         }).setTooltip(Tooltip.create(Component.translatable(
             heightTier.tooltipKey(), heightTier.minY(), heightTier.maxY(), heightTier.height())));
 
-        int footer = height - 27;
+        int footer = layout.footerY();
         button(MARGIN, footer, Math.min(88, mapWidth / 2 - 2), label("center"), () -> {
             centerX = 0;
             centerZ = 0;
@@ -182,35 +206,169 @@ public final class AtlasScreen extends Screen {
         applyButton = button(panelX + half + 4, footer, panelWidth - half - 4, label("apply"), this::apply);
         applyButton.active = invalid.isEmpty();
 
-        int controlsX = panelX + 6;
-        int controlsWidth = panelWidth - 12;
-        boolean biome = tab == AtlasParameter.Tab.BIOMES;
-        int startY = MAP_TOP + 5;
-        int row = 19;
-        if (biome) {
-            button(controlsX, startY, 20, Component.literal("‹"), () -> browseBiome(-1)).setTooltip(Tooltip.create(label("previous_biome")));
-            button(controlsX + controlsWidth - 20, startY, 20, Component.literal("›"), () -> browseBiome(1)).setTooltip(Tooltip.create(label("next_biome")));
-            startY += 24;
+        int controlsX = layout.controlsX();
+        int controlsWidth = layout.controlsWidth();
+        int auxBtnW = 18;
+        int searchW = controlsWidth - auxBtnW - 2;
+        searchBox = new EditBox(font, controlsX, layout.searchY(), searchW, layout.searchHeight(), label("search_hint"));
+        searchBox.setMaxLength(64);
+        searchBox.setHint(label("search_hint"));
+        searchBox.setValue(searchQuery);
+        searchBox.setResponder(value -> {
+            if (value.equals(searchQuery)) return;
+            searchQuery = value;
+            searchPage = 0;
+            searchCursor = searchBox.getCursorPosition();
+            focusSearchOnInit = true;
+            rebuildWidgets();
+        });
+        addRenderableWidget(searchBox);
+        if (searching) {
+            Button clear = Button.builder(Component.literal("×"), ignored -> clearSearch())
+                .bounds(controlsX + searchW + 2, layout.searchY(), auxBtnW, layout.searchHeight())
+                .tooltip(Tooltip.create(label("search_clear")))
+                .build();
+            addRenderableWidget(clear);
+        } else {
+            FieldKey returnTarget = resolveReturnTarget();
+            Button back = Button.builder(Component.literal("<-"), ignored -> returnToLastField())
+                .bounds(controlsX + searchW + 2, layout.searchY(), auxBtnW, layout.searchHeight())
+                .build();
+            back.active = returnTarget != null;
+            if (returnTarget != null) {
+                back.setTooltip(Tooltip.create(Component.translatable(
+                    "stratafront_wgo.editor.search_return", label(returnTarget.parameter().key()))));
+            }
+            addRenderableWidget(back);
         }
-        var parameters = tab.parameters();
-        int fit = Math.max(1, (footer - startY - 43) / row);
-        settingPages = (parameters.size() + fit - 1) / fit;
-        settingPage = Math.min(settingPage, settingPages - 1);
-        for (int i = settingPage * fit; i < Math.min(parameters.size(), (settingPage + 1) * fit); i++) {
-            numericField(parameters.get(i), controlsX, startY, controlsWidth, row);
-            startY += row;
+
+        int startY = layout.fieldsStartY();
+        int row = layout.rowHeight();
+        int fit = layout.fit();
+        if (searching) {
+            searchMatches = AtlasParameterSearch.search(searchQuery);
+            settingPages = 0;
+            searchPages = Math.max(1, (searchMatches.size() + fit - 1) / fit);
+            searchPage = Math.min(searchPage, searchPages - 1);
+            for (int i = searchPage * fit; i < Math.min(searchMatches.size(), (searchPage + 1) * fit); i++) {
+                AtlasParameter hit = searchMatches.get(i);
+                Component tabLabel = label(hit.tab().key());
+                String display = font.plainSubstrByWidth(
+                    label(hit.key()).getString() + " [" + tabLabel.getString() + "]", controlsWidth - 10);
+                Button hitBtn = Button.builder(Component.literal(display), ignored -> jumpToParameter(hit))
+                    .bounds(controlsX, startY, controlsWidth, row - 2)
+                    .tooltip(Tooltip.create(label(hit.key()).copy().append(Component.literal(" · ")).append(tabLabel)))
+                    .build();
+                addRenderableWidget(hitBtn);
+                startY += row;
+            }
+            if (searchPages > 1) {
+                button(controlsX, pagerY, 24, Component.literal("‹"), () -> pageSearch(-1)).active = searchPage > 0;
+                button(controlsX + controlsWidth - 24, pagerY, 24, Component.literal("›"), () -> pageSearch(1))
+                    .active = searchPage + 1 < searchPages;
+            }
+        } else {
+            searchMatches = List.of();
+            searchPages = 0;
+            if (biome) {
+                button(controlsX, biomeRowY, 20, Component.literal("‹"), () -> browseBiome(-1)).setTooltip(Tooltip.create(label("previous_biome")));
+                button(controlsX + controlsWidth - 20, biomeRowY, 20, Component.literal("›"), () -> browseBiome(1)).setTooltip(Tooltip.create(label("next_biome")));
+            }
+            var parameters = tab.parameters();
+            settingPages = (parameters.size() + fit - 1) / fit;
+            settingPage = Math.min(settingPage, settingPages - 1);
+            for (int i = settingPage * fit; i < Math.min(parameters.size(), (settingPage + 1) * fit); i++) {
+                numericField(parameters.get(i), controlsX, startY, controlsWidth, row);
+                startY += row;
+            }
+            if (settingPages > 1) {
+                button(controlsX, pagerY, 24, Component.literal("‹"), () -> pageSettings(-1)).active = settingPage > 0;
+                button(controlsX + controlsWidth - 24, pagerY, 24, Component.literal("›"), () -> pageSettings(1))
+                    .active = settingPage + 1 < settingPages;
+            }
         }
-        if (settingPages > 1) {
-            button(controlsX, footer - 40, 24, Component.literal("‹"), () -> pageSettings(-1)).active = settingPage > 0;
-            button(controlsX + controlsWidth - 24, footer - 40, 24, Component.literal("›"), () -> pageSettings(1))
-                .active = settingPage + 1 < settingPages;
+        if (focusSearchOnInit && searchBox != null) {
+            focusSearchOnInit = false;
+            setFocused(searchBox);
+            searchBox.setFocused(true);
+            int clamped = Math.clamp(searchCursor, 0, searchQuery.length());
+            searchBox.setCursorPosition(clamped);
+            searchBox.setHighlightPos(clamped);
+        } else {
+            focusFieldOnInit = null;
         }
         if (mapWidth != previousWidth || mapHeight != previousHeight || revision == 0) requestMap();
+    }
+
+    private void clearSearch() {
+        searchQuery = "";
+        searchPage = 0;
+        focusSearchOnInit = false;
+        rebuildWidgets();
+    }
+
+    private void pageSearch(int direction) {
+        int page = Math.clamp(searchPage + direction, 0, Math.max(0, searchPages - 1));
+        if (page == searchPage) return;
+        searchPage = page;
+        rebuildWidgets();
+    }
+
+    private void jumpToParameter(AtlasParameter target) {
+        FieldKey nextKey = new FieldKey(target, target.biomeSpecific() ? selected : null);
+        if (lastFocusedField != null && !lastFocusedField.equals(nextKey)) {
+            previousFocusedField = lastFocusedField;
+        }
+        lastFocusedField = nextKey;
+        highlightedField = nextKey;
+        focusFieldOnInit = nextKey;
+        searchQuery = "";
+        searchPage = 0;
+        focusSearchOnInit = false;
+        tab = target.tab();
+        AtlasParameterSearch.EditorLayout nextLayout = AtlasParameterSearch.computeLayout(
+            width, height, tab == AtlasParameter.Tab.BIOMES, false);
+        settingPage = AtlasParameterSearch.pageOf(target, nextLayout.fit());
+        rebuildWidgets();
+    }
+
+    private FieldKey resolveReturnTarget() {
+        if (lastFocusedField == null) return null;
+        if (!isFieldVisible(lastFocusedField)) return lastFocusedField;
+        return previousFocusedField != null && !previousFocusedField.equals(lastFocusedField) ? previousFocusedField : null;
+    }
+
+    private boolean isFieldVisible(FieldKey key) {
+        if (key.parameter().tab() != tab) return false;
+        if (key.biome() != null && key.biome() != selected) return false;
+        AtlasParameterSearch.EditorLayout currentLayout = AtlasParameterSearch.computeLayout(
+            width, height, tab == AtlasParameter.Tab.BIOMES, false);
+        return AtlasParameterSearch.pageOf(key.parameter(), currentLayout.fit()) == settingPage;
+    }
+
+    private void returnToLastField() {
+        FieldKey target = resolveReturnTarget();
+        if (target == null) return;
+        if (target.equals(previousFocusedField)) {
+            FieldKey old = lastFocusedField;
+            lastFocusedField = target;
+            previousFocusedField = old;
+        }
+        if (target.biome() != null) selected = target.biome();
+        tab = target.parameter().tab();
+        AtlasParameterSearch.EditorLayout nextLayout = AtlasParameterSearch.computeLayout(
+            width, height, tab == AtlasParameter.Tab.BIOMES, false);
+        settingPage = AtlasParameterSearch.pageOf(target.parameter(), nextLayout.fit());
+        highlightedField = target;
+        focusFieldOnInit = target;
+        rebuildWidgets();
     }
 
     private void selectTab(AtlasParameter.Tab selectedTab) {
         tab = selectedTab;
         settingPage = 0;
+        searchQuery = "";
+        searchPage = 0;
         rebuildWidgets();
     }
 
@@ -243,6 +401,25 @@ public final class AtlasScreen extends Screen {
                 pendingWarningPreset = null;
                 selectBuiltinPreset(warned);
             });
+            return;
+        }
+        if (pendingDeletePreset != null) {
+            String target = pendingDeletePreset;
+            int panelW = Math.min(416, width - 10);
+            int textW = Math.max(120, panelW - 48);
+            int lineStep = font.lineHeight + 3;
+            int lineCount = wrapLines(
+                Component.translatable("stratafront_wgo.editor.preset_delete_body", target).getString(), textW).size();
+            int contentH = 30 + lineCount * lineStep + 10 + 20 + 14;
+            int boxTop = Math.max(32, (height - contentH) / 2);
+            int boxBot = Math.min(height - 12, boxTop + contentH);
+            int btnW = Math.min(168, (gridWidth - 10) / 2);
+            int btnY = Math.max(boxTop + 34, boxBot - 30);
+            button(width / 2 - btnW - 5, btnY, btnW, label("cancel"), () -> {
+                pendingDeletePreset = null;
+                rebuildWidgets();
+            });
+            button(width / 2 + 5, btnY, btnW, label("preset_delete_confirm"), () -> confirmDeletePreset(target));
             return;
         }
         int columnWidth = (gridWidth - 8) / 2;
@@ -294,32 +471,71 @@ public final class AtlasScreen extends Screen {
         }
 
         int saveWidth = Math.min(115, columnWidth);
-        EditBox name = new EditBox(font, x0, 57, gridWidth - saveWidth - 8, 20, label("preset_name"));
+        boolean renaming = renamingPreset != null;
+        int cancelRenameW = renaming ? 22 : 0;
+        int actionW = renaming ? Math.min(92, columnWidth - cancelRenameW - 2) : saveWidth;
+        EditBox name = new EditBox(font, x0, 57, gridWidth - actionW - cancelRenameW - (renaming ? 10 : 8), 20, label("preset_name"));
         name.setMaxLength(AtlasPresetLibrary.MAX_NAME_LENGTH);
         name.setHint(label("preset_name"));
         name.setValue(presetName);
         addRenderableWidget(name);
-        Button save = button(x0 + gridWidth - saveWidth, 57, saveWidth, label("preset_save"), this::savePreset);
-        save.active = invalid.isEmpty() && AtlasPresetLibrary.validName(presetName.strip());
-        if (!invalid.isEmpty()) save.setTooltip(Tooltip.create(label("invalid_number")));
+        Button primary = button(
+            x0 + gridWidth - actionW - (renaming ? cancelRenameW + 2 : 0),
+            57,
+            actionW,
+            label(renaming ? "preset_rename_apply" : "preset_save"),
+            renaming ? this::applyRenamePreset : this::savePreset
+        );
+        primary.active = (renaming || invalid.isEmpty()) && AtlasPresetLibrary.validName(presetName.strip());
+        if (!renaming && !invalid.isEmpty()) primary.setTooltip(Tooltip.create(label("invalid_number")));
+        if (renaming) {
+            button(x0 + gridWidth - cancelRenameW, 57, cancelRenameW, Component.literal("×"), () -> {
+                renamingPreset = null;
+                presetName = "";
+                rebuildWidgets();
+            }).setTooltip(Tooltip.create(label("preset_rename_cancel")));
+        }
         name.setResponder(value -> {
             presetName = value;
             presetStatus = Component.empty();
-            save.active = invalid.isEmpty() && AtlasPresetLibrary.validName(value.strip());
+            primary.active = (renaming || invalid.isEmpty()) && AtlasPresetLibrary.validName(value.strip());
         });
 
         int shareHalf = (gridWidth - 8) / 2;
         button(x0, 81, shareHalf, label("preset_copy_code"), this::copyShareCode);
         button(x0 + shareHalf + 8, 81, gridWidth - shareHalf - 8, label("preset_paste_code"), this::pasteShareCode);
 
-        int perPage = Math.max(1, presetPageSize() - 1);
+        if (libraryReadFailed && presetLibrary.canRestoreBackup()) {
+            button(x0, 107, gridWidth, label("preset_restore_backup"), this::restorePresetBackup);
+            return;
+        }
+
+        int perPage = customPresetPageSize();
         int lastPage = Math.max(0, (customPresets.size() - 1) / perPage);
         presetPage = Math.min(presetPage, lastPage);
+        int renameBtnW = 24;
+        int copyBtnW = 20;
+        int delBtnW = 20;
+        int controlsGap = 2;
+        int loadBtnW = Math.max(60, gridWidth - renameBtnW - copyBtnW - delBtnW - controlsGap * 3);
         for (int row = 0; row < perPage && row + presetPage * perPage < customPresets.size(); row++) {
             var preset = customPresets.get(row + presetPage * perPage);
-            Component title = Component.literal(font.plainSubstrByWidth(preset.name(), gridWidth - 14));
-            button(x0, 107 + row * 22, gridWidth, title, () -> loadPreset(preset.preset(), true))
+            int ry = 107 + row * 22;
+            Component title = Component.literal(font.plainSubstrByWidth(preset.name(), loadBtnW - 12));
+            button(x0, ry, loadBtnW, title, () -> loadPreset(preset.preset(), true))
                 .setTooltip(Tooltip.create(Component.literal(preset.name())));
+            int rx = x0 + loadBtnW + controlsGap;
+            button(rx, ry, renameBtnW, Component.literal("Aa"), () -> startRenamePreset(preset.name()))
+                .setTooltip(Tooltip.create(label("preset_rename")));
+            int cx = rx + renameBtnW + controlsGap;
+            button(cx, ry, copyBtnW, Component.literal("+"), () -> duplicatePreset(preset.name()))
+                .setTooltip(Tooltip.create(label("preset_duplicate_action")));
+            int dx = cx + copyBtnW + controlsGap;
+            button(dx, ry, delBtnW, Component.literal("×"), () -> {
+                pendingDeletePreset = preset.name();
+                renamingPreset = null;
+                rebuildWidgets();
+            }).setTooltip(Tooltip.create(label("preset_delete")));
         }
         presetNavigation(x0, gridWidth, lastPage);
     }
@@ -346,6 +562,8 @@ public final class AtlasScreen extends Screen {
     private void selectPresetTab(boolean custom) {
         customPresetTab = custom;
         presetPage = 0;
+        renamingPreset = null;
+        pendingDeletePreset = null;
         presetStatus = Component.empty();
         if (custom) readPresets();
         rebuildWidgets();
@@ -353,6 +571,10 @@ public final class AtlasScreen extends Screen {
 
     private int presetPageSize() {
         return Math.max(1, (height - 158) / 22);
+    }
+
+    private int customPresetPageSize() {
+        return Math.max(1, presetPageSize() - 1);
     }
 
     private void pagePresets(int direction) {
@@ -363,11 +585,81 @@ public final class AtlasScreen extends Screen {
     private void readPresets() {
         try {
             customPresets = presetLibrary.read();
+            libraryReadFailed = false;
         } catch (IOException error) {
             customPresets = List.of();
+            libraryReadFailed = true;
             presetStatus = label("preset_read_error");
             Stratafront.LOGGER.warn("Could not read custom world presets", error);
         }
+    }
+
+    private void startRenamePreset(String currentName) {
+        renamingPreset = currentName;
+        presetName = currentName;
+        presetStatus = Component.empty();
+        rebuildWidgets();
+    }
+
+    private void applyRenamePreset() {
+        if (renamingPreset == null || !AtlasPresetLibrary.validName(presetName.strip())) return;
+        try {
+            var result = presetLibrary.rename(renamingPreset, presetName);
+            if (result.isEmpty()) {
+                presetStatus = label("preset_duplicate");
+                return;
+            }
+            customPresets = result.get();
+            libraryReadFailed = false;
+            renamingPreset = null;
+            presetName = "";
+            presetStatus = label("preset_renamed");
+            rebuildWidgets();
+        } catch (IOException | IllegalArgumentException error) {
+            presetStatus = label("preset_write_error");
+            Stratafront.LOGGER.warn("Could not rename custom world preset", error);
+        }
+    }
+
+    private void duplicatePreset(String sourceName) {
+        try {
+            customPresets = presetLibrary.duplicate(sourceName);
+            libraryReadFailed = false;
+            renamingPreset = null;
+            presetStatus = label("preset_duplicated");
+            rebuildWidgets();
+        } catch (IOException error) {
+            presetStatus = label("preset_write_error");
+            Stratafront.LOGGER.warn("Could not duplicate custom world preset", error);
+        }
+    }
+
+    private void confirmDeletePreset(String name) {
+        pendingDeletePreset = null;
+        try {
+            customPresets = presetLibrary.delete(name);
+            libraryReadFailed = false;
+            int lastPage = Math.max(0, (customPresets.size() - 1) / customPresetPageSize());
+            presetPage = Math.min(presetPage, lastPage);
+            presetStatus = label("preset_deleted");
+        } catch (IOException error) {
+            presetStatus = label("preset_write_error");
+            Stratafront.LOGGER.warn("Could not delete custom world preset", error);
+        }
+        rebuildWidgets();
+    }
+
+    private void restorePresetBackup() {
+        try {
+            customPresets = presetLibrary.restoreLastValid();
+            libraryReadFailed = false;
+            presetPage = 0;
+            presetStatus = label("preset_restored");
+        } catch (IOException error) {
+            presetStatus = label("preset_restore_error");
+            Stratafront.LOGGER.warn("Could not restore custom world preset backup", error);
+        }
+        rebuildWidgets();
     }
 
     private void copyShareCode() {
@@ -400,7 +692,8 @@ public final class AtlasScreen extends Screen {
                 return;
             }
             customPresets = result.get();
-            presetPage = (customPresets.size() - 1) / presetPageSize();
+            libraryReadFailed = false;
+            presetPage = (customPresets.size() - 1) / customPresetPageSize();
             presetName = "";
             presetStatus = label("preset_saved");
             rebuildWidgets();
@@ -421,7 +714,7 @@ public final class AtlasScreen extends Screen {
     }
 
     private void loadPreset(AtlasPresetLibrary.Preset preset, boolean closeChooser) {
-        settings = preset.settings();
+        settings = preset.settings().withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION);
         heightTier = preset.resolveHeight(heightTier);
         selectedPreset = detectPreset(settings, heightTier);
         drafts.clear();
@@ -434,7 +727,7 @@ public final class AtlasScreen extends Screen {
 
     private static AtlasPreset detectPreset(TerrainSettings current, AtlasHeightTier tier) {
         for (AtlasPreset preset : AtlasPreset.values()) {
-            if (preset.heightTier() == tier && preset.settings().equals(current)) {
+            if (preset.heightTier() == tier && preset.settings().sameParametersAs(current)) {
                 return preset;
             }
         }
@@ -513,6 +806,11 @@ public final class AtlasScreen extends Screen {
         input.setTooltip(Tooltip.create(help.getString().equals(helpKey) ? title : help));
         input.setTextColor(invalid.contains(key) ? 0xffffa2a3 : PAPER);
         input.setResponder(value -> {
+            if (!key.equals(lastFocusedField)) {
+                previousFocusedField = lastFocusedField;
+                lastFocusedField = key;
+            }
+            highlightedField = key;
             drafts.put(key, value);
             try {
                 double numeric = Double.parseDouble(value.strip().replace(',', '.'));
@@ -526,8 +824,13 @@ public final class AtlasScreen extends Screen {
             }
             applyButton.active = invalid.isEmpty();
         });
-        fields.add(new FieldLabel(title, x, y + (row - font.lineHeight) / 2, w - inputWidth - 4));
+        fields.add(new FieldLabel(key, title, x, y + (row - font.lineHeight) / 2, w - inputWidth - 4));
         addRenderableWidget(input);
+        if (key.equals(focusFieldOnInit)) {
+            setFocused(input);
+            input.setFocused(true);
+            focusFieldOnInit = null;
+        }
     }
 
     private void requestMap() {
@@ -611,10 +914,36 @@ public final class AtlasScreen extends Screen {
                 super.extractRenderState(graphics, mouseX, mouseY, delta);
                 return;
             }
+            if (pendingDeletePreset != null) {
+                int textW = Math.max(120, w - 48);
+                int lineStep = font.lineHeight + 3;
+                List<String> lines = wrapLines(
+                    Component.translatable("stratafront_wgo.editor.preset_delete_body", pendingDeletePreset).getString(), textW);
+                int contentH = 30 + lines.size() * lineStep + 10 + 20 + 14;
+                int boxTop = Math.max(32, (height - contentH) / 2);
+                int boxBot = Math.min(height - 12, boxTop + contentH);
+                int maxTextY = Math.max(boxTop + 34, boxBot - 36);
+                graphics.fill(x + 12, boxTop, x + w - 12, boxBot, 0xff2b1c1c);
+                graphics.fill(x + 12, boxTop, x + w - 12, boxTop + 2, 0xffff9696);
+                graphics.fill(x + 12, boxBot - 1, x + w - 12, boxBot, 0xff8a4b38);
+                Component delTitle = label("preset_delete_title");
+                graphics.text(font, delTitle, x + 12, 12, 0xffff9696, false);
+                drawClipped(graphics, delTitle, x + 20, boxTop + 11, w - 40, 0xffff9696);
+                int ly = boxTop + 28;
+                for (String line : lines) {
+                    if (ly + font.lineHeight > maxTextY) break;
+                    graphics.text(font, line, x + 24, ly, PAPER, false);
+                    ly += lineStep;
+                }
+                super.extractRenderState(graphics, mouseX, mouseY, delta);
+                return;
+            }
             graphics.text(font, label("preset_picker_title"), x + 12, 12, PAPER, false);
             if (customPresetTab) {
-                if (customPresets.isEmpty()) graphics.text(font, label("preset_empty"), x + 12, 92, MUTE, false);
-                int lastCustomPage = Math.max(0, (customPresets.size() - 1) / presetPageSize());
+                if (customPresets.isEmpty() && !(libraryReadFailed && presetLibrary.canRestoreBackup())) {
+                    graphics.text(font, label("preset_empty"), x + 12, 112, MUTE, false);
+                }
+                int lastCustomPage = Math.max(0, (customPresets.size() - 1) / customPresetPageSize());
                 if (lastCustomPage > 0) {
                     String page = (presetPage + 1) + " / " + (lastCustomPage + 1);
                     graphics.text(font, page, width / 2 - font.width(page) / 2, height - 49, MUTE, false);
@@ -684,15 +1013,31 @@ public final class AtlasScreen extends Screen {
         int base = MAP_TOP + mapHeight + 7;
         drawClipped(graphics, label("legend." + layerKey(layer).substring(6)), MARGIN, base, mapWidth, MUTE);
         drawClipped(graphics, label("hint"), MARGIN, base + 11, mapWidth, PAPER);
-        for (FieldLabel field : fields) drawClipped(graphics, field.title(), field.x(), field.y(), field.maxWidth(), PAPER);
-        if (tab == AtlasParameter.Tab.BIOMES) {
-            int nameWidth = panelWidth - 60;
-            String text = font.plainSubstrByWidth(biomeName(selected).getString(), nameWidth);
-            graphics.text(font, text, panelX + (panelWidth - font.width(text)) / 2, MAP_TOP + 11, ACCENT, false);
+        for (FieldLabel field : fields) {
+            boolean highlighted = field.key().equals(highlightedField);
+            if (highlighted) {
+                graphics.fill(panelX + 2, field.y() - 3, panelX + 4, field.y() + font.lineHeight + 3, ACCENT);
+            }
+            drawClipped(graphics, field.title(), field.x(), field.y(), field.maxWidth(), highlighted ? ACCENT : PAPER);
         }
-        if (settingPages > 1) {
-            String page = (settingPage + 1) + " / " + settingPages;
-            graphics.text(font, page, panelX + (panelWidth - font.width(page)) / 2, height - 61, MUTE, false);
+        boolean searching = !searchQuery.isBlank();
+        if (searching) {
+            if (searchMatches.isEmpty()) {
+                drawClipped(graphics, label("search_no_results"), panelX + 6, biomeRowY + 4, panelWidth - 12, MUTE);
+            } else if (searchPages > 1) {
+                String page = (searchPage + 1) + " / " + searchPages;
+                graphics.text(font, page, panelX + (panelWidth - font.width(page)) / 2, pagerY + 6, MUTE, false);
+            }
+        } else {
+            if (tab == AtlasParameter.Tab.BIOMES) {
+                int nameWidth = panelWidth - 60;
+                String text = font.plainSubstrByWidth(biomeName(selected).getString(), nameWidth);
+                graphics.text(font, text, panelX + (panelWidth - font.width(text)) / 2, biomeRowY + 6, ACCENT, false);
+            }
+            if (settingPages > 1) {
+                String page = (settingPage + 1) + " / " + settingPages;
+                graphics.text(font, page, panelX + (panelWidth - font.width(page)) / 2, pagerY + 6, MUTE, false);
+            }
         }
         if (!invalid.isEmpty()) drawClipped(graphics, label("invalid_number"), panelX + 6, height - 38, panelWidth - 12, 0xffffa2a3);
         super.extractRenderState(graphics, mouseX, mouseY, delta);
@@ -828,10 +1173,33 @@ public final class AtlasScreen extends Screen {
     }
 
     @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (!presetChooser && searchBox != null && searchBox.isFocused()) {
+            if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
+                if (!searchMatches.isEmpty()) {
+                    jumpToParameter(searchMatches.getFirst());
+                    return true;
+                }
+            }
+            if (event.key() == InputConstants.KEY_ESCAPE && !searchQuery.isBlank()) {
+                clearSearch();
+                return true;
+            }
+        }
+        return super.keyPressed(event);
+    }
+
+    @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
-        if (!presetChooser && scrollY != 0 && x >= panelX && y >= MAP_TOP && y < height - 27 && settingPages > 1) {
-            pageSettings(scrollY > 0 ? -1 : 1);
-            return true;
+        if (!presetChooser && scrollY != 0 && x >= panelX && y >= MAP_TOP && y < height - 27) {
+            if (!searchQuery.isBlank() && searchPages > 1) {
+                pageSearch(scrollY > 0 ? -1 : 1);
+                return true;
+            }
+            if (settingPages > 1) {
+                pageSettings(scrollY > 0 ? -1 : 1);
+                return true;
+            }
         }
         if (presetChooser || !insideMap(x, y) || scrollY == 0) return super.mouseScrolled(x, y, scrollX, scrollY);
         double oldSpan = span;
@@ -855,6 +1223,21 @@ public final class AtlasScreen extends Screen {
         if (pendingWarningPreset != null) {
             pendingWarningPreset = null;
             rebuildWidgets();
+            return;
+        }
+        if (pendingDeletePreset != null) {
+            pendingDeletePreset = null;
+            rebuildWidgets();
+            return;
+        }
+        if (renamingPreset != null) {
+            renamingPreset = null;
+            presetName = "";
+            rebuildWidgets();
+            return;
+        }
+        if (!presetChooser && !searchQuery.isBlank()) {
+            clearSearch();
             return;
         }
         if (!presetChooser) {
@@ -913,5 +1296,5 @@ public final class AtlasScreen extends Screen {
 
     private record FieldKey(AtlasParameter parameter, BiomeKind biome) {}
 
-    private record FieldLabel(Component title, int x, int y, int maxWidth) {}
+    private record FieldLabel(FieldKey key, Component title, int x, int y, int maxWidth) {}
 }

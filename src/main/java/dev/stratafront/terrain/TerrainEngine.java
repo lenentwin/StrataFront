@@ -162,6 +162,10 @@ public final class TerrainEngine {
         return cell(sx, sz).island.coastalCliffDrop(sx, sz);
     }
 
+    public java.util.Optional<OceanAtolls.Hit> nearestAtoll(int x, int z, int radius) {
+        return OceanAtolls.locate(this, seed, x, z, radius);
+    }
+
     public double inlandAt(int x, int z) {
         double sx = x / scale + ORIGIN_X;
         double sz = z / scale + ORIGIN_Z;

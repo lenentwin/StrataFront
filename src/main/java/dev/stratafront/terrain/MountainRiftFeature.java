@@ -100,8 +100,10 @@ final class MountainRiftFeature implements CaveFeature {
                        TerrainEngine.Column surface, int bottom, int ceiling, double dryScale,
                        double wallRough, Object prepared) {
         if (prepared == EMPTY_SLICE || !enabled()) return;
+        int safeCover = Math.max(ctx.settings.cover(), 10 + (int) Math.round(surface.slope() * 14.0));
+        int slopeCeiling = Math.min(ceiling, surface.height() - safeCover);
         int effMin = Math.max(bottom, minY);
-        int effMax = Math.min(ceiling, maxY);
+        int effMax = Math.min(slopeCeiling, maxY);
         if (effMax - effMin < 8) return;
 
         Prepared[] rifts = prepared != null ? (Prepared[]) prepared : collect(x, z, x, z, surface.height());
@@ -119,7 +121,7 @@ final class MountainRiftFeature implements CaveFeature {
             double r2 = ((lx * lx) / (r.halfLen * r.halfLen) + (lz * lz) / (r.halfW * r.halfW)) * invWobble2;
             if (r2 >= 1.0) continue;
 
-            double arch = Math.pow(1.0 - r2, 0.56);
+            double arch = Math.pow(1.0 - r2, 0.86);
             double ledge = 3.2 * Math.sin(lx * 0.045) * r2;
             double floorY = r.baseFloor + (16 + 0.03 * r.anchorAboveSea) * r2 * r2 + ledge + 3.0 * wallRough;
             double roofY = r.baseFloor + r.cathedralH * arch + 5.2 * wallRough;

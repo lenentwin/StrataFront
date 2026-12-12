@@ -32,6 +32,7 @@ public final class StrataBiomeSource extends BiomeSource {
     private final Map<BiomeKind, Holder<Biome>> biomes;
     private volatile SeededTerrain cachedTerrain;
     private volatile WorldBounds bounds = TerrainEngine.DEFAULT_BOUNDS;
+    private volatile Holder<net.minecraft.world.level.dimension.DimensionType> pendingDimension;
 
     public StrataBiomeSource(HolderGetter<Biome> registry, TerrainSettings settings) {
         this.registry = registry;
@@ -50,12 +51,34 @@ public final class StrataBiomeSource extends BiomeSource {
 
     public StrataBiomeSource withSettings(TerrainSettings updated) {
         var copy = new StrataBiomeSource(registry, updated);
-        copy.bounds = bounds;
+        copy.bounds = bounds();
+        copy.pendingDimension = pendingDimension;
         return copy;
     }
 
     WorldBounds bounds() {
+        resolvePendingDimension();
         return bounds;
+    }
+
+    void bindDimensionHolder(Holder<net.minecraft.world.level.dimension.DimensionType> holder) {
+        if (holder == null) return;
+        if (holder.isBound()) {
+            var type = holder.value();
+            bindBounds(new WorldBounds(type.minY(), type.minY() + type.height(), TerrainEngine.SEA_LEVEL));
+            pendingDimension = null;
+        } else {
+            pendingDimension = holder;
+        }
+    }
+
+    private void resolvePendingDimension() {
+        var holder = pendingDimension;
+        if (holder != null && holder.isBound()) {
+            var type = holder.value();
+            bindBounds(new WorldBounds(type.minY(), type.minY() + type.height(), TerrainEngine.SEA_LEVEL));
+            pendingDimension = null;
+        }
     }
 
     synchronized void bindBounds(WorldBounds updated) {
@@ -65,11 +88,13 @@ public final class StrataBiomeSource extends BiomeSource {
     }
 
     public TerrainEngine terrain(long seed) {
+        resolvePendingDimension();
         SeededTerrain cached = cachedTerrain;
         if (cached != null && cached.seed() == seed) {
             return cached.terrain();
         }
         synchronized (this) {
+            resolvePendingDimension();
             cached = cachedTerrain;
             if (cached == null || cached.seed() != seed) {
                 cached = new SeededTerrain(seed, new TerrainEngine(seed, settings, bounds));

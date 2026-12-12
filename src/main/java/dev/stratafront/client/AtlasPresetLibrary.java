@@ -8,14 +8,20 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import dev.stratafront.terrain.TerrainSettings;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 import net.fabricmc.loader.api.FabricLoader;
 
 final class AtlasPresetLibrary {
@@ -86,6 +92,35 @@ final class AtlasPresetLibrary {
 
     static boolean validName(String name) {
         return !name.isBlank() && name.length() <= MAX_NAME_LENGTH && name.codePoints().noneMatch(Character::isISOControl);
+    }
+
+    /** Encodes a full {@link TerrainSettings} preset into a compact shareable {@code SF1:...} clipboard string. */
+    static String encodeShareCode(TerrainSettings settings) throws IOException {
+        JsonElement tree = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, settings).getOrThrow();
+        byte[] utf8 = tree.toString().getBytes(StandardCharsets.UTF_8);
+        var out = new ByteArrayOutputStream();
+        try (var gz = new GZIPOutputStream(out)) {
+            gz.write(utf8);
+        }
+        return "SF1:" + Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray());
+    }
+
+    /** Decodes a shareable {@code SF1:...} preset code back into {@link TerrainSettings}. */
+    static TerrainSettings decodeShareCode(String raw) throws IOException {
+        if (raw == null) throw new IOException("Empty preset code");
+        String trimmed = raw.strip();
+        if (!trimmed.startsWith("SF1:")) throw new IOException("Missing SF1: prefix");
+        try {
+            byte[] compressed = Base64.getUrlDecoder().decode(trimmed.substring(4));
+            byte[] utf8;
+            try (var gz = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
+                utf8 = gz.readAllBytes();
+            }
+            JsonElement parsed = JsonParser.parseString(new String(utf8, StandardCharsets.UTF_8));
+            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, parsed).getOrThrow();
+        } catch (RuntimeException e) {
+            throw new IOException("Invalid StrataFront preset share code", e);
+        }
     }
 
     private static boolean contains(List<Entry> entries, String name) {

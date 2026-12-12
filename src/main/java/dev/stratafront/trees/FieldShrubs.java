@@ -115,8 +115,9 @@ public final class FieldShrubs {
     private static final BiomeSpec DESERT_SPEC = new BiomeSpec(0.06, true, false, Palette.DESERT_SAGE);
     private static final BiomeSpec BADLANDS_SPEC = new BiomeSpec(0.10, true, false, Palette.BADLANDS_CREOSOTE, Palette.SAVANNA_SCRUB);
     private static final BiomeSpec JUNGLE_SPEC = new BiomeSpec(0.26, false, true, Palette.JUNGLE_UNDERGROWTH, Palette.JUNGLE_UNDERGROWTH, Palette.BLOSSOM_AZALEA);
+    private static final BiomeSpec TSINGY_SPEC = new BiomeSpec(0.09, true, false, Palette.JUNGLE_UNDERGROWTH, Palette.BLOSSOM_AZALEA);
     private static final BiomeSpec SWAMP_SPEC = new BiomeSpec(0.18, false, true, Palette.SWAMP_WILLOW_BUSH, Palette.MEADOW_OAK);
-    private static final BiomeSpec CHERRY_SPEC = new BiomeSpec(0.24, false, true, Palette.CHERRY_BRAMBLE, Palette.BLOSSOM_AZALEA);
+    private static final BiomeSpec CHERRY_SPEC = new BiomeSpec(0.13, true, false, Palette.CHERRY_BRAMBLE, Palette.BLOSSOM_AZALEA);
 
     private FieldShrubs() { }
 
@@ -141,6 +142,10 @@ public final class FieldShrubs {
                 TerrainEngine.Column anchor = terrain.sample(x, z);
                 BiomeSpec spec = biomeSpec(anchor.biome().key());
                 if (spec == null || anchor.waterLevel() > anchor.height() || anchor.slope() > 0.50) continue;
+                if (anchor.biome() == dev.stratafront.terrain.BiomeKind.TSINGY_SPIRES
+                    && terrain.tsingyLiftAt(x, z, anchor) >= 1.1) {
+                    continue;
+                }
                 double patch = patch(seed, x, z);
                 double chance = -Math.expm1(-spec.density() * (0.16 + patch * patch * 2.35) * density);
                 if (unit(TreeShapes.mix(bits)) >= chance) continue;
@@ -234,7 +239,8 @@ public final class FieldShrubs {
             case "savanna", "savanna_plateau", "windswept_savanna" -> SAVANNA_SPEC;
             case "desert" -> DESERT_SPEC;
             case "badlands", "wooded_badlands", "bryce_hoodoos" -> BADLANDS_SPEC;
-            case "jungle", "bamboo_jungle", "sparse_jungle", "tsingy_spires", "desert_oasis" -> JUNGLE_SPEC;
+            case "jungle", "bamboo_jungle", "sparse_jungle", "desert_oasis" -> JUNGLE_SPEC;
+            case "tsingy_spires" -> TSINGY_SPEC;
             case "swamp", "mangrove_swamp" -> SWAMP_SPEC;
             default -> null;
         };

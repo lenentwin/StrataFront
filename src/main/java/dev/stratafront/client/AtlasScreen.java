@@ -138,11 +138,14 @@ public final class AtlasScreen extends Screen {
             int w = (col + 1) * tabArea / perRow - col * tabArea / perRow;
             button(x, 29 + i / perRow * 22, w, label(item.key()), () -> selectTab(item)).active = item != tab;
         }
-        int layerWidth = (mapWidth - 8) / 3;
         AtlasRaster.Layer[] layers = AtlasRaster.Layer.values();
+        int layerGap = 3;
+        int layerArea = mapWidth - (layers.length - 1) * layerGap;
         for (int i = 0; i < layers.length; i++) {
             AtlasRaster.Layer option = layers[i];
-            button(MARGIN + i * (layerWidth + 4), 74, layerWidth, label(layerKey(option)), () -> {
+            int lx = MARGIN + i * layerGap + i * layerArea / layers.length;
+            int lw = (i + 1) * layerArea / layers.length - i * layerArea / layers.length;
+            button(lx, 74, lw, label(layerKey(option)), () -> {
                 layer = option;
                 requestMap();
                 rebuildWidgets();
@@ -305,13 +308,17 @@ public final class AtlasScreen extends Screen {
             save.active = invalid.isEmpty() && AtlasPresetLibrary.validName(value.strip());
         });
 
-        int perPage = presetPageSize();
+        int shareHalf = (gridWidth - 8) / 2;
+        button(x0, 81, shareHalf, label("preset_copy_code"), this::copyShareCode);
+        button(x0 + shareHalf + 8, 81, gridWidth - shareHalf - 8, label("preset_paste_code"), this::pasteShareCode);
+
+        int perPage = Math.max(1, presetPageSize() - 1);
         int lastPage = Math.max(0, (customPresets.size() - 1) / perPage);
         presetPage = Math.min(presetPage, lastPage);
         for (int row = 0; row < perPage && row + presetPage * perPage < customPresets.size(); row++) {
             var preset = customPresets.get(row + presetPage * perPage);
             Component title = Component.literal(font.plainSubstrByWidth(preset.name(), gridWidth - 14));
-            button(x0, 85 + row * 22, gridWidth, title, () -> loadPreset(preset.settings()))
+            button(x0, 107 + row * 22, gridWidth, title, () -> loadPreset(preset.settings()))
                 .setTooltip(Tooltip.create(Component.literal(preset.name())));
         }
         presetNavigation(x0, gridWidth, lastPage);
@@ -360,6 +367,32 @@ public final class AtlasScreen extends Screen {
             customPresets = List.of();
             presetStatus = label("preset_read_error");
             Stratafront.LOGGER.warn("Could not read custom world presets", error);
+        }
+    }
+
+    private void copyShareCode() {
+        try {
+            String code = AtlasPresetLibrary.encodeShareCode(settings);
+            minecraft.keyboardHandler.setClipboard(code);
+            presetStatus = label("preset_code_copied");
+        } catch (IOException error) {
+            presetStatus = label("preset_code_invalid");
+        }
+    }
+
+    private void pasteShareCode() {
+        try {
+            String raw = minecraft.keyboardHandler.getClipboard();
+            TerrainSettings decoded = AtlasPresetLibrary.decodeShareCode(raw);
+            settings = decoded;
+            drafts.clear();
+            invalid.clear();
+            selectedPreset = detectPreset(settings, heightTier);
+            presetStatus = label("preset_code_loaded");
+            requestMap();
+            rebuildWidgets();
+        } catch (IOException error) {
+            presetStatus = label("preset_code_invalid");
         }
     }
 
@@ -676,6 +709,28 @@ public final class AtlasScreen extends Screen {
         graphics.fill(right - 19, MAP_TOP + 5, right - 4, MAP_TOP + 23, 0xbc152326);
         graphics.text(font, "N", right - 14, MAP_TOP + 7, PAPER, false);
         graphics.fill(right - 12, MAP_TOP + 15, right - 11, MAP_TOP + 20, PAPER);
+
+        // Draw pinned custom spawn marker on 2D map layers
+        if (layer != AtlasRaster.Layer.RELIEF_3D
+            && settings.option(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM) >= 0.5) {
+            double sx = settings.option(dev.stratafront.terrain.WorldOption.SPAWN_X);
+            double sz = settings.option(dev.stratafront.terrain.WorldOption.SPAWN_Z);
+            int pinX = MARGIN + mapWidth / 2 + (int) Math.round((sx - centerX) * mapWidth / span);
+            int pinY = MAP_TOP + mapHeight / 2 + (int) Math.round((sz - centerZ) * mapWidth / span);
+            if (pinX >= MARGIN + 2 && pinX < right - 2 && pinY >= MAP_TOP + 2 && pinY < bottom - 2) {
+                graphics.fill(pinX - 5, pinY - 1, pinX + 6, pinY + 2, 0xff152326);
+                graphics.fill(pinX - 1, pinY - 5, pinX + 2, pinY + 6, 0xff152326);
+                graphics.fill(pinX - 4, pinY, pinX + 5, pinY + 1, 0xffffd54f);
+                graphics.fill(pinX, pinY - 4, pinX + 1, pinY + 5, 0xffffd54f);
+                Component tag = Component.translatable("stratafront_wgo.editor.spawn_pinned", (int) sx, (int) sz);
+                int tw = font.width(tag);
+                int tx = Math.clamp(pinX + 6, MARGIN + 4, right - tw - 6);
+                int ty = Math.clamp(pinY - 10, MAP_TOP + 4, bottom - 14);
+                graphics.fill(tx - 2, ty - 1, tx + tw + 2, ty + 10, 0xc8152326);
+                graphics.text(font, tag, tx, ty, 0xffffd54f, false);
+            }
+        }
+
         if (!insideMap(mouseX, mouseY) || mouseX < mapX || mouseX >= mapX + drawnWidth ||
             mouseY < mapY || mouseY >= mapY + drawnHeight) {
             Component widthLabel = Component.translatable("stratafront_wgo.editor.width", (int) span);
@@ -709,6 +764,27 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (!presetChooser && event.button() == InputConstants.MOUSE_BUTTON_RIGHT
+            && insideMap(event.x(), event.y()) && rendered != null && layer != AtlasRaster.Layer.RELIEF_3D) {
+            AtlasRaster.View view = rendered.view();
+            int ix = mapIndex(event.x() - MARGIN, mapWidth, view.width());
+            int iz = mapIndex(event.y() - MAP_TOP, mapHeight, view.height());
+            int bx = view.blockX(ix + 0.5);
+            int bz = view.blockZ(iz + 0.5);
+            boolean alreadyPinned = settings.option(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM) >= 0.5;
+            double prevX = settings.option(dev.stratafront.terrain.WorldOption.SPAWN_X);
+            double prevZ = settings.option(dev.stratafront.terrain.WorldOption.SPAWN_Z);
+            double clearTol = span * 0.04;
+            if (alreadyPinned && Math.hypot(bx - prevX, bz - prevZ) <= clearTol) {
+                settings = settings.withOption(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM, 0);
+            } else {
+                settings = settings
+                    .withOption(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM, 1)
+                    .withOption(dev.stratafront.terrain.WorldOption.SPAWN_X, bx)
+                    .withOption(dev.stratafront.terrain.WorldOption.SPAWN_Z, bz);
+            }
+            return true;
+        }
         if (!presetChooser && event.button() == InputConstants.MOUSE_BUTTON_LEFT && insideMap(event.x(), event.y())) {
             mapDrag = true;
             mapPanning = false;

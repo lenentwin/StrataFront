@@ -86,6 +86,11 @@ public final class StrataLocateCommand {
         source.sendSuccess(() -> message("info", col.biome().id(), prov.name().toLowerCase(java.util.Locale.ROOT),
             col.height(), b.minY(), b.maxY() - 1, decimal(col.slope()), Math.round(uplift), decimal(incision),
             decimal(vInf)).withStyle(ChatFormatting.AQUA), false);
+        var report = SurfaceReport.sample(engine, source.getLevel().getSeed(), p.getX(), p.getZ());
+        source.sendSuccess(() -> message("surface", message("water_" + report.water()),
+            report.depth() > 0 ? Integer.toString(report.level()) : "—", report.depth(),
+            net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(report.material().getBlock()).toString(),
+            report.marineShore() ? message("yes") : message("no")).withStyle(ChatFormatting.AQUA), false);
         return 1;
     }
 

@@ -1,3 +1,5 @@
+import org.apache.tools.ant.filters.FixCrLfFilter
+
 plugins {
     id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
@@ -46,10 +48,15 @@ processResources {
     filesMatching('fabric.mod.json') {
         expand(version: project.version)
     }
+    filesMatching(['**/*.json', '**/*.mcmeta']) {
+        filter(FixCrLfFilter, eol: FixCrLfFilter.CrLf.newInstance('lf'), fixlast: false)
+    }
 }
 
 jar {
-    from('LICENSE')
+    from('LICENSE') {
+        filter(FixCrLfFilter, eol: FixCrLfFilter.CrLf.newInstance('lf'), fixlast: false)
+    }
     preserveFileTimestamps = false
     reproducibleFileOrder = true
 }

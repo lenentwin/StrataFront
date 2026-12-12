@@ -95,6 +95,13 @@ final class TerrainSettingsTest {
         TerrainSettings legacyEdited = legacy.withOption(WorldOption.COASTAL_PLATEAU_MAX, 0);
         assertEquals(TerrainSettings.LEGACY_ALGORITHM_VERSION, legacyEdited.algorithmVersion());
 
+        // Minimal preset JSON with only algorithm_version=1 decodes identical to current defaults
+        var minimalCurrent = new com.google.gson.JsonObject();
+        minimalCurrent.addProperty("algorithm_version", TerrainSettings.CURRENT_ALGORITHM_VERSION);
+        TerrainSettings fromMinimal = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, minimalCurrent)
+            .getOrThrow(IllegalStateException::new);
+        assertEquals(current, fromMinimal);
+
         // Negative algorithm versions are rejected
         var invalidObj = encoded.getAsJsonObject().deepCopy();
         invalidObj.addProperty("algorithm_version", -1);

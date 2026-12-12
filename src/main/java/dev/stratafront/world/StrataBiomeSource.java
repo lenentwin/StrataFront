@@ -27,7 +27,10 @@ public final class StrataBiomeSource extends BiomeSource {
     public static final MapCodec<StrataBiomeSource> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
         RegistryOps.<Biome, StrataBiomeSource>retrieveGetter(Registries.BIOME),
         TerrainSettings.CODEC.optionalFieldOf("settings").forGetter(source -> Optional.of(source.settings()))
-    ).apply(instance, (registry, settings) -> new StrataBiomeSource(registry, settings.orElse(TerrainSettings.defaults()))));
+    ).apply(instance, (registry, settings) -> new StrataBiomeSource(
+        registry,
+        settings.orElseGet(() -> TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.LEGACY_ALGORITHM_VERSION))
+    )));
 
     private final HolderGetter<Biome> registry;
     private final TerrainSettings settings;

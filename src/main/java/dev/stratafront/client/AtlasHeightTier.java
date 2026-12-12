@@ -12,7 +12,9 @@ enum AtlasHeightTier {
     DEEP("overworld_deep", -512, 1536),
     TALL("overworld_tall", -64, 2032),
     EXTENDED("overworld_extended", -256, 2032),
-    ABYSS_4K("overworld_abyss", -2032, 2032);
+    ABYSS_4K("overworld_abyss", -304, 3792),
+    TITAN_4K("overworld_titan", -64, 4032),
+    OLYMPUS_6K("overworld_olympus", -256, 5888);
 
     private final String dimensionPath;
     private final int minY;

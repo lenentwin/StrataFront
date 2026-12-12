@@ -157,7 +157,7 @@ public final class ForestDecorator {
         Map.entry("sparse_jungle", new Profile(TROPICAL, 0.35, JUNGLE, JUNGLE, OAK)),
         Map.entry("swamp", new Profile(FLOODPLAIN, 0.33, OAK)),
         Map.entry("mangrove_swamp", new Profile(FLOODPLAIN, 0.46, MANGROVE, MANGROVE, MANGROVE, OAK)),
-        Map.entry("cherry_grove", new Profile(ALPINE, 0.46, CHERRY)),
+        Map.entry("cherry_grove", new Profile(ALPINE, 0.22, CHERRY)),
         Map.entry("grove", new Profile(ALPINE, 0.39, SPRUCE)),
         Map.entry("river", new Profile(FLOODPLAIN, 0.08, OAK, BIRCH)),
         Map.entry("frozen_river", new Profile(ALPINE, 0.06, SPRUCE, BIRCH)),
@@ -168,7 +168,8 @@ public final class ForestDecorator {
         Map.entry("desert_oasis", new Profile(TROPICAL, 0.42, JUNGLE, JUNGLE, AZALEA)),
         Map.entry("bryce_hoodoos", new Profile(ALPINE, 0.09, SPRUCE, OAK)),
         Map.entry("yosemite_valley", new Profile(ANCIENT, 0.46, SPRUCE, OAK, BIRCH)),
-        Map.entry("tsingy_spires", new Profile(TROPICAL, 0.56, JUNGLE, JUNGLE, OAK))
+        Map.entry("tsingy_spires", new Profile(TROPICAL, 0.30, JUNGLE, JUNGLE, OAK)),
+        Map.entry("volcanic_caldera", new Profile(ALPINE, 0.04, SPRUCE, OAK))
     );
 
     static {
@@ -258,6 +259,9 @@ public final class ForestDecorator {
                     && column.height() >= TerrainEngine.SEA_LEVEL + 75
                     && ColumnBlocks.isSnowSurface(terrain, seed, column, x, z);
                 if (!snowSpruce && !ColumnBlocks.isTreePlantableSurface(terrain, seed, column, x, z, mangrove)) {
+                    continue;
+                }
+                if (column.biome() == BiomeKind.TSINGY_SPIRES && !isClearTsingyCanyonFloor(terrain, x, z, column)) {
                     continue;
                 }
                 if (isCutByCaveEntrance(terrain, column, x, z)
@@ -407,6 +411,22 @@ public final class ForestDecorator {
             return dx >= 0 ? Direction.EAST : Direction.WEST;
         }
         return dz >= 0 ? Direction.SOUTH : Direction.NORTH;
+    }
+
+    private static boolean isClearTsingyCanyonFloor(TerrainEngine terrain, int x, int z, TerrainEngine.Column center) {
+        if (terrain.tsingyLiftAt(x, z, center) >= 1.1) {
+            return false;
+        }
+        // Keep a 3-block navigable buffer around limestone spire walls so trunks & roots never choke canyon trails.
+        for (int[] off : new int[][]{{3, 0}, {-3, 0}, {0, 3}, {0, -3}}) {
+            int nx = x + off[0];
+            int nz = z + off[1];
+            TerrainEngine.Column nc = terrain.sample(nx, nz);
+            if (terrain.tsingyLiftAt(nx, nz, nc) >= 2.8) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isCutByCaveEntrance(TerrainEngine terrain, TerrainEngine.Column column, int x, int z) {

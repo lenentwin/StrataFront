@@ -3,6 +3,7 @@ package dev.stratafront;
 import dev.stratafront.clutter.ClutterBlocks;
 import dev.stratafront.world.StrataBiomeSource;
 import dev.stratafront.world.StrataGenerator;
+import dev.stratafront.world.StrataLocateCommand;
 import dev.stratafront.world.StrataOreBlocks;
 import dev.stratafront.world.TreeStudioGenerator;
 import dev.stratafront.wetland.WetlandBlocks;
@@ -39,6 +40,7 @@ public final class Stratafront implements ModInitializer {
         Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("terrain"), StrataGenerator.CODEC);
         Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("tree_studio"), TreeStudioGenerator.CODEC);
         TreeStudioGenerator.registerCommands();
+        StrataLocateCommand.register();
         LOGGER.info("Registered StrataFront: WorldGen Overhaul generator");
     }
 }

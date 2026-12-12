@@ -13,11 +13,13 @@ final class ReliefGrid {
     private final double[] coefficients = new double[16];
     private long cellX = Long.MIN_VALUE;
     private long cellZ;
+    private boolean crossesWaterline;
     private double height;
     private double slope;
 
     ReliefGrid(double scale, boolean mountainous) {
-        int terrainSpacing = scale <= 2.5 ? 4 : 2;
+        // Keep sub-3.5-block world sampling even on enlarged Alpine/Gigaphilia scales (eliminates coarse shoreline squares)
+        int terrainSpacing = scale > 1.8 ? 1 : (mountainous ? 2 : (scale <= 2.5 ? 4 : 2));
         // Lowlands have no narrow ridges or strata-controlled outcrops.
         spacing = mountainous ? terrainSpacing : terrainSpacing * 2;
         Arrays.fill(pointX, Long.MIN_VALUE);
@@ -49,6 +51,12 @@ final class ReliefGrid {
         double c = cubic(coefficients, 8, u);
         double d = cubic(coefficients, 12, u);
         height = cubic(a, b, c, d, v);
+        // A flat beach at exactly sea level makes every interpolated point on a
+        // mixed cell wet. Resolve the waterline per block, keeping the continuous
+        // grid gradient for materials. Lattice points already have exact heights.
+        if (crossesWaterline && (u != 0 || v != 0)) {
+            height = island.height(x, z);
+        }
         double dx = cubic(gradient(coefficients, 0, u), gradient(coefficients, 4, u),
             gradient(coefficients, 8, u), gradient(coefficients, 12, u), v);
         double m = monoSlope(a, b, c);
@@ -68,6 +76,7 @@ final class ReliefGrid {
     }
 
     private void loadCell(Island island, long x, long z) {
+        boolean wet = false, dry = false;
         for (int j = 0; j < 4; j++) {
             long row = z + j - 1;
             double a = point(island, x - 1, row);
@@ -76,6 +85,10 @@ final class ReliefGrid {
             double d = point(island, x + 2, row);
             // Monotone-bounded Hermite tangents preserve C1 smoothness on rolling terrain while
             // eliminating Catmull-Rom Gibbs ringing (4x4 sand ripples/sawtooth teeth) at cliff bases and coastlines.
+            if (j == 1 || j == 2) {
+                wet |= b < TerrainEngine.SEA_LEVEL || c < TerrainEngine.SEA_LEVEL;
+                dry |= b >= TerrainEngine.SEA_LEVEL || c >= TerrainEngine.SEA_LEVEL;
+            }
             double startSlope = monoSlope(a, b, c);
             double endSlope = monoSlope(b, c, d);
             coefficients[j * 4] = b;
@@ -83,6 +96,7 @@ final class ReliefGrid {
             coefficients[j * 4 + 2] = 3 * (c - b) - 2 * startSlope - endSlope;
             coefficients[j * 4 + 3] = 2 * (b - c) + startSlope + endSlope;
         }
+        crossesWaterline = wet && dry;
         cellX = x;
         cellZ = z;
     }

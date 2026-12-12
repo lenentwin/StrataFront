@@ -88,9 +88,9 @@ public final class MountainWaterfallDecorator {
         double cpz = cdx;
         long bits = s.bits();
 
-        double lowerRimOuter = s.lowerRadius() + 5.5;
-        double wallOuter = s.lowerRadius() + 28.0;
-        double upperRimOuter = s.upperRadius() + 9.0;
+        double lowerRimOuter = s.lowerRadius() + 20.0;
+        double wallOuter = s.lowerRadius() + 30.0;
+        double upperRimOuter = s.upperRadius() + 18.0;
         double phase1 = TerrainNoise.unit(TerrainNoise.mix(bits + 81L)) * Math.PI * 2.0;
         double phase2 = TerrainNoise.unit(TerrainNoise.mix(bits + 82L)) * Math.PI * 2.0;
         double cavePhase1 = TerrainNoise.unit(TerrainNoise.mix(bits + 83L)) * Math.PI * 2.0;
@@ -145,11 +145,69 @@ public final class MountainWaterfallDecorator {
                 boolean snowyUpper = ColumnBlocks.isSnowSurface(terrain, seed, terrain.sample(wx, wz), wx, wz);
 
                 // =========================================================================
-                // PART A: Lower Plunge-Pool Catch Lake (3x larger) + True 3D Rough Canyon Walls
+                // PART A: Upper Alpine Cirque Lake (3x larger, terraced natural shore, anchored foundation)
+                // Runs BEFORE the lower amphitheater 3D cutout so its front foundation face gets sculpted
+                // into a 3D craggy cliff rather than leaving a flat vertical dam wall!
+                // =========================================================================
+                if (inUpperZone && !inSpillway) {
+                    int uwY = s.upperWaterY();
+                    if (uDist <= s.upperRadius()) {
+                        double frac = Math.max(0.0, 1.0 - uDist / s.upperRadius());
+                        int depth = 4 + (int) Math.round(frac * 6.5);
+                        int bedY = Math.max(minY + 4, uwY - depth);
+                        // Anchor the upper lake floor solidly into the cliff/mountain below (ZERO floating undersides!)
+                        int baseY = Math.max(minY, Math.min(bedY - 6, Math.min(natTop - 2, s.lowerWaterY())));
+                        for (int y = baseY; y < bedY; y++) {
+                            chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, false));
+                        }
+                        chunk.setBlockState(pos.set(wx, bedY, wz), bedBlock(h));
+                        for (int y = bedY + 1; y <= uwY; y++) {
+                            chunk.setBlockState(pos.set(wx, y, wz), STATIC_WATER);
+                        }
+                        int clearTop = Math.min(maxY, Math.max(natTop + 2, uwY + 20));
+                        for (int y = uwY + 1; y <= clearTop; y++) {
+                            chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                        }
+                    } else if (!(along > 6.0 && lDist < s.lowerRadius() + 8.0)) {
+                        double rimN = 0.5 + 0.5 * TerrainNoise.simplex(bits + 61L, wx, wz, 8.0);
+                        double pastShore = uDist - s.upperRadius();
+                        double rimSpan = Math.max(1.0, upperRimOuter - s.upperRadius());
+                        double t = Math.min(1.0, Math.max(0.0, (pastShore - 2.5) / (rimSpan - 2.5)));
+                        double sCurve = t * t * (3.0 - 2.0 * t);
+                        int innerRim = uwY + 2 + (int) Math.round(rimN * 2.0);
+                        // Smooth continuous blend between lake shore rim and surrounding mountainside (zero floating balcony!)
+                        int targetY = pastShore <= 2.5
+                            ? innerRim
+                            : (int) Math.round(innerRim + (natTop - innerRim) * sCurve);
+                        if (natTop < targetY) {
+                            int fillFrom = Math.max(minY, Math.min(natTop - 2, s.lowerWaterY()));
+                            for (int y = fillFrom; y <= targetY; y++) {
+                                chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, pastShore < 4.0));
+                            }
+                            if (targetY >= minY) {
+                                chunk.setBlockState(pos.set(wx, targetY, wz),
+                                    snowyUpper ? SNOW_BLOCK : ((h & 3L) == 0L ? MOSS : rockBlock(h, targetY, pastShore < 4.0)));
+                            }
+                        } else if (natTop > targetY + 1) {
+                            // Uphill cirque bank slopes smoothly up into the mountain without an abrupt step
+                            for (int y = targetY + 1; y <= Math.min(maxY, natTop + 2); y++) {
+                                chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                            }
+                            if (targetY >= minY) {
+                                chunk.setBlockState(pos.set(wx, targetY, wz),
+                                    snowyUpper ? SNOW_BLOCK : rockBlock(h, targetY, pastShore < 4.0));
+                            }
+                        }
+                    }
+                }
+
+                // =========================================================================
+                // PART B: Lower Plunge-Pool Catch Lake + True 3D Rough Canyon & Back Cliff Walls
                 // =========================================================================
                 if (inLowerZone) {
                     int lwY = s.lowerWaterY();
-                    int clearTop = Math.min(maxY, Math.max(natTop + 2, s.upperWaterY() + 16));
+                    int uwY = s.upperWaterY();
+                    int clearTop = Math.min(maxY, Math.max(natTop + 2, inUpperZone ? uwY + 16 : lwY + 10));
 
                     // 1. Lower lake basin & watertight 360-degree mossy boulder dam rim
                     if (lDist <= s.lowerRadius() && along >= 0.4) {
@@ -166,58 +224,84 @@ public final class MountainWaterfallDecorator {
                         }
                     } else if (lDist <= lowerRimOuter && along >= 0.2) {
                         double rimN = 0.5 + 0.5 * TerrainNoise.simplex(bits + 51L, wx, wz, 8.5);
-                        int damTop = lwY + 2 + (int) Math.round(rimN * 3.0);
-                        int fillFrom = Math.max(minY, Math.min(natTop, lwY - 8));
-                        for (int y = fillFrom; y <= damTop; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, y >= damTop - 2));
-                        }
-                        if (lDist >= s.lowerRadius() + 1.0 && (h & 3L) != 0L) {
-                            chunk.setBlockState(pos.set(wx, damTop, wz),
-                                (h & 7L) == 0L ? MOSS : (rimN > 0.55 ? MOSSY_COBBLE : GRASS));
-                            if (damTop - 1 >= minY && (h & 7L) != 0L && rimN <= 0.55) {
-                                chunk.setBlockState(pos.set(wx, damTop - 1, wz), DIRT);
+                        double pastShore = lDist - s.lowerRadius();
+                        int innerDamTop = lwY + 2 + (int) Math.round(rimN * 2.5);
+                        // Smooth outer rock/talus embankment skirt so the dam blends seamlessly into downhill terrain!
+                        double blendT = Math.min(1.0, Math.max(0.0, (pastShore - 3.5) / (lowerRimOuter - s.lowerRadius() - 3.5)));
+                        blendT = blendT * blendT * (3.0 - 2.0 * blendT);
+                        int targetTop = pastShore <= 3.5
+                            ? innerDamTop
+                            : (int) Math.round(innerDamTop + (natTop - innerDamTop) * blendT);
+                        if (targetTop > natTop) {
+                            int fillFrom = Math.max(minY, natTop - 2);
+                            for (int y = fillFrom; y <= targetTop; y++) {
+                                chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, y >= targetTop - 2));
+                            }
+                            if (pastShore >= 1.2 && targetTop >= minY) {
+                                BlockState cap = blendT > 0.35 && !snowyUpper
+                                    ? ((h & 3L) == 0L ? MOSS : GRASS)
+                                    : ((h & 7L) == 0L ? MOSS : (rimN > 0.55 ? MOSSY_COBBLE : (snowyUpper ? SNOW_BLOCK : GRASS)));
+                                chunk.setBlockState(pos.set(wx, targetTop, wz), cap);
+                                if (cap == GRASS && targetTop - 1 >= minY) {
+                                    chunk.setBlockState(pos.set(wx, targetTop - 1, wz), DIRT);
+                                }
                             }
                         }
                     }
 
                     // 2. Truly 3D rough, stratified, overhanging amphitheater sky cutout above lwY
-                    boolean protectsUpperLake = uDist <= s.upperRadius() + 5.5;
-                    int protectFromY = s.upperWaterY() - 18;
-                    if (lDist <= s.lowerRadius() - 10.5 && along >= 4.5 && !protectsUpperLake) {
-                        // Deep interior of the huge lower lake is always open to the sky (fast path)
+                    // Both the radial canyon wall AND the waterfall back wall are 3D-modulated along Y
+                    // (ZERO flat vertical dam walls, ZERO vertical extrusion stripes, ZERO upper-lake undercut!).
+                    if (lDist <= s.lowerRadius() - 10.5 && along >= 22.0) {
+                        // Deep interior of the huge lower lake well clear of the back cliff (fast path)
                         for (int y = lwY + 1; y <= clearTop; y++) {
                             chunk.setBlockState(pos.set(wx, y, wz), AIR);
                         }
-                    } else if (along >= 0.4) {
+                    } else if (along >= -1.5) {
                         // 3D height-modulated rough cliff wall (sampled every 4 blocks in Y + per-block micro crag)
                         int startY = (lDist <= s.lowerRadius()) ? (lwY + 1) : (lwY + 5);
                         if (startY <= clearTop) {
                             double frontBias = along > s.lowerRadius() * 0.45 ? 5.5 : 0.0;
+                            boolean inUpperBasinFootprint = uDist <= s.upperRadius() + 2.8;
 
                             int sampleY0 = startY;
                             double r0 = roughWallRadius(s, bits, wx, wz, sampleY0, lwY, invDrop, phase1, phase2, frontBias);
+                            double b0 = roughBackWallAlong(s, bits, wx, wz, across, sampleY0, lwY, invDrop, phase1, phase2);
                             int sampleY1 = sampleY0 + 4;
                             double r1 = roughWallRadius(s, bits, wx, wz, sampleY1, lwY, invDrop, phase1, phase2, frontBias);
+                            double b1 = roughBackWallAlong(s, bits, wx, wz, across, sampleY1, lwY, invDrop, phase1, phase2);
 
-                            boolean prevAir = false;
-                            boolean prevSolid = true;
+                            BlockState belowStart = chunk.getBlockState(pos.set(wx, startY - 1, wz));
+                            boolean prevSolid = isSolidRockBlock(belowStart);
+                            boolean prevAir = belowStart.isAir();
                             for (int y = startY; y <= clearTop; y++) {
-                                if (protectsUpperLake && y >= protectFromY) break;
                                 if (y > sampleY1) {
                                     sampleY0 = sampleY1;
                                     r0 = r1;
+                                    b0 = b1;
                                     sampleY1 = sampleY0 + 4;
                                     r1 = roughWallRadius(s, bits, wx, wz, sampleY1, lwY, invDrop, phase1, phase2, frontBias);
+                                    b1 = roughBackWallAlong(s, bits, wx, wz, across, sampleY1, lwY, invDrop, phase1, phase2);
                                 }
                                 double fracY = (y - sampleY0) * 0.25;
                                 double smoothR = r0 + (r1 - r0) * fracY;
+                                double smoothBack = b0 + (b1 - b0) * fracY;
                                 double micro = (((TerrainNoise.mix(h ^ (y * 0x9e3779b97f4a7c15L)) & 15L) / 15.0) - 0.5) * 2.2;
-                                boolean carveAir = lDist < smoothR + micro;
+                                // Never breach the watertight upper lake basin or its immediate lip rock
+                                boolean protectLip = inUpperBasinFootprint && y >= uwY - 14 && y <= uwY + 4;
+                                boolean carveAir = !protectLip
+                                    && lDist < smoothR + micro
+                                    && along > smoothBack + micro * 0.65;
+
+                                BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
+                                boolean curSolid = isSolidRockBlock(cur);
 
                                 if (carveAir) {
-                                    chunk.setBlockState(pos.set(wx, y, wz), AIR);
-                                    // Decorate exposed horizontal rock ledges with moss / mossy cobble
-                                    if (prevSolid && y - 1 >= lwY + 2 && y <= natTop) {
+                                    if (!cur.isAir()) {
+                                        chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                                    }
+                                    // Decorate ONLY genuinely exposed solid rock ledges (never write moss into empty sky air!)
+                                    if (curSolid && prevSolid && y - 1 >= lwY + 2 && y <= Math.max(natTop, uwY + 4)) {
                                         long lh = h ^ (y * 0xbf58476d1ce4e5b9L);
                                         BlockState ledge = (lh & 3L) == 0L ? MOSS
                                             : ((lh & 3L) == 1L ? MOSSY_COBBLE : ((lh & 7L) == 2L ? TUFF : ANDESITE));
@@ -226,73 +310,26 @@ public final class MountainWaterfallDecorator {
                                     prevAir = true;
                                     prevSolid = false;
                                 } else {
-                                    // Natural overhang lip: occasionally hang a stalactite under carved rock shelves
-                                    if (prevAir && y <= natTop) {
+                                    // Natural overhang lip: hang a stalactite ONLY underneath real solid rock into real air
+                                    if (curSolid && prevAir && y <= Math.max(natTop, uwY + 4)) {
                                         long oh = h ^ (y * 0x94d049bb133111ebL);
                                         if ((oh & 7L) == 0L && y - 1 > lwY + 3) {
-                                            chunk.setBlockState(pos.set(wx, y - 1, wz), DRIPSTONE_TIP);
-                                        }
-                                    }
-                                    // Rough rock skin on freshly exposed cliff faces (avoid sterile terracotta stripes)
-                                    if (y <= natTop && lDist < smoothR + 3.2) {
-                                        BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
-                                        if (!cur.isAir() && cur.getBlock() != Blocks.WATER) {
-                                            long sh = h ^ (y * 0xd1b54a32d192ed03L);
-                                            if ((sh & 7L) == 0L) {
-                                                chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, y < lwY + 28));
+                                            BlockState below = chunk.getBlockState(pos.set(wx, y - 1, wz));
+                                            if (below.isAir()) {
+                                                chunk.setBlockState(pos.set(wx, y - 1, wz), DRIPSTONE_TIP);
                                             }
                                         }
                                     }
-                                    prevAir = false;
-                                    prevSolid = true;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // =========================================================================
-                // PART B: Upper Alpine Cirque Lake (3x larger, terraced natural shore)
-                // =========================================================================
-                if (inUpperZone && !inSpillway) {
-                    int uwY = s.upperWaterY();
-                    if (uDist <= s.upperRadius()) {
-                        double frac = Math.max(0.0, 1.0 - uDist / s.upperRadius());
-                        int depth = 4 + (int) Math.round(frac * 6.5);
-                        int bedY = Math.max(minY + 4, uwY - depth);
-                        int baseY = Math.max(minY, bedY - 6);
-                        for (int y = baseY; y < bedY; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, false));
-                        }
-                        chunk.setBlockState(pos.set(wx, bedY, wz), bedBlock(h));
-                        for (int y = bedY + 1; y <= uwY; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), STATIC_WATER);
-                        }
-                        int clearTop = Math.min(maxY, Math.max(natTop + 2, uwY + 20));
-                        for (int y = uwY + 1; y <= clearTop; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), AIR);
-                        }
-                    } else {
-                        double rimN = 0.5 + 0.5 * TerrainNoise.simplex(bits + 61L, wx, wz, 8.0);
-                        double pastShore = uDist - s.upperRadius();
-                        int minRim = uwY + 2 + (int) Math.round(rimN * 2.5);
-                        if (natTop < minRim && pastShore <= 5.5) {
-                            int fillFrom = Math.max(minY, Math.min(natTop, uwY - 7));
-                            for (int y = fillFrom; y <= minRim; y++) {
-                                chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, false));
-                            }
-                            if (snowyUpper) {
-                                chunk.setBlockState(pos.set(wx, minRim, wz), SNOW_BLOCK);
-                            }
-                        } else if (natTop > uwY + 5) {
-                            int stepCap = uwY + 3 + (int) Math.round(pastShore * 1.45 + rimN * 3.0);
-                            if (natTop > stepCap) {
-                                for (int y = stepCap + 1; y <= Math.min(maxY, natTop + 2); y++) {
-                                    chunk.setBlockState(pos.set(wx, y, wz), AIR);
-                                }
-                                if (stepCap >= minY) {
-                                    chunk.setBlockState(pos.set(wx, stepCap, wz),
-                                        snowyUpper ? SNOW_BLOCK : rockBlock(h, stepCap, pastShore < 3.0));
+                                    // Rough rock skin on freshly exposed cliff faces (only on real solid blocks)
+                                    boolean nearFace = lDist < smoothR + 3.2 || along > smoothBack - 3.2;
+                                    if (curSolid && y <= Math.max(natTop, uwY + 4) && nearFace) {
+                                        long sh = h ^ (y * 0xd1b54a32d192ed03L);
+                                        if ((sh & 3L) == 0L) {
+                                            chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, y < lwY + 32 || Math.abs(across) < s.fallHalfWidth() + 10));
+                                        }
+                                    }
+                                    prevAir = cur.isAir();
+                                    prevSolid = curSolid;
                                 }
                             }
                         }
@@ -305,7 +342,7 @@ public final class MountainWaterfallDecorator {
                 if (inSpillway) {
                     int uwY = s.upperWaterY();
                     int bedY = uwY - 2;
-                    int baseY = Math.max(minY, bedY - 5);
+                    int baseY = along <= 0.6 ? Math.max(minY, Math.min(bedY - 6, s.lowerWaterY() + 8)) : Math.max(minY, bedY - 5);
                     for (int y = baseY; y <= bedY; y++) {
                         chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, y == bedY));
                     }
@@ -410,6 +447,35 @@ public final class MountainWaterfallDecorator {
         return s.lowerRadius() + flare + strata + billow;
     }
 
+    /**
+     * 3D-sculpted concave cliff face behind the waterfall curtain:
+     * curves forward into rugged flanking buttresses, steps out into a natural talus foot near the plunge pool,
+     * and carries multi-octave 3D rock billows & horizontal ledges (eliminates flat dam-wall planes).
+     */
+    private static double roughBackWallAlong(MountainWaterfalls.Site s, long bits,
+                                             int wx, int wz, double across, int y,
+                                             int lwY, double invDrop,
+                                             double phase1, double phase2) {
+        double t = Math.max(0.0, Math.min(1.0, (y - lwY) * invDrop));
+        double absAcross = Math.abs(across);
+        // Concave amphitheater curve wrapping naturally around the waterfall curtain
+        double sideCurve = Math.min(14.0, (across * across) * 0.015);
+        // Outward-sloping geological talus foot at the bottom (prevents undercutting & grounds the cliff solidly)
+        double sideWeight = Math.min(1.0, absAcross / Math.max(4.0, s.fallHalfWidth() + 3.0));
+        double footButtress = (1.0 - t) * (1.0 - t) * 6.5 * sideWeight;
+        // 3D height-shifted rock crags + stepped horizontal strata ledges
+        double billow = TerrainNoise.simplex(bits + 75L, wx + y * 0.40, wz - y * 0.36, 15.0) * 4.8
+            + TerrainNoise.simplex(bits + 76L, wx - y * 0.68, wz + y * 0.60, 6.8) * 2.4;
+        double strata = 2.3 * Math.sin(y * 0.14 + phase1) + 1.2 * Math.sin(y * 0.36 + phase2);
+        // Keep the central waterfall chute unobstructed while still giving its immediate rock cheeks craggy relief
+        double curtainZone = 1.0 - Math.min(1.0, Math.max(0.0, (absAcross - s.fallHalfWidth() - 0.8) / 5.5));
+        double rawAlong = 1.2 + sideCurve + footButtress + (billow + strata) * (0.32 + 0.68 * (1.0 - curtainZone));
+        if (curtainZone > 0.65) {
+            return Math.min(rawAlong, 0.55);
+        }
+        return rawAlong;
+    }
+
     private static void carveLakeCaveTunnel(ChunkAccess chunk, MountainWaterfalls.Site s,
                                             int wx, int wz, double caveAlong, double caveAcrossRaw,
                                             double p1, double p2, long bits, long h,
@@ -491,6 +557,14 @@ public final class MountainWaterfallDecorator {
                 chunk.setBlockState(pos.set(wx, ceilY, wz), GLOW_LICHEN_CEIL);
             }
         }
+    }
+
+    private static boolean isSolidRockBlock(BlockState state) {
+        return !state.isAir()
+            && state.getBlock() != Blocks.WATER
+            && state.getBlock() != Blocks.LAVA
+            && state.getBlock() != Blocks.POINTED_DRIPSTONE
+            && state.getBlock() != Blocks.GLOW_LICHEN;
     }
 
     private static BlockState rockBlock(long h, int y, boolean mossy) {

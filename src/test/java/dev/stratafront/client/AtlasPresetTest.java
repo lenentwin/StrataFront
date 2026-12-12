@@ -89,11 +89,38 @@ final class AtlasPresetTest {
     }
 
     @Test
-    void gigaphiliaUsesFull4kHeightBounds() {
+    void gigaphiliaUsesPost2032Sky4kHeightBoundsAndColossalPeaks() throws Exception {
         var tier = AtlasPreset.GIGAPHILIA.heightTier();
-        assertEquals(-2032, tier.minY());
-        assertEquals(2032, tier.maxY());
-        assertEquals(4064, tier.height());
+        assertEquals(-304, tier.minY());
+        assertEquals(3792, tier.maxY());
+        assertEquals(4096, tier.height());
+
+        // Verify GIGAPHILIA actually drives colossal alpine peaks way above vanilla Y=2032!
+        TerrainEngine engine = new TerrainEngine(42L, AtlasPreset.GIGAPHILIA.settings(), tier.toWorldBounds());
+        int maxY = 0;
+        for (int z = -14000; z <= 14000; z += 360) {
+            for (int x = -14000; x <= 14000; x += 360) {
+                int h = engine.sample(x, z).height();
+                if (h > maxY) maxY = h;
+            }
+        }
+        System.out.println("GigaphiliaSkyAudit maxPeakY=" + maxY);
+        assertTrue(maxY > 2500, "Gigaphilia 4K Sky must generate colossal peaks above Y=2500, got " + maxY);
+        assertTrue(maxY <= 3775, "Gigaphilia peaks must remain safely under +3792 ceiling, got " + maxY);
+
+        // Verify shareable SF1: preset code round-trip with pinned spawn coordinates
+        TerrainSettings custom = AtlasPreset.GIGAPHILIA.settings()
+            .withOption(WorldOption.SPAWN_CUSTOM, 1)
+            .withOption(WorldOption.SPAWN_X, 1234)
+            .withOption(WorldOption.SPAWN_Z, -5678);
+        String code = AtlasPresetLibrary.encodeShareCode(custom);
+        assertTrue(code.startsWith("SF1:"), "Share code must start with SF1:");
+        assertEquals(custom, AtlasPresetLibrary.decodeShareCode(code));
+
+        // Verify 3D Atlas Relief layer renders cleanly
+        var raster = AtlasRaster.render(engine, new AtlasRaster.View(0, 0, 12000, 96, 64, AtlasRaster.Layer.RELIEF_3D), () -> false);
+        assertNotNull(raster);
+        assertEquals(96 * 64, raster.pixels().length);
     }
 
     @Test

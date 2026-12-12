@@ -434,6 +434,6 @@ enum AtlasParameter {
                 this == SHORELINE_BLEND ? value : n.shorelineBlend(),
                 this == REED_DENSITY ? value : n.reedDensity(),
                 this == LOTUS_DENSITY ? value : n.lotusDensity(),
-                this == LITTORAL_DENSITY ? value : n.littoralDensity()), s.options(), s.waterfalls(), s.caves());
+                this == LITTORAL_DENSITY ? value : n.littoralDensity()), s.options(), s.waterfalls(), s.caves(), s.algorithmVersion());
     }
 }

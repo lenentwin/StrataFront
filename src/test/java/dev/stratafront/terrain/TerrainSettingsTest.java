@@ -63,4 +63,41 @@ final class TerrainSettingsTest {
         assertFalse(CaveSettings.CaveControl.MEGACAVERN_PILLAR_CHANCE.accepts(1.5));
         assertFalse(CaveSettings.CaveControl.MEGACAVERN_PILLAR_CHANCE.accepts(Double.NaN));
     }
+
+    @Test
+    void algorithmVersionPersistsAndLegacySettingsDecodeWithoutVersion() {
+        TerrainSettings current = TerrainSettings.defaults();
+        assertEquals(TerrainSettings.CURRENT_ALGORITHM_VERSION, current.algorithmVersion());
+        assertFalse(current.isLegacyAlgorithmVersion());
+
+        JsonElement encoded = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, current)
+            .getOrThrow(IllegalStateException::new);
+        assertEquals(
+            TerrainSettings.CURRENT_ALGORITHM_VERSION,
+            encoded.getAsJsonObject().get("algorithm_version").getAsInt(),
+            "Encoded settings must always record algorithm_version even for defaults"
+        );
+
+        TerrainSettings roundTripped = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, encoded)
+            .getOrThrow(IllegalStateException::new);
+        assertEquals(current, roundTripped);
+
+        // Legacy world/preset JSON missing algorithm_version decodes cleanly with LEGACY_ALGORITHM_VERSION (0)
+        var legacyObj = encoded.getAsJsonObject().deepCopy();
+        legacyObj.remove("algorithm_version");
+        TerrainSettings legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, legacyObj)
+            .getOrThrow(IllegalStateException::new);
+        assertEquals(TerrainSettings.LEGACY_ALGORITHM_VERSION, legacy.algorithmVersion());
+        assertTrue(legacy.isLegacyAlgorithmVersion());
+        assertTrue(legacy.sameParametersAs(current));
+
+        // Modifying options preserves legacy algorithmVersion instead of silently rewriting it
+        TerrainSettings legacyEdited = legacy.withOption(WorldOption.COASTAL_PLATEAU_MAX, 0);
+        assertEquals(TerrainSettings.LEGACY_ALGORITHM_VERSION, legacyEdited.algorithmVersion());
+
+        // Negative algorithm versions are rejected
+        var invalidObj = encoded.getAsJsonObject().deepCopy();
+        invalidObj.addProperty("algorithm_version", -1);
+        assertTrue(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, invalidObj).error().isPresent());
+    }
 }

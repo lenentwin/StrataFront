@@ -1,11 +1,14 @@
 package dev.stratafront.client;
 
 import dev.stratafront.terrain.TerrainEngine;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.stream.IntStream;
 
 final class AtlasRaster {
     enum Layer {
-        BIOMES, HEIGHT, RIVERS, RELIEF_3D
+        BIOMES, HEIGHT, RIVERS, WATER_DEPTH, SLOPE, PROVINCES, RELIEF_3D
     }
 
     record View(double x, double z, double span, int width, int height, Layer layer) {
@@ -22,9 +25,14 @@ final class AtlasRaster {
         }
     }
 
-    record Raster(View view, int[] pixels, TerrainEngine.Column[] columns) {
+    record Raster(View view, int[] pixels, TerrainEngine.Column[] columns,
+                  TerrainEngine.GeologicalProvince[] provinces) {
         TerrainEngine.Column at(int x, int z) {
             return columns[z * (view.width() + 1) + x];
+        }
+
+        TerrainEngine.GeologicalProvince provinceAt(int x, int z) {
+            return provinces == null ? null : provinces[z * (view.width() + 1) + x];
         }
     }
 
@@ -37,32 +45,106 @@ final class AtlasRaster {
     private static final int RIVER = 0x76dce2;
     private static final int LAKE = 0x5baea3;
 
+    static double horizontalDistance(int x1, int z1, int x2, int z2) {
+        return Math.hypot((double) x2 - x1, (double) z2 - z1);
+    }
+
+    static String formatTeleportCommand(int x, int y, int z) {
+        return "/tp @s " + x + " " + y + " " + z;
+    }
+
+    static int slopeDegrees(double slope) {
+        return (int) Math.round(Math.toDegrees(Math.atan(Math.max(0.0, slope))));
+    }
+
+    static String provinceKey(TerrainEngine.GeologicalProvince province) {
+        return "province." + province.name().toLowerCase(Locale.ROOT);
+    }
+
     static Raster render(TerrainEngine terrain, View view, BooleanSupplier canceled) {
         int width = view.width();
         int height = view.height();
         int stride = width + 1;
         TerrainEngine.Column[] columns = new TerrainEngine.Column[stride * (height + 1)];
-        for (int z = 0; z <= height; z++) {
-            if (canceled.getAsBoolean()) return null;
-            int bz = view.blockZ(z + 0.5);
-            for (int x = 0; x <= width; x++) {
-                columns[z * stride + x] = terrain.sample(view.blockX(x + 0.5), bz);
+        TerrainEngine.GeologicalProvince[] provinces =
+            view.layer() == Layer.PROVINCES ? new TerrainEngine.GeologicalProvince[stride * (height + 1)] : null;
+        AtomicBoolean aborted = new AtomicBoolean(false);
+        IntStream.rangeClosed(0, height).parallel().forEach(z -> {
+            if (aborted.get() || canceled.getAsBoolean()) {
+                aborted.set(true);
+                return;
             }
+            int bz = view.blockZ(z + 0.5);
+            int rowOff = z * stride;
+            for (int x = 0; x <= width; x++) {
+                int bx = view.blockX(x + 0.5);
+                columns[rowOff + x] = terrain.sample(bx, bz);
+                if (provinces != null) {
+                    provinces[rowOff + x] = terrain.geologicalProvinceAt(bx, bz);
+                }
+            }
+        });
+        if (aborted.get() || canceled.getAsBoolean()) return null;
+        return shade(terrain, view, columns, provinces, canceled);
+    }
+
+    /** Instant layer re-colorization reusing already-sampled columns from the current map viewport. */
+    static Raster recolor(Raster existing, TerrainEngine terrain, Layer newLayer) {
+        View old = existing.view();
+        View next = new View(old.x(), old.z(), old.span(), old.width(), old.height(), newLayer);
+        TerrainEngine.GeologicalProvince[] provinces = existing.provinces();
+        if (newLayer == Layer.PROVINCES && provinces == null) {
+            int width = next.width();
+            int height = next.height();
+            int stride = width + 1;
+            provinces = new TerrainEngine.GeologicalProvince[stride * (height + 1)];
+            TerrainEngine.GeologicalProvince[] outProv = provinces;
+            IntStream.rangeClosed(0, height).parallel().forEach(z -> {
+                int bz = next.blockZ(z + 0.5);
+                int rowOff = z * stride;
+                for (int x = 0; x <= width; x++) {
+                    outProv[rowOff + x] = terrain.geologicalProvinceAt(next.blockX(x + 0.5), bz);
+                }
+            });
+        } else if (newLayer != Layer.PROVINCES) {
+            provinces = null;
         }
+        return shade(terrain, next, existing.columns(), provinces, () -> false);
+    }
+
+    private static Raster shade(TerrainEngine terrain, View view, TerrainEngine.Column[] columns,
+                                TerrainEngine.GeologicalProvince[] provinces, BooleanSupplier canceled) {
+        int width = view.width();
+        int height = view.height();
+        int stride = width + 1;
         int[] pixels = new int[width * height];
         if (view.layer() == Layer.RELIEF_3D) {
             render3D(pixels, columns, width, height, stride, view, terrain);
-            return new Raster(view, pixels, columns);
+            return new Raster(view, pixels, columns, null);
         }
         for (int z = 0; z < height; z++) {
+            if ((z & 15) == 0 && canceled.getAsBoolean()) return null;
+            int rowOff = z * stride;
+            int pixOff = z * width;
             for (int x = 0; x < width; x++) {
-                TerrainEngine.Column c = columns[z * stride + x];
-                int dx = columns[z * stride + x + 1].height() - c.height();
-                int dz = columns[(z + 1) * stride + x].height() - c.height();
-                pixels[z * width + x] = color(c, dx, dz, view);
+                TerrainEngine.Column c = columns[rowOff + x];
+                TerrainEngine.Column cx = columns[rowOff + x + 1];
+                TerrainEngine.Column cz = columns[rowOff + stride + x];
+                int dx = cx.height() - c.height();
+                int dz = cz.height() - c.height();
+                if (provinces != null) {
+                    TerrainEngine.GeologicalProvince p = provinces[rowOff + x];
+                    boolean border = p != provinces[rowOff + x + 1] || p != provinces[rowOff + stride + x];
+                    pixels[pixOff + x] = provinceColor(c, p, border, dx, dz, view);
+                } else if (view.layer() == Layer.WATER_DEPTH) {
+                    double shadow = Math.clamp((dx + dz * 0.85) / Math.max(1.0, view.step()) * 0.48, -0.37, 0.36);
+                    pixels[pixOff + x] = waterDepthColor(c, cx, cz, shadow);
+                } else {
+                    pixels[pixOff + x] = color(c, dx, dz, view);
+                }
             }
         }
-        return new Raster(view, pixels, columns);
+        return new Raster(view, pixels, columns, provinces);
     }
 
     /** Back-to-front tilted 3D relief projection with sky gradient, atmospheric haze, snow & volcano calderas. */
@@ -123,9 +205,33 @@ final class AtlasRaster {
         }
     }
 
+    private static int provinceColor(TerrainEngine.Column c, TerrainEngine.GeologicalProvince province,
+                                     boolean border, int dx, int dz, View view) {
+        int base = switch (province) {
+            case ALPINE_GRANITE -> 0x8d99ae;
+            case DOLOMITE_LIMESTONE -> 0xe5dfc5;
+            case RED_OROGEN -> 0xc86d51;
+            case BASALT_SHIELD -> 0x4f5675;
+            case SLATE_HIGHLANDS -> 0x52796f;
+        };
+        int y = c.height();
+        if (c.waterLevel() > y) {
+            int tinted = blend(base, 0x10283c, 0.74);
+            if (border) tinted = blend(tinted, 0x09141d, 0.35);
+            return 0xff000000 | tinted;
+        }
+        double shadow = Math.clamp((dx + dz * 0.85) / Math.max(1.0, view.step()) * 0.46, -0.35, 0.34);
+        int shaded = shadow >= 0 ? blend(base, 0xfff4d8, shadow) : blend(base, 0x122230, -shadow);
+        if (border) shaded = blend(shaded, 0x11191d, 0.36);
+        return 0xff000000 | shaded;
+    }
+
     private static int color(TerrainEngine.Column c, int dx, int dz, View view) {
         int y = c.height();
-        double shadow = Math.clamp((dx + dz * 0.85) / view.step() * 0.48, -0.37, 0.36);
+        double shadow = Math.clamp((dx + dz * 0.85) / Math.max(1.0, view.step()) * 0.48, -0.37, 0.36);
+        if (view.layer() == Layer.SLOPE) {
+            return slopeColor(c, shadow);
+        }
         int color;
         if (c.waterLevel() > y) {
             boolean ocean = c.waterLevel() == TerrainEngine.SEA_LEVEL && c.riverInfluence() < 0.32;
@@ -150,6 +256,58 @@ final class AtlasRaster {
             default -> throw new AssertionError(view.layer());
         }
         return 0xff000000 | (shadow >= 0 ? blend(color, 0xfff0cc, shadow) : blend(color, 0x12283b, -shadow));
+    }
+
+    private static int waterDepthColor(TerrainEngine.Column c, TerrainEngine.Column cx,
+                                       TerrainEngine.Column cz, double shadow) {
+        int y = c.height();
+        if (c.waterLevel() <= y) {
+            int land = blend(0x3a4339, 0x7b8072, (y - 63.0) / 950.0);
+            double s = shadow * 0.55;
+            return 0xff000000 | (s >= 0 ? blend(land, 0xe8e4d8, s) : blend(land, 0x151e20, -s));
+        }
+        int depth = c.waterLevel() - y;
+        int bathy;
+        if (depth <= 4) {
+            bathy = blend(0x9bf5ea, 0x3ec2cc, depth / 4.0);
+        } else if (depth <= 20) {
+            bathy = blend(0x3ec2cc, 0x1e6e9e, (depth - 4.0) / 16.0);
+        } else if (depth <= 65) {
+            bathy = blend(0x1e6e9e, 0x0f2f5c, (depth - 20.0) / 45.0);
+        } else {
+            bathy = blend(0x0f2f5c, 0x061024, (depth - 65.0) / 70.0);
+        }
+        if (c.waterfall()) {
+            bathy = blend(bathy, 0xe8fffa, 0.70);
+        } else {
+            int depthX = cx.waterLevel() > cx.height() ? cx.waterLevel() - cx.height() : 0;
+            int depthZ = cz.waterLevel() > cz.height() ? cz.waterLevel() - cz.height() : 0;
+            int band = depth / 15;
+            if ((depthX > 0 && depthX / 15 != band) || (depthZ > 0 && depthZ / 15 != band)) {
+                bathy = blend(bathy, 0xffffff, 0.16);
+            }
+        }
+        return 0xff000000 | bathy;
+    }
+
+    private static int slopeColor(TerrainEngine.Column c, double shadow) {
+        if (c.waterLevel() > c.height()) {
+            int depth = c.waterLevel() - c.height();
+            return 0xff000000 | blend(0x274c61, 0x142838, depth / 60.0);
+        }
+        double s = Math.max(0.0, c.slope());
+        int ramp;
+        if (s < 0.25) {
+            ramp = blend(0x2d6a4f, 0x74c69d, s / 0.25);
+        } else if (s < 0.50) {
+            ramp = blend(0x95d5b2, 0xe9c46a, (s - 0.25) / 0.25);
+        } else if (s < 0.85) {
+            ramp = blend(0xe9c46a, 0xe76f51, (s - 0.50) / 0.35);
+        } else {
+            ramp = blend(0xe76f51, 0x9b2226, (s - 0.85) / 0.65);
+        }
+        double lit = shadow * 0.40;
+        return 0xff000000 | (lit >= 0 ? blend(ramp, 0xfff4d6, lit) : blend(ramp, 0x161f29, -lit));
     }
 
     private static int blend(int from, int to, double weight) {

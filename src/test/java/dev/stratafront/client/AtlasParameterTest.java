@@ -37,6 +37,23 @@ final class AtlasParameterTest {
                 "Round-trip mismatch for " + parameter.name());
         }
 
+        for (AtlasRaster.Layer layer : AtlasRaster.Layer.values()) {
+            String suffix = layer.name().toLowerCase(java.util.Locale.ROOT);
+            String layerKey = "stratafront_wgo.editor.layer." + suffix;
+            String legendKey = "stratafront_wgo.editor.legend." + suffix;
+            assertTrue(en.has(layerKey), "Missing en_us translation for " + layerKey);
+            assertTrue(ru.has(layerKey), "Missing ru_ru translation for " + layerKey);
+            assertTrue(en.has(legendKey), "Missing en_us translation for " + legendKey);
+            assertTrue(ru.has(legendKey), "Missing ru_ru translation for " + legendKey);
+        }
+
+        for (dev.stratafront.terrain.TerrainEngine.GeologicalProvince province :
+            dev.stratafront.terrain.TerrainEngine.GeologicalProvince.values()) {
+            String key = "stratafront_wgo.editor." + AtlasRaster.provinceKey(province);
+            assertTrue(en.has(key), "Missing en_us translation for " + key);
+            assertTrue(ru.has(key), "Missing ru_ru translation for " + key);
+        }
+
         for (String extraKey : new String[]{
             "stratafront_wgo.command.algorithm_version",
             "stratafront_wgo.command.algorithm_legacy",
@@ -46,7 +63,20 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.preset_restore_backup",
             "stratafront_wgo.editor.search_hint",
             "stratafront_wgo.editor.search_return",
-            "stratafront_wgo.editor.search_no_results"
+            "stratafront_wgo.editor.search_no_results",
+            "stratafront_wgo.editor.layer_compact",
+            "stratafront_wgo.editor.layer_prev",
+            "stratafront_wgo.editor.layer_next",
+            "stratafront_wgo.editor.measure",
+            "stratafront_wgo.editor.measure.help",
+            "stratafront_wgo.editor.measure_distance",
+            "stratafront_wgo.editor.measure_distance_km",
+            "stratafront_wgo.editor.copy_coords",
+            "stratafront_wgo.editor.copy_coords.help",
+            "stratafront_wgo.editor.coords_copied",
+            "stratafront_wgo.editor.water_depth",
+            "stratafront_wgo.editor.slope_value",
+            "stratafront_wgo.editor.province_label"
         }) {
             assertTrue(en.has(extraKey), "Missing en_us translation for " + extraKey);
             assertTrue(ru.has(extraKey), "Missing ru_ru translation for " + extraKey);

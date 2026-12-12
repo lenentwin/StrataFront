@@ -81,6 +81,29 @@ final class AtlasParameterSearchTest {
                         int totalPages = (p.tab().parameters().size() + l.fit() - 1) / l.fit();
                         assertTrue(page >= 0 && page < totalPages, "Invalid page " + page + " for " + p);
                     }
+                    // Verify A01 layer bar and 4-button map footer never overlap or overflow mapWidth
+                    var layerBar = AtlasParameterSearch.computeLayerBar(
+                        AtlasParameterSearch.MARGIN, l.mapWidth(), AtlasRaster.Layer.values().length);
+                    assertFalse(layerBar.slots().isEmpty());
+                    int prevRight = AtlasParameterSearch.MARGIN - 1;
+                    for (var slot : layerBar.slots()) {
+                        assertTrue(slot.width() >= 20, "Layer slot too narrow at " + vp[0] + "x" + vp[1]);
+                        assertTrue(slot.x() > prevRight, "Layer slot overlap at " + vp[0] + "x" + vp[1]);
+                        prevRight = slot.x() + slot.width();
+                    }
+                    assertTrue(prevRight <= AtlasParameterSearch.MARGIN + l.mapWidth(),
+                        "Layer bar overflow at " + vp[0] + "x" + vp[1]);
+
+                    var footer = AtlasParameterSearch.computeMapFooter(AtlasParameterSearch.MARGIN, l.mapWidth());
+                    var fSlots = List.of(footer.center(), footer.measure(), footer.copy(), footer.cancel());
+                    int fPrev = AtlasParameterSearch.MARGIN - 1;
+                    for (var slot : fSlots) {
+                        assertTrue(slot.width() >= 36, "Footer slot too narrow at " + vp[0] + "x" + vp[1]);
+                        assertTrue(slot.x() > fPrev, "Footer slot overlap at " + vp[0] + "x" + vp[1]);
+                        fPrev = slot.x() + slot.width();
+                    }
+                    assertTrue(fPrev <= AtlasParameterSearch.MARGIN + l.mapWidth(),
+                        "Footer overflow at " + vp[0] + "x" + vp[1]);
                 }
             }
         }

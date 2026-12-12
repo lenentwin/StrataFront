@@ -2,12 +2,14 @@ package dev.stratafront.world;
 
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import dev.stratafront.Stratafront;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WorldBounds;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
@@ -24,8 +26,8 @@ import net.minecraft.world.level.biome.Climate;
 public final class StrataBiomeSource extends BiomeSource {
     public static final MapCodec<StrataBiomeSource> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
         RegistryOps.<Biome, StrataBiomeSource>retrieveGetter(Registries.BIOME),
-        TerrainSettings.CODEC.optionalFieldOf("settings", TerrainSettings.defaults()).forGetter(StrataBiomeSource::settings)
-    ).apply(instance, StrataBiomeSource::new));
+        TerrainSettings.CODEC.optionalFieldOf("settings").forGetter(source -> Optional.of(source.settings()))
+    ).apply(instance, (registry, settings) -> new StrataBiomeSource(registry, settings.orElse(TerrainSettings.defaults()))));
 
     private final HolderGetter<Biome> registry;
     private final TerrainSettings settings;
@@ -97,6 +99,12 @@ public final class StrataBiomeSource extends BiomeSource {
             resolvePendingDimension();
             cached = cachedTerrain;
             if (cached == null || cached.seed() != seed) {
+                if (settings.isLegacyAlgorithmVersion()) {
+                    Stratafront.LOGGER.info(
+                        "Loaded legacy StrataFront world without algorithm_version; existing chunks are preserved unchanged and newly generated chunks use algorithm v{}.",
+                        TerrainSettings.CURRENT_ALGORITHM_VERSION
+                    );
+                }
                 cached = new SeededTerrain(seed, new TerrainEngine(seed, settings, bounds));
                 cachedTerrain = cached;
             }

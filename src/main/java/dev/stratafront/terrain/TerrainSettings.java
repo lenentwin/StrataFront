@@ -16,11 +16,19 @@ import static dev.stratafront.terrain.TerrainSettings.NumberCodecs.*;
 
 public record TerrainSettings(double temperature, double humidity, double erosion, double scale,
                               double mountains, Map<BiomeKind, BiomeRule> biomeRules, Landscape landscape,
-                              double fieldShrubDensity, NaturalSettings natural, Map<String, Double> options, Optional<WaterfallSettings> waterfalls, CaveSettings caves) {
+                              double fieldShrubDensity, NaturalSettings natural, Map<String, Double> options,
+                              Optional<WaterfallSettings> waterfalls, CaveSettings caves, int algorithmVersion) {
+    /** Sentinel for legacy worlds/presets created before algorithm_version was recorded. */
+    public static final int LEGACY_ALGORITHM_VERSION = 0;
+    /** Current StrataFront terrain algorithm schema version stamped onto newly created worlds. */
+    public static final int CURRENT_ALGORITHM_VERSION = 1;
+
     private static final Map<String, BiomeKind> BIOMES_BY_KEY = Arrays.stream(BiomeKind.values())
         .collect(Collectors.toUnmodifiableMap(BiomeKind::key, Function.identity()));
     private static final BiomeRule STANDARD = new BiomeRule(1, 1, 1, 0, 0);
     private static final TerrainSettings DEFAULTS = new TerrainSettings(0, 0, 0.55, 2.0, 1700.0 / 1500.0, Map.of(), Landscape.defaults(), 0.85);
+    private static final Codec<Integer> VERSION_CODEC = Codec.INT.validate(value -> value >= 0
+        ? DataResult.success(value) : DataResult.error(() -> "Expected a non-negative algorithm version"));
 
     public static final Codec<TerrainSettings> CODEC = RecordCodecBuilder.create(instance -> instance.group(
         FINITE.optionalFieldOf("temperature", 0.0).forGetter(TerrainSettings::temperature),
@@ -36,7 +44,8 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         Codec.unboundedMap(Codec.STRING, FINITE).optionalFieldOf("world_options", Map.of())
             .forGetter(TerrainSettings::options),
         WaterfallSettings.CODEC.optionalFieldOf("waterfalls").forGetter(TerrainSettings::waterfalls),
-        CaveSettings.CODEC.optionalFieldOf("caves", CaveSettings.DEFAULTS).forGetter(TerrainSettings::caves)
+        CaveSettings.CODEC.optionalFieldOf("caves", CaveSettings.DEFAULTS).forGetter(TerrainSettings::caves),
+        VERSION_CODEC.optionalFieldOf("algorithm_version").forGetter(settings -> Optional.of(settings.algorithmVersion()))
     ).apply(instance, TerrainSettings::fromSerialized));
 
     public TerrainSettings {
@@ -44,6 +53,15 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         options = Map.copyOf(options);
         Objects.requireNonNull(landscape);
         Objects.requireNonNull(natural);
+        if (algorithmVersion < 0) throw new IllegalArgumentException("algorithmVersion must be >= 0");
+    }
+
+    public TerrainSettings(double temperature, double humidity, double erosion, double scale,
+                           double mountains, Map<BiomeKind, BiomeRule> biomeRules, Landscape landscape,
+                           double fieldShrubDensity, NaturalSettings natural, Map<String, Double> options,
+                           Optional<WaterfallSettings> waterfalls, CaveSettings caves) {
+        this(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, natural,
+            options, waterfalls, caves, CURRENT_ALGORITHM_VERSION);
     }
 
     public TerrainSettings(double temperature, double humidity, double erosion, double scale,
@@ -83,11 +101,26 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         else updated.put(option.key(), value);
         Optional<WaterfallSettings> syncedWaterfalls = waterfalls.map(w -> w.withWorldOption(option, value));
         return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules,
-            landscape, fieldShrubDensity, natural, updated, syncedWaterfalls, caves);
+            landscape, fieldShrubDensity, natural, updated, syncedWaterfalls, caves, algorithmVersion);
     }
 
     public static TerrainSettings defaults() {
         return DEFAULTS;
+    }
+
+    public boolean isLegacyAlgorithmVersion() {
+        return algorithmVersion == LEGACY_ALGORITHM_VERSION;
+    }
+
+    public TerrainSettings withAlgorithmVersion(int updated) {
+        if (updated == algorithmVersion) return this;
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules,
+            landscape, fieldShrubDensity, natural, options, waterfalls, caves, updated);
+    }
+
+    public boolean sameParametersAs(TerrainSettings other) {
+        if (other == null) return false;
+        return withAlgorithmVersion(other.algorithmVersion).equals(other);
     }
 
     public BiomeRule rule(BiomeKind biome) {
@@ -102,19 +135,19 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         } else {
             updated.put(biome, rule);
         }
-        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, updated, landscape, fieldShrubDensity, natural, options, waterfalls, caves);
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, updated, landscape, fieldShrubDensity, natural, options, waterfalls, caves, algorithmVersion);
     }
 
     public TerrainSettings withLandscape(Landscape updated) {
-        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules, updated, fieldShrubDensity, natural, options, waterfalls, caves);
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules, updated, fieldShrubDensity, natural, options, waterfalls, caves, algorithmVersion);
     }
 
     public TerrainSettings withCaves(CaveSettings updated) {
-        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, natural, options, waterfalls, updated);
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, natural, options, waterfalls, updated, algorithmVersion);
     }
 
     public TerrainSettings withWaterfalls(WaterfallSettings updated) {
-        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, natural, options, Optional.of(updated), caves);
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, natural, options, Optional.of(updated), caves, algorithmVersion);
     }
 
     double effectiveScale() {
@@ -129,7 +162,9 @@ public record TerrainSettings(double temperature, double humidity, double erosio
 
     private static TerrainSettings fromSerialized(double temperature, double humidity, double erosion, double scale,
                                                    double mountains, Map<String, BiomeRule> rules, Landscape landscape,
-                                                   double fieldShrubDensity, NaturalSettings natural, Map<String, Double> options, Optional<WaterfallSettings> waterfalls, CaveSettings caves) {
+                                                   double fieldShrubDensity, NaturalSettings natural, Map<String, Double> options,
+                                                   Optional<WaterfallSettings> waterfalls, CaveSettings caves,
+                                                   Optional<Integer> algorithmVersion) {
         EnumMap<BiomeKind, BiomeRule> parsed = new EnumMap<>(BiomeKind.class);
         rules.forEach((key, rule) -> {
             BiomeKind biome = BIOMES_BY_KEY.get(key);
@@ -137,7 +172,8 @@ public record TerrainSettings(double temperature, double humidity, double erosio
                 parsed.put(biome, rule);
             }
         });
-        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, parsed, landscape, fieldShrubDensity, natural, options, waterfalls, caves);
+        return new TerrainSettings(temperature, humidity, erosion, scale, mountains, parsed, landscape, fieldShrubDensity,
+            natural, options, waterfalls, caves, algorithmVersion.orElse(LEGACY_ALGORITHM_VERSION));
     }
 
     public record BiomeRule(double weight, double stretchX, double stretchZ, double temperature, double humidity) {

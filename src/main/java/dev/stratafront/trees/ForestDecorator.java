@@ -7,6 +7,7 @@ import dev.stratafront.clutter.GroundClutterBlock;
 import dev.stratafront.clutter.SandDriftBlock;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.world.ColumnBlocks;
+import dev.stratafront.world.StructurePlacementRules;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -205,16 +206,29 @@ public final class ForestDecorator {
         if (landscape.forestDensity() > 0) {
             placeGrid(chunk, terrain, seed, FOREST_GRID, TreeShapes.REACH, landscape.forestDensity(), 0, structureBoxes);
         }
-        FieldShrubs.place(chunk, terrain, seed);
+        FieldShrubs.place(chunk, terrain, seed, structureBoxes);
     }
 
     private static boolean blockedByStructure(List<BoundingBox> boxes, int x, int y, int z) {
         if (boxes.isEmpty()) return false;
         for (int i = 0; i < boxes.size(); i++) {
             BoundingBox b = boxes.get(i);
-            if (x >= b.minX() - 4 && x <= b.maxX() + 4
-                && z >= b.minZ() - 4 && z <= b.maxZ() + 4
-                && y >= b.minY() - 6 && y <= b.maxY() + 10) {
+            if (StructurePlacementRules.withinBox(
+                b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ(),
+                x, y, z, 5, 6, 10)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean insideStructureVoxel(List<BoundingBox> boxes, int x, int y, int z) {
+        if (boxes.isEmpty()) return false;
+        for (int i = 0; i < boxes.size(); i++) {
+            BoundingBox b = boxes.get(i);
+            if (StructurePlacementRules.withinBox(
+                b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ(),
+                x, y, z, 1, 1, 1)) {
                 return true;
             }
         }
@@ -289,10 +303,13 @@ public final class ForestDecorator {
                         || chunk.isOutsideBuildHeight(blockY)) {
                         continue;
                     }
+                    if (insideStructureVoxel(structureBoxes, blockX, blockY, blockZ)) {
+                        continue;
+                    }
                     boolean leaves = voxel.material() == TreeShapes.Material.LEAVES;
                     if (voxel.isRoot() && plant.wood() != MANGROVE) {
                         placeGroundedRootVoxel(chunk, terrain, plant.wood(), rotation, plant.foliage(), voxel,
-                            x, y, z, blockX, blockY, blockZ, position);
+                            x, y, z, blockX, blockY, blockZ, structureBoxes, position);
                         continue;
                     }
                     position.set(blockX, blockY, blockZ);
@@ -314,6 +331,7 @@ public final class ForestDecorator {
                             for (int dy = 1; dy <= maxDrop; dy++) {
                                 int py = blockY - dy;
                                 if (chunk.isOutsideBuildHeight(py)) break;
+                                if (insideStructureVoxel(structureBoxes, blockX, py, blockZ)) break;
                                 position.set(blockX, py, blockZ);
                                 BlockState prev = chunk.getBlockState(position);
                                 if (isReplaceableSurface(prev) || prev.is(Blocks.WATER)) {
@@ -325,7 +343,7 @@ public final class ForestDecorator {
                 }
                 if (plant.wood() != MANGROVE && column.slope() > 0.22
                     && x >= minX - 2 && x <= maxX + 2 && z >= minZ - 2 && z <= maxZ + 2) {
-                    placeWorldSlopeRoots(chunk, terrain, plant.wood(), x, y, z, minX, maxX, minZ, maxZ);
+                    placeWorldSlopeRoots(chunk, terrain, plant.wood(), x, y, z, minX, maxX, minZ, maxZ, structureBoxes);
                 }
             }
         }
@@ -338,9 +356,11 @@ public final class ForestDecorator {
     private static void placeGroundedRootVoxel(ChunkAccess chunk, TerrainEngine terrain, TreeShapes.Wood wood,
                                                int rotation, int foliage, TreeShapes.Voxel voxel,
                                                int trunkX, int trunkY, int trunkZ,
-                                               int bx, int origY, int bz, BlockPos.MutableBlockPos pos) {
+                                               int bx, int origY, int bz,
+                                               List<BoundingBox> structureBoxes, BlockPos.MutableBlockPos pos) {
         int colGround = terrain.sample(bx, bz).height();
         int groundTop = colGround + 1;
+        if (insideStructureVoxel(structureBoxes, bx, groundTop, bz)) return;
         int drop = origY - groundTop; // >0 = downhill air gap; <0 = uphill bank
         int radial = Math.max(Math.abs(bx - trunkX), Math.abs(bz - trunkZ));
 
@@ -496,7 +516,8 @@ public final class ForestDecorator {
 
     private static void placeWorldSlopeRoots(ChunkAccess chunk, TerrainEngine terrain, TreeShapes.Wood wood,
                                              int originX, int originY, int originZ,
-                                             int minX, int maxX, int minZ, int maxZ) {
+                                             int minX, int maxX, int minZ, int maxZ,
+                                             List<BoundingBox> structureBoxes) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (Direction dir : Direction.Plane.HORIZONTAL) {
             int dx = dir.getStepX();
@@ -517,6 +538,7 @@ public final class ForestDecorator {
                 for (int dy = 1; dy <= maxDrop; dy++) {
                     int by = originY - dy;
                     if (chunk.isOutsideBuildHeight(by)) break;
+                    if (insideStructureVoxel(structureBoxes, rx, by, rz)) break;
                     pos.set(rx, by, rz);
                     BlockState prev = chunk.getBlockState(pos);
                     if (isReplaceableSurface(prev) || prev.is(Blocks.WATER)) {
@@ -528,7 +550,8 @@ public final class ForestDecorator {
                 }
             }
             int footY = originY - maxDrop;
-            if (footInChunk && !chunk.isOutsideBuildHeight(footY)) {
+            if (footInChunk && !chunk.isOutsideBuildHeight(footY)
+                && !insideStructureVoxel(structureBoxes, footX, footY, footZ)) {
                 if (terrain.sample(footX, footZ).height() == footY - 1) {
                     pos.set(footX, footY, footZ);
                     BlockState prev = chunk.getBlockState(pos);

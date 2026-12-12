@@ -44,6 +44,8 @@ final class RiverReach {
     private boolean springPool;
     private int fallStation = -1;
     final double flow;
+    // Assigned once after the network solves the downstream water levels.
+    RiverDelta delta;
 
     RiverReach(double x, double z, double endX, double endZ, double startX, double startZ, double endTangentX,
                double endTangentZ, double startWidth, double endWidth,

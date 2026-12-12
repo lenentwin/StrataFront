@@ -242,6 +242,11 @@ final class Drainage {
         index = indexedSegments.length == 0 ? null : index(0, indexedSegments.length, true);
         checkWaterfallClearance();
         lakes = lakeSurvey.index(island, RiverNetwork.solve(island, settings, segments, downstream, lakeSurvey));
+        for (int i = 0; i < segments.length; i++) {
+            if (segments[i] != null && downstream[i] >= 0 && downstream[downstream[i]] < 0) {
+                segments[i].delta = RiverDelta.survey(island, segments[i], scale);
+            }
+        }
         List<SourcePoint> buried = new ArrayList<>();
         for (RiverReach reach : indexedSegments) {
             if (!reach.isHeadwater()) continue;
@@ -670,6 +675,12 @@ final class Drainage {
 
 
         boolean covers = segment.coversStation(t, x, z);
+        if (segment.delta != null && covers && tunnel == 0 && height >= SEA && height < SEA + 1
+                && distance < 0.75 && bedOffset < 0) {
+            double raised = segment.delta.deposit(x, z, bedOffset);
+            bedOffset = lerp(raised, bedOffset, smoother(0.52, 0.75, distance));
+            if (bedOffset >= 0) core = false;
+        }
         if (!Double.isNaN(match.surface)) {
             double floodplain = smooth(0.94, 1.17, distance) * influence;
             double valley = floodplain * incision * (1 - 0.36 * bend) * lerp(0.44, 1, influence) * (1 + terraces * match.bench);

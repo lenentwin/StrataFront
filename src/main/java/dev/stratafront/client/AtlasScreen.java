@@ -318,7 +318,7 @@ public final class AtlasScreen extends Screen {
         for (int row = 0; row < perPage && row + presetPage * perPage < customPresets.size(); row++) {
             var preset = customPresets.get(row + presetPage * perPage);
             Component title = Component.literal(font.plainSubstrByWidth(preset.name(), gridWidth - 14));
-            button(x0, 107 + row * 22, gridWidth, title, () -> loadPreset(preset.settings()))
+            button(x0, 107 + row * 22, gridWidth, title, () -> loadPreset(preset.preset()))
                 .setTooltip(Tooltip.create(Component.literal(preset.name())));
         }
         presetNavigation(x0, gridWidth, lastPage);
@@ -372,7 +372,7 @@ public final class AtlasScreen extends Screen {
 
     private void copyShareCode() {
         try {
-            String code = AtlasPresetLibrary.encodeShareCode(settings);
+            String code = AtlasPresetLibrary.encodeShareCode(settings, heightTier);
             minecraft.keyboardHandler.setClipboard(code);
             presetStatus = label("preset_code_copied");
         } catch (IOException error) {
@@ -383,14 +383,9 @@ public final class AtlasScreen extends Screen {
     private void pasteShareCode() {
         try {
             String raw = minecraft.keyboardHandler.getClipboard();
-            TerrainSettings decoded = AtlasPresetLibrary.decodeShareCode(raw);
-            settings = decoded;
-            drafts.clear();
-            invalid.clear();
-            selectedPreset = detectPreset(settings, heightTier);
+            var decoded = AtlasPresetLibrary.decodeShareCode(raw);
             presetStatus = label("preset_code_loaded");
-            requestMap();
-            rebuildWidgets();
+            loadPreset(decoded);
         } catch (IOException error) {
             presetStatus = label("preset_code_invalid");
         }
@@ -399,7 +394,7 @@ public final class AtlasScreen extends Screen {
     private void savePreset() {
         if (!invalid.isEmpty() || !AtlasPresetLibrary.validName(presetName.strip())) return;
         try {
-            var result = presetLibrary.saveNew(presetName, settings);
+            var result = presetLibrary.saveNew(presetName, settings, heightTier);
             if (result.isEmpty()) {
                 presetStatus = label("preset_duplicate");
                 return;
@@ -425,9 +420,10 @@ public final class AtlasScreen extends Screen {
         rebuildWidgets();
     }
 
-    private void loadPreset(TerrainSettings updated) {
-        settings = updated;
-        selectedPreset = detectPreset(updated, heightTier);
+    private void loadPreset(AtlasPresetLibrary.Preset preset) {
+        settings = preset.settings();
+        heightTier = preset.resolveHeight(heightTier);
+        selectedPreset = detectPreset(settings, heightTier);
         drafts.clear();
         invalid.clear();
         presetChooser = false;

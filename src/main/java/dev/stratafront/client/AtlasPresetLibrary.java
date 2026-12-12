@@ -41,14 +41,14 @@ final class AtlasPresetLibrary {
         if (Files.notExists(file)) return List.of();
         try (var reader = Files.newBufferedReader(file)) {
             var root = JsonParser.parseReader(reader).getAsJsonObject();
-            if (root.get("version").getAsInt() != 1) throw new IOException("Unsupported preset library version");
+            int version = root.get("version").getAsInt();
+            if (version != 1 && version != 2) throw new IOException("Unsupported preset library version");
             var entries = new ArrayList<Entry>();
             for (JsonElement value : root.getAsJsonArray("presets")) {
                 JsonObject item = value.getAsJsonObject();
                 String name = item.get("name").getAsString();
                 if (!validName(name) || contains(entries, name)) throw new IOException("Invalid or duplicate preset name");
-                TerrainSettings settings = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, item.get("settings")).getOrThrow();
-                entries.add(new Entry(name, settings));
+                entries.add(new Entry(name, readPreset(item, version == 2 && item.has("height_tier"))));
             }
             return List.copyOf(entries);
         } catch (RuntimeException error) {
@@ -56,20 +56,19 @@ final class AtlasPresetLibrary {
         }
     }
 
-    Optional<List<Entry>> saveNew(String name, TerrainSettings settings) throws IOException {
+    Optional<List<Entry>> saveNew(String name, TerrainSettings settings, AtlasHeightTier tier) throws IOException {
         name = name.strip();
         if (!validName(name)) throw new IllegalArgumentException("Invalid preset name");
         List<Entry> entries = new ArrayList<>(read());
         if (contains(entries, name)) return Optional.empty();
-        entries.add(new Entry(name, settings));
+        entries.add(new Entry(name, new Preset(settings, Optional.of(tier))));
 
         var root = new JsonObject();
-        root.addProperty("version", 1);
+        root.addProperty("version", 2);
         var values = new JsonArray(entries.size());
         for (Entry entry : entries) {
-            var item = new JsonObject();
+            var item = writePreset(entry.preset());
             item.addProperty("name", entry.name());
-            item.add("settings", TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, entry.settings()).getOrThrow());
             values.add(item);
         }
         root.add("presets", values);
@@ -94,22 +93,49 @@ final class AtlasPresetLibrary {
         return !name.isBlank() && name.length() <= MAX_NAME_LENGTH && name.codePoints().noneMatch(Character::isISOControl);
     }
 
-    /** Encodes a full {@link TerrainSettings} preset into a compact shareable {@code SF1:...} clipboard string. */
-    static String encodeShareCode(TerrainSettings settings) throws IOException {
-        JsonElement tree = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, settings).getOrThrow();
+    // A missing tier means a legacy preset. Preserve the active height on load,
+    // including entries carried over from a version 1 library during the next save.
+    record Preset(TerrainSettings settings, Optional<AtlasHeightTier> heightTier) {
+        AtlasHeightTier resolveHeight(AtlasHeightTier active) {
+            return heightTier.orElse(active);
+        }
+    }
+
+    private static JsonObject writePreset(Preset preset) throws IOException {
+        var item = new JsonObject();
+        item.add("settings", TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, preset.settings()).result()
+            .orElseThrow(() -> new IOException("Invalid terrain settings")));
+        preset.heightTier().ifPresent(tier -> item.addProperty("height_tier", tier.dimensionPath()));
+        return item;
+    }
+
+    private static Preset readPreset(JsonObject item, boolean requireTier) throws IOException {
+        Optional<AtlasHeightTier> tier = Optional.empty();
+        if (requireTier) {
+            String id = item.get("height_tier").getAsString();
+            AtlasHeightTier match = AtlasHeightTier.fromDimensionPath(id);
+            if (!match.dimensionPath().equals(id)) throw new IOException("Unknown height tier");
+            tier = Optional.of(match);
+        }
+        var settings = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, item.getAsJsonObject("settings")).getOrThrow();
+        return new Preset(settings, tier);
+    }
+
+    static String encodeShareCode(TerrainSettings settings, AtlasHeightTier tier) throws IOException {
+        var tree = writePreset(new Preset(settings, Optional.of(tier)));
         byte[] utf8 = tree.toString().getBytes(StandardCharsets.UTF_8);
         var out = new ByteArrayOutputStream();
         try (var gz = new GZIPOutputStream(out)) {
             gz.write(utf8);
         }
-        return "SF1:" + Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray());
+        return "SF2:" + Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray());
     }
 
-    /** Decodes a shareable {@code SF1:...} preset code back into {@link TerrainSettings}. */
-    static TerrainSettings decodeShareCode(String raw) throws IOException {
+    static Preset decodeShareCode(String raw) throws IOException {
         if (raw == null) throw new IOException("Empty preset code");
         String trimmed = raw.strip();
-        if (!trimmed.startsWith("SF1:")) throw new IOException("Missing SF1: prefix");
+        boolean legacy = trimmed.startsWith("SF1:");
+        if (!legacy && !trimmed.startsWith("SF2:")) throw new IOException("Unknown share code");
         try {
             byte[] compressed = Base64.getUrlDecoder().decode(trimmed.substring(4));
             byte[] utf8;
@@ -117,7 +143,12 @@ final class AtlasPresetLibrary {
                 utf8 = gz.readAllBytes();
             }
             JsonElement parsed = JsonParser.parseString(new String(utf8, StandardCharsets.UTF_8));
-            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, parsed).getOrThrow();
+            if (legacy) {
+                var old = new JsonObject();
+                old.add("settings", parsed);
+                return readPreset(old, false);
+            }
+            return readPreset(parsed.getAsJsonObject(), true);
         } catch (RuntimeException e) {
             throw new IOException("Invalid StrataFront preset share code", e);
         }
@@ -127,5 +158,5 @@ final class AtlasPresetLibrary {
         return entries.stream().anyMatch(entry -> entry.name().equalsIgnoreCase(name));
     }
 
-    record Entry(String name, TerrainSettings settings) {}
+    record Entry(String name, Preset preset) {}
 }

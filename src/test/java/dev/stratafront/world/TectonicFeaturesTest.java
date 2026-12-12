@@ -201,4 +201,15 @@ final class TectonicFeaturesTest {
         assertTrue(maxH > 2200, "Expected Titan 4K world to generate peaks well above Y=2032, got maxH=" + maxH);
         assertTrue(maxH <= 4010, "Peaks must remain safely below 4032 ceiling, got " + maxH);
     }
+
+    @Test
+    void undergroundStrongholdsAreExemptFromSurfaceTerrainRejection() {
+        assertTrue(StructurePlacementRules.isExemptSurfaceStructure("stronghold"),
+            "Strongholds use step=surface_structures in vanilla MC 26.3 and must never be rejected by surface bury checks");
+        assertTrue(StructurePlacementRules.isExemptSurfaceStructure("monument"));
+        assertTrue(StructurePlacementRules.isExemptSurfaceStructure("shipwreck"));
+        assertFalse(StructurePlacementRules.isExemptSurfaceStructure("village_plains"));
+        assertFalse(StructurePlacementRules.isExemptSurfaceStructure("pillager_outpost"));
+        assertFalse(StructurePlacementRules.isExemptSurfaceStructure("desert_pyramid"));
+    }
 }

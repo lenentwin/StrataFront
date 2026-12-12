@@ -63,6 +63,7 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 public final class StrataGenerator extends ChunkGenerator {
@@ -245,7 +246,7 @@ public final class StrataGenerator extends ChunkGenerator {
                 groundOceanMonument(terrain, start);
                 continue;
             }
-            if (isExemptSurfaceStructure(path)) continue;
+            if (StructurePlacementRules.isExemptSurfaceStructure(path)) continue;
             if (!fitsSurfaceTerrain(terrain, start, path)) {
                 if (rejected == null) rejected = new ArrayList<>(2);
                 rejected.add(structure);
@@ -320,14 +321,6 @@ public final class StrataGenerator extends ChunkGenerator {
         if (y > 0) { var h = StrataOreBlocks.hostOf(section.getBlockState(x, y - 1, z)); if (h != null) return h; }
         if (y < 15) { var h = StrataOreBlocks.hostOf(section.getBlockState(x, y + 1, z)); if (h != null) return h; }
         return null;
-    }
-
-    private static boolean isExemptSurfaceStructure(String path) {
-        return path.equals("buried_treasure")
-            || path.equals("monument")
-            || path.equals("ruined_portal_ocean")
-            || path.startsWith("shipwreck")
-            || path.startsWith("ocean_ruin");
     }
 
     /**
@@ -498,7 +491,8 @@ public final class StrataGenerator extends ChunkGenerator {
                 int cz = pos.z() + dz;
                 if (!level.hasChunk(cx, cz)) continue;
                 List<StructureStart> starts = structures.startsForStructure(
-                    cx, cz, s -> s.step() == GenerationStep.Decoration.SURFACE_STRUCTURES);
+                    cx, cz, s -> s.step() == GenerationStep.Decoration.SURFACE_STRUCTURES
+                        && s.terrainAdaptation() != TerrainAdjustment.BURY);
                 for (StructureStart start : starts) {
                     if (!start.isValid() || !seen.add(start)) continue;
                     for (StructurePiece piece : start.getPieces()) {

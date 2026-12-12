@@ -30,6 +30,11 @@ final class AtlasPresetLibrary {
     static final int MAX_PRESET_BYTES = 512 * 1024;
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private final Path file;
+    private boolean backupWriteFailed;
+
+    boolean backupWriteFailed() {
+        return backupWriteFailed;
+    }
 
     AtlasPresetLibrary(Path file) {
         this.file = file;
@@ -44,6 +49,12 @@ final class AtlasPresetLibrary {
     }
 
     List<Entry> read() throws IOException {
+        if (Files.notExists(file)) {
+            if (Files.isRegularFile(backupFile())) {
+                throw new IOException("Missing primary preset library. Restore the backup before editing.");
+            }
+            return List.of();
+        }
         List<Entry> entries = readFrom(file);
         if (Files.exists(file) && Files.notExists(backupFile())) {
             try {
@@ -75,7 +86,6 @@ final class AtlasPresetLibrary {
     }
 
     private static List<Entry> readFrom(Path source) throws IOException {
-        if (Files.notExists(source)) return List.of();
         try (var reader = Files.newBufferedReader(source)) {
             var root = JsonParser.parseReader(reader).getAsJsonObject();
             int version = root.get("version").getAsInt();
@@ -145,7 +155,9 @@ final class AtlasPresetLibrary {
         for (int n = 2; n < 10_000; n++) {
             String suffix = " (" + n + ")";
             int maxStem = MAX_NAME_LENGTH - suffix.length();
-            String prefix = stem.length() > maxStem ? stem.substring(0, maxStem).stripTrailing() : stem;
+            int end = Math.min(maxStem, stem.length());
+            if (end > 0 && Character.isHighSurrogate(stem.charAt(end - 1))) end--;
+            String prefix = stem.substring(0, end).stripTrailing();
             if (prefix.isBlank()) prefix = "Preset";
             String candidate = prefix + suffix;
             if (validName(candidate) && !contains(entries, candidate)) {
@@ -157,7 +169,15 @@ final class AtlasPresetLibrary {
 
     private void writeWithBackup(List<Entry> entries) throws IOException {
         writeAtomically(file, entries);
-        writeAtomically(backupFile(), entries);
+        // The primary file is already committed. Reporting a failed edit here would
+        // leave stale UI entries and turn a retry into a second mutation.
+        try {
+            writeAtomically(backupFile(), entries);
+            backupWriteFailed = false;
+        } catch (IOException error) {
+            backupWriteFailed = true;
+            System.getLogger("StrataFront").log(System.Logger.Level.WARNING, "Could not refresh preset backup", error);
+        }
     }
 
     private static void writeAtomically(Path target, List<Entry> entries) throws IOException {
@@ -170,7 +190,7 @@ final class AtlasPresetLibrary {
             values.add(item);
         }
         root.add("presets", values);
-        Path parent = target.getParent();
+        Path parent = target.toAbsolutePath().getParent();
         if (parent != null) Files.createDirectories(parent);
         Path temporary = Files.createTempFile(parent, "stratafront_wgo-presets-", ".tmp");
         try {
@@ -188,7 +208,9 @@ final class AtlasPresetLibrary {
     }
 
     static boolean validName(String name) {
-        return !name.isBlank() && name.length() <= MAX_NAME_LENGTH && name.codePoints().noneMatch(Character::isISOControl);
+        return name != null && !name.isBlank() && name.length() <= MAX_NAME_LENGTH
+            && name.codePoints().noneMatch(c -> Character.isISOControl(c)
+                || c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE);
     }
 
     // A missing tier means a legacy preset. Preserve the active height on load,

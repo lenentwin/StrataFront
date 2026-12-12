@@ -148,6 +148,41 @@ final class AtlasPresetLibraryTest {
         assertEquals("corrupt-primary", Files.readString(path));
     }
 
+    @Test
+    void missingPrimaryCannotOverwriteTheOnlyBackup() throws IOException {
+        var path = temp.resolve("missing.json");
+        var library = new AtlasPresetLibrary(path);
+        var original = library.saveNew("Keep", TerrainSettings.defaults(), AtlasHeightTier.DEEP).orElseThrow();
+        Files.move(path, temp.resolve("offline.json"));
+        var backup = Files.readAllBytes(library.backupFile());
+        assertTrue(library.canRestoreBackup());
+        assertThrows(IOException.class, () -> library.saveNew("New", TerrainSettings.defaults(), AtlasHeightTier.STANDARD));
+        assertArrayEquals(backup, Files.readAllBytes(library.backupFile()));
+        assertEquals(original, library.restoreLastValid());
+        assertEquals(original, library.read());
+    }
+
+    @Test
+    void failedBackupDoesNotLeaveUiBehindCommittedPrimary() throws IOException {
+        var library = new AtlasPresetLibrary(temp.resolve("readonly.json"));
+        Files.createDirectory(library.backupFile());
+        Files.writeString(library.backupFile().resolve("keep.txt"), "preserve");
+        var saved = library.saveNew("Saved", TerrainSettings.defaults(), AtlasHeightTier.STANDARD).orElseThrow();
+        assertTrue(library.backupWriteFailed());
+        assertEquals(saved, library.read());
+        assertEquals("preserve", Files.readString(library.backupFile().resolve("keep.txt")));
+    }
+
+    @Test
+    void duplicateDoesNotSplitSurrogatePair() throws IOException {
+        var library = new AtlasPresetLibrary(temp.resolve("unicode.json"));
+        String name = "a".repeat(43) + "🌲é";
+        library.saveNew(name, TerrainSettings.defaults(), AtlasHeightTier.TALL).orElseThrow();
+        var copy = library.duplicate(name);
+        assertEquals("a".repeat(43) + " (2)", copy.getLast().name());
+        assertEquals(copy, library.read());
+    }
+
     static String compressed(String text) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var gzip = new GZIPOutputStream(bytes)) {

@@ -604,5 +604,6 @@
   "stratafront_wgo.editor.legend.slope.short": "Равнина → обрыв",
   "stratafront_wgo.editor.legend.provinces.short": "Геопровинции",
   "stratafront_wgo.editor.legend.water_depth.short": "Мель → шельф → глубина",
-  "stratafront_wgo.editor.legend.relief_3d.short": "Объёмный рельеф"
+  "stratafront_wgo.editor.legend.relief_3d.short": "Объёмный рельеф",
+  "stratafront_wgo.editor.preset_backup_warning": "Изменения сохранены. Обновить резервную копию не удалось."
 }

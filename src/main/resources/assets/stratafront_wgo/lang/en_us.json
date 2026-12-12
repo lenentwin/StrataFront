@@ -604,5 +604,6 @@
   "stratafront_wgo.editor.legend.slope.short": "Flat → cliffs",
   "stratafront_wgo.editor.legend.provinces.short": "Rock provinces",
   "stratafront_wgo.editor.legend.water_depth.short": "Shoal → shelf → deep",
-  "stratafront_wgo.editor.legend.relief_3d.short": "3D terrain"
+  "stratafront_wgo.editor.legend.relief_3d.short": "3D terrain",
+  "stratafront_wgo.editor.preset_backup_warning": "Saved changes. The backup could not be updated."
 }

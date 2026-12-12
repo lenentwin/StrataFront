@@ -543,5 +543,13 @@
   "stratafront_wgo.command.found": "[StrataFront] %s (%s бл.)  ",
   "stratafront_wgo.command.cancel": "Поиск отменён.",
   "stratafront_wgo.command.idle": "Нет активного поиска.",
-  "stratafront_wgo.command.info": "[StrataFront] Биом %s | Провинция %s | Поверхность Y=%s (от %s до %s) | Уклон %s | Подъём %s | Кулуар %s | Вулкан %s"
+  "stratafront_wgo.command.info": "[StrataFront] Биом %s | Провинция %s | Поверхность Y=%s (от %s до %s) | Уклон %s | Подъём %s | Кулуар %s | Вулкан %s",
+  "stratafront_wgo.command.surface": "Генератор | Вода %s | Уровень Y=%s | Глубина %s бл. | Поверхность %s | Морской берег в 12 бл. %s",
+  "stratafront_wgo.command.water_dry": "нет",
+  "stratafront_wgo.command.water_lake": "озеро",
+  "stratafront_wgo.command.water_river": "река",
+  "stratafront_wgo.command.water_sea": "море",
+  "stratafront_wgo.command.water_other": "другая",
+  "stratafront_wgo.command.yes": "да",
+  "stratafront_wgo.command.no": "нет"
 }

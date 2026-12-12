@@ -543,5 +543,13 @@
   "stratafront_wgo.command.found": "[StrataFront] %s (%s blocks)  ",
   "stratafront_wgo.command.cancel": "Search cancelled.",
   "stratafront_wgo.command.idle": "No active search.",
-  "stratafront_wgo.command.info": "[StrataFront] Biome %s | Province %s | Surface Y=%s (%s to %s) | Slope %s | Uplift %s | Couloir %s | Volcano %s"
+  "stratafront_wgo.command.info": "[StrataFront] Biome %s | Province %s | Surface Y=%s (%s to %s) | Slope %s | Uplift %s | Couloir %s | Volcano %s",
+  "stratafront_wgo.command.surface": "Generator | Water %s | Level Y=%s | Depth %s blocks | Surface %s | Coast within 12 blocks %s",
+  "stratafront_wgo.command.water_dry": "none",
+  "stratafront_wgo.command.water_lake": "lake",
+  "stratafront_wgo.command.water_river": "river",
+  "stratafront_wgo.command.water_sea": "sea",
+  "stratafront_wgo.command.water_other": "other",
+  "stratafront_wgo.command.yes": "yes",
+  "stratafront_wgo.command.no": "no"
 }

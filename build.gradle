@@ -50,6 +50,8 @@ processResources {
 
 jar {
     from('LICENSE')
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
 }
 
 java {

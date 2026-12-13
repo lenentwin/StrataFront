@@ -68,6 +68,16 @@ public final class ForestDecorator {
 
         TreeShapes.Voxel[] silhouette(int trunkY, int maxYExclusive) {
             if (!TreeShapes.supportsSilhouette(wood, site, size)) return legacy();
+            Silhouette candidate = bounded(trunkY, maxYExclusive);
+            return candidate == null ? legacy() : candidate.shape();
+        }
+
+        Silhouette substitute(TreeShapes.Wood alternative, int trunkY, int maxYExclusive) {
+            if (alternative != ALDER && alternative != LARCH) return null;
+            return new Template(alternative, site, size, biome, variant).bounded(trunkY, maxYExclusive);
+        }
+
+        private Silhouette bounded(int trunkY, int maxYExclusive) {
             int slot = slot();
             Silhouette cached = Silhouette.CACHE.get(slot);
             if (cached == null || !cached.template().equals(this)) {
@@ -76,7 +86,7 @@ public final class ForestDecorator {
             }
             // Never use local air, existing crowns or structure boxes to select a template.
             // Every intersecting chunk must pick the same tree before rotation and clipping.
-            return cached.fits(trunkY, maxYExclusive) ? cached.shape() : legacy();
+            return cached.fits(trunkY, maxYExclusive) ? cached : null;
         }
     }
 
@@ -131,7 +141,7 @@ public final class ForestDecorator {
     private static final class ForestGrowth {
         private final TerrainEngine terrain;
         private final double width;
-        private final boolean edgeCrowns, silhouettes;
+        private final boolean edgeCrowns, silhouettes, woodlandMix;
         private final int patchScale;
         private final double edge, gaps, gapsOption, edgeWidthOption, agePower, oldShare;
 
@@ -141,6 +151,7 @@ public final class ForestDecorator {
             this.width = Math.max(12, settings.landscape().forestMaturityDistance());
             edgeCrowns = settings.edgeCrownsEnabled();
             silhouettes = settings.treeSilhouettesEnabled();
+            woodlandMix = settings.woodlandMixEnabled();
             patchScale = NaturalTransitions.forestPatchScale(terrain);
             edgeWidthOption = Math.clamp(settings.option(FOREST_EDGE_WIDTH), 0, 4);
             edge = NaturalTransitions.forestEdgeThreshold(terrain);
@@ -257,6 +268,8 @@ public final class ForestDecorator {
         states(POPLAR, Blocks.POPLAR_LOG.defaultBlockState(), Blocks.ORANGE_POPLAR_LEAVES.defaultBlockState());
         leafStates(POPLAR, 1, Blocks.RED_POPLAR_LEAVES.defaultBlockState());
         leafStates(POPLAR, 2, Blocks.YELLOW_POPLAR_LEAVES.defaultBlockState());
+        states(ALDER, Blocks.DARK_OAK_LOG.defaultBlockState(), Blocks.DARK_OAK_LEAVES.defaultBlockState());
+        states(LARCH, Blocks.SPRUCE_LOG.defaultBlockState(), Blocks.SPRUCE_LEAVES.defaultBlockState());
         states(AZALEA, Blocks.OAK_LOG.defaultBlockState(), Blocks.AZALEA_LEAVES.defaultBlockState());
         leafStates(AZALEA, 1, Blocks.FLOWERING_AZALEA_LEAVES.defaultBlockState());
     }
@@ -735,8 +748,20 @@ public final class ForestDecorator {
         if (maturity >= 0.57 && growth.oldShare > 1) maturity += (growth.oldShare - 1) * 0.12;
         TreeShapes.Size size = forestSize(maturity, growth.oldShare, random);
         Template template = new Template(wood, profile.site(), size, biome.hashCode(), variant);
-        TreeShapes.Voxel[] shape = growth.silhouettes
-            ? template.silhouette(column.height() + 1, terrain.bounds().maxY()) : template.legacy();
+        // Choose only after planting, age and variant are fixed. A failed fit keeps both
+        // the original species and its original silhouette setting, in every chunk.
+        Silhouette mixed = growth.woodlandMix && woodland
+            ? template.substitute(HabitatMix.choose(seed, x, z, column, wood), column.height() + 1, terrain.bounds().maxY())
+            : null;
+        TreeShapes.Voxel[] shape;
+        if (mixed != null) {
+            wood = mixed.template().wood();
+            foliage = 0;
+            shape = mixed.shape();
+        } else {
+            shape = growth.silhouettes
+                ? template.silhouette(column.height() + 1, terrain.bounds().maxY()) : template.legacy();
+        }
         if (!growth.edgeCrowns || !Plant.eligible(wood, profile.site(), column, woodland, edge)) {
             return new Plant(wood, foliage, shape);
         }

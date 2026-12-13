@@ -3,6 +3,7 @@ package dev.stratafront.trees;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static dev.stratafront.trees.TreeShapes.*;
@@ -123,6 +124,67 @@ final class TreeSilhouettesTest {
                     verifyConnectivity(tree);
                 }
             }
+        }
+    }
+
+    @Test
+    void mixedWoodlandKeepsTheHistoricalSeedOrdinals() {
+        var order = new Wood[]{Wood.OAK, Wood.BIRCH, Wood.SPRUCE, Wood.JUNGLE, Wood.ACACIA, Wood.DARK_OAK,
+            Wood.MANGROVE, Wood.CHERRY, Wood.PALE_OAK, Wood.POPLAR, Wood.AZALEA, Wood.ALDER, Wood.LARCH};
+        for (int i = 0; i < order.length; i++) assertEquals(i, order[i].ordinal());
+    }
+
+    @Test
+    void alderAndLarchAreDistinctConnectedTemplatesRegardlessOfSilhouettes() {
+        for (Wood wood : new Wood[]{Wood.ALDER, Wood.LARCH}) {
+            for (Size size : Size.values()) {
+                for (Site site : Site.values()) {
+                    int salt = (site == Site.ANCIENT ? "dark_forest" : "forest").hashCode();
+                    var unique = new HashSet<List<Voxel>>();
+                    for (int variant = 0; variant < VARIANTS; variant++) {
+                        var tree = create(wood, site, size, salt, variant);
+                        assertArrayEquals(tree, create(wood, site, size, salt, variant, false, true));
+                        verifyConnectivity(tree);
+                        int bases = 0;
+                        for (var v : tree) {
+                            if (v.y() == 0) bases++;
+                            if (v.material() == LEAVES) assertTrue(v.y() >= 2);
+                            assertTrue(v.y() <= 30);
+                        }
+                        assertEquals(1, bases);
+                        assertTrue(unique.add(List.of(tree)), "Repeated shape " + variant);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void aldersForkNearTheStoolWhileLarchesBearStaggeredSlenderBoughsAndASpire() {
+        for (int i = 0; i < VARIANTS; i++) {
+            var alder = create(Wood.ALDER, Site.TEMPERATE, Size.LARGE, 42, i);
+            var larch = create(Wood.LARCH, Site.TEMPERATE, Size.LARGE, 42, i);
+            var broad = new Profile(alder);
+            var needle = new Profile(larch);
+            // At mid-trunk height, the coppice has at least one separate upright
+            // side leader. A full single-column recolour cannot satisfy this.
+            int leaders = 0;
+            for (var v : alder) {
+                if (v.y() == broad.stemTop / 2 && v.material() == Material.BARK_Y
+                    && Math.abs(v.x()) + Math.abs(v.z()) >= 2) leaders++;
+            }
+            assertTrue(leaders >= 1, "Missing side leader " + i);
+            var boughs = new HashSet<Integer>();
+            for (var v : larch) {
+                if (v.material() == Material.BARK_X || v.material() == Material.BARK_Z) {
+                    assertTrue(v.girth() <= Girth.W075.ordinal());
+                    boughs.add(v.y());
+                }
+            }
+            assertTrue(boughs.size() >= 9, "Too few staggered boughs " + i);
+            assertEquals(needle.stemTop + 2, needle.top);
+            assertEquals(1, needle.leaves[needle.top]);
+            assertTrue(needle.top > broad.top);
         }
     }
 

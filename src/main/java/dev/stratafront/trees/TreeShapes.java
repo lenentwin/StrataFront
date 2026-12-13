@@ -27,7 +27,10 @@ final class TreeShapes {
         CHERRY(Crown.BLOSSOM, 11, 4.7),
         PALE_OAK(Crown.ROUND, 10, 4.3),
         POPLAR(Crown.COLUMN, 13, 3.4),
-        AZALEA(Crown.ROUND, 7, 3.9);
+        AZALEA(Crown.ROUND, 7, 3.9),
+        // Append only: the ordinal participates in historical shape seeds.
+        ALDER(Crown.ROUND, 11, 3.8),
+        LARCH(Crown.CONIFER, 16, 4.5);
 
         final Crown crown;
         final int height;
@@ -205,8 +208,17 @@ final class TreeShapes {
         if (wood == Wood.ACACIA) {
             lean += 1.1;
         }
+        boolean woodland = wood == Wood.ALDER || wood == Wood.LARCH;
+        if (wood == Wood.ALDER) {
+            height = Math.max(6, height);
+            lean *= 0.66;
+        } else if (wood == Wood.LARCH) {
+            // Compress only the tallest stems; leave two blocks for the needle spire.
+            height = Math.clamp(height <= 21 ? height : 21 + (height - 20) / 2, 8, 28);
+            lean *= 0.34;
+        }
         boolean giantSpruce = wood == Wood.SPRUCE && size == Size.LARGE && (site == Site.ANCIENT || mega);
-        boolean fat2x2 = !giantSpruce && (mega
+        boolean fat2x2 = !woodland && !giantSpruce && (mega
             || size == Size.LARGE && (wood == Wood.OAK || wood == Wood.DARK_OAK || wood == Wood.PALE_OAK
                 || wood == Wood.JUNGLE || wood == Wood.CHERRY || wood == Wood.MANGROVE || wood == Wood.SPRUCE)
             || wood == Wood.JUNGLE && height >= 20);
@@ -232,7 +244,7 @@ final class TreeShapes {
             double progress = (double) y / height;
             double bend = (giantSpruce ? lean * 0.25 : lean) * progress * progress;
             double sway = (!giantSpruce && (scaffold == 2 || scaffold == 5)) ? Math.sin(progress * Math.PI) * 1.2 : 0;
-            if (birch) sway *= 0.32;
+            if (birch || woodland) sway *= 0.32;
             Point prior = trunk[y - 1];
             Point next = new Point((int) Math.round(Math.cos(heading) * bend + Math.sin(heading) * sway), y,
                 (int) Math.round(Math.sin(heading) * bend - Math.cos(heading) * sway));
@@ -264,6 +276,11 @@ final class TreeShapes {
             if (wood != Wood.MANGROVE) tree.rootEnd = tree.wood.size();
         }
 
+        if (woodland) {
+            if (wood == Wood.ALDER) alder(tree, trunk, crownRadius, heading, scaffold, size);
+            else larch(tree, trunk, crownRadius, heading, scaffold, canopy);
+            return tree.finish(true);
+        }
         if (shaped) {
             switch (wood) {
                 case BIRCH -> silverBirch(tree, trunk, crownRadius, heading, scaffold, canopy);
@@ -307,6 +324,11 @@ final class TreeShapes {
 
     private static Girth trunkGirth(Wood wood, Size size, double progress, boolean inButtress) {
         if (inButtress) return Girth.W10;
+        if (wood == Wood.ALDER || wood == Wood.LARCH) {
+            if (progress < 0.16 && size == Size.LARGE) return Girth.W125;
+            if (progress < 0.38 && size.ordinal() >= Size.MEDIUM.ordinal()) return Girth.W10;
+            return progress < 0.70 ? Girth.W075 : Girth.W05;
+        }
         boolean slender = wood == Wood.BIRCH || wood == Wood.POPLAR || wood == Wood.ACACIA || wood == Wood.AZALEA;
         if (slender) {
             return switch (size) {
@@ -489,6 +511,86 @@ final class TreeShapes {
                 tree.line(elbow, foot, Girth.W10);
             }
         }
+    }
+
+    // Alder coppices from a single wet-bank stool. Unequal side leaders splay low,
+    // straighten above the fork and carry their own oval crowns and smaller fans.
+    private static void alder(Builder tree, Point[] trunk, double radius, double heading, int scaffold, Size size) {
+        int h = trunk.length - 1;
+        int stems = size == Size.SMALL || (size != Size.LARGE && scaffold % 3 == 0) ? 1 : 2;
+        double lobe = Math.clamp(radius * 0.53, 1.72, 2.85);
+        double depth = Math.clamp(h * 0.19, 1.92, 3.2);
+        Point leader = trunk[h].move(0, 1, 0);
+        tree.tuft(leader, lobe, depth, lobe * 1.06);
+        for (int i = 0; i < stems; i++) {
+            double angle = heading + Math.PI + (stems == 1 ? 0 : (i == 0 ? -1.02 : 1.02))
+                + tree.random.nextDouble(-0.25, 0.25);
+            double span = Math.max(2.2, radius * tree.random.nextDouble(0.82, 1.07));
+            Point origin = trunk[1 + i];
+            int rise = Math.max(3, (int) Math.round(h * tree.random.nextDouble(0.75, 0.96)) - origin.y() - i);
+            Point knee = radial(origin, angle, span * 0.54, Math.max(1, rise / 3));
+            Point fork = radial(origin, angle + 0.15, span * 0.86, 2 * rise / 3);
+            Point tip = radial(origin, angle, span, rise);
+            tree.line(origin, knee, size.ordinal() >= Size.MEDIUM.ordinal() ? Girth.W10 : Girth.W075);
+            tree.line(knee, fork, Girth.W075);
+            tree.line(fork, tip, Girth.W05);
+            tree.tuft(tip.move(0, 1, 0), lobe * 1.04, depth, lobe);
+            double side = angle + (i == 0 ? -1.22 : 1.22);
+            Point fan = radial(fork, side, lobe, Math.max(1, rise / 5));
+            tree.line(fork, fan, Girth.W05);
+            tree.tuft(fan, lobe * 0.90, depth * 0.82, lobe * 0.92);
+        }
+        // Offset the lower and upper shoulders rather than closing every opening.
+        int shoots = 3 + size.ordinal();
+        for (int i = 0; i < shoots; i++) {
+            double t = (double) i / shoots;
+            Point base = trunk[(int) (h * (0.36 + 0.52 * t))];
+            double angle = heading + i * 2.39996323 + tree.random.nextDouble(-0.35, 0.35);
+            Point end = radial(base, angle, radius * (0.86 - 0.37 * t), 1 + h / 9);
+            tree.line(base, end, Girth.W05);
+            tree.tuft(end.move(0, 1, 0), lobe * 0.84, depth * 0.83, lobe * 0.84);
+        }
+    }
+
+    // Larch has an exposed leader between sprays. Each bough has a separate
+    // insertion height, a sagging elbow and an upturned tuft at the far end.
+    private static void larch(Builder tree, Point[] trunk, double radius, double heading, int scaffold, int canopy) {
+        int h = trunk.length - 1;
+        int first = Math.max(3, (int) (h * (0.28 + 0.027 * (scaffold % 3))));
+        int count = h - first - 1;
+        for (int i = 0; i < count; i++) {
+            double t = (double) i / count;
+            double angle = heading + i * 2.39996323 + tree.random.nextDouble(-0.19, 0.19);
+            double span = radius * (1.11 - t * 0.83) * tree.random.nextDouble(0.84, 1.10);
+            Point base = trunk[first + i];
+            int drop = base.y() >= 4 && span > 3.0 && t < 0.57 && (i + scaffold) % 4 != 1 ? 1 : 0;
+            Point elbow = radial(base, angle, span * 0.65, -drop);
+            Point tip = radial(base, angle + (i % 2 == 0 ? 0.08 : -0.08), span, 1 - drop);
+            tree.line(base, elbow, span > 4 ? Girth.W075 : Girth.W05);
+            tree.line(elbow, tip, Girth.W05);
+            tree.tuft(elbow, 1.43, 1.16, 1.43);
+            tree.tuft(tip, 1.39, 1.36, 1.39);
+            tree.leaves.add(tip.move(0, 1, 0));
+            if (span > 3.4) {
+                Point spray = radial(elbow, angle + (i % 2 == 0 ? -1.15 : 1.15), span * 0.36, 0);
+                tree.line(elbow, spray, Girth.W05);
+                tree.tuft(spray, 1.30, 1.57, 1.30);
+                // Interrupted fringing on the older boughs, light enough for sky gaps.
+                if (spray.y() >= 4 && (i + canopy) % 2 == 0) {
+                    tree.leaves.add(spray.move(0, -1, 0));
+                    tree.leaves.add(spray.move(0, -2, 0));
+                }
+                tree.tuft(radial(base, angle, span * 0.37, 0), 1.32, 1.04, 1.32);
+            }
+            if ((i + canopy) % 3 != 0) {
+                Point spur = radial(base, angle + 3.23, span * 0.55, 0);
+                tree.line(base, spur, Girth.W05);
+                tree.tuft(spur, 1.29, 1.28, 1.29);
+            }
+        }
+        for (int y = h - 2; y <= h; y++) tree.tuft(trunk[y], 1.35, 1.15, 1.35);
+        tree.leaves.add(trunk[h].move(0, 1, 0));
+        tree.leaves.add(trunk[h].move(0, 2, 0));
     }
 
     // Silver birch has a long clean bole. A raised twig forks into hanging sprays at

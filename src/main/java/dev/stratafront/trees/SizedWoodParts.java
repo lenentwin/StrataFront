@@ -74,6 +74,8 @@ public final class SizedWoodParts {
             case "birch" -> TreeShapes.Wood.BIRCH;
             case "spruce" -> TreeShapes.Wood.SPRUCE;
             case "dark_oak" -> TreeShapes.Wood.DARK_OAK;
+            case "alder" -> TreeShapes.Wood.ALDER;
+            case "larch" -> TreeShapes.Wood.LARCH;
             case "jungle" -> TreeShapes.Wood.JUNGLE;
             case "acacia" -> TreeShapes.Wood.ACACIA;
             case "cherry" -> TreeShapes.Wood.CHERRY;

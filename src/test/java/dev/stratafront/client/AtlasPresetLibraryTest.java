@@ -19,6 +19,27 @@ final class AtlasPresetLibraryTest {
     @TempDir Path temp;
 
     @Test
+    void woodlandMixSurvivesLegacyImportSf2SharingAndDisk() throws IOException {
+        var file = temp.resolve("woodland.json");
+        var library = new AtlasPresetLibrary(file);
+        var base = AtlasParameter.EDGE_CROWNS.write(AtlasPreset.CHILL.settings(), null, 1);
+        var trees = AtlasParameter.TREE_SILHOUETTES.write(base, null, 1);
+        for (int mix : new int[]{0, 1}) {
+            var settings = AtlasParameter.WOODLAND_MIX.write(trees, null, mix);
+            var raw = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, settings).getOrThrow().toString();
+            var legacy = AtlasPresetLibrary.decodeShareCode("SF1:" + compressed(raw));
+            assertEquals(settings, legacy.settings());
+            var code = AtlasPresetLibrary.encodeShareCode(legacy.settings(), AtlasHeightTier.STANDARD);
+            assertTrue(code.startsWith("SF2:"));
+            var entry = AtlasPresetLibrary.decodeShareCode(code);
+            assertEquals(settings, entry.settings());
+            assertEquals(mix == 1, entry.settings().woodlandMixEnabled());
+            library.saveNew("Woodland" + mix, entry.settings(), AtlasHeightTier.STANDARD).orElseThrow();
+            assertEquals(entry, new AtlasPresetLibrary(file).read().getLast().preset());
+        }
+    }
+
+    @Test
     void naturalSilhouettesSurviveSf2AndDiskWithAndWithoutEdgeCrowns() throws IOException {
         var file = temp.resolve("trees.json");
         var library = new AtlasPresetLibrary(file);
@@ -127,6 +148,7 @@ final class AtlasPresetLibraryTest {
         assertFalse(legacy.settings().edgeCrownsEnabled());
         assertFalse(legacy.settings().waterfallStrataEnabled());
         assertFalse(legacy.settings().treeSilhouettesEnabled());
+        assertFalse(legacy.settings().woodlandMixEnabled());
         assertEquals(AtlasHeightTier.DEEP, legacy.resolveHeight(AtlasHeightTier.DEEP));
         assertEquals(settings, legacy.settings());
         var path = temp.resolve("old.json");

@@ -7,11 +7,44 @@ import dev.stratafront.terrain.TerrainSettings;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasParameterTest {
+    @Test
+    void alderAndLarchAreSearchableAndOffInAllExistingPresets() {
+        var toggle = AtlasParameter.WOODLAND_MIX;
+        assertTrue(toggle.isToggle());
+        assertTrue(toggle.accepts(0));
+        assertTrue(toggle.accepts(1));
+        assertFalse(toggle.accepts(0.5));
+        assertTrue(AtlasParameter.Tab.FORESTS.parameters().contains(toggle));
+        for (String query : new String[]{"Ольха и лиственница", "лиственница", "Alder and larch", "larch", "woodland_mix"}) {
+            assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
+        }
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.woodlandMixEnabled(), preset.name());
+            assertEquals(base, toggle.write(base, null, 0));
+        }
+    }
+
+    @Test
+    void woodlandMixIsOneIndependentComparisonEvenWithBothCrownFeatures() {
+        var toggle = AtlasParameter.WOODLAND_MIX;
+        for (int mask = 0; mask < 4; mask++) {
+            var edges = AtlasParameter.EDGE_CROWNS.write(TerrainSettings.defaults(), null, mask & 1);
+            var base = AtlasParameter.TREE_SILHOUETTES.write(edges, null, mask >> 1);
+            var enabled = toggle.write(base, null, 1);
+            assertTrue(enabled.woodlandMixEnabled());
+            assertEquals(List.of(new AtlasCompare.Difference(toggle, null, 0, 1)), AtlasCompare.diff(base, enabled));
+            assertEquals(List.of(new AtlasCompare.Difference(toggle, null, 1, 0)), AtlasCompare.diff(enabled, base));
+            assertEquals(base, toggle.write(enabled, null, 0));
+        }
+    }
+
     @Test
     void naturalTreeSilhouettesAreSearchableAndOffInEveryBuiltInPreset() {
         var toggle = AtlasParameter.TREE_SILHOUETTES;
@@ -183,6 +216,7 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.alpine_shallows.help",
             "stratafront_wgo.editor.edge_crowns.help",
             "stratafront_wgo.editor.tree_silhouettes.help",
+            "stratafront_wgo.editor.woodland_mix.help",
             "stratafront_wgo.editor.waterfall_strata.help",
             "stratafront_wgo.editor.jump_invalid",
             "stratafront_wgo.editor.jump_invalid.help",

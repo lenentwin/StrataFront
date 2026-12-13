@@ -43,10 +43,16 @@ public final class WoodParts {
         register(CHERRY, "cherry", Blocks.STRIPPED_CHERRY_LOG, Blocks.CHERRY_WOOD, Blocks.CHERRY_SLAB, Blocks.CHERRY_STAIRS);
         register(PALE_OAK, "pale_oak", Blocks.STRIPPED_PALE_OAK_LOG, Blocks.PALE_OAK_WOOD, Blocks.PALE_OAK_SLAB, Blocks.PALE_OAK_STAIRS);
         register(POPLAR, "poplar", Blocks.STRIPPED_POPLAR_LOG, Blocks.POPLAR_WOOD, Blocks.POPLAR_SLAB, Blocks.POPLAR_STAIRS);
-        PARTS[AZALEA.ordinal()] = PARTS[OAK.ordinal()];
-        BARK[AZALEA.ordinal()] = BARK[OAK.ordinal()];
-        VERTICAL_SLABS[AZALEA.ordinal()] = VERTICAL_SLABS[OAK.ordinal()];
-        SizedWoodParts.alias(AZALEA, OAK);
+        alias(AZALEA, OAK);
+        alias(ALDER, DARK_OAK);
+        alias(LARCH, SPRUCE);
+    }
+
+    private static void alias(TreeShapes.Wood target, TreeShapes.Wood source) {
+        PARTS[target.ordinal()] = PARTS[source.ordinal()];
+        BARK[target.ordinal()] = BARK[source.ordinal()];
+        VERTICAL_SLABS[target.ordinal()] = VERTICAL_SLABS[source.ordinal()];
+        SizedWoodParts.alias(target, source);
     }
 
     private WoodParts() { }

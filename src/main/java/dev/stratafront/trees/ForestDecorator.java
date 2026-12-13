@@ -32,7 +32,7 @@ public final class ForestDecorator {
     private static final int WILLOW_GRID = 14;
     private static final int SHAPE_CACHE_SIZE = 512;
     private static final int WILLOW_CACHE_SIZE = 512;
-    private static final long FOREST_SALT = 0x51853CE690899BFDL;
+    static final long FOREST_SALT = 0x51853CE690899BFDL;
     private static final long WILLOW_SALT = 0xFD6D013388E8ADFDL;
     private static final double FOREST_EDGE = 0.28;
     private static final double WOODLAND_DENSITY = 0.30;
@@ -72,15 +72,17 @@ public final class ForestDecorator {
         private final TerrainEngine terrain;
         private final double width;
         private final int patchScale;
-        private final double edge, gaps, agePower, oldShare;
+        private final double edge, gaps, gapsOption, edgeWidthOption, agePower, oldShare;
 
         ForestGrowth(TerrainEngine terrain) {
             this.terrain = terrain;
             var settings = terrain.settings();
             this.width = Math.max(12, settings.landscape().forestMaturityDistance());
-            patchScale = (int) Math.clamp(settings.option(FOREST_PATCH_SCALE) * 450, 24, 7200);
-            edge = FOREST_EDGE + (Math.clamp(settings.option(FOREST_EDGE_WIDTH), 0, 4) - 1) * 0.042;
-            gaps = Math.clamp(settings.option(FOREST_GAPS) * 0.16, 0, 0.6);
+            patchScale = NaturalTransitions.forestPatchScale(terrain);
+            edgeWidthOption = Math.clamp(settings.option(FOREST_EDGE_WIDTH), 0, 4);
+            edge = NaturalTransitions.forestEdgeThreshold(terrain);
+            gapsOption = Math.clamp(settings.option(FOREST_GAPS), 0, 3.75);
+            gaps = NaturalTransitions.forestGaps(terrain);
             agePower = Math.clamp(settings.option(FOREST_AGE_POWER), 0.08, 12);
             oldShare = Math.clamp(settings.option(FOREST_OLD_SHARE), 0, 4);
         }
@@ -191,6 +193,11 @@ public final class ForestDecorator {
     }
 
     private ForestDecorator() { }
+
+    static boolean isWoodlandBiome(String biomeKey) {
+        Profile profile = FORESTS.get(biomeKey);
+        return profile != null && profile.density() >= WOODLAND_DENSITY;
+    }
 
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed) {
         place(chunk, terrain, seed, List.of());
@@ -597,28 +604,48 @@ public final class ForestDecorator {
         if (column.waterLevel() > column.height() + (wood == MANGROVE ? 1 : 0)) {
             return null;
         }
-        if (column.slope() > 0.62) {
+        double suitability = NaturalTransitions.slopeTreeFactor(column.slope());
+        if (suitability <= 0.0) {
             return null;
         }
-        double suitability = Math.max(0.0, 1.0 - Math.max(0.0, column.slope() - 0.32) * 2.4);
         double cover = growth.cover(seed, x, z);
         boolean woodland = profile.density() >= WOODLAND_DENSITY;
         boolean sparse = profile.density() < 0.055;
+        boolean openPlains = NaturalTransitions.isOpenPlains(column.biome());
         double ecotone = column.ecotone();
-        if (woodland && cover < growth.edge || sparse && cover < 0.58 - 0.06 * ecotone) {
+        double glade = NaturalTransitions.meadowGlade(seed, x, z, column, growth.gapsOption);
+        // Feather woodland margins outward with a sparse belt of young pioneer saplings.
+        double pioneerFringe = 0.0;
+        if (woodland && cover < growth.edge) {
+            double fringeWidth = 0.058 * Math.clamp(growth.edgeWidthOption, 0.25, 2.0);
+            if (cover < growth.edge - fringeWidth) {
+                return null;
+            }
+            double t = (cover - (growth.edge - fringeWidth)) / fringeWidth;
+            pioneerFringe = t * t * (3.0 - 2.0 * t);
+        } else if (sparse && cover < 0.58 - 0.06 * ecotone) {
             return null;
         }
-        // Thin out woodland edges and let scattered trees reach into adjoining open land.
-        double localDensity = profile.density();
-        if (woodland) localDensity *= 1 - 0.14 * ecotone;
-        if (sparse) localDensity += 0.024 * ecotone;
+        double edge = NaturalTransitions.edgeBelt(cover, growth.edge, ecotone, glade, woodland, openPlains);
+        double headland = NaturalTransitions.headlandExposure(terrain, x, z, column);
+        double ecological = NaturalTransitions.treeDensityMultiplier(column, glade, edge, headland, woodland, openPlains);
+        if (ecological <= 0.001) {
+            return null;
+        }
+        // Modulate density by meadow clearings, forest edges, wind-exposed headlands, and climate.
+        double localDensity = profile.density() * ecological;
+        if (pioneerFringe > 0.0) {
+            localDensity *= 0.42 * pioneerFringe;
+        }
+        if (woodland) localDensity *= 1 - 0.12 * ecotone;
+        if (sparse) localDensity += 0.022 * ecotone * (1.0 - 0.70 * glade) * (1.0 - 0.70 * headland);
         double canopy = sparse ? 0.15 + 1.65 * cover : 0.40 + 4.95 * cover * cover;
-        double ageBoost = woodland ? 2.15 : 0;
+        double ageBoost = woodland ? 2.15 * (1.0 - 0.65 * headland) * (1.0 - 0.40 * edge) : 0;
         double odds = unit(TreeShapes.mix(random));
         if (odds >= plantingProbability(localDensity * suitability * (canopy + ageBoost), density)) {
             return null;
         }
-        double age = growth.age(seed, x, z, cover, woodland);
+        double age = pioneerFringe > 0.0 ? 0.06 * pioneerFringe : growth.age(seed, x, z, cover, woodland);
         double forest = localDensity * suitability * (canopy + ageBoost * age * age);
         if (odds >= plantingProbability(forest, density)) {
             return null;
@@ -626,7 +653,11 @@ public final class ForestDecorator {
         int variant = index(random >>> 33, TreeShapes.VARIANTS);
         int foliage = wood == POPLAR ? index(random >>> 42, 3) : 0;
         double microclimate = (noise(seed ^ FOREST_SALT, x, z, 41) - 0.5) * 0.1;
-        double maturity = age + microclimate;
+        double maturity = age + microclimate + NaturalTransitions.maturityShift(column, edge, headland, woodland);
+        if (pioneerFringe > 0.0) {
+            maturity = Math.min(maturity, 0.24);
+        }
+        maturity = Math.max(0.0, maturity);
         if (maturity >= 0.57 && growth.oldShare > 1) maturity += (growth.oldShare - 1) * 0.12;
         TreeShapes.Size size = forestSize(maturity, growth.oldShare, random);
         Template template = new Template(wood, profile.site(), size, biome.hashCode(), variant);
@@ -1057,11 +1088,7 @@ public final class ForestDecorator {
     }
 
     private static double vegetationCover(long seed, int x, int z, int patchScale, double gaps) {
-        double phase = unit(TreeShapes.mix(seed ^ FOREST_SALT)) * (2 * Math.PI);
-        int warpX = (int) Math.round(54 * Math.sin(z * 0.011 + phase) + 27 * Math.sin((x + z) * 0.019 - phase));
-        int warpZ = (int) Math.round(48 * Math.sin(x * 0.009 - phase) + 23 * Math.sin((x - z) * 0.017 + phase));
-        // Wave-warped canopy patches have lobes and bays. Age follows the cover field's contours.
-        return (1 - gaps) * noise(seed ^ FOREST_SALT, x + warpX, z + warpZ, patchScale) + gaps * noise(seed, x, z, 87);
+        return NaturalTransitions.vegetationCover(seed, x, z, patchScale, gaps);
     }
 
     private static double noise(long seed, int x, int z, int scale) {

@@ -1,6 +1,7 @@
 package dev.stratafront.trees;
 
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.WorldOption;
 import dev.stratafront.world.StructurePlacementRules;
 import java.util.ArrayList;
 import java.util.List;
@@ -137,6 +138,10 @@ public final class FieldShrubs {
         int maxZ = minZ + 15;
         int endX = Math.floorDiv(maxX + REACH, GRID);
         int endZ = Math.floorDiv(maxZ + REACH, GRID);
+        int patchScale = NaturalTransitions.forestPatchScale(terrain);
+        double gaps = NaturalTransitions.forestGaps(terrain);
+        double edgeThreshold = NaturalTransitions.forestEdgeThreshold(terrain);
+        double gapsOption = terrain.settings().option(WorldOption.FOREST_GAPS);
         BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
         for (int gz = Math.floorDiv(minZ - REACH, GRID); gz <= endZ; gz++) {
             for (int gx = Math.floorDiv(minX - REACH, GRID); gx <= endX; gx++) {
@@ -153,12 +158,20 @@ public final class FieldShrubs {
                     && terrain.tsingyLiftAt(x, z, anchor) >= 1.1) {
                     continue;
                 }
+                boolean woodland = ForestDecorator.isWoodlandBiome(anchor.biome().key());
+                boolean openPlains = NaturalTransitions.isOpenPlains(anchor.biome());
+                double cover = NaturalTransitions.vegetationCover(seed, x, z, patchScale, gaps);
+                double glade = NaturalTransitions.meadowGlade(seed, x, z, anchor, gapsOption);
+                double edge = NaturalTransitions.edgeBelt(cover, edgeThreshold, anchor.ecotone(), glade, woodland, openPlains);
+                double headland = NaturalTransitions.headlandExposure(terrain, x, z, anchor);
+                double ecoMult = NaturalTransitions.shrubDensityMultiplier(anchor, glade, edge, headland, woodland, openPlains);
+                if (ecoMult <= 0.001) continue;
                 double patch = patch(seed, x, z);
-                double chance = -Math.expm1(-spec.density() * (0.16 + patch * patch * 2.35) * density);
+                double chance = -Math.expm1(-spec.density() * ecoMult * (0.16 + patch * patch * 2.35) * density);
                 if (unit(TreeShapes.mix(bits)) >= chance) continue;
 
                 Palette palette = spec.pick(bits >>> 22);
-                Shape shape = pickShape(spec, bits >>> 31);
+                Shape shape = pickShape(spec, NaturalTransitions.preferWindSweptShrub(headland), bits >>> 31);
                 int directionX = (bits & (1L << 59)) == 0 ? 1 : -1;
                 int directionZ = (bits & (1L << 60)) == 0 ? 1 : -1;
                 boolean swapAxes = (bits & (1L << 61)) == 0;
@@ -224,8 +237,14 @@ public final class FieldShrubs {
         }
     }
 
-    private static Shape pickShape(BiomeSpec spec, long bits) {
+    private static Shape pickShape(BiomeSpec spec, boolean windSwept, long bits) {
         int start = (int) Long.remainderUnsigned(bits, SHAPES.length);
+        if (windSwept) {
+            for (int i = 0; i < SHAPES.length; i++) {
+                Shape candidate = SHAPES[(start + i) % SHAPES.length];
+                if (candidate.sparse() && !candidate.tall()) return candidate;
+            }
+        }
         for (int i = 0; i < SHAPES.length; i++) {
             Shape candidate = SHAPES[(start + i) % SHAPES.length];
             if (candidate.sparse() && !spec.allowSparse()) continue;

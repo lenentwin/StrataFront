@@ -76,7 +76,25 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.coords_copied",
             "stratafront_wgo.editor.water_depth",
             "stratafront_wgo.editor.slope_value",
-            "stratafront_wgo.editor.province_label"
+            "stratafront_wgo.editor.province_label",
+            "stratafront_wgo.editor.compare",
+            "stratafront_wgo.editor.compare_short",
+            "stratafront_wgo.editor.compare.help",
+            "stratafront_wgo.editor.compare_diffs",
+            "stratafront_wgo.editor.compare_edit",
+            "stratafront_wgo.editor.compare_snap",
+            "stratafront_wgo.editor.compare_snap.help",
+            "stratafront_wgo.editor.compare_adopt",
+            "stratafront_wgo.editor.compare_adopt.help",
+            "stratafront_wgo.editor.compare_snapshot_name",
+            "stratafront_wgo.editor.compare_custom_name",
+            "stratafront_wgo.editor.compare_identical",
+            "stratafront_wgo.editor.compare_hint",
+            "stratafront_wgo.editor.compare_hint_short",
+            "stratafront_wgo.editor.compare_pinned",
+            "stratafront_wgo.editor.compare_delta",
+            "stratafront_wgo.editor.compare_prev",
+            "stratafront_wgo.editor.compare_next"
         }) {
             assertTrue(en.has(extraKey), "Missing en_us translation for " + extraKey);
             assertTrue(ru.has(extraKey), "Missing ru_ru translation for " + extraKey);

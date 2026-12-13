@@ -95,15 +95,17 @@ final class AtlasParameterSearchTest {
                         "Layer bar overflow at " + vp[0] + "x" + vp[1]);
 
                     var footer = AtlasParameterSearch.computeMapFooter(AtlasParameterSearch.MARGIN, l.mapWidth());
-                    var fSlots = List.of(footer.center(), footer.measure(), footer.copy(), footer.cancel());
+                    var fSlots = List.of(footer.center(), footer.measure(), footer.copy(), footer.compare(), footer.cancel());
                     int fPrev = AtlasParameterSearch.MARGIN - 1;
                     for (var slot : fSlots) {
-                        assertTrue(slot.width() >= 36, "Footer slot too narrow at " + vp[0] + "x" + vp[1]);
+                        assertTrue(slot.width() >= 36, "Footer slot too narrow at " + vp[0] + "x" + vp[1] + ": " + slot.width());
                         assertTrue(slot.x() > fPrev, "Footer slot overlap at " + vp[0] + "x" + vp[1]);
                         fPrev = slot.x() + slot.width();
                     }
                     assertTrue(fPrev <= AtlasParameterSearch.MARGIN + l.mapWidth(),
                         "Footer overflow at " + vp[0] + "x" + vp[1]);
+                    assertEquals(l.mapWidth() < 280, footer.compact(),
+                        "Footer compact mode mismatch at " + vp[0] + "x" + vp[1]);
                 }
             }
         }

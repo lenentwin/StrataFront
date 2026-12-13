@@ -19,6 +19,19 @@ final class AtlasPresetLibraryTest {
     @TempDir Path temp;
 
     @Test
+    void waterfallStrataSurviveSharingAndDiskWithoutEnablingShallows() throws IOException {
+        var settings = AtlasParameter.WATERFALL_STRATA.write(AtlasPreset.EXTREME_HILLS.settings(), null, 1);
+        var code = AtlasPresetLibrary.encodeShareCode(settings, AtlasHeightTier.TALL);
+        var entry = AtlasPresetLibrary.decodeShareCode(code);
+        assertTrue(entry.settings().waterfallStrataEnabled());
+        assertFalse(entry.settings().alpineShallowsEnabled());
+        assertEquals(settings, entry.settings());
+        var file = temp.resolve("strata.json");
+        new AtlasPresetLibrary(file).saveNew("Strata", entry.settings(), AtlasHeightTier.TALL).orElseThrow();
+        assertEquals(entry, new AtlasPresetLibrary(file).read().getFirst().preset());
+    }
+
+    @Test
     void edgeCrownsSurviveSf2AndDiskWithoutOptingIntoOtherFeatures() throws IOException {
         var settings = AtlasParameter.EDGE_CROWNS.write(AtlasPreset.CHILL.settings(), null, 1);
         var code = AtlasPresetLibrary.encodeShareCode(settings, AtlasHeightTier.STANDARD);
@@ -95,6 +108,7 @@ final class AtlasPresetLibraryTest {
         assertFalse(legacy.settings().scenicDetailEnabled());
         assertFalse(legacy.settings().alpineShallowsEnabled());
         assertFalse(legacy.settings().edgeCrownsEnabled());
+        assertFalse(legacy.settings().waterfallStrataEnabled());
         assertEquals(AtlasHeightTier.DEEP, legacy.resolveHeight(AtlasHeightTier.DEEP));
         assertEquals(settings, legacy.settings());
         var path = temp.resolve("old.json");

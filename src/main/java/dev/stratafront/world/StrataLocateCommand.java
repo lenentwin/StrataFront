@@ -92,7 +92,8 @@ public final class StrataLocateCommand {
         double incision = engine.mountainIncisionAt(p.getX(), p.getZ());
         double vInf = engine.volcanoInfluenceAt(p.getX(), p.getZ());
         var b = engine.bounds();
-        source.sendSuccess(() -> message("info", col.biome().id(), prov.name().toLowerCase(java.util.Locale.ROOT),
+        BiomeKind surface = engine.surfaceBiome(p.getX(), p.getZ(), col);
+        source.sendSuccess(() -> message("info", surface.id(), prov.name().toLowerCase(java.util.Locale.ROOT),
             col.height(), b.minY(), b.maxY() - 1, decimal(col.slope()), Math.round(uplift), decimal(incision),
             decimal(vInf)).withStyle(ChatFormatting.AQUA), false);
         var report = SurfaceReport.sample(engine, source.getLevel().getSeed(), p.getX(), p.getZ());

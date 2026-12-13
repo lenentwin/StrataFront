@@ -9,6 +9,46 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class TerrainSettingsTest {
     @Test
+    void woodlandBiomesNeedBothSwitchesTheirParentAndTheirOwnPositiveWeight() {
+        var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
+        for (var base : new TerrainSettings[]{legacy, TerrainSettings.defaults()}) {
+            assertFalse(base.options().containsKey("woodland_biomes"));
+            for (int mask = 0; mask < 4; mask++) {
+                var previous = base.withOption(WorldOption.WOODLAND_MIX, mask & 1);
+                var settings = previous.withOption(WorldOption.WOODLAND_BIOMES, mask >> 1);
+                assertEquals(mask == 3, settings.woodlandBiomesEnabled());
+                assertFalse(settings.woodlandBiomeEnabled(BiomeKind.SHIELD));
+                assertEquals(previous, settings.withOption(WorldOption.WOODLAND_BIOMES, 0));
+                var json = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, settings).getOrThrow();
+                assertEquals(settings, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());
+                assertEquals(base.algorithmVersion(), settings.algorithmVersion());
+                var blocked = new TerrainSettings.BiomeRule(0, 1, 1, 0, 0);
+                var noShield = settings.withRule(BiomeKind.SHIELD, blocked);
+                assertFalse(noShield.woodlandBiomesEnabled());
+                for (BiomeKind one : new BiomeKind[]{BiomeKind.ALDER_CARR, BiomeKind.LARCH_WOODLAND}) {
+                    var other = one == BiomeKind.ALDER_CARR ? BiomeKind.LARCH_WOODLAND : BiomeKind.ALDER_CARR;
+                    assertFalse(noShield.woodlandBiomeEnabled(one));
+                    var excludeOne = settings.withRule(one, blocked);
+                    assertFalse(excludeOne.woodlandBiomeEnabled(one));
+                    assertEquals(mask == 3, excludeOne.woodlandBiomeEnabled(other));
+                    var allow = settings.withRule(one, new TerrainSettings.BiomeRule(1e-10, 1, 1, 0, 0));
+                    assertEquals(mask == 3, allow.woodlandBiomeEnabled(one));
+                }
+            }
+        }
+    }
+
+    @Test
+    void woodlandBiomeSwitchRejectsOtherNumbers() {
+        for (double bad : new double[]{-1, 0.5, 2}) {
+            assertThrows(IllegalArgumentException.class,
+                () -> TerrainSettings.defaults().withOption(WorldOption.WOODLAND_BIOMES, bad));
+            var json = JsonParser.parseString("{\"world_options\":{\"woodland_biomes\":" + bad + "}}");
+            assertTrue(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).error().isPresent());
+        }
+    }
+
+    @Test
     void woodlandMixIsSparseAndIndependentOfBothCrownFeaturesAcrossVersions() {
         var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
         for (var initial : new TerrainSettings[]{legacy, TerrainSettings.defaults()}) {

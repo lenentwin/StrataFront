@@ -3,6 +3,7 @@ package dev.stratafront.client;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.TerrainSettings.BiomeRule;
+import dev.stratafront.terrain.WoodlandBiomes;
 import java.util.Locale;
 
 import static dev.stratafront.client.AtlasParameter.*;
@@ -569,6 +570,8 @@ enum AtlasPreset {
             at(FIELD_SHRUB_DENSITY, 0.45)
         );
         for (BiomeKind biome : BiomeKind.values()) {
+            // The Shield already has zero weight. Keep the pre-woodland preset's sparse rule map.
+            if (WoodlandBiomes.isWoodland(biome)) continue;
             settings = settings.withRule(biome, new BiomeRule(biome == BiomeKind.PLAINS ? 10 : 0, 1, 1, 0, 0));
         }
         return settings;

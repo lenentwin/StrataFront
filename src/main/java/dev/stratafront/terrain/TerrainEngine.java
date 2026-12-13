@@ -557,6 +557,22 @@ public final class TerrainEngine {
                 biome = waterfallDrop > 0 ? RIVER
                     : choose(stream, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
             }
+            RiverOxbow oxbow = drainage.oxbowAt(sampleX, sampleZ);
+            if (oxbow != null && waterLevel == NO_WATER && !underground.present() && !basin.interior()) {
+                double distance = oxbow.distance(sampleX, sampleZ);
+                if (distance < 3.75) {
+                    surface = oxbow.bed(distance, surface);
+                    double shore = 1 - smoother(0.15, 1.7, Math.abs(distance - 1));
+                    lakeShoreline = Math.max(lakeShoreline, shore);
+                    lakeInfluence = Math.max(lakeInfluence, 1 - smoother(0.9, 2.9, distance));
+                    if (distance < 1.4 && surface < oxbow.water()) {
+                        lake = true;
+                        waterLevel = oxbow.water();
+                        lakeFlora = Math.max(lakeFlora, shore * 0.83);
+                        biome = choose(stream, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
+                    }
+                }
+            }
             if (surface < SEA_LEVEL && waterLevel == NO_WATER) {
                 waterLevel = SEA_LEVEL;
                 biome = choose(water, OCEAN, climateX, climateZ, temperature, humidity, raw, slope).biome();

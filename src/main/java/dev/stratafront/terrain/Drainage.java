@@ -22,6 +22,21 @@ final class Drainage {
     private final Island island;
     private final RiverReach[] indexedSegments;
     private final Node index;
+    private final List<RiverOxbow> oxbows;
+
+    List<RiverOxbow> oxbows() {
+        return oxbows;
+    }
+
+    RiverOxbow oxbowAt(double x, double z) {
+        for (int i = 0; i < oxbows.size(); i++) {
+            var site = oxbows.get(i);
+            double reach = site.reach() / scale;
+            double dx = x - site.x(), dz = z - site.z();
+            if (dx * dx + dz * dz <= reach * reach) return site;
+        }
+        return null;
+    }
     private final LakeBasins.LakeIndex lakes;
     private final List<SourcePoint> undergroundSources;
     private final double maximumWidth;
@@ -73,6 +88,7 @@ final class Drainage {
         double sourceFlow = Math.max(0.7, 8.5 / landscape.riverDensity());
         double humidity = clamp(settings.humidity(), -1.5, 1.5);
         if (!(maximumWidth > 0) || !(maximumDepth > 0) || landscape.riverDensity() == 0) {
+            oxbows = List.of();
             indexedSegments = new RiverReach[0];
             index = null;
             lakes = lakeSurvey.index(island, lakeSurvey.survey(island));
@@ -247,6 +263,7 @@ final class Drainage {
                 segments[i].delta = RiverDelta.survey(island, segments[i], scale);
             }
         }
+        oxbows = RiverOxbow.survey(island, indexedSegments, this, scale, outer);
         List<SourcePoint> buried = new ArrayList<>();
         for (RiverReach reach : indexedSegments) {
             if (!reach.isHeadwater()) continue;
@@ -705,6 +722,21 @@ final class Drainage {
             double bankOffset = effBedOffset + Math.max(0, bankDistance - width) * scale * 0.24;
             double shoulder = Math.max(height + 1.15, surface - valley / (1 + localGrade / 140));
             double target = lerp(height + bankOffset, shoulder, splice);
+            // Low alluvial benches on the dry banks of large meanders. Fade before
+            // junctions, the coast and the transition to steep or buried valleys.
+            if (covers && tunnel == 0 && distance > 1 && segment.delta == null && segment.flow >= 45
+                    && height > SEA + 1 && height < 140 && localGrade < 16 && segment.waterfallSite() < 0) {
+                double lateral = (distance - 1) / (outer - 1);
+                double broad = smoother(0, 0.18, lateral) * (1 - smoother(0.35, 0.90, lateral));
+                double gentle = (1 - smoother(8, 16, localGrade)) * smoother(SEA + 1, SEA + 6, height)
+                    * (1 - smoother(110, 140, height)) * smoother(45, 130, segment.flow);
+                double grade = Math.abs(segment.water(Math.min(1, t + 0.05)) - segment.water(Math.max(segment.start(), t - 0.05)))
+                    / Math.max(1, 0.10 * Math.hypot(dx, dz) * scale);
+                double strength = broad * gentle * (1 - smoother(0.008, 0.018, grade)) * smoother(1.15, 1.65, outer)
+                    * smoother(0.03, 0.20, Math.abs(bend)) * smoother(16, 45, width * scale);
+                double bench = height + 1.6 + 0.55 * match.bankGrain;
+                target = lerp(target, Math.min(target, bench), strength);
+            }
             match.carve = Math.max(match.carve, (surface - target) * open);
         }
 

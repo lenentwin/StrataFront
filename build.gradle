@@ -43,7 +43,10 @@ test {
             fileset(dir: sourceSets.main.output.classesDirs.singleFile)
             fileset(dir: sourceSets.main.output.resourcesDir)
         }
-        classpath = files(testJar, mainJar) + classpath.filter { !it.absolutePath.startsWith(projectDir.absolutePath) }
+        // Loom keeps the Minecraft dependency jar inside the project cache.
+        classpath = files(testJar, mainJar) + classpath.filter {
+            !it.absolutePath.startsWith(projectDir.absolutePath) || (it.isFile() && it.name.endsWith('.jar'))
+        }
     }
     doLast {
         // Only the two files and their private directory; never recurse into a shared path.

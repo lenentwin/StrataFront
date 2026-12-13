@@ -9,6 +9,32 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class TerrainSettingsTest {
     @Test
+    void waterfallStrataOnlyAcceptSparseExplicitOptInOnAllOlderSettings() {
+        var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
+        var previous = TerrainSettings.defaults().withOption(WorldOption.VERTICAL_BIOMES, 1)
+            .withOption(WorldOption.SCENIC_DETAIL, 1).withOption(WorldOption.ALPINE_SHALLOWS, 1)
+            .withOption(WorldOption.EDGE_CROWNS, 1);
+        for (var base : new TerrainSettings[]{legacy, TerrainSettings.defaults(), previous}) {
+            assertFalse(base.waterfallStrataEnabled());
+            assertFalse(base.options().containsKey("waterfall_strata"));
+            var enabled = base.withOption(WorldOption.WATERFALL_STRATA, 1);
+            assertTrue(enabled.waterfallStrataEnabled());
+            assertEquals(base.algorithmVersion(), enabled.algorithmVersion());
+            assertEquals(base.alpineShallowsEnabled(), enabled.alpineShallowsEnabled());
+            var json = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, enabled).getOrThrow();
+            var options = json.getAsJsonObject().getAsJsonObject("world_options");
+            assertEquals(1, options.get("waterfall_strata").getAsInt());
+            assertEquals(enabled, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());
+            assertEquals(base, enabled.withOption(WorldOption.WATERFALL_STRATA, 0));
+            for (double bad : new double[]{-1, 0.5, 2}) {
+                assertThrows(IllegalArgumentException.class, () -> base.withOption(WorldOption.WATERFALL_STRATA, bad));
+                options.addProperty("waterfall_strata", bad);
+                assertTrue(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).error().isPresent());
+            }
+        }
+    }
+
+    @Test
     void edgeCrownsRequireSparseExplicitOptInOnAllOlderSettings() {
         var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
         var previous = TerrainSettings.defaults().withOption(WorldOption.VERTICAL_BIOMES, 1)

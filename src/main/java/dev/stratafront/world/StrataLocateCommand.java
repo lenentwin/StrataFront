@@ -4,6 +4,9 @@ import com.mojang.brigadier.CommandDispatcher;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.CliffSearch;
 import dev.stratafront.terrain.MountainFallSearch;
+import dev.stratafront.terrain.MountainFallView;
+import dev.stratafront.terrain.MountainFallView.Cell;
+import dev.stratafront.terrain.MountainWaterfalls;
 import dev.stratafront.terrain.TerrainEngine;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,6 +23,8 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
  * Exploration & diagnostics command suite ({@code /strata locate ...} and {@code /strata info}).
@@ -236,8 +241,7 @@ public final class StrataLocateCommand {
             if (landmark == Landmark.WATERFALL) {
                 var hit = MountainFallSearch.find(engine, seed, from.getX(), from.getZ(),
                     MountainFallSearch.RADIUS, this::cancelled);
-                return () -> hit.ifPresentOrElse(h -> sendFound(source, message("falls", h.drop()),
-                        from, h.upperX(), h.upperWaterY() + 8, h.upperZ()),
+                return () -> hit.ifPresentOrElse(h -> sendWaterfall(source, from, h),
                     () -> source.sendFailure(message("no_falls", MountainFallSearch.RADIUS)));
             }
             var hit = CliffSearch.find(engine, from.getX(), from.getZ(), 13_440, this::cancelled);
@@ -318,6 +322,60 @@ public final class StrataLocateCommand {
         }
         source.sendFailure(message("no_province", target.name().toLowerCase(java.util.Locale.ROOT)));
         return 0;
+    }
+
+    /** Called only by Search.deliver, after cancellation, server, level and sender checks. */
+    private static void sendWaterfall(CommandSourceStack source, BlockPos from, MountainWaterfalls.Site site) {
+        int distance = (int) Math.round(Math.hypot(site.upperX() - from.getX(), site.upperZ() - from.getZ()));
+        var lower = MountainFallView.lower(site, new LoadedShore(source.getLevel()));
+        Component upperLink = waterfallLink("fall_upper", site.upperX(), site.upperWaterY() + 8, site.upperZ());
+        Component shore = switch (lower.status()) {
+            case READY -> waterfallLink("fall_lower", lower.x(), lower.feetY().orElseThrow(), lower.z());
+            case UNLOADED -> message("fall_unloaded", lower.x(), lower.z()).withStyle(ChatFormatting.GRAY);
+            case OBSTRUCTED -> message("fall_obstructed", lower.x(), lower.z()).withStyle(ChatFormatting.GRAY);
+        };
+        source.sendSuccess(() -> message("found", message("falls", site.drop()), distance)
+            .withStyle(ChatFormatting.GOLD).append("\n").append(upperLink).append("\n").append(shore), false);
+    }
+
+    private static Component waterfallLink(String label, int x, int y, int z) {
+        String tp = "/tp @s " + x + " " + y + " " + z;
+        return message(label).append(" [" + x + ", " + y + ", " + z + "]")
+            .withStyle(style -> style.withColor(ChatFormatting.GREEN).withUnderlined(true)
+                .withClickEvent(new ClickEvent.SuggestCommand(tp))
+                .withHoverEvent(new HoverEvent.ShowText(message(label + "_hover", tp))));
+    }
+
+    /** Server thread only. No level.getBlockState/getChunk: never load or generate missing chunks. */
+    private static final class LoadedShore implements MountainFallView.Probe {
+        private final ServerLevel level;
+        private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        private int chunkX = Integer.MIN_VALUE, chunkZ;
+        private LevelChunk chunk;
+
+        LoadedShore(ServerLevel level) {
+            this.level = level;
+        }
+
+        @Override public Cell at(int x, int y, int z) {
+            int cx = x >> 4, cz = z >> 4;
+            if (cx != chunkX || cz != chunkZ) {
+                chunkX = cx;
+                chunkZ = cz;
+                chunk = level.getChunkSource().getChunkNow(cx, cz);
+            }
+            if (chunk == null) return Cell.UNKNOWN;
+            pos.set(x, y, z);
+            if (!level.getWorldBorder().isWithinBounds(pos)) return Cell.BLOCKED;
+            var state = chunk.getBlockState(pos);
+            if (state.isAir()) return Cell.AIR;
+            // Deliberately narrow: no plants, fluids, falling blocks, ice or hot surfaces.
+            if (state.is(Blocks.STONE) || state.is(Blocks.ANDESITE) || state.is(Blocks.TUFF)
+                || state.is(Blocks.COBBLESTONE) || state.is(Blocks.MOSSY_COBBLESTONE)
+                || state.is(Blocks.MOSS_BLOCK) || state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK)
+                || state.is(Blocks.GRANITE) || state.is(Blocks.DIORITE)) return Cell.FLOOR;
+            return Cell.BLOCKED;
+        }
     }
 
     private static int sendFound(CommandSourceStack source, Component label, BlockPos from, int x, int y, int z) {

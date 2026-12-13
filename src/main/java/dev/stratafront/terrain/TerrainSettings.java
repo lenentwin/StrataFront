@@ -29,6 +29,13 @@ public record TerrainSettings(double temperature, double humidity, double erosio
     private static final TerrainSettings DEFAULTS = new TerrainSettings(0, 0, 0.55, 2.0, 1700.0 / 1500.0, Map.of(), Landscape.defaults(), 0.85);
     private static final Codec<Integer> VERSION_CODEC = Codec.INT.validate(value -> value >= 0
         ? DataResult.success(value) : DataResult.error(() -> "Expected a non-negative algorithm version"));
+    private static final Codec<Map<String, Double>> WORLD_OPTIONS = Codec.unboundedMap(Codec.STRING, FINITE)
+        .validate(options -> {
+            WorldOption vertical = WorldOption.VERTICAL_BIOMES;
+            return vertical.accepts(options.getOrDefault(vertical.key(), vertical.defaultValue()))
+                ? DataResult.success(options)
+                : DataResult.error(() -> "Expected world_options.vertical_biomes to be 0 or 1");
+        });
 
     public static final Codec<TerrainSettings> CODEC = RecordCodecBuilder.create(instance -> instance.group(
         FINITE.optionalFieldOf("temperature", 0.0).forGetter(TerrainSettings::temperature),
@@ -41,7 +48,7 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         Landscape.CODEC.optionalFieldOf("landscape", Landscape.defaults()).forGetter(TerrainSettings::landscape),
         NON_NEGATIVE.optionalFieldOf("field_shrub_density", 0.85).forGetter(TerrainSettings::fieldShrubDensity),
         NaturalSettings.CODEC.optionalFieldOf("natural", NaturalSettings.DEFAULTS).forGetter(TerrainSettings::natural),
-        Codec.unboundedMap(Codec.STRING, FINITE).optionalFieldOf("world_options", Map.of())
+        WORLD_OPTIONS.optionalFieldOf("world_options", Map.of())
             .forGetter(TerrainSettings::options),
         WaterfallSettings.CODEC.optionalFieldOf("waterfalls").forGetter(TerrainSettings::waterfalls),
         CaveSettings.CODEC.optionalFieldOf("caves", CaveSettings.DEFAULTS).forGetter(TerrainSettings::caves),
@@ -92,6 +99,11 @@ public record TerrainSettings(double temperature, double humidity, double erosio
 
     public double option(WorldOption option) {
         return options.getOrDefault(option.key(), option.defaultValue());
+    }
+
+    /** Old worlds and presets have no flag: never infer cave biomes from the algorithm version. */
+    public boolean verticalBiomesEnabled() {
+        return option(WorldOption.VERTICAL_BIOMES) == 1;
     }
 
     public TerrainSettings withOption(WorldOption option, double value) {

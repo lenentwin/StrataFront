@@ -132,6 +132,7 @@ enum AtlasParameter {
     BIOME_TEMPERATURE_WEIGHT(Tab.BIOMES, WorldOption.BIOME_TEMPERATURE_WEIGHT),
     BIOME_HUMIDITY_WEIGHT(Tab.BIOMES, WorldOption.BIOME_HUMIDITY_WEIGHT),
     BIOME_PEAK_THRESHOLD(Tab.BIOMES, WorldOption.BIOME_PEAK_THRESHOLD),
+    VERTICAL_BIOMES(Tab.UNDERGROUND, WorldOption.VERTICAL_BIOMES),
     CAVE_ROOF_COVER(CaveControl.ROOF_COVER),
     CAVE_WATER_BUFFER(CaveControl.WATER_BUFFER),
     CAVE_RIVER_PROTECTION(Tab.UNDERGROUND, WorldOption.CAVE_RIVER_PROTECTION),
@@ -311,6 +312,7 @@ enum AtlasParameter {
         if (caveControl != null) return caveControl.accepts(value);
         if (zoneControl != null) return zoneControl.accepts(value);
         if (waterfallControl != null) return waterfallControl.accepts(value);
+        if (option == WorldOption.VERTICAL_BIOMES) return option.accepts(value);
         if (option == WorldOption.OROGRAPHIC_MOISTURE || option == WorldOption.FJORD_FREQUENCY) return value >= 0 && value <= 1;
         if (option == WorldOption.RIDGE_SECTIONS) return value >= 1 && value <= 24 && value == Math.rint(value);
         return Double.isFinite(value) && switch (sign) {

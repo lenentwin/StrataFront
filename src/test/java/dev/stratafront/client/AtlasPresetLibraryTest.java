@@ -19,6 +19,25 @@ final class AtlasPresetLibraryTest {
     @TempDir Path temp;
 
     @Test
+    void caveBiomesSurviveSharingAndReopeningWithoutChangingExistingPresets() throws IOException {
+        var path = temp.resolve("biomes.json");
+        var library = new AtlasPresetLibrary(path);
+        var base = AtlasPreset.EXTENDED.settings();
+        var tier = AtlasPreset.EXTENDED.heightTier();
+        library.saveNew("Original", base, tier).orElseThrow();
+        var enabled = AtlasParameter.VERTICAL_BIOMES.write(base, null, 1);
+        var code = AtlasPresetLibrary.encodeShareCode(enabled, tier);
+        assertTrue(code.startsWith("SF2:"));
+        var imported = AtlasPresetLibrary.decodeShareCode(code);
+        assertEquals(enabled, imported.settings());
+        assertEquals(tier, imported.resolveHeight(tier.next()));
+        library.saveNew("Caves", imported.settings(), tier).orElseThrow();
+        var entries = new AtlasPresetLibrary(path).read();
+        assertEquals(base, entries.getFirst().preset().settings());
+        assertEquals(imported, entries.getLast().preset());
+    }
+
+    @Test
     void allHeightsSurviveSharingAndReopening() throws IOException {
         var path = temp.resolve("custom.json");
         var library = new AtlasPresetLibrary(path);
@@ -44,6 +63,7 @@ final class AtlasPresetLibraryTest {
         var settings = AtlasPreset.CHILL.settings();
         var raw = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, settings).getOrThrow().toString();
         var legacy = AtlasPresetLibrary.decodeShareCode("SF1:" + compressed(raw));
+        assertFalse(legacy.settings().verticalBiomesEnabled());
         assertEquals(AtlasHeightTier.DEEP, legacy.resolveHeight(AtlasHeightTier.DEEP));
         assertEquals(settings, legacy.settings());
         var path = temp.resolve("old.json");

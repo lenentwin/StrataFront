@@ -6,10 +6,12 @@ import dev.stratafront.Stratafront;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
+import dev.stratafront.terrain.VerticalBiomes;
 import dev.stratafront.terrain.WorldBounds;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.stream.Stream;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
@@ -35,6 +37,8 @@ public final class StrataBiomeSource extends BiomeSource {
     private final HolderGetter<Biome> registry;
     private final TerrainSettings settings;
     private final Map<BiomeKind, Holder<Biome>> biomes;
+    private final boolean vertical;
+    private volatile CaveBiomePalette palette;
     private volatile SeededTerrain cachedTerrain;
     private volatile WorldBounds bounds = TerrainEngine.DEFAULT_BOUNDS;
     private volatile Holder<net.minecraft.world.level.dimension.DimensionType> pendingDimension;
@@ -42,6 +46,7 @@ public final class StrataBiomeSource extends BiomeSource {
     public StrataBiomeSource(HolderGetter<Biome> registry, TerrainSettings settings) {
         this.registry = registry;
         this.settings = settings;
+        this.vertical = VerticalBiomes.enabled(settings);
         Map<BiomeKind, Holder<Biome>> found = new EnumMap<>(BiomeKind.class);
         for (BiomeKind biome : BiomeKind.values()) {
             ResourceKey<Biome> key = ResourceKey.create(Registries.BIOME, Identifier.parse(biome.id()));
@@ -122,20 +127,70 @@ public final class StrataBiomeSource extends BiomeSource {
 
     @Override
     protected Stream<Holder<Biome>> collectPossibleBiomes() {
-        return biomes.values().stream().distinct();
+        Stream<Holder<Biome>> surface = biomes.values().stream();
+        return vertical ? Stream.concat(surface, cavePalette().available()).distinct() : surface.distinct();
+    }
+
+    private CaveBiomePalette cavePalette() {
+        var ready = palette;
+        if (ready != null) return ready;
+        synchronized (this) {
+            if (palette == null) palette = new CaveBiomePalette(registry, biomes);
+            return palette;
+        }
     }
 
     @Override
     public BiomeResolver createResolver(Climate.Sampler sampler) {
-        TerrainEngine engine = terrain(((SeededSampler) (Object) sampler).stratafront$getSeed());
-        return (quartX, quartY, quartZ) -> biomeAt(engine, quartX, quartZ);
+        long seed = ((SeededSampler) (Object) sampler).stratafront$getSeed();
+        TerrainEngine engine = terrain(seed);
+        if (!vertical) return (quartX, quartY, quartZ) -> biomeAt(engine, quartX, quartZ);
+
+        // General resolvers also serve structure checks and /locate. Never walk
+        // a cave graph just to answer a surface query. Bounded and resolver-local
+        // so neither the seed nor the dimension can leak across snapshots.
+        CaveBiomePalette available = cavePalette();
+        AtomicReferenceArray<BiomeColumn> cache = new AtomicReferenceArray<>(64);
+        int floor = VerticalBiomes.floor(engine);
+        return (qx, qy, qz) -> {
+            int x = QuartPos.toBlock(qx), y = QuartPos.toBlock(qy), z = QuartPos.toBlock(qz);
+            int i = (qx & 7) | ((qz & 7) << 3);
+            BiomeColumn column = cache.get(i);
+            if (column == null || column.x() != x || column.z() != z) {
+                TerrainEngine.Column top = engine.sample(x, z);
+                if (y < floor || y > VerticalBiomes.ceiling(top, settings.caves())) return biomes.get(top.biome());
+                column = verticalColumn(engine, seed, x, z);
+                cache.set(i, column);
+            }
+            return column.at(available, seed, y);
+        };
     }
 
     @Override
     public BiomeResolver createResolverForChunk(
         Climate.Sampler sampler, int minX, int minY, int minZ, int sizeX, int sizeY, int sizeZ
     ) {
-        TerrainEngine engine = terrain(((SeededSampler) (Object) sampler).stratafront$getSeed());
+        long seed = ((SeededSampler) (Object) sampler).stratafront$getSeed();
+        TerrainEngine engine = terrain(seed);
+        if (vertical) {
+            // Exactly sizeX * sizeZ columns (16 per chunk), independent of the
+            // dimension height. No per-Y surface, climate or graph resampling.
+            CaveBiomePalette available = cavePalette();
+            BiomeColumn[] columns = new BiomeColumn[sizeX * sizeZ];
+            for (int z = 0; z < sizeZ; z++) {
+                for (int x = 0; x < sizeX; x++) {
+                    columns[z * sizeX + x] = verticalColumn(engine, seed,
+                        QuartPos.toBlock(minX + x), QuartPos.toBlock(minZ + z));
+                }
+            }
+            return (qx, qy, qz) -> {
+                int x = qx - minX, z = qz - minZ;
+                var column = x >= 0 && x < sizeX && z >= 0 && z < sizeZ
+                    ? columns[z * sizeX + x]
+                    : verticalColumn(engine, seed, QuartPos.toBlock(qx), QuartPos.toBlock(qz));
+                return column.at(available, seed, QuartPos.toBlock(qy));
+            };
+        }
         @SuppressWarnings("unchecked")
         Holder<Biome>[] columns = (Holder<Biome>[]) new Holder<?>[sizeX * sizeZ];
         for (int z = 0; z < sizeZ; z++) {
@@ -155,6 +210,18 @@ public final class StrataBiomeSource extends BiomeSource {
 
     private Holder<Biome> biomeAt(TerrainEngine terrain, int quartX, int quartZ) {
         return biomes.get(terrain.sample(QuartPos.toBlock(quartX), QuartPos.toBlock(quartZ)).biome());
+    }
+
+    private BiomeColumn verticalColumn(TerrainEngine engine, long seed, int x, int z) {
+        VerticalBiomes.Column caves = VerticalBiomes.sample(engine, seed, x, z);
+        return new BiomeColumn(x, z, biomes.get(caves.surface().biome()), caves);
+    }
+
+    private record BiomeColumn(int x, int z, Holder<Biome> surface, VerticalBiomes.Column caves) {
+        Holder<Biome> at(CaveBiomePalette palette, long seed, int y) {
+            var kind = caves.kindAt(y);
+            return kind == VerticalBiomes.Kind.SURFACE ? surface : palette.choose(kind, seed, x, z);
+        }
     }
 
     private record SeededTerrain(long seed, TerrainEngine terrain) {}

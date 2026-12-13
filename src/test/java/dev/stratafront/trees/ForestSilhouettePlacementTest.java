@@ -54,11 +54,25 @@ final class ForestSilhouettePlacementTest {
         for (var key : new Template[]{
             new Template(Wood.OAK, Site.TROPICAL, Size.LARGE, 3, 5),
             new Template(Wood.BIRCH, Site.FLOODPLAIN, Size.MEDIUM, 5, 6),
-            new Template(Wood.SPRUCE, Site.TEMPERATE, Size.MEDIUM_SMALL, 5, 7),
+            new Template(Wood.SPRUCE, Site.FLOODPLAIN, Size.MEDIUM_SMALL, 5, 7),
             new Template(Wood.OAK, Site.OPEN, Size.SMALL, 8, 8),
             new Template(Wood.CHERRY, Site.ALPINE, Size.LARGE, 11, 9)
         }) {
             assertSame(key.legacy(), key.silhouette(68, 512));
+        }
+    }
+
+    @Test
+    void youngUplandSpruceGetsItsOwnTaperedTemplateAndStillFallsBack() {
+        for (Size age : new Size[]{Size.SMALL, Size.MEDIUM_SMALL}) {
+            var key = new Template(Wood.SPRUCE, Site.TEMPERATE, age, 5, 7);
+            var old = key.legacy();
+            var taper = key.silhouette(68, 512);
+            assertNotSame(old, taper);
+            assertArrayEquals(TreeShapes.create(Wood.SPRUCE, key.site(), age, key.biome(), 7, false, true), taper);
+            assertSame(taper, new Template(Wood.SPRUCE, Site.TEMPERATE, age, 5, 7).silhouette(300, 512));
+            var top = Arrays.stream(taper).mapToInt(Voxel::y).max().orElseThrow();
+            assertSame(old, key.silhouette(512 - top, 512));
         }
     }
 

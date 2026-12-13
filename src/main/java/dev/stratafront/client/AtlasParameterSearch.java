@@ -200,8 +200,10 @@ final class AtlasParameterSearch {
             String enTab = normalize(en.getOrDefault(tabKey, ""));
             String ruTab = normalize(ru.getOrDefault(tabKey, ""));
             String keyNorm = normalize(parameter.key());
-            String combined = String.join(" ", enLabel, ruLabel, keyNorm, enTab, ruTab);
-            entries.add(new Indexed(parameter, enLabel, ruLabel, keyNorm, combined));
+            String enAlias = normalize(en.getOrDefault(key + ".search_alias", ""));
+            String ruAlias = normalize(ru.getOrDefault(key + ".search_alias", ""));
+            String combined = String.join(" ", enLabel, ruLabel, keyNorm, enTab, ruTab, enAlias, ruAlias);
+            entries.add(new Indexed(parameter, enLabel, ruLabel, keyNorm, enAlias, ruAlias, combined));
         }
         return List.copyOf(entries);
     }
@@ -230,10 +232,13 @@ final class AtlasParameterSearch {
         String enLabel,
         String ruLabel,
         String keyNorm,
+        String enAlias,
+        String ruAlias,
         String combined
     ) {
         int rank(String query, String[] tokens) {
-            if (enLabel.equals(query) || ruLabel.equals(query) || keyNorm.equals(query)) return 0;
+            if (enLabel.equals(query) || ruLabel.equals(query) || keyNorm.equals(query)
+                || enAlias.equals(query) || ruAlias.equals(query)) return 0;
             if (enLabel.startsWith(query) || ruLabel.startsWith(query)) return 1;
             if (allTokensMatchWordStart(enLabel, tokens) || allTokensMatchWordStart(ruLabel, tokens)) return 2;
             if (allTokensContained(enLabel, tokens) || allTokensContained(ruLabel, tokens)) return 3;

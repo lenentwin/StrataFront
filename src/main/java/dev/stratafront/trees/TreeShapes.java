@@ -176,8 +176,8 @@ final class TreeShapes {
     }
 
     static boolean supportsSilhouette(Wood wood, Site site, Size size) {
-        return size.ordinal() >= Size.MEDIUM.ordinal() && site != Site.TROPICAL && site != Site.FLOODPLAIN
-            && (wood == Wood.BIRCH || wood == Wood.SPRUCE || wood == Wood.OAK);
+        return site != Site.TROPICAL && site != Site.FLOODPLAIN
+            && (wood == Wood.SPRUCE || size.ordinal() >= Size.MEDIUM.ordinal() && (wood == Wood.BIRCH || wood == Wood.OAK));
     }
 
     static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega, boolean silhouettes) {
@@ -284,7 +284,8 @@ final class TreeShapes {
         if (shaped) {
             switch (wood) {
                 case BIRCH -> silverBirch(tree, trunk, crownRadius, heading, scaffold, canopy);
-                case SPRUCE -> whorledSpruce(tree, trunk, crownRadius, heading, scaffold, canopy, giantSpruce);
+                case SPRUCE -> whorledSpruce(tree, trunk, crownRadius, heading, scaffold, canopy, giantSpruce,
+                    spruceSpire(site, size, biomeSalt, variant, height));
                 case OAK -> spreadingOak(tree, trunk, crownRadius, heading, scaffold, canopy, size);
                 default -> throw new AssertionError(wood);
             }
@@ -628,44 +629,79 @@ final class TreeShapes {
         for (int k = 1; k <= 3 + (canopy >= 3 ? 1 : 0); k++) tree.leaves.add(tip.move(0, k, 0));
     }
 
-    // Successive whorls have different bearings and spans. Needles follow the
-    // boughs, so the view through one tier doesn't get sealed by the next.
+    // The old small-tree tip is stochastic (+1..4) rather than the fixed
+    // three-block spire on mature silhouettes. Preserve its exact vertical
+    // clearance on a template cache miss. The five-argument path is always OFF.
+    private static int spruceSpire(Site site, Size size, int salt, int variant, int stemHeight) {
+        if (size.ordinal() >= Size.MEDIUM.ordinal()) return 3;
+        int top = stemHeight;
+        for (Voxel v : create(Wood.SPRUCE, site, size, salt, variant)) top = Math.max(top, v.y());
+        return top - stemHeight;
+    }
+
+    // Spiral the whorls up one conical envelope. Older boughs droop farther
+    // and carry broader fans; their individual heights interrupt flat hems.
     private static void whorledSpruce(Builder tree, Point[] trunk, double radius, double heading,
-                                      int scaffold, int canopy, boolean giant) {
+                                      int scaffold, int canopy, boolean giant, int spire) {
         int h = trunk.length - 1;
-        int bottom = Math.max(3, (int) (h * (0.28 + 0.025 * (scaffold % 3))));
+        int bottom = Math.min(h - 2, Math.max(5, (int) Math.round(h * (0.33 + 0.018 * (scaffold % 3)))));
         int tier = 0;
-        for (int y = bottom; y <= h - 2; ) {
+        for (int y = bottom; y <= h - 2; tier++) {
             double t = (double) (y - bottom) / (h - bottom);
-            double reach = Math.max(1.3, radius * (1.11 - t * 0.94));
-            double offset = heading + tier * 1.79 + tree.random.nextDouble(-0.33, 0.33);
-            int count = (t < 0.65 ? 6 : 4) + (scaffold + tier) % 2;
-            Point trunkPoint = trunk[y];
+            double reach = Math.max(1.0, radius * (1.15 - 1.01 * t));
+            double phase = heading + tier * 2.39996323 + tree.random.nextDouble(-0.17, 0.17);
+            int count = Math.clamp((int) Math.round(2.8 + 0.67 * reach), 4, 9);
             for (int i = 0; i < count; i++) {
-                double angle = offset + i * Math.PI * 2 / count + tree.random.nextDouble(-0.18, 0.18);
-                double span = reach * tree.random.nextDouble(0.76, 1.14);
-                int droop = span > 3 && (i + tier) % 3 != 0 ? -1 : 0;
-                Point tip = radial(trunkPoint, angle, span, droop);
-                tree.line(trunkPoint, tip, span > 4 ? Girth.W075 : Girth.W05);
-                // Flatten the fan across each branch, tapering to a drooping outer tuft.
-                for (int j = 1; j < span; j++) {
-                    int fall = j > span * 0.60 ? droop : 0;
-                    Point p = radial(trunkPoint, angle, j, fall);
-                    tree.tuft(p, 1.35, 1.08, 1.35);
-                }
-                tree.tuft(tip, 1.23, 1.32, 1.23);
-                if (span > 2.2 && (i + canopy) % 2 == 0) tree.leaves.add(tip.move(0, -1, 0));
+                int stagger = !giant && (i + tier + canopy) % 3 == 0 ? 1 : 0;
+                Point base = trunk[y + stagger];
+                double angle = phase + i * Math.PI * 2 / count + tree.random.nextDouble(-0.18, 0.18);
+                double span = reach * tree.random.nextDouble(0.82, 1.08);
+                double slope = 0.23 + 0.14 * (1 - t) + tree.random.nextDouble(-0.15, 0.15);
+                int droop = Math.clamp((int) Math.round(span * slope), 0, Math.min(3, base.y() - 3));
+                spruceFan(tree, base, angle, span, droop);
             }
-            y += (giant && t < 0.6 ? 4 : 3) + ((tier + canopy) % 3 == 2 ? 1 : 0);
-            tier++;
+            y += giant && t < 0.65 ? 5 : reach > 3.1 ? 4 : 3;
         }
+        // A little interior foliage, not a solid cylinder connecting skirt edges.
         for (int y = bottom; y <= h; y++) {
-            double r = 1.12 + (1.0 - (double) (y - bottom) / (h - bottom)) * (giant ? 1.05 : 0.5);
-            tree.tuft(trunk[y], r, 1.15, r);
+            double t = (double) (y - bottom) / (h - bottom);
+            double r = 1.23 + Math.min(0.72, 0.13 * radius) * (1.0 - t);
+            if (giant && y < h * 0.78) r += 0.48;
+            tree.tuft(trunk[y], r, 1.05, r);
         }
-        Point top = trunk[h];
-        tree.tuft(top.move(0, 1, 0), 1.13, 1.36, 1.13);
-        for (int k = 1; k <= 3; k++) tree.leaves.add(top.move(0, k, 0));
+        if (spire > 1) tree.tuft(trunk[h].move(0, 1, 0), 1.13, 1.20, 1.13);
+        for (int k = 1; k <= spire; k++) tree.leaves.add(trunk[h].move(0, k, 0));
+    }
+
+    // Work in the bough's own forward/lateral frame. Curved fall line and
+    // tapered side fringes prevent square discs when viewed from below.
+    private static void spruceFan(Builder tree, Point base, double angle, double span, int droop) {
+        Point elbow = radial(base, angle, span * 0.55, -droop / 3);
+        Point tip = radial(base, angle, span, -droop);
+        tree.line(base, elbow, span > 4 ? Girth.W075 : Girth.W05);
+        Point twig = radial(base, angle, Math.max(span - 0.90, span * 0.55), -Math.max(0, droop - 1));
+        tree.line(elbow, twig, Girth.W05);
+        double ux = Math.cos(angle), uz = Math.sin(angle);
+        double spread = Math.min(1.20, span * 0.18);
+        int dx = tip.x() - base.x(), dz = tip.z() - base.z();
+        for (int z = Math.min(0, dz) - 2; z <= Math.max(0, dz) + 2; z++) {
+            for (int x = Math.min(0, dx) - 2; x <= Math.max(0, dx) + 2; x++) {
+                double along = x * ux + z * uz;
+                if (along < 0.25 || along > span + 0.95) continue;
+                double t = along / (span + 0.95);
+                double side = Math.abs(x * uz - z * ux);
+                double width = 0.61 + spread * 4 * t * (1 - t);
+                if (side > width + tree.random.nextDouble(-0.20, 0.17)) continue;
+                double fall = droop * t * t + side * 0.38;
+                int drop = Math.min(base.y() - 2, (int) Math.round(fall + tree.random.nextDouble(-0.25, 0.25)));
+                Point p = base.move(x, -drop, z);
+                tree.leaves.add(p);
+                if (side < width * 0.70 || tree.random.nextDouble() < 0.37) tree.leaves.add(p.move(0, drop > 0 ? 1 : -1, 0));
+                if (p.y() > 2 && t > 0.50 && tree.random.nextDouble() < 0.15) tree.leaves.add(p.move(0, -1, 0));
+            }
+        }
+        tree.tuft(tip, 1.06, 1.38, 1.06);
+        tree.leaves.add(twig.move(0, droop > 0 ? 1 : -1, 0));
     }
 
     // Old spreading oaks carry broad, uneven pads at the ends of muscular forks.

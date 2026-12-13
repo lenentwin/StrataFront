@@ -47,7 +47,14 @@ final class AtlasParameterSearch {
 
     record LayerBarLayout(boolean compact, List<ButtonSlot> slots) {}
 
-    record MapFooterLayout(ButtonSlot center, ButtonSlot measure, ButtonSlot copy, ButtonSlot cancel) {}
+    record MapFooterLayout(
+        ButtonSlot center,
+        ButtonSlot measure,
+        ButtonSlot copy,
+        ButtonSlot compare,
+        ButtonSlot cancel,
+        boolean compact
+    ) {}
 
     static LayerBarLayout computeLayerBar(int startX, int mapWidth, int layerCount) {
         if (layerCount <= 0) return new LayerBarLayout(false, List.of());
@@ -73,19 +80,22 @@ final class AtlasParameterSearch {
     }
 
     static MapFooterLayout computeMapFooter(int startX, int mapWidth) {
-        int gap = 3;
-        int area = Math.max(4, mapWidth - gap * 3);
-        int[] xs = new int[4];
-        int[] ws = new int[4];
-        for (int i = 0; i < 4; i++) {
-            xs[i] = startX + i * gap + i * area / 4;
-            ws[i] = (i + 1) * area / 4 - i * area / 4;
+        boolean compact = mapWidth < 280;
+        int gap = compact ? 2 : 3;
+        int area = Math.max(5, mapWidth - gap * 4);
+        int[] xs = new int[5];
+        int[] ws = new int[5];
+        for (int i = 0; i < 5; i++) {
+            xs[i] = startX + i * gap + i * area / 5;
+            ws[i] = (i + 1) * area / 5 - i * area / 5;
         }
         return new MapFooterLayout(
             new ButtonSlot(xs[0], ws[0]),
             new ButtonSlot(xs[1], ws[1]),
             new ButtonSlot(xs[2], ws[2]),
-            new ButtonSlot(xs[3], ws[3])
+            new ButtonSlot(xs[3], ws[3]),
+            new ButtonSlot(xs[4], ws[4]),
+            compact
         );
     }
 

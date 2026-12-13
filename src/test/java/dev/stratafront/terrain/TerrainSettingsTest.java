@@ -9,6 +9,49 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class TerrainSettingsTest {
     @Test
+    void woodlandMixIsSparseAndIndependentOfBothCrownFeaturesAcrossVersions() {
+        var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
+        for (var initial : new TerrainSettings[]{legacy, TerrainSettings.defaults()}) {
+            for (int mask = 0; mask < 4; mask++) {
+                var previous = initial.withOption(WorldOption.EDGE_CROWNS, mask & 1)
+                    .withOption(WorldOption.TREE_SILHOUETTES, mask >> 1);
+                var before = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, previous).getOrThrow();
+                var base = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, before).getOrThrow();
+                assertFalse(base.woodlandMixEnabled());
+                assertFalse(base.options().containsKey("woodland_mix"));
+                var enabled = base.withOption(WorldOption.WOODLAND_MIX, 1);
+                assertTrue(enabled.woodlandMixEnabled());
+                assertEquals(initial.algorithmVersion(), enabled.algorithmVersion());
+                assertEquals(previous.edgeCrownsEnabled(), enabled.edgeCrownsEnabled());
+                assertEquals(previous.treeSilhouettesEnabled(), enabled.treeSilhouettesEnabled());
+                var json = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, enabled).getOrThrow();
+                assertEquals(1, json.getAsJsonObject().getAsJsonObject("world_options").get("woodland_mix").getAsInt());
+                assertEquals(enabled, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());
+                var disabled = enabled.withOption(WorldOption.WOODLAND_MIX, 0);
+                assertEquals(previous, disabled);
+                assertEquals(before, TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, disabled).getOrThrow());
+            }
+        }
+    }
+
+    @Test
+    void woodlandMixIsStrictlyBinary() {
+        for (double bad : new double[]{-1, 0.5, 2, Double.NaN, Double.POSITIVE_INFINITY}) {
+            assertThrows(IllegalArgumentException.class,
+                () -> TerrainSettings.defaults().withOption(WorldOption.WOODLAND_MIX, bad));
+        }
+        for (int valid : new int[]{0, 1}) {
+            var json = JsonParser.parseString("{\"world_options\":{\"woodland_mix\":" + valid + "}}");
+            var settings = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow();
+            assertEquals(valid == 1, settings.woodlandMixEnabled());
+        }
+        for (double bad : new double[]{-1, 0.5, 2}) {
+            var json = JsonParser.parseString("{\"world_options\":{\"woodland_mix\":" + bad + "}}");
+            assertTrue(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).error().isPresent());
+        }
+    }
+
+    @Test
     void naturalTreeSilhouettesAreIndependentOfEdgeCrownsAndWaterfallStrataOnBothAlgorithms() {
         var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
         for (var initial : new TerrainSettings[]{legacy, TerrainSettings.defaults()}) {

@@ -160,6 +160,8 @@
   "stratafront_wgo.editor.edge_crowns.help": "Turn the fuller side of some tree crowns toward openings at forest edges. Tree positions, species, size and density stay the same. Off by default.",
   "stratafront_wgo.editor.tree_silhouettes": "Natural tree silhouettes",
   "stratafront_wgo.editor.tree_silhouettes.help": "Taller, slimmer birches, tiered spruces and spreading oaks. Only medium or larger wild trees in new chunks outside the tropics and floodplains. Saplings are unaffected. Off by default.",
+  "stratafront_wgo.editor.woodland_mix": "Alder and larch",
+  "stratafront_wgo.editor.woodland_mix.help": "Wild tree shapes in new chunks: alder on damp banks (dark oak blocks and drops) and larch on cool wooded slopes (spruce blocks and drops). No new wood types. Terrain and biome IDs stay the same. Off by default.",
   "stratafront_wgo.editor.forest_density": "Forest density",
   "stratafront_wgo.editor.forest_maturity_distance": "Age belt, blk",
   "stratafront_wgo.editor.willow_density": "Riverbank willow frequency",

@@ -20,7 +20,7 @@ final class AtlasWoodlandTest {
         var toggle = AtlasParameter.WOODLAND_BIOMES;
         assertTrue(toggle.isToggle());
         assertTrue(AtlasParameter.Tab.FORESTS.parameters().contains(toggle));
-        for (String query : new String[]{"Ольшаники и лиственничные леса", "Alder carrs and larch woods", "woodland_biomes"}) {
+        for (String query : new String[]{"Лесные биомы Щита", "Ольшаники и лиственничные леса", "Alder carrs and larch woods", "Shield woodland biomes", "woodland_biomes"}) {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
         for (var preset : AtlasPreset.values()) assertEquals(0, toggle.read(preset.settings(), null));

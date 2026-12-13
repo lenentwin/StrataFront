@@ -14,12 +14,13 @@ final class TreeSilhouettesTest {
     private static final Size[] MATURE = {Size.MEDIUM, Size.MEDIUM_LARGE, Size.LARGE};
 
     @Test
-    void optInExcludesSmallTropicalFloodplainAndMegaTemplates() {
+    void onlySpruceExtendsSilhouettesToYoungTreesAndTheSiteAndMegaGatesRemain() {
         for (Wood wood : Wood.values()) {
             for (Site site : Site.values()) {
                 for (Size size : Size.values()) {
-                    boolean expected = (wood == Wood.BIRCH || wood == Wood.OAK || wood == Wood.SPRUCE)
-                        && size.ordinal() >= Size.MEDIUM.ordinal() && site != Site.TROPICAL && site != Site.FLOODPLAIN;
+                    boolean expected = site != Site.TROPICAL && site != Site.FLOODPLAIN
+                        && (wood == Wood.SPRUCE || (wood == Wood.BIRCH || wood == Wood.OAK)
+                            && size.ordinal() >= Size.MEDIUM.ordinal());
                     assertEquals(expected, supportsSilhouette(wood, site, size));
                 }
             }
@@ -68,6 +69,53 @@ final class TreeSilhouettesTest {
             }
             assertTrue(tiers >= 3, "Too few distinct tiers, variant " + i);
         }
+    }
+
+    @Test
+    void allFiveWildSpruceSizesKeepTheTrunkAndCarryTaperedSupportedSprays() {
+        for (var site : new Site[]{Site.OPEN, Site.TEMPERATE, Site.ALPINE, Site.ANCIENT}) {
+            int salt = (site == Site.ANCIENT ? "shield" : "taiga").hashCode();
+            for (Size size : Size.values()) {
+                for (int i = 0; i < VARIANTS; i++) {
+                    var classic = create(Wood.SPRUCE, site, size, salt, i);
+                    var tree = create(Wood.SPRUCE, site, size, salt, i, false, true);
+                    verifyConnectivity(tree);
+                    var profile = new Profile(tree);
+                    int height = size.ordinal() < Size.MEDIUM.ordinal()
+                        ? new Profile(classic).top : profile.stemTop + 3;
+                    assertEquals(height, profile.top);
+                    // Branch sockets can turn, but the original bole and roots must not move.
+                    for (int j = 0; j < classic.length; j++) {
+                        Voxel v = classic[j];
+                        if (!v.isRoot() && v.material() != Material.LOG_X
+                            && v.material() != Material.LOG_Y && v.material() != Material.LOG_Z) break;
+                        Voxel replacement = tree[j];
+                        assertEquals(v.x(), replacement.x());
+                        assertEquals(v.y(), replacement.y());
+                        assertEquals(v.z(), replacement.z());
+                        assertEquals(v.girth(), replacement.girth());
+                        assertEquals(v.material(), replacement.material());
+                        assertEquals(v.isRoot(), replacement.isRoot());
+                    }
+                }
+            }
+        }
+        checkUnchanged(Wood.SPRUCE, Site.ANCIENT, Size.LARGE, true);
+        checkUnchanged(Wood.SPRUCE, Site.FLOODPLAIN, Size.SMALL, false);
+        checkUnchanged(Wood.LARCH, Site.ANCIENT, Size.MEDIUM_SMALL, false);
+    }
+
+    @Test
+    void shieldSmallSpruceReceivesTheNewCrownAtTheOriginalNineteenBlockHeight() {
+        // Seed -7282931717569368816, anchor 1040 / 86 / 1132.
+        int salt = "shield".hashCode();
+        var legacy = create(Wood.SPRUCE, Site.ANCIENT, Size.SMALL, salt, 22);
+        var tree = create(Wood.SPRUCE, Site.ANCIENT, Size.SMALL, salt, 22, false, true);
+        var profile = new Profile(tree);
+        assertEquals(19, profile.top + 1);
+        assertEquals(1, profile.leaves[profile.top]);
+        assertTrue(profile.clear < new Profile(legacy).clear, "Draped branch tips should break the flat skirt");
+        assertArrayEquals(tree, create(Wood.SPRUCE, Site.ANCIENT, Size.SMALL, salt, 22, false, true));
     }
 
     @Test

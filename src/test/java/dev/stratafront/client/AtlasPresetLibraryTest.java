@@ -19,6 +19,19 @@ final class AtlasPresetLibraryTest {
     @TempDir Path temp;
 
     @Test
+    void livingWorldSf2AndDiskPreserveAllSevenFlagsAndStandardHeight() throws IOException {
+        var living = AtlasPreset.LIVING_WORLD;
+        var shared = AtlasPresetLibrary.encodeShareCode(living.settings(), living.heightTier());
+        assertTrue(shared.startsWith("SF2:"));
+        var imported = AtlasPresetLibrary.decodeShareCode(shared);
+        assertEquals(living.settings(), imported.settings());
+        assertEquals(AtlasHeightTier.STANDARD, imported.resolveHeight(AtlasHeightTier.TALL));
+        var file = temp.resolve("living.json");
+        new AtlasPresetLibrary(file).saveNew("Living", imported.settings(), living.heightTier()).orElseThrow();
+        assertEquals(imported, new AtlasPresetLibrary(file).read().getFirst().preset());
+    }
+
+    @Test
     void woodlandBiomesAndIndependentChildWeightsSurviveSharingAndDisk() throws IOException {
         var base = AtlasParameter.WOODLAND_MIX.write(TerrainSettings.defaults(), null, 1);
         var both = AtlasParameter.WOODLAND_BIOMES.write(base, null, 1);

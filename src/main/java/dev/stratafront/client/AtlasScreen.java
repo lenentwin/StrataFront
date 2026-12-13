@@ -344,9 +344,11 @@ public final class AtlasScreen extends Screen {
             int actHalf = (controlsWidth - 4) / 2;
             button(controlsX, biomeRowY, actHalf, label("compare_snap"), this::snapshotCurrentToCompare)
                 .setTooltip(Tooltip.create(label("compare_snap.help")));
-            button(controlsX + actHalf + 4, biomeRowY, controlsWidth - actHalf - 4,
-                label("compare_adopt"), this::adoptCompareTarget)
-                .setTooltip(Tooltip.create(label("compare_adopt.help")));
+            var adopt = button(controlsX + actHalf + 4, biomeRowY, controlsWidth - actHalf - 4,
+                label("compare_adopt"), this::adoptCompareTarget);
+            adopt.active = target.canAdopt(!invalid.isEmpty());
+            adopt.setTooltip(Tooltip.create(label(!adopt.active ? "invalid_number"
+                : target.builtin() == AtlasPreset.LIVING_WORLD ? "compare_adopt_living" : "compare_adopt.help")));
 
             compareDiffPages = Math.max(1, (compareDiffs.size() + fit - 1) / fit);
             compareDiffPage = Math.min(compareDiffPage, compareDiffPages - 1);
@@ -669,7 +671,7 @@ public final class AtlasScreen extends Screen {
             built.add(new CompareOption(label("compare_snapshot_name"), compareSnapshot));
         }
         for (AtlasPreset preset : AtlasPreset.values()) {
-            built.add(new CompareOption(Component.translatable(preset.titleKey()), preset.settings()));
+            built.add(new CompareOption(Component.translatable(preset.titleKey()), preset.settings(), preset));
         }
         try {
             for (AtlasPresetLibrary.Entry entry : presetLibrary.read()) {
@@ -729,7 +731,9 @@ public final class AtlasScreen extends Screen {
     }
 
     private void adoptCompareTarget() {
-        TerrainSettings target = activeCompareOption().settings()
+        CompareOption choice = activeCompareOption();
+        if (!choice.canAdopt(!invalid.isEmpty())) return;
+        TerrainSettings target = choice.settings()
             .withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION);
         drafts.clear();
         invalid.clear();
@@ -868,6 +872,10 @@ public final class AtlasScreen extends Screen {
         rebuildWidgets();
     }
 
+    private static Component presetWarningBody(AtlasPreset preset) {
+        return label(preset == AtlasPreset.LIVING_WORLD ? "warning_living_body" : "warning_gigaphilia_body");
+    }
+
     private void initPresets() {
         int gridWidth = Math.min(392, width - MARGIN * 2);
         int x0 = (width - gridWidth) / 2;
@@ -876,7 +884,7 @@ public final class AtlasScreen extends Screen {
             int panelW = Math.min(416, width - 10);
             int textW = Math.max(120, panelW - 48);
             int lineStep = font.lineHeight + 3;
-            int lineCount = wrapLines(label("warning_gigaphilia_body").getString(), textW).size();
+            int lineCount = wrapLines(presetWarningBody(warned).getString(), textW).size();
             int contentH = 30 + lineCount * lineStep + 10 + 20 + 14;
             int boxTop = Math.max(32, (height - contentH) / 2);
             int boxBot = Math.min(height - 12, boxTop + contentH);
@@ -886,10 +894,11 @@ public final class AtlasScreen extends Screen {
                 pendingWarningPreset = null;
                 rebuildWidgets();
             });
-            button(width / 2 + 5, btnY, btnW, label("warning_confirm"), () -> {
+            Component confirm = label(warned == AtlasPreset.LIVING_WORLD ? "warning_living_confirm" : "warning_confirm");
+            button(width / 2 + 5, btnY, btnW, confirm, () -> {
                 pendingWarningPreset = null;
                 selectBuiltinPreset(warned);
-            });
+            }).active = warned.canReplaceDrafts(!invalid.isEmpty());
             return;
         }
         if (pendingDeletePreset != null) {
@@ -949,15 +958,17 @@ public final class AtlasScreen extends Screen {
                         ? Component.literal("⚠ ").append(presetTitle)
                         : presetTitle;
                 Button b = button(x0 + (i % 2) * (columnWidth + 8), 57 + (i / 2) * 23, columnWidth, title, () -> {
-                    if (preset.hasHeavyWarning() && selectedPreset != preset) {
+                    if (preset.needsConfirmation() && selectedPreset != preset) {
                         pendingWarningPreset = preset;
                         rebuildWidgets();
                     } else {
                         selectBuiltinPreset(preset);
                     }
                 });
-                b.active = !isSelected;
-                b.setTooltip(Tooltip.create(Component.translatable(preset.descriptionKey())));
+                boolean canReplace = preset.canReplaceDrafts(!invalid.isEmpty());
+                b.active = !isSelected && canReplace;
+                b.setTooltip(Tooltip.create(canReplace ? Component.translatable(preset.descriptionKey())
+                    : label("invalid_number")));
             }
             presetNavigation(x0, gridWidth, lastPage);
             return;
@@ -1198,6 +1209,7 @@ public final class AtlasScreen extends Screen {
     }
 
     private void selectBuiltinPreset(AtlasPreset preset) {
+        if (!preset.canReplaceDrafts(!invalid.isEmpty())) return;
         settings = preset.settings();
         heightTier = preset.heightTier();
         selectedPreset = preset;
@@ -1461,17 +1473,19 @@ public final class AtlasScreen extends Screen {
             if (pendingWarningPreset != null) {
                 int textW = Math.max(120, w - 48);
                 int lineStep = font.lineHeight + 3;
-                List<String> lines = wrapLines(label("warning_gigaphilia_body").getString(), textW);
+                boolean living = pendingWarningPreset == AtlasPreset.LIVING_WORLD;
+                List<String> lines = wrapLines(presetWarningBody(pendingWarningPreset).getString(), textW);
                 int contentH = 30 + lines.size() * lineStep + 10 + 20 + 14;
                 int boxTop = Math.max(32, (height - contentH) / 2);
                 int boxBot = Math.min(height - 12, boxTop + contentH);
                 int maxTextY = Math.max(boxTop + 34, boxBot - 36);
-                graphics.fill(x + 12, boxTop, x + w - 12, boxBot, 0xff2b1c1c);
-                graphics.fill(x + 12, boxTop, x + w - 12, boxTop + 2, 0xffffb74d);
-                graphics.fill(x + 12, boxBot - 1, x + w - 12, boxBot, 0xff8a4b38);
-                Component warnTitle = label("warning_gigaphilia_title");
-                graphics.text(font, warnTitle, x + 12, 12, 0xffffb74d, false);
-                drawClipped(graphics, warnTitle, x + 20, boxTop + 11, w - 40, 0xffffb74d);
+                int accent = living ? ACCENT : 0xffffb74d;
+                graphics.fill(x + 12, boxTop, x + w - 12, boxBot, living ? 0xff182427 : 0xff2b1c1c);
+                graphics.fill(x + 12, boxTop, x + w - 12, boxTop + 2, accent);
+                graphics.fill(x + 12, boxBot - 1, x + w - 12, boxBot, living ? EDGE : 0xff8a4b38);
+                Component warnTitle = label(living ? "warning_living_title" : "warning_gigaphilia_title");
+                graphics.text(font, warnTitle, x + 12, 12, accent, false);
+                drawClipped(graphics, warnTitle, x + 20, boxTop + 11, w - 40, accent);
                 int ly = boxTop + 28;
                 for (String line : lines) {
                     if (ly + font.lineHeight > maxTextY) break;
@@ -2181,7 +2195,15 @@ public final class AtlasScreen extends Screen {
 
     private record FieldLabel(FieldKey key, Component title, int x, int y, int maxWidth) {}
 
-    private record CompareOption(Component label, TerrainSettings settings) {}
+    private record CompareOption(Component label, TerrainSettings settings, AtlasPreset builtin) {
+        CompareOption(Component label, TerrainSettings settings) {
+            this(label, settings, null);
+        }
+
+        boolean canAdopt(boolean hasInvalidDrafts) {
+            return builtin == null || builtin.canReplaceDrafts(hasInvalidDrafts);
+        }
+    }
 
     private record RenderResult(AtlasRaster.Raster left, AtlasRaster.Raster right, boolean compare) {}
 }

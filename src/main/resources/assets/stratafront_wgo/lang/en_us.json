@@ -625,5 +625,7 @@
   "stratafront_wgo.editor.compare_prev": "Previous comparison variant",
   "stratafront_wgo.editor.compare_next": "Next comparison variant",
   "stratafront_wgo.editor.orographic_moisture": "Wind and rainfall",
-  "stratafront_wgo.editor.orographic_moisture.help": "From 0 to 1. Westerly winds carry moisture inland. Windward slopes support denser forests, while mountain ranges shelter dry valleys. Zero preserves the original climate."
+  "stratafront_wgo.editor.orographic_moisture.help": "From 0 to 1. Westerly winds carry moisture inland. Windward slopes support denser forests, while mountain ranges shelter dry valleys. Zero preserves the original climate.",
+  "stratafront_wgo.editor.fjord_frequency": "Fjord frequency",
+  "stratafront_wgo.editor.fjord_frequency.help": "Chance per island from 0 to 1. Requires mountains near open sea, scale of at least 0.25 and zero land fill. Zero disables fjords."
 }

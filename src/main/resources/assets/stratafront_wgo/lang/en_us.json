@@ -620,7 +620,7 @@
   "stratafront_wgo.editor.measure.help": "Measure distance and elevation in 2D: press M or Shift+click two points. The profile samples the map surface, not every block. Blue ticks mark water. Compare: A is solid and B is dashed. Section [R] shows a subsurface forecast for A only. Esc clears the ruler.",
   "stratafront_wgo.editor.section.open": "Section [R]",
   "stratafront_wgo.editor.section.open_a": "Section A [R]",
-  "stratafront_wgo.editor.section.help": "Select two different points on the finished 2D map. Forecast the layers below the ruler. In comparison mode only A is sampled, even for points on B. No entrances, structures, decorations or later block changes.",
+  "stratafront_wgo.editor.section.help": "Select two different points on the finished 2D map. Forecast the layers below the ruler. In comparison mode only A is sampled, even for points on B. No entrances, structures, decorations or later block changes. Ice marks only the frozen surface of cave water. Surface lava flows are not shown.",
   "stratafront_wgo.editor.section.back": "Map [Esc]",
   "stratafront_wgo.editor.section.title": "Subsurface forecast",
   "stratafront_wgo.editor.section.title_a": "Subsurface forecast · A only",

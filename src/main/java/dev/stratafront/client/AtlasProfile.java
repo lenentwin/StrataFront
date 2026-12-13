@@ -18,9 +18,30 @@ record AtlasProfile(Curve left, Curve right, double step) {
      */
     static AtlasProfile sample(AtlasRaster.Raster left, AtlasRaster.Raster right,
                                AtlasCompare.Hit start, AtlasCompare.Hit end) {
-        if (left == null || start == null || end == null) return null;
-        var view = left.view();
-        if (view.layer() == AtlasRaster.Layer.RELIEF_3D || (right != null && !view.equals(right.view()))
+        if (left == null || (right != null && !left.view().equals(right.view()))) return null;
+        var path = path(left.view(), start, end);
+        if (path == null) return null;
+        Curve a = new Curve(path.size());
+        Curve b = right == null ? null : new Curve(path.size());
+        for (int i = 0; i < path.size(); i++) {
+            int x = path.ix(i);
+            int z = path.iz(i);
+            if (!a.read(left, i, x, z) || (b != null && !b.read(right, i, x, z))) return null;
+        }
+        double step = path.size() == 1 ? 0 : AtlasRaster.horizontalDistance(
+            start.blockX(), start.blockZ(), end.blockX(), end.blockZ()) / (path.size() - 1);
+        return new AtlasProfile(a, b, step);
+    }
+
+    /** The same pixel path for the surface ruler and for a section of the selected terrain. */
+    record Path(int x0, int z0, int x1, int z1, int intervals) {
+        int size() { return intervals + 1; }
+        int ix(int i) { return interpolate(x0, x1, i, intervals); }
+        int iz(int i) { return interpolate(z0, z1, i, intervals); }
+    }
+
+    static Path path(AtlasRaster.View view, AtlasCompare.Hit start, AtlasCompare.Hit end) {
+        if (start == null || end == null || view.layer() == AtlasRaster.Layer.RELIEF_3D
                 || view.width() <= 0 || view.height() <= 0 || !Double.isFinite(view.step()) || view.step() <= 0) {
             return null;
         }
@@ -31,16 +52,7 @@ record AtlasProfile(Curve left, Curve right, double step) {
         if (x0 < 0 || z0 < 0 || x1 < 0 || z1 < 0) return null;
 
         int intervals = Math.min(MAX_SAMPLES - 1, Math.max(Math.abs(x1 - x0), Math.abs(z1 - z0)));
-        Curve a = new Curve(intervals + 1);
-        Curve b = right == null ? null : new Curve(intervals + 1);
-        for (int i = 0; i <= intervals; i++) {
-            int x = interpolate(x0, x1, i, intervals);
-            int z = interpolate(z0, z1, i, intervals);
-            if (!a.read(left, i, x, z) || (b != null && !b.read(right, i, x, z))) return null;
-        }
-        double step = intervals == 0 ? 0 : AtlasRaster.horizontalDistance(
-            start.blockX(), start.blockZ(), end.blockX(), end.blockZ()) / intervals;
-        return new AtlasProfile(a, b, step);
+        return new Path(x0, z0, x1, z1, intervals);
     }
 
     private static int pixel(int block, double center, int count, double step, DoubleToIntFunction at) {

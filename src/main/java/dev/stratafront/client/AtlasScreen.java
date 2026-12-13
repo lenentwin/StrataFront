@@ -145,6 +145,8 @@ public final class AtlasScreen extends Screen {
     private AtlasCompare.Hit measureStart;
     private AtlasCompare.Hit measureEnd;
     private AtlasProfileOverlay elevation;
+    private Button sectionButton;
+    private AtlasSectionPanel section;
     private AtlasCompare.Hit hover;
     private boolean hoveringSky;
     private Component mapToast = Component.empty();
@@ -183,6 +185,7 @@ public final class AtlasScreen extends Screen {
     @Override
     protected void init() {
         fields.clear();
+        sectionButton = null;
         livingCheck = null;
         validationButton = null;
         if (invalid.isEmpty()) lastInvalidTarget = null;
@@ -203,12 +206,28 @@ public final class AtlasScreen extends Screen {
         mapHeight = layout.mapHeight();
         biomeRowY = layout.biomeRowY();
         pagerY = layout.pagerY();
+        if (section != null) {
+            if (previousWidth == mapWidth && previousHeight == mapHeight) {
+                var box = AtlasSectionPanel.layout(width, height);
+                sectionButton = button(box.backX(), box.y() + 5, box.backWidth(), label("section.back"), this::onClose);
+                return;
+            }
+            // The samples refer to the old pixel grid. Resize returns to the ruler, not a rescaled forecast.
+            discardSection();
+        }
         if (navigationOpen) {
             initNavigation();
             if (mapWidth != previousWidth || mapHeight != previousHeight) requestMap();
             return;
         }
         var nav = AtlasNavigation.header(width, font.width(getTitle()), font.width(seedLabel()));
+        if (measureEnd != null && layer != AtlasRaster.Layer.RELIEF_3D) {
+            // Reuse the title slot. Even at 320 x 240 this leaves G and the full seed in place.
+            sectionButton = addRenderableWidget(Button.builder(label(compareMode ? "section.open_a" : "section.open"),
+                ignored -> openSection()).bounds(MARGIN, 3, font.width(getTitle()), 18)
+                .tooltip(Tooltip.create(label("section.help"))).build());
+            sectionButton.active = sectionAvailable();
+        }
         Component title = label("navigate");
         if (font.width(title) + 8 > nav.width()) title = Component.literal(nav.width() >= 48 ? "X Z [G]" : "G");
         addRenderableWidget(Button.builder(title, ignored -> openNavigation())
@@ -832,6 +851,7 @@ public final class AtlasScreen extends Screen {
     }
 
     private void toggleMeasureMode() {
+        discardSection();
         if (measureMode || measureStart != null) {
             measureMode = false;
             measureStart = measureEnd = null;
@@ -884,9 +904,36 @@ public final class AtlasScreen extends Screen {
 
     /** Only complete 2D rasters are sampled. Hover and divider drag merely draw the cached traces. */
     private void refreshElevation() {
+        discardSection();
         var profile = compareMode && compareRendered == null ? null
             : AtlasProfile.sample(rendered, compareMode ? compareRendered : null, measureStart, measureEnd);
         elevation = profile == null ? null : new AtlasProfileOverlay(profile, mapWidth, mapHeight);
+    }
+
+    private boolean sectionAvailable() {
+        if (presetChooser || navigationOpen || section != null || !invalid.isEmpty()
+                || !mapReady() || elevation == null || layer == AtlasRaster.Layer.RELIEF_3D) return false;
+        // Two formerly distinct clicks can land in the same cell after zooming out.
+        var path = AtlasProfile.path(rendered.view(), measureStart, measureEnd);
+        return path != null && path.size() > 1;
+    }
+
+    private void openSection() {
+        if (!sectionAvailable()) return;
+        // Even when a click was on B, use the whole left raster and its own engine. No new terrain or chunks.
+        var input = AtlasSection.capture(rendered, measureStart, measureEnd, previewTerrain);
+        if (input == null) return;
+        mapDrag = mapPanning = dividerDrag = false;
+        hover = null;
+        section = new AtlasSectionPanel(input, ATLAS_WORKER, compareMode);
+        rebuildWidgets();
+    }
+
+    private void discardSection() {
+        if (section != null) {
+            section.close(minecraft.getTextureManager());
+            section = null;
+        }
     }
 
     private void pageSettings(int direction) {
@@ -1421,6 +1468,10 @@ public final class AtlasScreen extends Screen {
     }
 
     private void requestMap() {
+        if (section != null) {
+            discardSection();
+            rebuildWidgets();
+        }
         elevation = null;
         centerX = AtlasRaster.clampCenter(centerX, span);
         centerZ = AtlasRaster.clampCenter(centerZ, span * mapHeight / Math.max(1, mapWidth));
@@ -1433,6 +1484,10 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public void tick() {
+        if (section != null) {
+            section.tick(minecraft.getTextureManager());
+            return;
+        }
         if (pending != null && pending.isDone()) {
             try {
                 RenderResult result = pending.join();
@@ -1443,6 +1498,7 @@ public final class AtlasScreen extends Screen {
             }
             pending = null;
         }
+        if (sectionButton != null) sectionButton.active = sectionAvailable();
         if (presetChooser || mapWidth <= 0 || mapHeight <= 0) return;
         if (pending != null || scheduledRevision == revision || System.nanoTime() < renderAt) return;
         scheduledRevision = revision;
@@ -1507,6 +1563,11 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        if (section != null) {
+            section.draw(graphics, font, AtlasSectionPanel.layout(width, height), mouseX, mouseY);
+            super.extractRenderState(graphics, mouseX, mouseY, delta);
+            return;
+        }
         if (navigationOpen) {
             drawNavigation(graphics);
             super.extractRenderState(graphics, mouseX, mouseY, delta);
@@ -1611,7 +1672,7 @@ public final class AtlasScreen extends Screen {
             return;
         }
         graphics.fill(MARGIN, 24, width - MARGIN, 25, EDGE);
-        graphics.text(font, getTitle(), MARGIN, 10, PAPER, false);
+        if (sectionButton == null) graphics.text(font, getTitle(), MARGIN, 10, PAPER, false);
         Component seedText = seedLabel();
         graphics.text(font, seedText, width - MARGIN - font.width(seedText), 10, MUTE, false);
 
@@ -1976,6 +2037,11 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        // Both section buttons rebuild the widgets. Do not return keyboard focus to a removed control.
+        if (sectionButton != null && sectionButton.isMouseOver(event.x(), event.y())) {
+            return sectionButton.mouseClicked(event, doubleClick);
+        }
+        if (section != null) return true;
         if (navigationOpen) return super.mouseClicked(event, doubleClick);
         // The guide rebuilds the panel and focuses a new EditBox. Do not let the parent then
         // move focus back to the now-removed button under the mouse.
@@ -2084,6 +2150,7 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if (section != null) return super.keyPressed(event);
         if (navigationOpen) {
             suppressNavigationKey = false;
             if (event.key() == InputConstants.KEY_ESCAPE) {
@@ -2110,6 +2177,10 @@ public final class AtlasScreen extends Screen {
             }
         }
         if (!presetChooser && !(getFocused() instanceof EditBox)) {
+            if (event.key() == InputConstants.KEY_R && sectionAvailable()) {
+                openSection();
+                return true;
+            }
             if (event.key() == InputConstants.KEY_G) {
                 openNavigation();
                 suppressNavigationKey = true;
@@ -2133,7 +2204,7 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
-        if (navigationOpen) return super.mouseScrolled(x, y, scrollX, scrollY);
+        if (navigationOpen || section != null) return super.mouseScrolled(x, y, scrollX, scrollY);
         if (!presetChooser && scrollY != 0 && x >= panelX && y >= MAP_TOP && y < height - 27) {
             if (compareMode && compareDiffView && compareDiffPages > 1) {
                 pageCompareDiffs(scrollY > 0 ? -1 : 1);
@@ -2163,6 +2234,11 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public void onClose() {
+        if (section != null) {
+            discardSection();
+            rebuildWidgets();
+            return;
+        }
         if (navigationOpen) {
             closeNavigation();
             return;
@@ -2233,6 +2309,7 @@ public final class AtlasScreen extends Screen {
     @Override
     public void removed() {
         revision++;
+        discardSection();
         mapDrag = false;
         dividerDrag = false;
         previewTerrain = null;

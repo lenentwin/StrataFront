@@ -2,6 +2,8 @@ package dev.stratafront.clutter;
 
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.WorldOption;
+import dev.stratafront.trees.NaturalTransitions;
 import dev.stratafront.trees.SizedWoodParts;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -33,6 +35,8 @@ public final class AmbientClutterDecorator {
         int x0 = chunk.getPos().getMinBlockX();
         int z0 = chunk.getPos().getMinBlockZ();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        double meadowFlowerDensity = terrain.settings().option(WorldOption.MEADOW_FLOWERS);
+        double gapsOption = terrain.settings().option(WorldOption.FOREST_GAPS);
 
         // 1. Macro micro-terrain features (rare per chunk): fallen logs, old stumps, and boulders.
         placeChunkMicroFeatures(chunk, terrain, seed, x0, z0, structureBoxes, pos);
@@ -227,6 +231,30 @@ public final class AmbientClutterDecorator {
 
                 // F. Tree-anchored forest / taiga root rings (Geophilic discipline: dense under canopies, clean clearings)
                 boolean underTree = isUnderCanopyOrNearTrunk(chunk, lx, y, lz, x0, z0, pos);
+                // F0. Sweeping sunlit meadow glades & coastal headland heather (N01 natural transitions)
+                if (!underTree && below.is(Blocks.GRASS_BLOCK) && slope <= 0.38) {
+                    double glade = NaturalTransitions.meadowGlade(seed, bx, bz, col, gapsOption);
+                    if (glade > 0.24 && meadowFlowerDensity > 0.0) {
+                        double drift = patch(seed ^ 0x3f91b4L, bx, bz, 26.0);
+                        double bloomRate = (0.045 + 0.19 * glade * drift) * Math.min(2.0, meadowFlowerDensity);
+                        if (roll < bloomRate) {
+                            chunk.setBlockState(pos.set(bx, y, bz), gladeBloom(col, drift, h));
+                            continue;
+                        }
+                    }
+                    double headland = NaturalTransitions.headlandExposure(terrain, bx, bz, col);
+                    if (headland > 0.42 && cluster > 0.48) {
+                        if (roll < 0.14 * headland) {
+                            chunk.setBlockState(pos.set(bx, y, bz), Blocks.SHORT_DRY_GRASS.defaultBlockState());
+                            continue;
+                        }
+                        if (roll < 0.175 * headland) {
+                            int cnt = 1 + (int) (unit(mix(h + 41)) * 3.8);
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.STONE_PEBBLES.withCount(cnt, false));
+                            continue;
+                        }
+                    }
+                }
                 if (isConifer(biome)) {
                     if (underTree && roll < 0.15) {
                         int cnt = 1 + (int) (unit(mix(h + 12)) * 3.6);
@@ -715,6 +743,29 @@ public final class AmbientClutterDecorator {
             state = state.setValue(BlockStateProperties.SEGMENT_AMOUNT, amount);
         }
         return state;
+    }
+
+    private static BlockState gladeBloom(TerrainEngine.Column col, double drift, long h) {
+        if (drift > 0.52 && (h & 3L) != 0L) {
+            return wildflowers(h);
+        }
+        int palette = (int) Math.floorMod(h >>> 20, 6);
+        if (col.temperature() < -0.25) {
+            return switch (palette) {
+                case 0, 1 -> Blocks.CORNFLOWER.defaultBlockState();
+                case 2, 3 -> Blocks.OXEYE_DAISY.defaultBlockState();
+                case 4 -> Blocks.AZURE_BLUET.defaultBlockState();
+                default -> wildflowers(h);
+            };
+        }
+        return switch (palette) {
+            case 0 -> Blocks.DANDELION.defaultBlockState();
+            case 1 -> Blocks.POPPY.defaultBlockState();
+            case 2 -> Blocks.OXEYE_DAISY.defaultBlockState();
+            case 3 -> Blocks.CORNFLOWER.defaultBlockState();
+            case 4 -> Blocks.AZURE_BLUET.defaultBlockState();
+            default -> Blocks.ALLIUM.defaultBlockState();
+        };
     }
 
     private static BlockState wildflowers(long h) {

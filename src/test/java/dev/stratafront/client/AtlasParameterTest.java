@@ -13,6 +13,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasParameterTest {
     @Test
+    void waterfallStrataCanBeFoundAndEnabledWithoutChangingExistingPresets() {
+        var toggle = AtlasParameter.WATERFALL_STRATA;
+        assertTrue(toggle.isToggle());
+        assertFalse(toggle.accepts(0.5));
+        assertTrue(AtlasParameter.Tab.RIVERS.parameters().contains(toggle));
+        for (String query : new String[]{"Пласты водопада", "Waterfall strata", "waterfall_strata"}) {
+            assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
+        }
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.waterfallStrataEnabled(), preset.name());
+            var active = toggle.write(base, null, 1);
+            assertTrue(active.waterfallStrataEnabled());
+            assertEquals(1, AtlasCompare.diff(base, active).size());
+            assertEquals(base, toggle.write(active, null, 0));
+        }
+    }
+
+    @Test
     void edgeCrownsAreSearchableAndOffInAllExistingPresets() {
         var toggle = AtlasParameter.EDGE_CROWNS;
         assertTrue(toggle.isToggle());
@@ -142,6 +161,7 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.scenic_detail.help",
             "stratafront_wgo.editor.alpine_shallows.help",
             "stratafront_wgo.editor.edge_crowns.help",
+            "stratafront_wgo.editor.waterfall_strata.help",
             "stratafront_wgo.editor.jump_invalid",
             "stratafront_wgo.editor.jump_invalid.help",
             "stratafront_wgo.editor.navigate",
@@ -155,6 +175,12 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.navigate_marker",
             "stratafront_wgo.editor.navigate_hidden",
             "stratafront_wgo.command.fall_search",
+            "stratafront_wgo.command.fall_upper",
+            "stratafront_wgo.command.fall_upper_hover",
+            "stratafront_wgo.command.fall_lower",
+            "stratafront_wgo.command.fall_lower_hover",
+            "stratafront_wgo.command.fall_unloaded",
+            "stratafront_wgo.command.fall_obstructed",
             "stratafront_wgo.command.fall_error",
             "stratafront_wgo.command.no_falls",
             "stratafront_wgo.command.falls",

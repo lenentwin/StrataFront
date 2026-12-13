@@ -4,8 +4,10 @@ import dev.stratafront.terrain.AlpineShallows;
 import dev.stratafront.terrain.MountainWaterfalls;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
+import dev.stratafront.terrain.WaterfallStrata;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.GlowLichenBlock;
 import net.minecraft.world.level.block.PointedDripstoneBlock;
@@ -89,6 +91,7 @@ public final class MountainWaterfallDecorator {
         double cpz = cdx;
         long bits = s.bits();
         boolean shallows = terrain.settings().alpineShallowsEnabled();
+        boolean useStrata = terrain.settings().waterfallStrataEnabled() && vanillaOrePalette();
 
         double lowerRimOuter = s.lowerRadius() + 20.0;
         double wallOuter = s.lowerRadius() + 30.0;
@@ -137,6 +140,10 @@ public final class MountainWaterfallDecorator {
                     continue;
                 }
 
+                // One lazy rock profile per column, shared by the canyon and curtain.
+                WaterfallStrata.Column strata = null;
+                int skinBottom = s.lowerWaterY() + (nearCave ? 17 : inBehindGrotto ? 13 : 1);
+                int skinTop = s.upperWaterY() - 3;
                 ColumnBlocks col = columns[lz * 16 + lx];
                 int natTop = col.top();
                 long h = TerrainNoise.mix(bits ^ wx * 0x9e3779b97f4a7c15L ^ wz * 0xd1b54a32d192ed03L);
@@ -318,12 +325,23 @@ public final class MountainWaterfallDecorator {
                                             }
                                         }
                                     }
-                                    // Rough rock skin on freshly exposed cliff faces (only on real solid blocks)
-                                    boolean nearFace = lDist < smoothR + 3.2 || along > smoothBack - 3.2;
-                                    if (curSolid && y <= Math.max(natTop, uwY + 4) && nearFace) {
-                                        long sh = h ^ (y * 0xd1b54a32d192ed03L);
-                                        if ((sh & 3L) == 0L) {
-                                            chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, y < lwY + 32 || Math.abs(across) < s.fallHalfWidth() + 10));
+                                    if (curSolid && y <= Math.max(natTop, uwY + 4)) {
+                                        // Keep the exact OFF host, including the original fourth-block
+                                        // replacement. Vanilla ore features run *after* this pass.
+                                        boolean repaint = (lDist < smoothR + 3.2 || along > smoothBack - 3.2)
+                                            && ((h ^ (y * 0xd1b54a32d192ed03L)) & 3L) == 0L;
+                                        BlockState original = repaint ? rockBlock(h, y,
+                                            y < lwY + 32 || Math.abs(across) < s.fallHalfWidth() + 10) : cur;
+                                        // Intersect BOTH cut constraints: only the first four blocks
+                                        // behind the actual sculpted face, never the buried fill.
+                                        if (useStrata && y >= skinBottom && y <= skinTop && !protectLip
+                                            && lDist <= smoothR + micro + 4 && along >= smoothBack + micro * 0.65 - 4
+                                            && isStrataHost(cur)) {
+                                            if (strata == null) strata = WaterfallStrata.sample(s, wx, wz);
+                                            BlockState layer = stratum(strata, y, original);
+                                            if (layer != cur) chunk.setBlockState(pos.set(wx, y, wz), layer);
+                                        } else if (repaint) {
+                                            chunk.setBlockState(pos.set(wx, y, wz), original);
                                         }
                                     }
                                     prevAir = cur.isAir();
@@ -341,8 +359,16 @@ public final class MountainWaterfallDecorator {
                     int uwY = s.upperWaterY();
                     int bedY = uwY - 2;
                     int baseY = along <= 0.6 ? Math.max(minY, Math.min(bedY - 6, s.lowerWaterY() + 8)) : Math.max(minY, bedY - 5);
+                    // The outlet footing covers the back wall. Match its exposed end
+                    // to the same strata without touching the actual spillway bed.
+                    int exposed = Math.max(skinBottom, s.lowerWaterY() + 13);
+                    if (useStrata && along >= -3 && strata == null) strata = WaterfallStrata.sample(s, wx, wz);
                     for (int y = baseY; y <= bedY; y++) {
-                        chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, y == bedY));
+                        BlockState rock = rockBlock(h, y, y == bedY);
+                        if (useStrata && along >= -3 && y >= exposed && y <= skinTop) {
+                            rock = stratum(strata, y, rock);
+                        }
+                        chunk.setBlockState(pos.set(wx, y, wz), rock);
                     }
                     chunk.setBlockState(pos.set(wx, uwY - 1, wz), STATIC_WATER);
                     chunk.setBlockState(pos.set(wx, uwY, wz), along >= -1.5 ? STATIC_SPILL_WATER : STATIC_WATER);
@@ -361,10 +387,14 @@ public final class MountainWaterfallDecorator {
                         // Rough wet mossy cliff face behind the waterfall curtain (leaving behind-curtain grotto open below!)
                         int topWall = uwY - 2;
                         int botWall = Math.max(minY, lwY + 10);
+                        int exposed = Math.max(skinBottom, lwY + 13);
+                        if (useStrata && strata == null) strata = WaterfallStrata.sample(s, wx, wz);
                         for (int y = botWall; y <= topWall; y++) {
                             double bump = TerrainNoise.simplex(bits + 92L, wx + y * 0.25, wz - y * 0.25, 9.0);
                             if (along < 0.2 + bump * 0.55) {
-                                chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, true));
+                                BlockState rock = rockBlock(h, y, true);
+                                if (useStrata && y >= exposed && y <= skinTop) rock = stratum(strata, y, rock);
+                                chunk.setBlockState(pos.set(wx, y, wz), rock);
                             }
                         }
                     } else if (along >= 0.6 && along <= 2.85 + curtainNoise && edgeDist <= s.fallHalfWidth() + curtainNoise) {
@@ -563,6 +593,48 @@ public final class MountainWaterfallDecorator {
             && state.getBlock() != Blocks.LAVA
             && state.getBlock() != Blocks.POINTED_DRIPSTONE
             && state.getBlock() != Blocks.GLOW_LICHEN;
+    }
+
+    // Unlike the original broad solidity test, new paint must never replace ore,
+    // snow, plants, soil, dripstone, fluids or the sediment of an alpine shelf.
+    private static boolean isStrataHost(BlockState state) {
+        return state == STONE || state == ANDESITE || state == TUFF || state == COBBLESTONE
+            || state == MOSSY_COBBLE || state.is(Blocks.DIORITE) || state.is(Blocks.GRANITE)
+            || state.is(Blocks.DEEPSLATE);
+    }
+
+    // Check once per intersecting site/chunk. If a data pack changes the relevant
+    // vanilla ore tags for any of our hosts, fall back to the original rock entirely.
+    private static boolean vanillaOrePalette() {
+        return stoneHost(STONE) && stoneHost(ANDESITE) && stoneHost(Blocks.DIORITE.defaultBlockState())
+            && stoneHost(Blocks.GRANITE.defaultBlockState()) && rubble(COBBLESTONE) && rubble(MOSSY_COBBLE)
+            && TUFF.is(BlockTags.BASE_STONE_OVERWORLD) && TUFF.is(BlockTags.HEIGHT_SPECIFIC_ORE_REPLACEABLES)
+            && !TUFF.is(BlockTags.STONE_ORE_REPLACEABLES) && !TUFF.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
+    }
+
+    private static boolean stoneHost(BlockState state) {
+        return state.is(BlockTags.BASE_STONE_OVERWORLD) && state.is(BlockTags.STONE_ORE_REPLACEABLES)
+            && !state.is(BlockTags.HEIGHT_SPECIFIC_ORE_REPLACEABLES) && !state.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
+    }
+
+    private static boolean rubble(BlockState state) {
+        return !state.is(BlockTags.BASE_STONE_OVERWORLD) && !state.is(BlockTags.STONE_ORE_REPLACEABLES)
+            && !state.is(BlockTags.HEIGHT_SPECIFIC_ORE_REPLACEABLES) && !state.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
+    }
+
+    private static BlockState stratum(WaterfallStrata.Column column, int y, BlockState original) {
+        // MC 26.3 OreFeatures uses height-specific hosts (tuff) as stone above
+        // Y=8. Below that, or in deepslate, never infer an equivalent host.
+        if (y <= 8 || original.is(Blocks.DEEPSLATE)) return original;
+        WaterfallStrata.Rock rock = column.at(y);
+        if (original == COBBLESTONE || original == MOSSY_COBBLE) {
+            return rock == WaterfallStrata.Rock.MOSSY_COBBLE ? MOSSY_COBBLE : COBBLESTONE;
+        }
+        return switch (rock) {
+            case STONE -> STONE;
+            case ANDESITE -> ANDESITE;
+            case TUFF, COBBLESTONE, MOSSY_COBBLE -> TUFF;
+        };
     }
 
     private static BlockState rockBlock(long h, int y, boolean mossy) {

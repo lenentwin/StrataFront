@@ -19,6 +19,7 @@ enum AtlasParameter {
     HUMIDITY(Tab.CLIMATE, Sign.ANY),
     SCALE(Tab.GEOMETRY, Sign.POSITIVE),
     LAND_FILL(Tab.GEOMETRY, Sign.NON_NEGATIVE),
+    SCENIC_DETAIL(Tab.RELIEF, WorldOption.SCENIC_DETAIL),
     EROSION(Tab.RELIEF, Sign.NON_NEGATIVE),
     MOUNTAINS(Tab.RELIEF, Sign.NON_NEGATIVE),
     RELIEF(Tab.RELIEF, Sign.NON_NEGATIVE),
@@ -307,12 +308,16 @@ enum AtlasParameter {
         return key;
     }
 
+    boolean isToggle() {
+        return option != null && option.isToggle();
+    }
+
     boolean accepts(double value) {
         if (faultControl != null) return faultControl.accepts(value);
         if (caveControl != null) return caveControl.accepts(value);
         if (zoneControl != null) return zoneControl.accepts(value);
         if (waterfallControl != null) return waterfallControl.accepts(value);
-        if (option == WorldOption.VERTICAL_BIOMES) return option.accepts(value);
+        if (isToggle()) return option.accepts(value);
         if (option == WorldOption.OROGRAPHIC_MOISTURE || option == WorldOption.FJORD_FREQUENCY) return value >= 0 && value <= 1;
         if (option == WorldOption.RIDGE_SECTIONS) return value >= 1 && value <= 24 && value == Math.rint(value);
         return Double.isFinite(value) && switch (sign) {

@@ -29,12 +29,16 @@ public record TerrainSettings(double temperature, double humidity, double erosio
     private static final TerrainSettings DEFAULTS = new TerrainSettings(0, 0, 0.55, 2.0, 1700.0 / 1500.0, Map.of(), Landscape.defaults(), 0.85);
     private static final Codec<Integer> VERSION_CODEC = Codec.INT.validate(value -> value >= 0
         ? DataResult.success(value) : DataResult.error(() -> "Expected a non-negative algorithm version"));
+    private static final WorldOption[] TOGGLES = Arrays.stream(WorldOption.values())
+        .filter(WorldOption::isToggle).toArray(WorldOption[]::new);
     private static final Codec<Map<String, Double>> WORLD_OPTIONS = Codec.unboundedMap(Codec.STRING, FINITE)
         .validate(options -> {
-            WorldOption vertical = WorldOption.VERTICAL_BIOMES;
-            return vertical.accepts(options.getOrDefault(vertical.key(), vertical.defaultValue()))
-                ? DataResult.success(options)
-                : DataResult.error(() -> "Expected world_options.vertical_biomes to be 0 or 1");
+            for (WorldOption toggle : TOGGLES) {
+                if (!toggle.accepts(options.getOrDefault(toggle.key(), toggle.defaultValue()))) {
+                    return DataResult.error(() -> "Expected world_options." + toggle.key() + " to be 0 or 1");
+                }
+            }
+            return DataResult.success(options);
         });
 
     public static final Codec<TerrainSettings> CODEC = RecordCodecBuilder.create(instance -> instance.group(
@@ -104,6 +108,11 @@ public record TerrainSettings(double temperature, double humidity, double erosio
     /** Old worlds and presets have no flag: never infer cave biomes from the algorithm version. */
     public boolean verticalBiomesEnabled() {
         return option(WorldOption.VERTICAL_BIOMES) == 1;
+    }
+
+    /** Only explicit opt-in changes mountain profiles and lake planting. */
+    public boolean scenicDetailEnabled() {
+        return option(WorldOption.SCENIC_DETAIL) == 1;
     }
 
     public TerrainSettings withOption(WorldOption option, double value) {

@@ -253,6 +253,41 @@ final class Island {
         return mountainField.sampleUpliftFast(x, z) * verticalScale;
     }
 
+    /**
+     * A dry, post-drainage displacement, never an input to Island.height or runoff routing.
+     * Follow the existing erosion field: a shoulder stands above the two flanking gullies
+     * measured across the fall line. Broad samples keep the direction stable on rocky slopes.
+     * All distances here are in island coordinates; uplift and the return value are blocks.
+     */
+    double scenicShoulder(double x, double z, double uplift) {
+        double envelope = smoother(56, 230, uplift) * smoother(0.25, 1.25, scale);
+        if (envelope <= 0 || (massifVariation == 0 && spurStrength == 0)) return 0;
+
+        // Wide groups of high points alternate with lower saddles; no periodic ridge comb.
+        double delta = 0;
+        if (massifVariation > 0) {
+            double massif = simplex(seed + 1831, x, z, 510) * 0.78
+                + simplex(seed + 1832, x, z, 215) * 0.22;
+            delta = 14 * massifVariation * massif;
+        }
+        if (spurStrength > 0) {
+            double reach = clamp(136 / scale, 48, 116);
+            double dx = mountainUplift(x + reach, z) - mountainUplift(x - reach, z);
+            double dz = mountainUplift(x, z + reach) - mountainUplift(x, z - reach);
+            // A soft normal, not a division by gradient magnitude. Flat plateaus and
+            // saddles therefore shrink both cross-slope offsets smoothly to zero.
+            double factor = reach / Math.sqrt(dx * dx + dz * dz + 64 * 64);
+            double acrossX = -dz * factor, acrossZ = dx * factor;
+            double left = mountainUplift(x + acrossX, z + acrossZ);
+            double right = mountainUplift(x - acrossX, z - acrossZ);
+            double convexity = uplift - (left + right) * 0.5;
+            double rib = convexity / Math.sqrt(convexity * convexity + 36 * 36);
+            // Lift projecting ribs more than we deepen the neighbouring couloirs.
+            delta += 12 * spurStrength * rib * (0.72 + 0.28 * rib);
+        }
+        return envelope * delta / Math.sqrt(1 + delta * delta / (24 * 24));
+    }
+
     /** Fluvial & glacial couloir incision [0..1] from the continent erosion solver (0 outside mountains). */
     double mountainIncision(double x, double z) {
         if (mountains <= 0.001 || mountainField == null || mountainField.isEmpty()) return 0.0;

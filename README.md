@@ -67,6 +67,8 @@ Low-gradient bends of major rivers can form floodplain meadows and oxbow lakes. 
 
 In the Atlas, open **Climate → Wind and rainfall**. The default `0` keeps the original climate. At `1`, westerlies bring moisture inland and ridges cast rain shadows. Pin the original view and change only this parameter to compare both maps at the same seed and height.
 
+Use **Fjord frequency** to control the chance of surveying each island for a mountainous coastal outlet. Try `1` at scale 0.25 or higher with land fill set to zero. On seed `42`, look near X=364, Z=3451. The default is `0`.
+
 ## Compatibility
 
 - **Incompatible with other global Overworld terrain/biome overhauls:** Tectonic, Terralith, JJThunder To The Max, Biomes O' Plenty, TerraBlender, TerraForged / ReTerraForged, William Wythers' Overhauled Overworld (WWOO), and similar Overworld generators.

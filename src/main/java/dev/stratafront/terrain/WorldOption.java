@@ -141,6 +141,7 @@ public enum WorldOption {
     HYDRO_GRID_SPACING(128),
     VOLCANO_FREQUENCY(0.55),
     OCEAN_RELIEF(1.0),
+    FJORD_FREQUENCY(0),
     SPAWN_CUSTOM(0),
     SPAWN_X(0, true),
     SPAWN_Z(0, true);

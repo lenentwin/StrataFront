@@ -625,5 +625,7 @@
   "stratafront_wgo.editor.compare_prev": "Предыдущий вариант для сравнения",
   "stratafront_wgo.editor.compare_next": "Следующий вариант для сравнения",
   "stratafront_wgo.editor.orographic_moisture": "Перенос влаги",
-  "stratafront_wgo.editor.orographic_moisture.help": "От 0 до 1. Западные ветры приносят влагу с океана. На наветренных склонах лес гуще, за хребтами суше. При 0 сохраняется прежний климат."
+  "stratafront_wgo.editor.orographic_moisture.help": "От 0 до 1. Западные ветры приносят влагу с океана. На наветренных склонах лес гуще, за хребтами суше. При 0 сохраняется прежний климат.",
+  "stratafront_wgo.editor.fjord_frequency": "Частота фьордов",
+  "stratafront_wgo.editor.fjord_frequency.help": "От 0 до 1. Вероятность поиска ледниковой долины на острове. Требуется горный выход к морю, масштаб от 0,25 и нулевое заполнение сушей. При 0 фьорды отключены."
 }

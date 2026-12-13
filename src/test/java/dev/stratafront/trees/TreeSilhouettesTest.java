@@ -236,6 +236,64 @@ final class TreeSilhouettesTest {
         }
     }
 
+    @Test
+    void rainforestKeepsEachLegacyFootprintAndRootButOpensAndLowersTheCrown() {
+        for (boolean bamboo : new boolean[]{false, true}) {
+            int salt = (bamboo ? "bamboo_jungle" : "jungle").hashCode();
+            for (Size size : Size.values()) {
+                int before = 0, after = 0, gaps = 0;
+                for (int i = 0; i < VARIANTS; i++) {
+                    var legacy = create(Wood.JUNGLE, Site.TROPICAL, size, salt, i);
+                    var tree = rainforest(size, salt, i, bamboo);
+                    assertArrayEquals(tree, rainforest(size, salt, i, bamboo));
+                    verifyConnectivity(tree);
+                    var old = new Profile(legacy);
+                    var fresh = new Profile(tree);
+                    assertEquals(old.top, fresh.top);
+                    assertEquals(old.stemTop, fresh.stemTop);
+                    before += old.clear;
+                    after += fresh.clear;
+
+                    var footprint = new HashSet<Integer>();
+                    var fixed = new HashMap<Integer, Voxel>();
+                    for (Voxel v : legacy) {
+                        int column = v.x() + 256 * v.z();
+                        footprint.add(column);
+                        if (stemOrRoot(v)) fixed.put(column + 65536 * v.y(), v);
+                    }
+                    var layers = new HashMap<Integer, Long>();
+                    for (Voxel v : tree) {
+                        int column = v.x() + 256 * v.z();
+                        assertTrue(footprint.contains(column));
+                        layers.merge(column, 1L << v.y(), (a, b) -> a | b);
+                        if (!stemOrRoot(v)) continue;
+                        Voxel prior = fixed.remove(column + 65536 * v.y());
+                        assertNotNull(prior);
+                        // Thin-bole connection bits follow the new branch sockets.
+                        assertEquals(prior.material(), v.material());
+                        assertEquals(prior.girth(), v.girth());
+                        if (v.isRoot() || prior.isRoot() || v.y() <= 1) assertEquals(prior, v);
+                    }
+                    assertTrue(fixed.isEmpty());
+                    for (long column : layers.values()) {
+                        // Number of columns with a real air gap of at least two blocks.
+                        long holes = ~column & (Long.highestOneBit(column) - Long.lowestOneBit(column));
+                        if ((holes & holes >>> 1) != 0) gaps++;
+                    }
+                }
+                assertTrue(before - after >= VARIANTS * 2);
+                assertTrue(gaps > VARIANTS * 2);
+            }
+        }
+    }
+
+    private static boolean stemOrRoot(Voxel v) {
+        return v.isRoot() || switch (v.material()) {
+            case LOG_X, LOG_Y, LOG_Z -> true;
+            default -> false;
+        };
+    }
+
     private static void verifyConnectivity(Voxel[] tree) {
         // Base-256 addressing; all template coordinates are checked before use.
         int[] steps = {1, -1, 256, -256, 65536, -65536};

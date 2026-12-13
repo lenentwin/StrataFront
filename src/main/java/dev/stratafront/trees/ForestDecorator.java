@@ -66,11 +66,29 @@ public final class ForestDecorator {
 
     private record CachedWillow(WillowTemplate template, TreeShapes.Voxel[] shape) { }
 
-    private record Plant(TreeShapes.Wood wood, int foliage, TreeShapes.Voxel[] shape) { }
+    // Willow, snow-special and ordinary non-edge trees keep the original random turn.
+    record Plant(TreeShapes.Wood wood, int foliage, TreeShapes.Voxel[] shape, double edge, double dx, double dz) {
+        Plant(TreeShapes.Wood wood, int foliage, TreeShapes.Voxel[] shape) {
+            this(wood, foliage, shape, 0, 0, 0);
+        }
+
+        static boolean eligible(TreeShapes.Wood wood, TreeShapes.Site site, TerrainEngine.Column column,
+                                boolean woodland, double edge) {
+            return woodland && edge > 0 && site != TROPICAL && site != FLOODPLAIN
+                && wood != MANGROVE && wood != JUNGLE && !column.river() && !column.lake()
+                && column.waterLevel() <= column.height();
+        }
+
+        int rotation(long random) {
+            int original = (int) (random >>> 62);
+            return edge > 0 ? EdgeCrown.rotation(shape, original, random, edge, dx, dz) : original;
+        }
+    }
 
     private static final class ForestGrowth {
         private final TerrainEngine terrain;
         private final double width;
+        private final boolean edgeCrowns;
         private final int patchScale;
         private final double edge, gaps, gapsOption, edgeWidthOption, agePower, oldShare;
 
@@ -78,6 +96,7 @@ public final class ForestDecorator {
             this.terrain = terrain;
             var settings = terrain.settings();
             this.width = Math.max(12, settings.landscape().forestMaturityDistance());
+            edgeCrowns = settings.edgeCrownsEnabled();
             patchScale = NaturalTransitions.forestPatchScale(terrain);
             edgeWidthOption = Math.clamp(settings.option(FOREST_EDGE_WIDTH), 0, 4);
             edge = NaturalTransitions.forestEdgeThreshold(terrain);
@@ -87,9 +106,15 @@ public final class ForestDecorator {
             oldShare = Math.clamp(settings.option(FOREST_OLD_SHARE), 0, 4);
         }
 
-        double age(long seed, int x, int z, double cover, boolean woodland) {
-            double dx = (cover(seed, x + 12, z) - cover(seed, x - 12, z)) / 24;
-            double dz = (cover(seed, x, z + 12) - cover(seed, x, z - 12)) / 24;
+        double gradientX(long seed, int x, int z) {
+            return (cover(seed, x + 12, z) - cover(seed, x - 12, z)) / 24;
+        }
+
+        double gradientZ(long seed, int x, int z) {
+            return (cover(seed, x, z + 12) - cover(seed, x, z - 12)) / 24;
+        }
+
+        double age(int x, int z, double cover, boolean woodland, double dx, double dz) {
             // Divide the cover field's signed distance from the edge by its local gradient.
             double distance = Math.max(0, cover - edge) / (0.00115 + 0.78 * Math.hypot(dx, dz));
             double depth = woodland ? distanceToHabitatEdge(x, z, Math.min(distance, width)) : distance;
@@ -300,7 +325,8 @@ public final class ForestDecorator {
                         chunk.setBlockState(position, Blocks.DIRT.defaultBlockState());
                     }
                 }
-                int rotation = (int) (random >>> 62);
+                // One deterministic turn for the complete template, before clipping to this chunk.
+                int rotation = plant.rotation(random);
 
                 for (TreeShapes.Voxel voxel : plant.shape()) {
                     int blockX = x + rotateX(voxel.x(), voxel.z(), rotation);
@@ -645,7 +671,11 @@ public final class ForestDecorator {
         if (odds >= plantingProbability(localDensity * suitability * (canopy + ageBoost), density)) {
             return null;
         }
-        double age = pioneerFringe > 0.0 ? 0.06 * pioneerFringe : growth.age(seed, x, z, cover, woodland);
+        // Reuse the exact same four cover samples for age and crown direction.
+        boolean pioneer = pioneerFringe > 0.0;
+        double dx = pioneer ? 0 : growth.gradientX(seed, x, z);
+        double dz = pioneer ? 0 : growth.gradientZ(seed, x, z);
+        double age = pioneer ? 0.06 * pioneerFringe : growth.age(x, z, cover, woodland, dx, dz);
         double forest = localDensity * suitability * (canopy + ageBoost * age * age);
         if (odds >= plantingProbability(forest, density)) {
             return null;
@@ -661,7 +691,16 @@ public final class ForestDecorator {
         if (maturity >= 0.57 && growth.oldShare > 1) maturity += (growth.oldShare - 1) * 0.12;
         TreeShapes.Size size = forestSize(maturity, growth.oldShare, random);
         Template template = new Template(wood, profile.site(), size, biome.hashCode(), variant);
-        return new Plant(wood, foliage, forestShape(template));
+        TreeShapes.Voxel[] shape = forestShape(template);
+        if (!growth.edgeCrowns || !Plant.eligible(wood, profile.site(), column, woodland, edge)) {
+            return new Plant(wood, foliage, shape);
+        }
+        // Only accepted fringe trees need extra cover samples. No neighbor chunk access.
+        if (pioneer) {
+            dx = growth.gradientX(seed, x, z);
+            dz = growth.gradientZ(seed, x, z);
+        }
+        return new Plant(wood, foliage, shape, edge, dx, dz);
     }
 
     private static TreeShapes.Wood woodlandSpecies(Profile profile, TerrainEngine.Column column, long random) {

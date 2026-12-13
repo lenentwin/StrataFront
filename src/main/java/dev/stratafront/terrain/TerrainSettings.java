@@ -120,6 +120,11 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         return option(WorldOption.ALPINE_SHALLOWS) == 1;
     }
 
+    /** Old worlds retain their original tree rotations unless explicitly opted in. */
+    public boolean edgeCrownsEnabled() {
+        return option(WorldOption.EDGE_CROWNS) == 1;
+    }
+
     public TerrainSettings withOption(WorldOption option, double value) {
         if (!option.accepts(value)) throw new IllegalArgumentException(option.key());
         var updated = new java.util.HashMap<>(options);

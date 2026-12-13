@@ -52,6 +52,7 @@ enum AtlasParameter {
     REED_DENSITY(Tab.LAKES, Sign.NON_NEGATIVE),
     LOTUS_DENSITY(Tab.LAKES, Sign.NON_NEGATIVE),
     LITTORAL_DENSITY(Tab.LAKES, Sign.NON_NEGATIVE),
+    EDGE_CROWNS(Tab.FORESTS, WorldOption.EDGE_CROWNS),
     FOREST_DENSITY(Tab.FORESTS, Sign.NON_NEGATIVE),
     FOREST_MATURITY_DISTANCE(Tab.FORESTS, Sign.POSITIVE),
     WILLOW_DENSITY(Tab.FORESTS, Sign.NON_NEGATIVE),
@@ -311,6 +312,12 @@ enum AtlasParameter {
 
     boolean isToggle() {
         return option != null && option.isToggle();
+    }
+
+    double parseDraft(String text) {
+        double value = Double.parseDouble(text.strip().replace(',', '.'));
+        if (!accepts(value)) throw new NumberFormatException();
+        return value;
     }
 
     boolean accepts(double value) {

@@ -9,6 +9,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class TerrainSettingsTest {
     @Test
+    void edgeCrownsRequireSparseExplicitOptInOnAllOlderSettings() {
+        var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
+        var previous = TerrainSettings.defaults().withOption(WorldOption.VERTICAL_BIOMES, 1)
+            .withOption(WorldOption.SCENIC_DETAIL, 1).withOption(WorldOption.ALPINE_SHALLOWS, 1);
+        for (var base : new TerrainSettings[]{legacy, TerrainSettings.defaults(), previous}) {
+            assertFalse(base.edgeCrownsEnabled());
+            var enabled = base.withOption(WorldOption.EDGE_CROWNS, 1);
+            assertTrue(enabled.edgeCrownsEnabled());
+            assertEquals(base.algorithmVersion(), enabled.algorithmVersion());
+            var json = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, enabled).getOrThrow();
+            var options = json.getAsJsonObject().getAsJsonObject("world_options");
+            assertEquals(1, options.get("edge_crowns").getAsInt());
+            assertEquals(enabled, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());
+            assertEquals(base, enabled.withOption(WorldOption.EDGE_CROWNS, 0));
+            for (double bad : new double[]{-1, 0.5, 2}) {
+                assertThrows(IllegalArgumentException.class, () -> base.withOption(WorldOption.EDGE_CROWNS, bad));
+                options.addProperty("edge_crowns", bad);
+                assertTrue(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).error().isPresent());
+            }
+        }
+    }
+
+    @Test
     void alpineShallowsAreSparseAndIndependentAcrossAlgorithmVersions() {
         var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
         var previous = TerrainSettings.defaults().withOption(WorldOption.VERTICAL_BIOMES, 1)

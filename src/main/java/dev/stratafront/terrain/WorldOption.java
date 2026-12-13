@@ -147,7 +147,8 @@ public enum WorldOption {
     SPAWN_X(0, true),
     SPAWN_Z(0, true),
     SCENIC_DETAIL(0),
-    ALPINE_SHALLOWS(0);
+    ALPINE_SHALLOWS(0),
+    EDGE_CROWNS(0);
 
     private final String key = name().toLowerCase(Locale.ROOT);
     private final double defaultValue;
@@ -175,7 +176,7 @@ public enum WorldOption {
     }
 
     public boolean isToggle() {
-        return this == VERTICAL_BIOMES || this == SCENIC_DETAIL || this == ALPINE_SHALLOWS;
+        return this == VERTICAL_BIOMES || this == SCENIC_DETAIL || this == ALPINE_SHALLOWS || this == EDGE_CROWNS;
     }
 
     public boolean accepts(double value) {

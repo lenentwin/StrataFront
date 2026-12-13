@@ -19,6 +19,20 @@ final class AtlasPresetLibraryTest {
     @TempDir Path temp;
 
     @Test
+    void edgeCrownsSurviveSf2AndDiskWithoutOptingIntoOtherFeatures() throws IOException {
+        var settings = AtlasParameter.EDGE_CROWNS.write(AtlasPreset.CHILL.settings(), null, 1);
+        var code = AtlasPresetLibrary.encodeShareCode(settings, AtlasHeightTier.STANDARD);
+        var entry = AtlasPresetLibrary.decodeShareCode(code);
+        assertTrue(entry.settings().edgeCrownsEnabled());
+        assertFalse(entry.settings().alpineShallowsEnabled());
+        assertFalse(entry.settings().scenicDetailEnabled());
+        assertFalse(entry.settings().verticalBiomesEnabled());
+        var file = temp.resolve("crowns.json");
+        new AtlasPresetLibrary(file).saveNew("Canopy", entry.settings(), AtlasHeightTier.STANDARD).orElseThrow();
+        assertEquals(entry, new AtlasPresetLibrary(file).read().getFirst().preset());
+    }
+
+    @Test
     void alpineShallowsSurviveSf2AndDiskIndependently() throws IOException {
         var settings = AtlasParameter.ALPINE_SHALLOWS.write(AtlasPreset.EXTREME_HILLS.settings(), null, 1);
         var code = AtlasPresetLibrary.encodeShareCode(settings, AtlasHeightTier.TALL);
@@ -80,6 +94,7 @@ final class AtlasPresetLibraryTest {
         assertFalse(legacy.settings().verticalBiomesEnabled());
         assertFalse(legacy.settings().scenicDetailEnabled());
         assertFalse(legacy.settings().alpineShallowsEnabled());
+        assertFalse(legacy.settings().edgeCrownsEnabled());
         assertEquals(AtlasHeightTier.DEEP, legacy.resolveHeight(AtlasHeightTier.DEEP));
         assertEquals(settings, legacy.settings());
         var path = temp.resolve("old.json");

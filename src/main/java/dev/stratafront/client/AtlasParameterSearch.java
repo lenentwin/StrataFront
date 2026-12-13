@@ -3,6 +3,7 @@ package dev.stratafront.client;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.stratafront.terrain.BiomeKind;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -11,6 +12,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NavigableSet;
 
 /**
  * Bilingual (English + Russian) search index and responsive layout calculator for Atlas settings.
@@ -21,6 +23,21 @@ final class AtlasParameterSearch {
     static final int MAP_TOP = 103;
     static final int ROW_HEIGHT = 19;
     static final int SEARCH_HEIGHT = 16;
+    static final int VALIDATION_HEIGHT = 16;
+
+    record FieldKey(AtlasParameter parameter, BiomeKind biome) {}
+
+    /** Match the visible tab/row order; the same parameter in two biomes is two distinct drafts. */
+    static final Comparator<FieldKey> FIELD_ORDER = Comparator
+        .comparing((FieldKey key) -> key.parameter().tab())
+        .thenComparing(FieldKey::parameter)
+        .thenComparing(FieldKey::biome, Comparator.nullsFirst(Comparator.naturalOrder()));
+
+    static FieldKey nextInvalid(NavigableSet<FieldKey> invalid, FieldKey previous) {
+        if (invalid.isEmpty()) return null;
+        FieldKey following = previous == null ? null : invalid.higher(previous);
+        return following != null ? following : invalid.first();
+    }
 
     private static final List<Indexed> INDEX = buildIndex();
 
@@ -41,7 +58,11 @@ final class AtlasParameterSearch {
         int fit,
         int pagerY,
         int footerY
-    ) {}
+    ) {
+        int validationY() {
+            return footerY - VALIDATION_HEIGHT - 2;
+        }
+    }
 
     record ButtonSlot(int x, int width) {}
 

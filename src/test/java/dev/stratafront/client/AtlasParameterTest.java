@@ -13,6 +13,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasParameterTest {
     @Test
+    void edgeCrownsAreSearchableAndOffInAllExistingPresets() {
+        var toggle = AtlasParameter.EDGE_CROWNS;
+        assertTrue(toggle.isToggle());
+        assertFalse(toggle.accepts(0.5));
+        assertEquals(toggle, AtlasParameter.Tab.FORESTS.parameters().getFirst());
+        for (String query : new String[]{"Кроны на опушках", "Edge crowns", "edge_crowns"}) {
+            assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
+        }
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.edgeCrownsEnabled(), preset.name());
+            var active = toggle.write(base, null, 1);
+            assertTrue(active.edgeCrownsEnabled());
+            assertEquals(1, AtlasCompare.diff(base, active).size());
+            assertEquals(base, toggle.write(active, null, 0));
+        }
+    }
+
+    @Test
     void shallowsAreSearchableAndOffInAllExistingPresets() {
         var toggle = AtlasParameter.ALPINE_SHALLOWS;
         assertTrue(toggle.isToggle());
@@ -122,6 +141,9 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.vertical_biomes.help",
             "stratafront_wgo.editor.scenic_detail.help",
             "stratafront_wgo.editor.alpine_shallows.help",
+            "stratafront_wgo.editor.edge_crowns.help",
+            "stratafront_wgo.editor.jump_invalid",
+            "stratafront_wgo.editor.jump_invalid.help",
             "stratafront_wgo.editor.navigate",
             "stratafront_wgo.editor.navigate.help",
             "stratafront_wgo.editor.navigate_title",

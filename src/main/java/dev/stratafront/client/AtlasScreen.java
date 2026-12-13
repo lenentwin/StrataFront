@@ -3,6 +3,7 @@ package dev.stratafront.client;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.stratafront.Stratafront;
+import dev.stratafront.client.AtlasParameterSearch.FieldKey;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
@@ -11,11 +12,11 @@ import dev.stratafront.world.StrataGenerator;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
+import java.util.NavigableSet;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -68,7 +69,7 @@ public final class AtlasScreen extends Screen {
     private AtlasRaster.Layer layer = AtlasRaster.Layer.BIOMES;
     private AtlasParameter.Tab tab = AtlasParameter.Tab.CLIMATE;
     private final Map<FieldKey, String> drafts = new HashMap<>();
-    private final Set<FieldKey> invalid = new HashSet<>();
+    private final NavigableSet<FieldKey> invalid = new TreeSet<>(AtlasParameterSearch.FIELD_ORDER);
     private final List<FieldLabel> fields = new ArrayList<>();
     private boolean presetChooser = true;
     private boolean customPresetTab;
@@ -97,6 +98,8 @@ public final class AtlasScreen extends Screen {
     private int biomeRowY = MAP_TOP + 5;
     private int pagerY;
     private Button applyButton;
+    private Button validationButton;
+    private FieldKey lastInvalidTarget;
     private double centerX;
     private double centerZ;
     private double span = MAP_DEFAULT_SPAN;
@@ -164,6 +167,8 @@ public final class AtlasScreen extends Screen {
     @Override
     protected void init() {
         fields.clear();
+        validationButton = null;
+        if (invalid.isEmpty()) lastInvalidTarget = null;
         if (presetChooser) {
             initPresets();
             return;
@@ -302,7 +307,10 @@ public final class AtlasScreen extends Screen {
         button(mapFooter.cancel().x(), footer, mapFooter.cancel().width(), label("cancel"), this::onClose);
         button(panelX, footer, half, label("reset"), this::reset);
         applyButton = button(panelX + half + 4, footer, panelWidth - half - 4, label("apply"), this::apply);
-        applyButton.active = invalid.isEmpty();
+        validationButton = addRenderableWidget(Button.builder(Component.empty(), ignored -> jumpToInvalid())
+            .bounds(layout.controlsX(), layout.validationY(), layout.controlsWidth(), AtlasParameterSearch.VALIDATION_HEIGHT)
+            .build());
+        refreshValidationGuide();
 
         int controlsX = layout.controlsX();
         int controlsWidth = layout.controlsWidth();
@@ -543,6 +551,32 @@ public final class AtlasScreen extends Screen {
         if (page == searchPage) return;
         searchPage = page;
         rebuildWidgets();
+    }
+
+    private void refreshValidationGuide() {
+        boolean valid = invalid.isEmpty();
+        applyButton.active = valid;
+        if (valid) lastInvalidTarget = null;
+        if (validationButton == null) return;
+        validationButton.visible = validationButton.active = !valid;
+        if (valid) return;
+        FieldKey next = AtlasParameterSearch.nextInvalid(invalid, lastInvalidTarget);
+        Component title = label(next.parameter().key());
+        if (next.biome() != null) title = title.copy().append(" · ").append(biomeName(next.biome()));
+        validationButton.setMessage(Component.translatable("stratafront_wgo.editor.jump_invalid", invalid.size())
+            .withStyle(style -> style.withColor(0xffa2a3)));
+        validationButton.setTooltip(Tooltip.create(Component.translatable(
+            "stratafront_wgo.editor.jump_invalid.help", label(next.parameter().tab().key()), title)));
+    }
+
+    private void jumpToInvalid() {
+        FieldKey target = AtlasParameterSearch.nextInvalid(invalid, lastInvalidTarget);
+        if (target == null) return;
+        lastInvalidTarget = target;
+        presetChooser = false;
+        if (compareMode) compareDiffView = false;
+        if (target.biome() != null) selected = target.biome();
+        jumpToParameter(target.parameter());
     }
 
     private void jumpToParameter(AtlasParameter target) {
@@ -883,13 +917,17 @@ public final class AtlasScreen extends Screen {
         int sideBtnW = Math.min(86, (gridWidth - 16) / 4);
         int customBtnW = gridWidth - sideBtnW * 2 - 12;
         button(x0, footerY, sideBtnW, label("cancel"), () -> minecraft.gui.setScreen(parent));
-        button(x0 + sideBtnW + 6, footerY, customBtnW, label("open_atlas_custom"), () -> {
-            presetChooser = false;
-            requestMap();
-            rebuildWidgets();
-        }).setTooltip(Tooltip.create(label("open_atlas_custom.help")));
+        if (invalid.isEmpty()) {
+            button(x0 + sideBtnW + 6, footerY, customBtnW, label("open_atlas_custom"), () -> {
+                presetChooser = false;
+                requestMap();
+                rebuildWidgets();
+            }).setTooltip(Tooltip.create(label("open_atlas_custom.help")));
+        } else {
+            validationButton = button(x0 + sideBtnW + 6, footerY, customBtnW, Component.empty(), this::jumpToInvalid);
+        }
         applyButton = button(x0 + sideBtnW + 6 + customBtnW + 6, footerY, sideBtnW, label("apply"), this::apply);
-        applyButton.active = invalid.isEmpty();
+        refreshValidationGuide();
         if (!customPresetTab) {
             AtlasPreset[] presets = AtlasPreset.values();
             int reservedBottom = height >= 265 ? 104 : 44;
@@ -1283,6 +1321,10 @@ public final class AtlasScreen extends Screen {
         if (key.equals(focusFieldOnInit)) {
             setFocused(input);
             input.setFocused(true);
+            if (input instanceof EditBox box && invalid.contains(key)) {
+                box.setCursorPosition(box.getValue().length());
+                box.setHighlightPos(0);
+            }
             focusFieldOnInit = null;
         }
     }
@@ -1300,8 +1342,7 @@ public final class AtlasScreen extends Screen {
             markFieldEdited(key);
             drafts.put(key, value);
             try {
-                double numeric = Double.parseDouble(value.strip().replace(',', '.'));
-                if (!parameter.accepts(numeric)) throw new NumberFormatException();
+                double numeric = parameter.parseDraft(value);
                 invalid.remove(key);
                 input.setTextColor(PAPER);
                 update(parameter.write(settings, key.biome(), numeric));
@@ -1309,7 +1350,7 @@ public final class AtlasScreen extends Screen {
                 invalid.add(key);
                 input.setTextColor(0xffffa2a3);
             }
-            applyButton.active = invalid.isEmpty();
+            refreshValidationGuide();
         });
         return input;
     }
@@ -1587,10 +1628,11 @@ public final class AtlasScreen extends Screen {
         drawClipped(graphics, detail, MARGIN, base + 11, mapWidth, PAPER);
         for (FieldLabel field : fields) {
             boolean highlighted = field.key().equals(highlightedField);
+            int color = invalid.contains(field.key()) ? 0xffffa2a3 : highlighted ? ACCENT : PAPER;
             if (highlighted) {
-                graphics.fill(panelX + 2, field.y() - 3, panelX + 4, field.y() + font.lineHeight + 3, ACCENT);
+                graphics.fill(panelX + 2, field.y() - 3, panelX + 4, field.y() + font.lineHeight + 3, color);
             }
-            drawClipped(graphics, field.title(), field.x(), field.y(), field.maxWidth(), highlighted ? ACCENT : PAPER);
+            drawClipped(graphics, field.title(), field.x(), field.y(), field.maxWidth(), color);
         }
         boolean diffMode = compareMode && compareDiffView;
         boolean searching = !diffMode && !searchQuery.isBlank();
@@ -1619,7 +1661,6 @@ public final class AtlasScreen extends Screen {
                 graphics.text(font, page, panelX + (panelWidth - font.width(page)) / 2, pagerY + 6, MUTE, false);
             }
         }
-        if (!invalid.isEmpty()) drawClipped(graphics, label("invalid_number"), panelX + 6, height - 38, panelWidth - 12, 0xffffa2a3);
         super.extractRenderState(graphics, mouseX, mouseY, delta);
     }
 
@@ -1851,6 +1892,11 @@ public final class AtlasScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (navigationOpen) return super.mouseClicked(event, doubleClick);
+        // The guide rebuilds the panel and focuses a new EditBox. Do not let the parent then
+        // move focus back to the now-removed button under the mouse.
+        if (validationButton != null && validationButton.visible && validationButton.isMouseOver(event.x(), event.y())) {
+            return validationButton.mouseClicked(event, doubleClick);
+        }
         if (!presetChooser && event.button() == InputConstants.MOUSE_BUTTON_RIGHT
             && insideMap(event.x(), event.y()) && layer != AtlasRaster.Layer.RELIEF_3D) {
             AtlasCompare.Hit hit = pickMap(event.x(), event.y());
@@ -2124,8 +2170,6 @@ public final class AtlasScreen extends Screen {
     private static Component label(String key) {
         return Component.translatable("stratafront_wgo.editor." + key);
     }
-
-    private record FieldKey(AtlasParameter parameter, BiomeKind biome) {}
 
     private record FieldLabel(FieldKey key, Component title, int x, int y, int maxWidth) {}
 

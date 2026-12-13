@@ -45,6 +45,15 @@ final class AtlasPickingTest {
         assertNull(AtlasCompare.pick(a, b, 0.5, W, H, 3, 12));
         assertNull(AtlasCompare.pick(a, b, 0.5, W, H, 8, 0));
         assertEquals(0, AtlasCompare.pick(a, b, 0.5, W, H, 3, 24).iz());
+        var target = new AtlasNavigation.Point(b.view().blockX(8.5), b.view().blockZ(40.5));
+        var marker = AtlasNavigation.marker(target, a, b, 0.5, 3 * W, 3 * H);
+        assertNotNull(marker);
+        var point = AtlasCompare.pick(a, b, 0.5, 3 * W, 3 * H, marker.x(), marker.y());
+        assertEquals(target.x(), point.blockX());
+        assertEquals(target.z(), point.blockZ());
+        var hidden = new AtlasNavigation.Point(b.view().blockX(8.5), b.view().blockZ(11.5));
+        assertNull(AtlasNavigation.marker(hidden, a, b, 0.5, W, H));
+        assertNotNull(AtlasNavigation.marker(hidden, a, b, 0.95, W, H));
         for (int y : new int[]{12, 24, 39}) {
             var hit = AtlasCompare.pick(a, b, 0.5, W, H, 8, y);
             assertTrue(hit.rightSide());

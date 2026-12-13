@@ -1,3 +1,4 @@
+import java.nio.file.Files
 import org.apache.tools.ant.filters.FixCrLfFilter
 
 plugins {
@@ -29,17 +30,24 @@ dependencies {
 test {
     useJUnitPlatform()
     maxHeapSize = '512m'
+    // Parallel checkouts must never overwrite classpath jars held by a running test JVM.
+    def scratchFiles = []
     doFirst {
-        def asciiTmp = new File(System.getProperty('java.io.tmpdir'), 'stratafront-test-cp')
-        asciiTmp.mkdirs()
+        def asciiTmp = Files.createTempDirectory('stratafront-test-cp-').toFile()
         def testJar = new File(asciiTmp, 'test-classes.jar')
         def mainJar = new File(asciiTmp, 'main-classes.jar')
+        scratchFiles.addAll([asciiTmp, testJar, mainJar])
+        scratchFiles.each { it.deleteOnExit() } // Also clean up on a failed test run.
         ant.jar(destfile: testJar, basedir: sourceSets.test.output.classesDirs.singleFile)
         ant.jar(destfile: mainJar) {
             fileset(dir: sourceSets.main.output.classesDirs.singleFile)
             fileset(dir: sourceSets.main.output.resourcesDir)
         }
         classpath = files(testJar, mainJar) + classpath.filter { !it.absolutePath.startsWith(projectDir.absolutePath) }
+    }
+    doLast {
+        // Only the two files and their private directory; never recurse into a shared path.
+        scratchFiles.reverseEach { it.delete() }
     }
 }
 

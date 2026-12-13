@@ -3,14 +3,15 @@ package dev.stratafront.world;
 import com.mojang.brigadier.CommandDispatcher;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.CliffSearch;
+import dev.stratafront.terrain.MountainFallSearch;
+import dev.stratafront.terrain.TerrainEngine;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import dev.stratafront.terrain.MountainWaterfalls;
-import dev.stratafront.terrain.TerrainEngine;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -38,6 +39,9 @@ public final class StrataLocateCommand {
 
     public static void register() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> registerCommands(dispatcher));
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> ACTIVE.forEach((key, job) -> {
+            if (key.server == server && ACTIVE.remove(key, job)) SEARCHES.remove(job);
+        }));
     }
 
     private static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -45,12 +49,12 @@ public final class StrataLocateCommand {
             .then(Commands.literal("info").executes(ctx -> showInfo(ctx.getSource())))
             .then(Commands.literal("locate")
                 .then(Commands.literal("volcano").executes(ctx -> locateVolcano(ctx.getSource())))
-                .then(Commands.literal("waterfall").executes(ctx -> locateWaterfall(ctx.getSource())))
+                .then(Commands.literal("waterfall").executes(ctx -> startSearch(ctx.getSource(), Landmark.WATERFALL)))
                 .then(Commands.literal("rift").executes(ctx -> locateRift(ctx.getSource())))
                 .then(Commands.literal("cherry_valley").executes(ctx -> locateBiome(ctx.getSource(), BiomeKind.CHERRY_GROVE, message("cherry"))))
                 .then(Commands.literal("tsingy").executes(ctx -> locateBiome(ctx.getSource(), BiomeKind.TSINGY_SPIRES, message("tsingy"))))
                 .then(Commands.literal("cancel").executes(ctx -> cancelSearch(ctx.getSource())))
-                .then(Commands.literal("cliff").executes(ctx -> locateCoastalCliff(ctx.getSource())))
+                .then(Commands.literal("cliff").executes(ctx -> startSearch(ctx.getSource(), Landmark.CLIFF)))
                 .then(Commands.literal("trench").executes(ctx -> locateOceanFeature(ctx.getSource(), true)))
                 .then(Commands.literal("atoll").executes(ctx -> locateOceanFeature(ctx.getSource(), false)))
                 .then(Commands.literal("province")
@@ -124,38 +128,6 @@ public final class StrataLocateCommand {
         return sendFound(source, message("rift"), p, hit[0], hit[1] + 20, hit[2]);
     }
 
-    private static int locateWaterfall(CommandSourceStack source) {
-        TerrainEngine engine = engineFor(source);
-        if (engine == null) return 0;
-        long seed = source.getLevel().getSeed();
-        BlockPos p = BlockPos.containing(source.getPosition());
-        int baseGx = Math.floorDiv(p.getX(), 384);
-        int baseGz = Math.floorDiv(p.getZ(), 384);
-        MountainWaterfalls.Site best = null;
-        double bestDist2 = Double.POSITIVE_INFINITY;
-        for (int r = 0; r <= 18; r++) {
-            for (int dz = -r; dz <= r; dz++) {
-                for (int dx = -r; dx <= r; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
-                    MountainWaterfalls.Site site = MountainWaterfalls.siteAtCell(engine, seed, baseGx + dx, baseGz + dz);
-                    if (site == null) continue;
-                    double d2 = (double) (site.upperX() - p.getX()) * (site.upperX() - p.getX())
-                        + (double) (site.upperZ() - p.getZ()) * (site.upperZ() - p.getZ());
-                    if (d2 < bestDist2) {
-                        bestDist2 = d2;
-                        best = site;
-                    }
-                }
-            }
-            if (best != null) break;
-        }
-        if (best == null) {
-            source.sendFailure(message("no_falls"));
-            return 0;
-        }
-        return sendFound(source, message("falls", best.drop()), p, best.upperX(), best.upperWaterY() + 8, best.upperZ());
-    }
-
     private static int locateBiome(CommandSourceStack source, BiomeKind target, Component label) {
         TerrainEngine engine = engineFor(source);
         if (engine == null) return 0;
@@ -185,57 +157,113 @@ public final class StrataLocateCommand {
         }
     }
 
-    private static final ConcurrentHashMap<SearchKey, Object> ACTIVE = new ConcurrentHashMap<>();
+    private enum Landmark { CLIFF, WATERFALL }
+
+    private static final ConcurrentHashMap<SearchKey, Search> ACTIVE = new ConcurrentHashMap<>();
     private static final ThreadPoolExecutor SEARCHES = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(4), Thread.ofPlatform().daemon().name("StrataFront-locate").factory());
 
     private static int cancelSearch(CommandSourceStack source) {
-        boolean cancelled = ACTIVE.remove(SearchKey.of(source)) != null;
-        source.sendSuccess(() -> cancelled ? message("cancel") : message("idle"), false);
-        return cancelled ? 1 : 0;
+        var job = ACTIVE.remove(SearchKey.of(source));
+        if (job != null) SEARCHES.remove(job);
+        source.sendSuccess(() -> job != null ? message("cancel") : message("idle"), false);
+        return job != null ? 1 : 0;
     }
 
-    private static int locateCoastalCliff(CommandSourceStack source) {
-        TerrainEngine engine = engineFor(source);
-        if (engine == null) return 0;
-        var from = BlockPos.containing(source.getPosition());
-        var key = SearchKey.of(source);
-        var token = new Object();
-        if (ACTIVE.putIfAbsent(key, token) != null) {
+    private static int startSearch(CommandSourceStack source, Landmark landmark) {
+        var level = source.getLevel();
+        if (level == null || !(level.getChunkSource().getGenerator() instanceof StrataGenerator generator)) {
+            source.sendFailure(message("wrong_world"));
+            return 0;
+        }
+        var job = new Search(source, landmark, generator, level.getSeed());
+        if (ACTIVE.putIfAbsent(job.key, job) != null) {
             source.sendFailure(message("busy"));
             return 0;
         }
         try {
-            SEARCHES.execute(() -> {
-                try {
-                    var hit = CliffSearch.find(engine, from.getX(), from.getZ(), 13_440,
-                        () -> ACTIVE.get(key) != token || !key.server.isRunning());
-                    if (!key.server.isRunning()) {
-                        ACTIVE.remove(key, token);
-                        return;
-                    }
-                    key.server.execute(() -> {
-                        if (!ACTIVE.remove(key, token)) return;
-                        var entity = source.getEntity();
-                        if (entity != null && (entity.isRemoved() || entity.level() != source.getLevel())) return;
-                        hit.ifPresentOrElse(h -> sendFound(source, h.biome() == BiomeKind.WHITE_CLIFFS
-                                ? message("white") : message("sea"), from, h.x(), h.y() + 12, h.z()),
-                            () -> source.sendFailure(message("no_cliff")));
-                    });
-                } catch (RuntimeException error) {
-                    if (ACTIVE.remove(key, token) && key.server.isRunning()) {
-                        key.server.execute(() -> source.sendFailure(message("error")));
-                    }
-                    System.getLogger("StrataFront").log(System.Logger.Level.ERROR, "Cliff search failed", error);
-                }
-            });
+            SEARCHES.execute(job);
         } catch (RejectedExecutionException full) {
-            ACTIVE.remove(key, token);
+            ACTIVE.remove(job.key, job);
             source.sendFailure(message("full"));
             return 0;
         }
-        source.sendSuccess(() -> message("search"), false);
+        source.sendSuccess(() -> landmark == Landmark.WATERFALL
+            ? message("fall_search", MountainFallSearch.RADIUS) : message("search"), false);
         return 1;
+    }
+
+    /** The job itself is the identity token. Keep it active until delivery, even on failure. */
+    private static final class Search implements Runnable {
+        private final SearchKey key;
+        private final CommandSourceStack source;
+        private final BlockPos from;
+        private final Landmark landmark;
+        private final StrataGenerator generator;
+        private final long seed;
+
+        Search(CommandSourceStack source, Landmark landmark, StrataGenerator generator, long seed) {
+            this.key = SearchKey.of(source);
+            this.source = source;
+            this.from = BlockPos.containing(source.getPosition());
+            this.landmark = landmark;
+            this.generator = generator;
+            this.seed = seed;
+        }
+
+        private boolean cancelled() {
+            return ACTIVE.get(key) != this || !key.server.isRunning();
+        }
+
+        @Override public void run() {
+            if (cancelled()) {
+                ACTIVE.remove(key, this);
+                return;
+            }
+            Runnable reply;
+            try {
+                reply = lookup();
+            } catch (RuntimeException error) {
+                System.getLogger("StrataFront").log(System.Logger.Level.ERROR, landmark + " search failed", error);
+                reply = () -> source.sendFailure(message(landmark == Landmark.WATERFALL ? "fall_error" : "error"));
+            }
+            deliver(reply);
+        }
+
+        // Worker: no live level, chunk, entity or chat access. Build the actual messages on the server.
+        private Runnable lookup() {
+            var engine = generator.terrain(seed);
+            if (landmark == Landmark.WATERFALL) {
+                var hit = MountainFallSearch.find(engine, seed, from.getX(), from.getZ(),
+                    MountainFallSearch.RADIUS, this::cancelled);
+                return () -> hit.ifPresentOrElse(h -> sendFound(source, message("falls", h.drop()),
+                        from, h.upperX(), h.upperWaterY() + 8, h.upperZ()),
+                    () -> source.sendFailure(message("no_falls", MountainFallSearch.RADIUS)));
+            }
+            var hit = CliffSearch.find(engine, from.getX(), from.getZ(), 13_440, this::cancelled);
+            return () -> hit.ifPresentOrElse(h -> sendFound(source, h.biome() == BiomeKind.WHITE_CLIFFS
+                    ? message("white") : message("sea"), from, h.x(), h.y() + 12, h.z()),
+                () -> source.sendFailure(message("no_cliff")));
+        }
+
+        private void deliver(Runnable reply) {
+            if (cancelled()) {
+                ACTIVE.remove(key, this);
+                return;
+            }
+            try {
+                key.server.execute(() -> {
+                    if (!ACTIVE.remove(key, this) || !key.server.isRunning()) return;
+                    var level = source.getLevel();
+                    if (key.server.getLevel(level.dimension()) != level) return;
+                    var entity = source.getEntity();
+                    if (entity != null && (entity.isRemoved() || entity.level() != level)) return;
+                    reply.run();
+                });
+            } catch (RejectedExecutionException stopped) {
+                ACTIVE.remove(key, this);
+            }
+        }
     }
 
     private static int locateOceanFeature(CommandSourceStack source, boolean trench) {

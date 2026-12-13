@@ -680,9 +680,10 @@ public final class StrataGenerator extends ChunkGenerator {
 
     @Override
     public void addDebugScreenInfo(List<String> lines, RandomState state, BlockPos pos, SamplerContext context) {
-        TerrainEngine.Column column = source.terrain(state.seed()).sample(pos.getX(), pos.getZ());
+        TerrainEngine terrain = source.terrain(state.seed());
+        TerrainEngine.Column column = terrain.sample(pos.getX(), pos.getZ());
         lines.add(String.format(Locale.ROOT, "Stratafront | surface %d | %s | T %.2f / H %.2f",
-            column.height(), column.biome().id(), column.temperature(), column.humidity()));
+            column.height(), terrain.surfaceBiome(pos.getX(), pos.getZ(), column).id(), column.temperature(), column.humidity()));
         if (column.underground().present()) lines.add("Stratafront | underground river Y " +
             column.underground().water() + " | vault Y " + column.underground().ceiling());
         if (column.waterfall()) lines.add("Stratafront | waterfall drop " + column.waterfallDrop() + " blocks");

@@ -28,9 +28,19 @@ final class AtlasRaster {
     }
 
     record Raster(View view, int[] pixels, TerrainEngine.Column[] columns,
-                  TerrainEngine.GeologicalProvince[] provinces, int[] projectedRows) {
+                  TerrainEngine.GeologicalProvince[] provinces, int[] projectedRows, BiomeKind[] surfaceBiomes) {
+        Raster(View view, int[] pixels, TerrainEngine.Column[] columns,
+               TerrainEngine.GeologicalProvince[] provinces, int[] projectedRows) {
+            this(view, pixels, columns, provinces, projectedRows, null);
+        }
+
         TerrainEngine.Column at(int x, int z) {
             return columns[z * (view.width() + 1) + x];
+        }
+
+        BiomeKind biomeAt(int x, int z) {
+            int i = z * (view.width() + 1) + x;
+            return surfaceBiomes == null ? columns[i].biome() : surfaceBiomes[i];
         }
 
         /** The last painted column wins. On tilted maps a zero entry means sky. */
@@ -119,6 +129,10 @@ final class AtlasRaster {
         int height = view.height();
         int stride = width + 1;
         TerrainEngine.Column[] columns = new TerrainEngine.Column[stride * (height + 1)];
+        // A late habitat must not rewrite terrain columns. Cache it once per sample so both
+        // projections, picking and instant recolors describe the very same surface.
+        BiomeKind[] surfaceBiomes = terrain.settings().woodlandBiomesEnabled()
+            ? new BiomeKind[columns.length] : null;
         TerrainEngine.GeologicalProvince[] provinces =
             view.layer() == Layer.PROVINCES ? new TerrainEngine.GeologicalProvince[stride * (height + 1)] : null;
         AtomicBoolean aborted = new AtomicBoolean(false);
@@ -135,14 +149,16 @@ final class AtlasRaster {
                     return;
                 }
                 int bx = view.blockX(x + 0.5);
-                columns[rowOff + x] = terrain.sample(bx, bz);
+                int i = rowOff + x;
+                columns[i] = terrain.sample(bx, bz);
+                if (surfaceBiomes != null) surfaceBiomes[i] = terrain.surfaceBiome(bx, bz, columns[i]);
                 if (provinces != null) {
                     provinces[rowOff + x] = terrain.geologicalProvinceAt(bx, bz);
                 }
             }
         });
         if (aborted.get() || canceled.getAsBoolean()) return null;
-        return shade(terrain, view, columns, provinces, canceled);
+        return shade(terrain, view, columns, provinces, surfaceBiomes, canceled);
     }
 
     /** Instant layer re-colorization reusing already-sampled columns from the current map viewport. */
@@ -166,19 +182,20 @@ final class AtlasRaster {
         } else if (newLayer != Layer.PROVINCES) {
             provinces = null;
         }
-        return shade(terrain, next, existing.columns(), provinces, () -> false);
+        return shade(terrain, next, existing.columns(), provinces, existing.surfaceBiomes(), () -> false);
     }
 
     private static Raster shade(TerrainEngine terrain, View view, TerrainEngine.Column[] columns,
-                                TerrainEngine.GeologicalProvince[] provinces, BooleanSupplier canceled) {
+                                TerrainEngine.GeologicalProvince[] provinces, BiomeKind[] surfaceBiomes,
+                                BooleanSupplier canceled) {
         int width = view.width();
         int height = view.height();
         int stride = width + 1;
         int[] pixels = new int[width * height];
         if (view.layer() == Layer.RELIEF_3D) {
             int[] projectedRows = new int[pixels.length];
-            render3D(pixels, projectedRows, columns, width, height, stride, view, terrain);
-            return new Raster(view, pixels, columns, null, projectedRows);
+            render3D(pixels, projectedRows, columns, surfaceBiomes, width, height, stride, view, terrain);
+            return new Raster(view, pixels, columns, null, projectedRows, surfaceBiomes);
         }
         for (int z = 0; z < height; z++) {
             if ((z & 15) == 0 && canceled.getAsBoolean()) return null;
@@ -198,16 +215,18 @@ final class AtlasRaster {
                     double shadow = Math.clamp((dx + dz * 0.85) / Math.max(1.0, view.step()) * 0.48, -0.37, 0.36);
                     pixels[pixOff + x] = waterDepthColor(c, cx, cz, shadow);
                 } else {
-                    pixels[pixOff + x] = color(c, dx, dz, view);
+                    BiomeKind biome = surfaceBiomes == null ? c.biome() : surfaceBiomes[rowOff + x];
+                    pixels[pixOff + x] = color(c, biome, dx, dz, view);
                 }
             }
         }
-        return new Raster(view, pixels, columns, provinces, null);
+        return new Raster(view, pixels, columns, provinces, null, surfaceBiomes);
     }
 
     /** Back-to-front tilted 3D relief projection with sky gradient, atmospheric haze, snow & volcano calderas. */
-    private static void render3D(int[] pixels, int[] projectedRows, TerrainEngine.Column[] columns, int width, int height,
-                                 int stride, View view, TerrainEngine terrain) {
+    private static void render3D(int[] pixels, int[] projectedRows, TerrainEngine.Column[] columns,
+                                 BiomeKind[] surfaceBiomes, int width, int height, int stride, View view,
+                                 TerrainEngine terrain) {
         int skyTop = 0x3b6ea5;
         int skyHorizon = 0xb8d4e8;
         for (int py = 0; py < height; py++) {
@@ -243,7 +262,7 @@ final class AtlasRaster {
                         : (c.lake() ? LAKE : RIVER);
                     sideColor = blend(topColor, 0x0f2536, 0.35);
                 } else {
-                    int base = c.biome().color();
+                    int base = (surfaceBiomes == null ? c.biome() : surfaceBiomes[z * stride + x]).color();
                     if (y > 460) {
                         base = blend(base, SNOW, Math.clamp((y - 460.0) / 360.0, 0.0, 0.92));
                     } else if (c.slope() > 0.42) {
@@ -286,7 +305,7 @@ final class AtlasRaster {
         return 0xff000000 | shaded;
     }
 
-    private static int color(TerrainEngine.Column c, int dx, int dz, View view) {
+    private static int color(TerrainEngine.Column c, BiomeKind biome, int dx, int dz, View view) {
         int y = c.height();
         double shadow = Math.clamp((dx + dz * 0.85) / Math.max(1.0, view.step()) * 0.48, -0.37, 0.36);
         if (view.layer() == Layer.SLOPE) {
@@ -303,7 +322,7 @@ final class AtlasRaster {
             return 0xff000000 | color;
         }
         switch (view.layer()) {
-            case BIOMES -> color = blend(c.biome().color(), SNOW, Math.max(0, y - 740) / 930.0);
+            case BIOMES -> color = blend(biome.color(), SNOW, Math.max(0, y - 740) / 930.0);
             case HEIGHT -> {
                 if (y < 310) color = blend(LOW, HIGHLAND, (y - 63) / 247.0);
                 else if (y < 810) color = blend(HIGHLAND, ALPINE, (y - 310) / 500.0);

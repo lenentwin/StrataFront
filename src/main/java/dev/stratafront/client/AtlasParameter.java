@@ -7,6 +7,7 @@ import dev.stratafront.terrain.CaveZoneSettings.ZoneControl;
 import dev.stratafront.terrain.NaturalSettings;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WaterfallSettings;
+import dev.stratafront.terrain.WoodlandBiomes;
 import dev.stratafront.terrain.WorldOption;
 import dev.stratafront.terrain.TerrainSettings.BiomeRule;
 import dev.stratafront.terrain.TerrainSettings.Landscape;
@@ -56,6 +57,7 @@ enum AtlasParameter {
     EDGE_CROWNS(Tab.FORESTS, WorldOption.EDGE_CROWNS),
     TREE_SILHOUETTES(Tab.FORESTS, WorldOption.TREE_SILHOUETTES),
     WOODLAND_MIX(Tab.FORESTS, WorldOption.WOODLAND_MIX),
+    WOODLAND_BIOMES(Tab.FORESTS, WorldOption.WOODLAND_BIOMES),
     FOREST_DENSITY(Tab.FORESTS, Sign.NON_NEGATIVE),
     FOREST_MATURITY_DISTANCE(Tab.FORESTS, Sign.POSITIVE),
     WILLOW_DENSITY(Tab.FORESTS, Sign.NON_NEGATIVE),
@@ -307,6 +309,14 @@ enum AtlasParameter {
 
     boolean biomeSpecific() {
         return tab == Tab.BIOMES && option == null;
+    }
+
+    boolean inheritedFromShield(BiomeKind biome) {
+        return biomeSpecific() && this != WEIGHT && WoodlandBiomes.isWoodland(biome);
+    }
+
+    boolean woodlandWeight(BiomeKind biome) {
+        return this == WEIGHT && WoodlandBiomes.isWoodland(biome);
     }
 
     String key() {

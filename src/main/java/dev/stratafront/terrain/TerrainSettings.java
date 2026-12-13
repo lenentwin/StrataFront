@@ -140,6 +140,18 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         return option(WorldOption.WOODLAND_MIX) == 1;
     }
 
+    /** Existing mixed woods keep their original biome IDs until explicitly opted in. */
+    public boolean woodlandBiomesEnabled() {
+        return option(WorldOption.WOODLAND_BIOMES) == 1 && woodlandMixEnabled()
+            && rule(BiomeKind.SHIELD).weight() > 0;
+    }
+
+    /** Children of the Shield are habitat overlays: zero excludes, any positive weight allows. */
+    public boolean woodlandBiomeEnabled(BiomeKind biome) {
+        return (biome == BiomeKind.ALDER_CARR || biome == BiomeKind.LARCH_WOODLAND)
+            && woodlandBiomesEnabled() && rule(biome).weight() > 0;
+    }
+
     public TerrainSettings withOption(WorldOption option, double value) {
         if (!option.accepts(value)) throw new IllegalArgumentException(option.key());
         var updated = new java.util.HashMap<>(options);

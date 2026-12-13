@@ -167,10 +167,14 @@ tasks.register('generateCustomBiomeResources') {
             'has_structure/village_taiga': ["${ns}:shield"],
             'has_structure/village_plains': ["${ns}:yosemite_valley"]
         ]
+        // The two hand-authored woodland IDs replace only the Shield's visible surface.
+        // Inherit exactly its classification and structure eligibility, not another template.
+        def woods = ["${ns}:alder_carr", "${ns}:larch_woodland"]
         tags.each { tagPath, values ->
+            def shieldTag = values.any { it.toString() == "${ns}:shield" }
             write("data/minecraft/tags/worldgen/biome/${tagPath}.json", [
                 replace: false,
-                values: values
+                values: shieldTag ? values + woods : values
             ])
         }
     }

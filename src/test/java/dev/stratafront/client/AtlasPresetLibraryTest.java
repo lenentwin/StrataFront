@@ -19,6 +19,22 @@ final class AtlasPresetLibraryTest {
     @TempDir Path temp;
 
     @Test
+    void woodlandBiomesAndIndependentChildWeightsSurviveSharingAndDisk() throws IOException {
+        var base = AtlasParameter.WOODLAND_MIX.write(TerrainSettings.defaults(), null, 1);
+        var both = AtlasParameter.WOODLAND_BIOMES.write(base, null, 1);
+        var woods = AtlasParameter.WEIGHT.write(both, dev.stratafront.terrain.BiomeKind.ALDER_CARR, 0);
+        var larchOnly = AtlasParameter.WEIGHT.write(woods, dev.stratafront.terrain.BiomeKind.LARCH_WOODLAND, 0.125);
+        var code = AtlasPresetLibrary.encodeShareCode(larchOnly, AtlasHeightTier.STANDARD);
+        var entry = AtlasPresetLibrary.decodeShareCode(code);
+        assertEquals(larchOnly, entry.settings());
+        var file = temp.resolve("woodland-biomes.json");
+        new AtlasPresetLibrary(file).saveNew("Canopy", entry.settings(), AtlasHeightTier.STANDARD).orElseThrow();
+        assertEquals(entry, new AtlasPresetLibrary(file).read().getFirst().preset());
+        var previous = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, base).getOrThrow().toString();
+        assertFalse(AtlasPresetLibrary.decodeShareCode("SF1:" + compressed(previous)).settings().woodlandBiomesEnabled());
+    }
+
+    @Test
     void woodlandMixSurvivesLegacyImportSf2SharingAndDisk() throws IOException {
         var file = temp.resolve("woodland.json");
         var library = new AtlasPresetLibrary(file);
@@ -149,6 +165,7 @@ final class AtlasPresetLibraryTest {
         assertFalse(legacy.settings().waterfallStrataEnabled());
         assertFalse(legacy.settings().treeSilhouettesEnabled());
         assertFalse(legacy.settings().woodlandMixEnabled());
+        assertFalse(legacy.settings().woodlandBiomesEnabled());
         assertEquals(AtlasHeightTier.DEEP, legacy.resolveHeight(AtlasHeightTier.DEEP));
         assertEquals(settings, legacy.settings());
         var path = temp.resolve("old.json");

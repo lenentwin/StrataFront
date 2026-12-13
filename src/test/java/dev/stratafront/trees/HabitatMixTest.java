@@ -2,6 +2,7 @@ package dev.stratafront.trees;
 
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.WoodlandBiomes;
 import dev.stratafront.trees.ForestDecorator.Template;
 import dev.stratafront.trees.TreeShapes.Site;
 import dev.stratafront.trees.TreeShapes.Size;
@@ -59,7 +60,7 @@ final class HabitatMixTest {
     @Test
     void excludedBiomesWaterAndSteepOrHighGroundAreNeverReplaced() {
         var wet = ground(BiomeKind.FOREST, 0.15, 0.48, 0.10, 0.91, 0);
-        var none = new HabitatMix.Weights(0, 0);
+        var none = new WoodlandBiomes.Weights(0, 0);
         for (var biome : new BiomeKind[]{BiomeKind.PLAINS, BiomeKind.MEADOW, BiomeKind.MANGROVE_SWAMP,
                 BiomeKind.JUNGLE, BiomeKind.RIVER, BiomeKind.SNOWY_TAIGA}) {
             assertEquals(none, HabitatMix.weights(SEED, 1, 2, ground(biome, 0.15, 0.48, 0.10, 0.91, 0)));

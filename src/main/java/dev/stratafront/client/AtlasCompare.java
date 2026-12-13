@@ -29,7 +29,7 @@ final class AtlasCompare {
     record Pair(AtlasRaster.Raster left, AtlasRaster.Raster right) {}
 
     /** A ruler endpoint retains the sampled column and variant, not the whole rendered map. */
-    record Hit(int ix, int iz, int blockX, int blockZ, TerrainEngine.Column cell, boolean rightSide) {
+    record Hit(int ix, int iz, int blockX, int blockZ, TerrainEngine.Column cell, boolean rightSide, BiomeKind biome) {
         int surfaceY() {
             return AtlasRaster.surfaceY(cell);
         }
@@ -52,7 +52,8 @@ final class AtlasCompare {
         int iy = (int) ((Math.floor(y) + 0.5) * view.height() / height);
         int iz = visible.sourceRow(ix, iy);
         if (iz < 0) return null;
-        return new Hit(ix, iz, view.blockX(ix + 0.5), view.blockZ(iz + 0.5), visible.at(ix, iz), onRight);
+        return new Hit(ix, iz, view.blockX(ix + 0.5), view.blockZ(iz + 0.5), visible.at(ix, iz),
+            onRight, visible.biomeAt(ix, iz));
     }
 
     static double clampSplit(double fraction) {
@@ -85,10 +86,10 @@ final class AtlasCompare {
         for (AtlasParameter parameter : AtlasParameter.values()) {
             if (parameter.biomeSpecific()) {
                 for (BiomeKind biome : BiomeKind.values()) {
-                    if (biome == BiomeKind.DAPPLED_FOREST) continue;
+                    if (biome == BiomeKind.DAPPLED_FOREST || parameter.inheritedFromShield(biome)) continue;
                     double a = parameter.read(left, biome);
                     double b = parameter.read(right, biome);
-                    if (Math.abs(a - b) > EPSILON) {
+                    if (Math.abs(a - b) > EPSILON || parameter.woodlandWeight(biome) && (a > 0) != (b > 0)) {
                         result.add(new Difference(parameter, biome, a, b));
                     }
                 }
@@ -169,12 +170,17 @@ final class AtlasCompare {
         }
         int stride = w + 1;
         TerrainEngine.Column[] columns = new TerrainEngine.Column[stride * (h + 1)];
+        BiomeKind[] surfaceBiomes = left.surfaceBiomes() != null || right.surfaceBiomes() != null
+            ? new BiomeKind[columns.length] : null;
         TerrainEngine.Column[] lc = left.columns();
         TerrainEngine.Column[] rc = right.columns();
         for (int z = 0; z <= h; z++) {
             int off = z * stride;
             for (int x = 0; x <= w; x++) {
                 columns[off + x] = x < splitX ? lc[off + x] : rc[off + x];
+                if (surfaceBiomes != null) {
+                    surfaceBiomes[off + x] = (x < splitX ? left : right).biomeAt(x, z);
+                }
             }
         }
         TerrainEngine.GeologicalProvince[] provinces = null;
@@ -189,6 +195,6 @@ final class AtlasCompare {
                 }
             }
         }
-        return new AtlasRaster.Raster(view, pixels, columns, provinces, projectedRows);
+        return new AtlasRaster.Raster(view, pixels, columns, provinces, projectedRows, surfaceBiomes);
     }
 }

@@ -1,0 +1,71 @@
+{
+  "temperature": 0.30,
+  "downfall": 0.75,
+  "has_precipitation": true,
+  "attributes": {
+    "minecraft:visual/sky_color": "#91b9c9",
+    "minecraft:visual/water_fog_color": "#193e36",
+    "minecraft:gameplay/natural_mob_spawns": {
+      "modifier": "overlay",
+      "argument": {
+        "spawn_costs": {},
+        "spawns_by_category": {
+          "ambient": [{ "type": "minecraft:bat", "count": 5, "weight": 10 }],
+          "creature": [
+            { "type": "minecraft:sheep", "count": 3, "weight": 8 },
+            { "type": "minecraft:cow", "count": 3, "weight": 6 },
+            { "type": "minecraft:pig", "count": 3, "weight": 6 },
+            { "type": "minecraft:chicken", "count": 3, "weight": 7 },
+            { "type": "minecraft:rabbit", "count": 2, "weight": 3 },
+            { "type": "minecraft:frog", "count": 2, "weight": 5 },
+            { "type": "minecraft:fox", "count": 2, "weight": 2 }
+          ],
+          "underground_water_creature": [{ "type": "minecraft:glow_squid", "count": 3, "weight": 10 }],
+          "monster": [
+            { "type": "minecraft:zombie", "count": 3, "weight": 90 },
+            { "type": "minecraft:skeleton", "count": 3, "weight": 85 },
+            { "type": "minecraft:spider", "count": 3, "weight": 90 },
+            { "type": "minecraft:creeper", "count": 3, "weight": 85 },
+            { "type": "minecraft:slime", "count": 3, "weight": 75 },
+            { "type": "minecraft:enderman", "count": 1, "weight": 9 },
+            { "type": "minecraft:witch", "count": 1, "weight": 4 }
+          ]
+        }
+      }
+    }
+  },
+  "effects": {
+    "water_color": "#306f70",
+    "grass_color": "#638f56",
+    "foliage_color": "#42805c"
+  },
+  "carvers": ["minecraft:cave", "minecraft:cave_extra_underground", "minecraft:canyon"],
+  "features": [
+    [], [],
+    ["minecraft:amethyst_geode"],
+    ["minecraft:monster_room", "minecraft:monster_room_deep"],
+    [], [],
+    [
+      "minecraft:ore_dirt", "minecraft:ore_gravel",
+      "minecraft:ore_granite_upper", "minecraft:ore_granite_lower",
+      "minecraft:ore_diorite_upper", "minecraft:ore_diorite_lower",
+      "minecraft:ore_andesite_upper", "minecraft:ore_andesite_lower", "minecraft:ore_tuff",
+      "minecraft:ore_coal_upper", "minecraft:ore_coal_lower",
+      "minecraft:ore_iron_upper", "minecraft:ore_iron_middle", "minecraft:ore_iron_small",
+      "minecraft:ore_gold", "minecraft:ore_gold_lower",
+      "minecraft:ore_redstone", "minecraft:ore_redstone_lower",
+      "minecraft:ore_diamond", "minecraft:ore_diamond_medium",
+      "minecraft:ore_diamond_large", "minecraft:ore_diamond_buried",
+      "minecraft:ore_lapis", "minecraft:ore_lapis_buried", "minecraft:ore_copper",
+      "minecraft:underwater_magma", "minecraft:disk_sand", "minecraft:disk_clay", "minecraft:disk_gravel"
+    ],
+    [], [],
+    [
+      "minecraft:glow_lichen", "minecraft:patch_large_fern", "minecraft:flower_default",
+      "minecraft:patch_grass_taiga_2", "minecraft:brown_mushroom_taiga", "minecraft:red_mushroom_taiga",
+      "minecraft:patch_pumpkin", "minecraft:patch_sugar_cane", "minecraft:patch_firefly_bush_near_water",
+      "minecraft:patch_berry_common"
+    ],
+    ["minecraft:freeze_top_layer"]
+  ]
+}

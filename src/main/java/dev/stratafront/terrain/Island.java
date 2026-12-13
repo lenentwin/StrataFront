@@ -9,6 +9,7 @@ final class Island {
     private static final double MAX_SOLID_Y = TerrainEngine.MIN_Y + TerrainEngine.HEIGHT - 32;
 
     private final double maxSolidY;
+    private final GlacialValley glacialValley;
     final long seed;
     final int cellX;
     final int cellZ;
@@ -234,6 +235,12 @@ final class Island {
         } else {
             this.volcano = null;
         }
+        glacialValley = landFill == 0 && scale >= 0.25 && mountainField != null && !mountainField.isEmpty()
+            ? GlacialValley.survey(this, settings.option(FJORD_FREQUENCY)) : null;
+    }
+
+    GlacialValley glacialValley() {
+        return glacialValley;
     }
 
     int ridgeCount() {
@@ -532,6 +539,11 @@ final class Island {
     }
 
     double height(double x, double z) {
+        double ground = uncutHeight(x, z);
+        return glacialValley == null ? ground : glacialValley.shape(x, z, ground);
+    }
+
+    double uncutHeight(double x, double z) {
         double relativeX = x - centerX;
         double relativeZ = z - centerZ;
         double localX = relativeX * cosRotation + relativeZ * sinRotation;

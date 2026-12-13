@@ -66,6 +66,7 @@ enum AtlasParameter {
     COAST_ROUGHNESS(Tab.GEOMETRY, WorldOption.COAST_ROUGHNESS),
     COAST_APRON(Tab.GEOMETRY, WorldOption.COAST_APRON),
     OCEAN_RELIEF(Tab.GEOMETRY, WorldOption.OCEAN_RELIEF),
+    FJORD_FREQUENCY(Tab.GEOMETRY, WorldOption.FJORD_FREQUENCY),
     COASTAL_PLATEAU_MAX(Tab.GEOMETRY, WorldOption.COASTAL_PLATEAU_MAX),
     COASTAL_FORMATION_FREQUENCY(Tab.GEOMETRY, WorldOption.COASTAL_FORMATION_FREQUENCY),
     COASTAL_FORMATION_HEIGHT(Tab.GEOMETRY, WorldOption.COASTAL_FORMATION_HEIGHT),
@@ -310,7 +311,7 @@ enum AtlasParameter {
         if (caveControl != null) return caveControl.accepts(value);
         if (zoneControl != null) return zoneControl.accepts(value);
         if (waterfallControl != null) return waterfallControl.accepts(value);
-        if (option == WorldOption.OROGRAPHIC_MOISTURE) return value >= 0 && value <= 1;
+        if (option == WorldOption.OROGRAPHIC_MOISTURE || option == WorldOption.FJORD_FREQUENCY) return value >= 0 && value <= 1;
         if (option == WorldOption.RIDGE_SECTIONS) return value >= 1 && value <= 24 && value == Math.rint(value);
         return Double.isFinite(value) && switch (sign) {
             case ANY -> true;

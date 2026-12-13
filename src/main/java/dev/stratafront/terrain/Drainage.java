@@ -598,6 +598,39 @@ final class Drainage {
         return new Node(start, end, minX, maxX, minZ, maxZ, 1 / (bound * bound), left, right);
     }
 
+    /**
+     * The channel solver hides bank influence over buried runs. Its resulting 0/1
+     * transition is unsuitable for a height mask, so taper against the actual course,
+     * independently of water ownership, tunnel mode and the currently winning reach.
+     * Read-only: never touches Match or the routing/path generation code.
+     */
+    double scenicClearance(double worldX, double worldZ) {
+        if (index == null) return 1;
+        double margin = 72 / scale;
+        double gap = scenicGap(index, worldX - island.originX, worldZ - island.originZ, margin);
+        return smoother(0, margin, gap);
+    }
+
+    private double scenicGap(Node node, double x, double z, double best) {
+        // Existing bounds use max(1.32 * width, 108 / scale); twice that radius
+        // always contains the widest 1.15 * width tunnel plus our 72-block margin.
+        if (node.distanceSquared(x, z) >= 4) return best;
+        if (node.left != null) {
+            best = scenicGap(node.left, x, z, best);
+            return best <= 0 ? 0 : scenicGap(node.right, x, z, best);
+        }
+        for (int i = node.start; i < node.end; i++) {
+            RiverReach reach = indexedSegments[i];
+            if (reach.lowerBound(x, z) >= 4) continue;
+            double t = reach.project(x, z);
+            double dx = x - reach.x(t), dz = z - reach.z(t);
+            double gap = Math.sqrt(dx * dx + dz * dz) - 1.32 * Math.max(reach.startWidth, reach.endWidth);
+            if (gap <= 0) return 0;
+            best = Math.min(best, gap);
+        }
+        return best;
+    }
+
     private void find(Node node, Match match, double x, double z) {
         if (node.distanceSquared(x, z) >= searchLimit) {
             return;

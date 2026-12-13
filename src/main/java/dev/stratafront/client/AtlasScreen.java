@@ -144,6 +144,7 @@ public final class AtlasScreen extends Screen {
     private boolean measureMode;
     private AtlasCompare.Hit measureStart;
     private AtlasCompare.Hit measureEnd;
+    private AtlasProfileOverlay elevation;
     private AtlasCompare.Hit hover;
     private boolean hoveringSky;
     private Component mapToast = Component.empty();
@@ -667,6 +668,7 @@ public final class AtlasScreen extends Screen {
                 compareTexturePresent = false;
             }
             if (!mapReady()) requestMap();
+            else refreshElevation();
             rebuildWidgets();
             return;
         }
@@ -833,6 +835,7 @@ public final class AtlasScreen extends Screen {
         if (measureMode || measureStart != null) {
             measureMode = false;
             measureStart = measureEnd = null;
+            elevation = null;
         } else {
             measureMode = true;
             if (layer == AtlasRaster.Layer.RELIEF_3D) {
@@ -876,6 +879,14 @@ public final class AtlasScreen extends Screen {
         } else {
             measureEnd = point;
         }
+        refreshElevation();
+    }
+
+    /** Only complete 2D rasters are sampled. Hover and divider drag merely draw the cached traces. */
+    private void refreshElevation() {
+        var profile = compareMode && compareRendered == null ? null
+            : AtlasProfile.sample(rendered, compareMode ? compareRendered : null, measureStart, measureEnd);
+        elevation = profile == null ? null : new AtlasProfileOverlay(profile, mapWidth, mapHeight);
     }
 
     private void pageSettings(int direction) {
@@ -1410,6 +1421,7 @@ public final class AtlasScreen extends Screen {
     }
 
     private void requestMap() {
+        elevation = null;
         centerX = AtlasRaster.clampCenter(centerX, span);
         centerZ = AtlasRaster.clampCenter(centerZ, span * mapHeight / Math.max(1, mapWidth));
         hover = null;
@@ -1474,6 +1486,7 @@ public final class AtlasScreen extends Screen {
             compareTexturePresent = false;
             compareRendered = null;
         }
+        refreshElevation();
     }
 
     private void uploadTexture(Identifier id, String debugName, AtlasRaster.Raster raster) {
@@ -1663,18 +1676,26 @@ public final class AtlasScreen extends Screen {
                 Long.toString(seed), heightTier.height(), compareDiffs.size());
             legend = font.width(pinned) <= mapWidth ? pinned : legend;
         }
-        drawClipped(graphics, font.width(legend) <= mapWidth ? legend : label(legendKey + ".short"),
-            MARGIN, base, mapWidth, MUTE);
+        if (font.width(legend) > mapWidth) legend = label(legendKey + ".short");
+        if (elevation != null && elevation.textOnly()) legend = elevation.summary(font, mapWidth);
+        drawClipped(graphics, legend, MARGIN, base, mapWidth, MUTE);
         boolean relief = layer == AtlasRaster.Layer.RELIEF_3D;
         Component detail = label(compareMode ? "compare_hint" : relief ? "hint_3d" : "hint");
         AtlasCompare.Hit endpoint = measureEnd != null ? measureEnd : hover;
         if (measureStart != null && !relief && endpoint != null) {
             double distance = AtlasRaster.horizontalDistance(measureStart.blockX(), measureStart.blockZ(),
                 endpoint.blockX(), endpoint.blockZ());
-            int dy = endpoint.surfaceY() - measureStart.surfaceY();
-            detail = formatDistanceComponent(distance, dy);
-            if (font.width(detail) > mapWidth) {
-                detail = Component.translatable("stratafront_wgo.editor.measure_short", Math.round(distance), dy);
+            if (compareMode && elevation != null) {
+                detail = elevation.compareDistance(font, mapWidth, distance);
+            } else if (elevation == null && endpoint.rightSide() != measureStart.rightSide()) {
+                // A missing raster or off-map endpoint is not a reason to compare two different worlds.
+                detail = Component.translatable("stratafront_wgo.editor.measure_short", Math.round(distance), "—");
+            } else {
+                int dy = elevation == null ? endpoint.surfaceY() - measureStart.surfaceY() : elevation.deltaY();
+                detail = formatDistanceComponent(distance, dy);
+                if (font.width(detail) > mapWidth) {
+                    detail = Component.translatable("stratafront_wgo.editor.measure_short", Math.round(distance), dy);
+                }
             }
         } else if (font.width(detail) > mapWidth) {
             detail = compareMode
@@ -1768,10 +1789,17 @@ public final class AtlasScreen extends Screen {
             graphics.disableScissor();
         }
 
+        int profileY = -1;
+        if (elevation != null && !elevation.textOnly()) {
+            profileY = AtlasProfileStrip.offset(mapHeight, mapScreenY(measureStart.blockZ()) - MAP_TOP,
+                mapScreenY(measureEnd.blockZ()) - MAP_TOP, hover == null ? -1 : mouseY - MAP_TOP);
+            elevation.draw(graphics, font, MARGIN + 5, MAP_TOP + profileY);
+        }
         if (hover == null) {
             Component widthLabel = Component.translatable("stratafront_wgo.editor.width", (int) span);
-            graphics.fill(MARGIN + 5, bottom - 17, MARGIN + 13 + font.width(widthLabel), bottom - 4, 0xbc152326);
-            graphics.text(font, widthLabel, MARGIN + 9, bottom - 14, PAPER, false);
+            int edge = profileY > mapHeight / 2 ? MAP_TOP + profileY : bottom;
+            graphics.fill(MARGIN + 5, edge - 17, MARGIN + 13 + font.width(widthLabel), edge - 4, 0xbc152326);
+            graphics.text(font, widthLabel, MARGIN + 9, edge - 14, PAPER, false);
             return;
         }
 
@@ -1818,6 +1846,7 @@ public final class AtlasScreen extends Screen {
         int infoHeight = 4 + lines * 10;
         int topSafe = compareMode ? MAP_TOP + 20 : MAP_TOP + 4;
         int y = mouseY > MAP_TOP + mapHeight / 2 ? topSafe : bottom - 4 - infoHeight;
+        if (profileY >= 0) y = MAP_TOP + AtlasProfileStrip.hoverY(mapHeight, profileY, mouseY - MAP_TOP, infoHeight);
         int maxTextW = Math.max(font.width(coordinates), font.width(primaryTitle));
         if (!extra.getString().isEmpty()) maxTextW = Math.max(maxTextW, font.width(extra));
         int w = Math.min(mapWidth - (y == topSafe ? 28 : 10), maxTextW + 8);
@@ -2157,6 +2186,7 @@ public final class AtlasScreen extends Screen {
         if (!presetChooser && (measureMode || measureStart != null)) {
             measureMode = false;
             measureStart = measureEnd = null;
+            elevation = null;
             rebuildWidgets();
             return;
         }
@@ -2213,6 +2243,7 @@ public final class AtlasScreen extends Screen {
         compareTexturePresent = false;
         rendered = null;
         compareRendered = null;
+        elevation = null;
     }
 
     private static String layerKey(AtlasRaster.Layer layer) {

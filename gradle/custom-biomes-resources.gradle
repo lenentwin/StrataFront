@@ -141,19 +141,24 @@ tasks.register('generateCustomBiomeResources') {
             zip.close()
         }
 
-        // Append our 7 realistic custom biomes into vanilla biome category & structure tags
-        def allSeven = biomeDefs.collect { "${ns}:${it.id}" }
+        // Underground definitions live in src/main/resources, not in the surface template set.
+        // 26.3 lists its caves explicitly for mineshafts and trial chambers. Strongholds
+        // also accept #minecraft:is_overworld. Keep villages and surface categories separate.
+        def surface = biomeDefs.collect { "${ns}:${it.id}" }
+        def caves = ["${ns}:wet_caves", "${ns}:dry_caves"]
         def tags = [
-            'is_overworld': allSeven,
+            'is_overworld': surface + caves,
             'is_forest': ["${ns}:white_cliffs", "${ns}:shield", "${ns}:yosemite_valley"],
             'is_taiga': ["${ns}:shield"],
             'is_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:white_cliffs", "${ns}:volcanic_caldera"],
             'is_hill': ["${ns}:shield", "${ns}:white_cliffs"],
             'is_badlands': ["${ns}:bryce_hoodoos"],
             'is_jungle': ["${ns}:tsingy_spires", "${ns}:desert_oasis"],
-            'has_structure/mineshaft': allSeven,
+            'has_structure/mineshaft': surface + caves,
+            'has_structure/trial_chambers': caves,
+            'stronghold_biased_to': caves,
             'has_structure/mineshaft_mesa': ["${ns}:bryce_hoodoos"],
-            'has_structure/stronghold': allSeven,
+            'has_structure/stronghold': surface,
             'has_structure/ruined_portal_standard': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:yosemite_valley", "${ns}:sea_cliffs"],
             'has_structure/ruined_portal_desert': ["${ns}:desert_oasis"],
             'has_structure/ruined_portal_jungle': ["${ns}:tsingy_spires"],

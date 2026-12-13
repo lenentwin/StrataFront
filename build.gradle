@@ -67,6 +67,8 @@ java {
     targetCompatibility = JavaVersion.VERSION_25
 }
 
+tasks.withType(Jar).configureEach { includeEmptyDirs = false }
+
 tasks.withType(JavaCompile).configureEach {
     options.release = 25
     options.encoding = 'UTF-8'

@@ -20,6 +20,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
@@ -417,7 +418,7 @@ public final class AtlasScreen extends Screen {
             settingPages = (parameters.size() + fit - 1) / fit;
             settingPage = Math.min(settingPage, settingPages - 1);
             for (int i = settingPage * fit; i < Math.min(parameters.size(), (settingPage + 1) * fit); i++) {
-                numericField(parameters.get(i), controlsX, startY, controlsWidth, row);
+                parameterField(parameters.get(i), controlsX, startY, controlsWidth, row);
                 startY += row;
             }
             if (settingPages > 1) {
@@ -627,6 +628,10 @@ public final class AtlasScreen extends Screen {
         String name = label(diff.parameter().key()).getString();
         if (diff.biome() != null) {
             name = name + " (" + biomeName(diff.biome()).getString() + ")";
+        }
+        if (diff.parameter() == AtlasParameter.VERTICAL_BIOMES) {
+            return Component.literal(name + ": ").append(onOff(diff.leftValue() == 1))
+                .append(" → ").append(onOff(diff.rightValue() == 1));
         }
         return Component.literal(name + ": "
             + AtlasCompare.formatNumber(diff.leftValue()) + " → "
@@ -1153,26 +1158,56 @@ public final class AtlasScreen extends Screen {
         return new FieldKey(parameter, parameter.biomeSpecific() ? selected : null);
     }
 
-    private void numericField(AtlasParameter parameter, int x, int y, int w, int row) {
+    private static Component onOff(boolean enabled) {
+        return Component.translatable(enabled ? "options.on" : "options.off");
+    }
+
+    private void markFieldEdited(FieldKey key) {
+        if (!key.equals(lastFocusedField)) {
+            previousFocusedField = lastFocusedField;
+            lastFocusedField = key;
+        }
+        highlightedField = key;
+    }
+
+    private void parameterField(AtlasParameter parameter, int x, int y, int w, int row) {
         Component title = label(parameter.key());
         FieldKey key = fieldKey(parameter);
         int inputWidth = Math.clamp(w * 37 / 100, 54, 95);
-        EditBox input = new EditBox(font, x + w - inputWidth, y, inputWidth, row - 2, title);
+        int inputX = x + w - inputWidth;
+        AbstractWidget input;
+        if (parameter == AtlasParameter.VERTICAL_BIOMES) {
+            input = Button.builder(onOff(settings.verticalBiomesEnabled()), toggle -> {
+                markFieldEdited(key);
+                update(parameter.write(settings, key.biome(), settings.verticalBiomesEnabled() ? 0 : 1));
+                toggle.setMessage(onOff(settings.verticalBiomesEnabled()));
+            }).bounds(inputX, y, inputWidth, row - 2).build();
+        } else {
+            input = numericField(key, title, inputX, y, inputWidth, row - 2);
+        }
+        String helpKey = "stratafront_wgo.editor." + parameter.key() + ".help";
+        Component help = Component.translatable(helpKey);
+        input.setTooltip(Tooltip.create(help.getString().equals(helpKey) ? title : help));
+        fields.add(new FieldLabel(key, title, x, y + (row - font.lineHeight) / 2, w - inputWidth - 4));
+        addRenderableWidget(input);
+        if (key.equals(focusFieldOnInit)) {
+            setFocused(input);
+            input.setFocused(true);
+            focusFieldOnInit = null;
+        }
+    }
+
+    private EditBox numericField(FieldKey key, Component title, int x, int y, int w, int h) {
+        AtlasParameter parameter = key.parameter();
+        EditBox input = new EditBox(font, x, y, w, h, title);
         input.setMaxLength(48);
         double current = parameter.read(settings, selected);
         String number = current == Math.rint(current) && Math.abs(current) < 1.0e12 ?
             Long.toString((long) current) : Double.toString(current);
         input.setValue(drafts.getOrDefault(key, number));
-        String helpKey = "stratafront_wgo.editor." + parameter.key() + ".help";
-        Component help = Component.translatable(helpKey);
-        input.setTooltip(Tooltip.create(help.getString().equals(helpKey) ? title : help));
         input.setTextColor(invalid.contains(key) ? 0xffffa2a3 : PAPER);
         input.setResponder(value -> {
-            if (!key.equals(lastFocusedField)) {
-                previousFocusedField = lastFocusedField;
-                lastFocusedField = key;
-            }
-            highlightedField = key;
+            markFieldEdited(key);
             drafts.put(key, value);
             try {
                 double numeric = Double.parseDouble(value.strip().replace(',', '.'));
@@ -1186,13 +1221,7 @@ public final class AtlasScreen extends Screen {
             }
             applyButton.active = invalid.isEmpty();
         });
-        fields.add(new FieldLabel(key, title, x, y + (row - font.lineHeight) / 2, w - inputWidth - 4));
-        addRenderableWidget(input);
-        if (key.equals(focusFieldOnInit)) {
-            setFocused(input);
-            input.setFocused(true);
-            focusFieldOnInit = null;
-        }
+        return input;
     }
 
     private void requestMap() {

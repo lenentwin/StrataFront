@@ -1,12 +1,48 @@
 package dev.stratafront.terrain;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 final class TerrainSettingsTest {
+    @Test
+    void caveBiomeOptInIsSparseAndIndependentOfAlgorithmVersion() {
+        var old = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(
+            "{\"world_options\":{\"custom_future_option\":2.5}}")).getOrThrow();
+        assertTrue(old.isLegacyAlgorithmVersion());
+        assertEquals(2.5, old.options().get("custom_future_option").doubleValue());
+        for (var base : new TerrainSettings[]{old, TerrainSettings.defaults()}) {
+            assertFalse(base.verticalBiomesEnabled());
+            var enabled = base.withOption(WorldOption.VERTICAL_BIOMES, 1);
+            assertTrue(enabled.verticalBiomesEnabled());
+            assertEquals(base.algorithmVersion(), enabled.algorithmVersion());
+            var json = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, enabled).getOrThrow();
+            var options = json.getAsJsonObject().getAsJsonObject("world_options");
+            assertEquals(1.0, options.get("vertical_biomes").getAsDouble());
+            var decoded = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow();
+            assertEquals(enabled, decoded);
+            var disabled = decoded.withOption(WorldOption.VERTICAL_BIOMES, 0);
+            assertEquals(base, disabled);
+            assertFalse(disabled.options().containsKey("vertical_biomes"));
+            options.addProperty("vertical_biomes", 0);
+            assertFalse(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().verticalBiomesEnabled());
+        }
+    }
+
+    @Test
+    void caveBiomeFlagRejectsAmbiguousValuesInApiAndSerializedWorlds() {
+        for (double value : new double[]{-1, 0.5, 2, Double.NaN, Double.POSITIVE_INFINITY}) {
+            assertThrows(IllegalArgumentException.class, () ->
+                TerrainSettings.defaults().withOption(WorldOption.VERTICAL_BIOMES, value));
+            if (!Double.isFinite(value)) continue;
+            var json = JsonParser.parseString("{\"world_options\":{\"vertical_biomes\":" + value + "}}");
+            assertTrue(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).error().isPresent());
+        }
+    }
+
     @Test
     void codecRoundTripPreservesCavesAndWaterfalls() {
         CaveSettings caves = CaveSettings.DEFAULTS;

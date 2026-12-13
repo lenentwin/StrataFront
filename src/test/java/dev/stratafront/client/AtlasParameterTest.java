@@ -13,6 +13,28 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasParameterTest {
     @Test
+    void caveBiomesAreOneGlobalToggleFoundInBothLanguagesAndComparedOnce() {
+        var toggle = AtlasParameter.VERTICAL_BIOMES;
+        assertEquals(AtlasParameter.Tab.UNDERGROUND, toggle.tab());
+        assertFalse(toggle.biomeSpecific());
+        assertTrue(toggle.accepts(1));
+        assertFalse(toggle.accepts(0.5));
+        assertEquals(toggle, AtlasParameterSearch.search("Биомы пещер").getFirst());
+        assertEquals(toggle, AtlasParameterSearch.search("Cave biomes").getFirst());
+        assertEquals(toggle, AtlasParameterSearch.search("vertical_biomes").getFirst());
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.verticalBiomesEnabled(), preset.name());
+            var enabled = toggle.write(base, null, 1);
+            assertTrue(enabled.verticalBiomesEnabled());
+            var diffs = AtlasCompare.diff(base, enabled);
+            assertEquals(1, diffs.size());
+            assertEquals(new AtlasCompare.Difference(toggle, null, 0, 1), diffs.getFirst());
+            assertEquals(base, toggle.write(enabled, null, 0));
+        }
+    }
+
+    @Test
     void allParametersRoundTripAndHaveTranslations() throws Exception {
         JsonObject en = loadLang("/assets/stratafront_wgo/lang/en_us.json");
         JsonObject ru = loadLang("/assets/stratafront_wgo/lang/ru_ru.json");
@@ -55,6 +77,7 @@ final class AtlasParameterTest {
         }
 
         for (String extraKey : new String[]{
+            "stratafront_wgo.editor.vertical_biomes.help",
             "stratafront_wgo.command.algorithm_version",
             "stratafront_wgo.command.algorithm_legacy",
             "stratafront_wgo.editor.preset_rename",

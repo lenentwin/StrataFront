@@ -36,17 +36,19 @@
 
 1. Place `stratafront_wgo-<version>.jar` (from `build/libs` or Releases) and **Fabric API** into the `mods/` folder of your Fabric `26.3` profile.
 2. Open **Create New World → World**, set your seed, and select the **Stratafront** world type.
-3. Click **Customize** to open the **Atlas**:
+3. Create the world directly, or click **Customize** to open the **Atlas**:
    - Drag with the left mouse button to pan and scroll to zoom.
    - Click on any biome to inspect or tune its parameters.
-   - Pick a built-in preset (`StrataFront`, `Chill`, `Small World`, `Extended 2K`, `Gigaphilia 4K`, `Extreme Hills`, `Infinite Plains`, `Living World`) or enter custom values and click **Apply**.
+   - Pick a built-in preset (`StrataFront`, `Chill`, `Small World`, `Extended 2K`, `Gigaphilia 4K`, `Extreme Hills`, `Infinite Plains`) or enter custom values and click **Apply**.
 4. Save custom presets via **World Presets → My Presets → Save** (`config/stratafront_wgo-presets.json`). Saved presets and SF2 codes include world height. Older presets and SF1 codes keep your current height. Set the seed separately.
 
-### Living World (experimental)
+### Living World effects
 
-Select **World Presets → Living World** and confirm to replace the current Atlas settings. The preset starts from **StrataFront** at standard height (1792 blocks) and enables exactly seven options: scenic detail, alpine shallows, edge crowns, waterfall strata, natural tree silhouettes, alder and larch, and their Canadian Shield biomes.
+When you select the **StrataFront** world type, **Living World effects** is already checked. New worlds use the full base StrataFront settings (1792 blocks high) with exactly seven options enabled: scenic detail, alpine shallows, edge crowns, waterfall strata, natural tree silhouettes, alder and larch, and their Canadian Shield biomes. This works without opening the Atlas, including new server worlds with `level-type=stratafront_wgo:overworld`. Vanilla worlds, Tree Studio and existing saves are unchanged.
 
-The original presets and the default are unchanged. Living World sets neither a seed nor a custom spawn, so the new landscapes may be far from spawn. To preview it without replacing anything, choose it as **B** in A/B comparison. Adopting B keeps your current height and seed. The map shows terrain and biome IDs, not individual trees or rock layers.
+The checkbox at the top of **World presets** stays as set when you pick a built-in or custom preset. Uncheck it to restore that preset’s original seven values and edit them individually. Other edits stay intact. The checkbox never changes height, seed, spawn settings or biome weights. For example, a zero Canadian Shield weight still prevents its woodlands.
+
+New SF2 codes and A/B snapshots remember the checkbox and the original values. **Adopt B** copies B’s state while keeping your current height and seed. Older codes and entries, even those named “Living World”, have no checkbox metadata: all seven values belong to the base. Pasting an older code never adds effects on top of it.
 
 ---
 

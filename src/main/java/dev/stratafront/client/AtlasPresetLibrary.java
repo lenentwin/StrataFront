@@ -6,6 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.mojang.serialization.JsonOps;
 import dev.stratafront.terrain.TerrainSettings;
 import java.io.ByteArrayInputStream;
@@ -104,11 +105,15 @@ final class AtlasPresetLibrary {
     }
 
     Optional<List<Entry>> saveNew(String name, TerrainSettings settings, AtlasHeightTier tier) throws IOException {
+        return saveNew(name, new AtlasLivingEffects(settings, false), tier);
+    }
+
+    Optional<List<Entry>> saveNew(String name, AtlasLivingEffects effects, AtlasHeightTier tier) throws IOException {
         name = name == null ? "" : name.strip();
         if (!validName(name)) throw new IllegalArgumentException("Invalid preset name");
         List<Entry> entries = new ArrayList<>(read());
         if (contains(entries, name)) return Optional.empty();
-        entries.add(new Entry(name, new Preset(settings, Optional.of(tier))));
+        entries.add(new Entry(name, new Preset(effects, Optional.of(tier))));
         writeWithBackup(entries);
         return Optional.of(List.copyOf(entries));
     }
@@ -215,7 +220,11 @@ final class AtlasPresetLibrary {
 
     // A missing tier means a legacy preset. Preserve the active height on load,
     // including entries carried over from a version 1 library during the next save.
-    record Preset(TerrainSettings settings, Optional<AtlasHeightTier> heightTier) {
+    record Preset(AtlasLivingEffects effects, Optional<AtlasHeightTier> heightTier) {
+        TerrainSettings settings() {
+            return effects.effective();
+        }
+
         AtlasHeightTier resolveHeight(AtlasHeightTier active) {
             return heightTier.orElse(active);
         }
@@ -226,6 +235,19 @@ final class AtlasPresetLibrary {
         item.add("settings", TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, preset.settings()).result()
             .orElseThrow(() -> new IOException("Invalid terrain settings")));
         preset.heightTier().ifPresent(tier -> item.addProperty("height_tier", tier.dimensionPath()));
+        // Older SF2/library readers use only the effective settings above. Keep this sparse:
+        // a missing flag is distinct from an explicit zero, and ON is meaningful even at 7/7.
+        if (preset.effects().enabled()) {
+            var overlay = new JsonObject();
+            var base = new JsonObject();
+            for (var flag : AtlasLivingEffects.FLAGS) {
+                Double value = preset.effects().base().options().get(flag.key());
+                if (value != null) base.addProperty(flag.key(), value);
+            }
+            overlay.addProperty("enabled", true);
+            overlay.add("base", base);
+            item.add("living_effects", overlay);
+        }
         return item;
     }
 
@@ -237,12 +259,39 @@ final class AtlasPresetLibrary {
             if (!match.dimensionPath().equals(id)) throw new IOException("Unknown height tier");
             tier = Optional.of(match);
         }
-        var settings = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, item.getAsJsonObject("settings")).getOrThrow();
-        return new Preset(settings, tier);
+        var raw = item.getAsJsonObject("settings");
+        var settings = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow();
+        if (!item.has("living_effects")) return new Preset(new AtlasLivingEffects(settings, false), tier);
+
+        var overlay = item.getAsJsonObject("living_effects");
+        var saved = overlay.getAsJsonObject("base");
+        if (!new JsonPrimitive(true).equals(overlay.get("enabled")) || saved == null) {
+            throw new IOException("Invalid Living World effects");
+        }
+        var original = raw.deepCopy();
+        var options = original.getAsJsonObject("world_options");
+        if (options == null) throw new IOException("Missing Living World options");
+        int restored = 0;
+        for (var flag : AtlasLivingEffects.FLAGS) {
+            options.remove(flag.key());
+            if (saved.has(flag.key())) {
+                options.add(flag.key(), saved.get(flag.key()));
+                restored++;
+            }
+        }
+        if (restored != saved.size()) throw new IOException("Unknown Living World effect");
+        var base = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, original).getOrThrow();
+        var effects = new AtlasLivingEffects(base, true);
+        if (!effects.effective().equals(settings)) throw new IOException("Inconsistent Living World effects");
+        return new Preset(effects, tier);
     }
 
     static String encodeShareCode(TerrainSettings settings, AtlasHeightTier tier) throws IOException {
-        var tree = writePreset(new Preset(settings, Optional.of(tier)));
+        return encodeShareCode(new AtlasLivingEffects(settings, false), tier);
+    }
+
+    static String encodeShareCode(AtlasLivingEffects effects, AtlasHeightTier tier) throws IOException {
+        var tree = writePreset(new Preset(effects, Optional.of(tier)));
         byte[] utf8 = tree.toString().getBytes(StandardCharsets.UTF_8);
         if (utf8.length > MAX_PRESET_BYTES) throw new IOException("Preset exceeds byte limit");
         var out = new ByteArrayOutputStream();

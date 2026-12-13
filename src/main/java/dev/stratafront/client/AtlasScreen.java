@@ -17,12 +17,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.TreeSet;
+import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
@@ -60,10 +62,15 @@ public final class AtlasScreen extends Screen {
         return thread;
     });
 
+    // On the client thread only. Reopening Customize after Apply reuses this particular
+    // generator. Keep its reversible base out of saved worlds, and never cache by value/seed.
+    private static final Map<StrataGenerator, AtlasLivingEffects> APPLIED_EFFECTS = new WeakHashMap<>();
     private final CreateWorldScreen parent;
     private final StrataGenerator generator;
     private final long seed;
     private TerrainSettings settings;
+    private AtlasLivingEffects effects;
+    private Checkbox livingCheck;
     private AtlasHeightTier heightTier;
     private BiomeKind selected = BiomeKind.PLAINS;
     private AtlasRaster.Layer layer = AtlasRaster.Layer.BIOMES;
@@ -125,7 +132,7 @@ public final class AtlasScreen extends Screen {
     private double compareSplit = AtlasCompare.DEFAULT_SPLIT;
     private boolean dividerDrag;
     private int compareOptionIndex;
-    private TerrainSettings compareSnapshot;
+    private AtlasLivingEffects compareSnapshot;
     private List<CompareOption> compareOptions = List.of();
     private List<AtlasCompare.Difference> compareDiffs = List.of();
     private int compareDiffPage;
@@ -154,19 +161,28 @@ public final class AtlasScreen extends Screen {
         this.parent = parent;
         this.generator = (StrataGenerator) context.selectedDimensions().overworld();
         this.settings = generator.settings();
+        this.effects = APPLIED_EFFECTS.get(generator);
+        if (effects == null) {
+            var worldType = parent.getUiState().getWorldType();
+            var preset = worldType == null ? null : worldType.preset();
+            boolean fresh = preset != null && preset.unwrapKey().filter(Stratafront.PRESET::equals).isPresent()
+                && preset.value().overworld().map(LevelStem::generator).orElse(null) == generator;
+            effects = AtlasLivingEffects.initial(settings, fresh);
+        }
         this.heightTier = context.selectedDimensions().get(LevelStem.OVERWORLD)
             .flatMap(stem -> stem.type().unwrapKey())
             .map(ResourceKey::identifier)
             .filter(id -> Stratafront.id(id.getPath()).equals(id))
             .map(id -> AtlasHeightTier.fromDimensionPath(id.getPath()))
             .orElse(AtlasHeightTier.STANDARD);
-        this.selectedPreset = detectPreset(this.settings, this.heightTier);
+        this.selectedPreset = detectPreset(effects.base(), this.heightTier);
         this.seed = context.options().seed();
     }
 
     @Override
     protected void init() {
         fields.clear();
+        livingCheck = null;
         validationButton = null;
         if (invalid.isEmpty()) lastInvalidTarget = null;
         if (presetChooser) {
@@ -263,7 +279,7 @@ public final class AtlasScreen extends Screen {
         button(panelX + half + 4, 74, panelWidth - half - 4,
             Component.translatable("stratafront_wgo.editor.world_height", heightTier.height()), () -> {
             heightTier = heightTier.next();
-            selectedPreset = detectPreset(settings, heightTier);
+            selectedPreset = detectPreset(effects.base(), heightTier);
             requestMap();
             rebuildWidgets();
         }).setTooltip(Tooltip.create(Component.translatable(
@@ -346,9 +362,8 @@ public final class AtlasScreen extends Screen {
                 .setTooltip(Tooltip.create(label("compare_snap.help")));
             var adopt = button(controlsX + actHalf + 4, biomeRowY, controlsWidth - actHalf - 4,
                 label("compare_adopt"), this::adoptCompareTarget);
-            adopt.active = target.canAdopt(!invalid.isEmpty());
-            adopt.setTooltip(Tooltip.create(label(!adopt.active ? "invalid_number"
-                : target.builtin() == AtlasPreset.LIVING_WORLD ? "compare_adopt_living" : "compare_adopt.help")));
+            adopt.active = invalid.isEmpty();
+            adopt.setTooltip(Tooltip.create(label(adopt.active ? "compare_adopt.help" : "invalid_number")));
 
             compareDiffPages = Math.max(1, (compareDiffs.size() + fit - 1) / fit);
             compareDiffPage = Math.min(compareDiffPage, compareDiffPages - 1);
@@ -671,11 +686,11 @@ public final class AtlasScreen extends Screen {
             built.add(new CompareOption(label("compare_snapshot_name"), compareSnapshot));
         }
         for (AtlasPreset preset : AtlasPreset.values()) {
-            built.add(new CompareOption(Component.translatable(preset.titleKey()), preset.settings(), preset));
+            built.add(new CompareOption(Component.translatable(preset.titleKey()), preset.settings()));
         }
         try {
             for (AtlasPresetLibrary.Entry entry : presetLibrary.read()) {
-                built.add(new CompareOption(Component.literal(entry.name()), entry.preset().settings()));
+                built.add(new CompareOption(Component.literal(entry.name()), entry.preset().effects()));
             }
         } catch (IOException ignored) {
             // Keep built-in comparison variants available even if the custom library cannot be read.
@@ -721,7 +736,7 @@ public final class AtlasScreen extends Screen {
     }
 
     private void snapshotCurrentToCompare() {
-        compareSnapshot = settings;
+        compareSnapshot = effects;
         loadCompareOptions(false);
         compareOptionIndex = 0;
         compareDiffPage = 0;
@@ -731,14 +746,11 @@ public final class AtlasScreen extends Screen {
     }
 
     private void adoptCompareTarget() {
-        CompareOption choice = activeCompareOption();
-        if (!choice.canAdopt(!invalid.isEmpty())) return;
-        TerrainSettings target = choice.settings()
-            .withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION);
+        if (!invalid.isEmpty()) return;
+        var target = activeCompareOption().effects();
         drafts.clear();
         invalid.clear();
-        update(target);
-        refreshCompareState();
+        replaceState(target.withBase(target.base().withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION)));
         rebuildWidgets();
     }
 
@@ -771,9 +783,10 @@ public final class AtlasScreen extends Screen {
     }
 
     private Component currentVariantLabel() {
-        return selectedPreset != null
+        Component title = selectedPreset != null
             ? Component.translatable(selectedPreset.titleKey())
             : label("compare_custom_name");
+        return effects.enabled() ? title.copy().append(label("living_badge")) : title;
     }
 
     private boolean compareReady() {
@@ -872,8 +885,19 @@ public final class AtlasScreen extends Screen {
         rebuildWidgets();
     }
 
-    private static Component presetWarningBody(AtlasPreset preset) {
-        return label(preset == AtlasPreset.LIVING_WORLD ? "warning_living_body" : "warning_gigaphilia_body");
+    private void addLivingCheckbox(int gridWidth) {
+        int right = (width + gridWidth) / 2;
+        int available = gridWidth - font.width(label("preset_picker_title")) - 10;
+        Component title = label("living_effects");
+        if (font.width(title) + Checkbox.getBoxSize(font) + 4 > available) title = label("living_short");
+        livingCheck = Checkbox.builder(title, font)
+            .pos(0, 7).selected(effects.enabled())
+            .tooltip(Tooltip.create(label("living_effects.help")))
+            .onValueChange((box, enabled) -> {
+                if (enabled != effects.enabled()) replaceState(effects.toggle());
+            }).build();
+        livingCheck.setX(right - livingCheck.getWidth());
+        addRenderableWidget(livingCheck);
     }
 
     private void initPresets() {
@@ -884,7 +908,7 @@ public final class AtlasScreen extends Screen {
             int panelW = Math.min(416, width - 10);
             int textW = Math.max(120, panelW - 48);
             int lineStep = font.lineHeight + 3;
-            int lineCount = wrapLines(presetWarningBody(warned).getString(), textW).size();
+            int lineCount = wrapLines(label("warning_gigaphilia_body").getString(), textW).size();
             int contentH = 30 + lineCount * lineStep + 10 + 20 + 14;
             int boxTop = Math.max(32, (height - contentH) / 2);
             int boxBot = Math.min(height - 12, boxTop + contentH);
@@ -894,11 +918,10 @@ public final class AtlasScreen extends Screen {
                 pendingWarningPreset = null;
                 rebuildWidgets();
             });
-            Component confirm = label(warned == AtlasPreset.LIVING_WORLD ? "warning_living_confirm" : "warning_confirm");
-            button(width / 2 + 5, btnY, btnW, confirm, () -> {
+            button(width / 2 + 5, btnY, btnW, label("warning_confirm"), () -> {
                 pendingWarningPreset = null;
                 selectBuiltinPreset(warned);
-            }).active = warned.canReplaceDrafts(!invalid.isEmpty());
+            }).active = invalid.isEmpty();
             return;
         }
         if (pendingDeletePreset != null) {
@@ -920,6 +943,7 @@ public final class AtlasScreen extends Screen {
             button(width / 2 + 5, btnY, btnW, label("preset_delete_confirm"), () -> confirmDeletePreset(target));
             return;
         }
+        addLivingCheckbox(gridWidth);
         int columnWidth = (gridWidth - 8) / 2;
         button(x0, 29, columnWidth, label("preset_builtin"), () -> selectPresetTab(false)).active = customPresetTab;
         button(x0 + columnWidth + 8, 29, columnWidth, label("preset_custom"), () -> selectPresetTab(true)).active = !customPresetTab;
@@ -958,14 +982,14 @@ public final class AtlasScreen extends Screen {
                         ? Component.literal("⚠ ").append(presetTitle)
                         : presetTitle;
                 Button b = button(x0 + (i % 2) * (columnWidth + 8), 57 + (i / 2) * 23, columnWidth, title, () -> {
-                    if (preset.needsConfirmation() && selectedPreset != preset) {
+                    if (preset.hasHeavyWarning() && selectedPreset != preset) {
                         pendingWarningPreset = preset;
                         rebuildWidgets();
                     } else {
                         selectBuiltinPreset(preset);
                     }
                 });
-                boolean canReplace = preset.canReplaceDrafts(!invalid.isEmpty());
+                boolean canReplace = invalid.isEmpty();
                 b.active = !isSelected && canReplace;
                 b.setTooltip(Tooltip.create(canReplace ? Component.translatable(preset.descriptionKey())
                     : label("invalid_number")));
@@ -1006,8 +1030,9 @@ public final class AtlasScreen extends Screen {
         });
 
         int shareHalf = (gridWidth - 8) / 2;
-        button(x0, 81, shareHalf, label("preset_copy_code"), this::copyShareCode);
-        button(x0 + shareHalf + 8, 81, gridWidth - shareHalf - 8, label("preset_paste_code"), this::pasteShareCode);
+        button(x0, 81, shareHalf, label("preset_copy_code"), this::copyShareCode).active = invalid.isEmpty();
+        button(x0 + shareHalf + 8, 81, gridWidth - shareHalf - 8, label("preset_paste_code"), this::pasteShareCode)
+            .active = invalid.isEmpty();
 
         if (libraryReadFailed && backupAvailable) {
             button(x0, 107, gridWidth, label("preset_restore_backup"), this::restorePresetBackup);
@@ -1026,8 +1051,9 @@ public final class AtlasScreen extends Screen {
             var preset = customPresets.get(row + presetPage * perPage);
             int ry = 107 + row * 22;
             Component title = Component.literal(font.plainSubstrByWidth(preset.name(), loadBtnW - 12));
-            button(x0, ry, loadBtnW, title, () -> loadPreset(preset.preset(), true))
-                .setTooltip(Tooltip.create(Component.literal(preset.name())));
+            var load = button(x0, ry, loadBtnW, title, () -> loadPreset(preset.preset(), true));
+            load.active = invalid.isEmpty();
+            load.setTooltip(Tooltip.create(load.active ? Component.literal(preset.name()) : label("invalid_number")));
             int rx = x0 + loadBtnW + controlsGap;
             button(rx, ry, renameBtnW, Component.literal("Aa"), () -> startRenamePreset(preset.name()))
                 .setTooltip(Tooltip.create(label("preset_rename")));
@@ -1169,7 +1195,7 @@ public final class AtlasScreen extends Screen {
 
     private void copyShareCode() {
         try {
-            String code = AtlasPresetLibrary.encodeShareCode(settings, heightTier);
+            String code = AtlasPresetLibrary.encodeShareCode(effects, heightTier);
             minecraft.keyboardHandler.setClipboard(code);
             presetStatus = label("preset_code_copied");
         } catch (IOException error) {
@@ -1191,7 +1217,7 @@ public final class AtlasScreen extends Screen {
     private void savePreset() {
         if (!invalid.isEmpty() || !AtlasPresetLibrary.validName(presetName.strip())) return;
         try {
-            var result = presetLibrary.saveNew(presetName, settings, heightTier);
+            var result = presetLibrary.saveNew(presetName, effects, heightTier);
             if (result.isEmpty()) {
                 presetStatus = label("preset_duplicate");
                 return;
@@ -1209,25 +1235,24 @@ public final class AtlasScreen extends Screen {
     }
 
     private void selectBuiltinPreset(AtlasPreset preset) {
-        if (!preset.canReplaceDrafts(!invalid.isEmpty())) return;
-        settings = preset.settings();
+        if (!invalid.isEmpty()) return;
         heightTier = preset.heightTier();
-        selectedPreset = preset;
         drafts.clear();
-        invalid.clear();
-        if (!presetChooser) requestMap();
+        replaceState(effects.withBase(preset.settings()));
         rebuildWidgets();
     }
 
-    private void loadPreset(AtlasPresetLibrary.Preset preset, boolean closeChooser) {
-        settings = preset.settings().withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION);
+    private void loadPreset(AtlasPresetLibrary.Preset preset, boolean fromCatalog) {
+        if (!invalid.isEmpty()) return;
+        // A catalog pick replaces the base under the current checkbox. A pasted code
+        // describes the entire selection; an older code never opts in implicitly.
+        var source = fromCatalog ? effects : preset.effects();
+        var base = preset.effects().base().withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION);
         heightTier = preset.resolveHeight(heightTier);
-        selectedPreset = detectPreset(settings, heightTier);
         drafts.clear();
-        invalid.clear();
-        if (closeChooser) presetChooser = false;
+        if (fromCatalog) presetChooser = false;
         pendingWarningPreset = null;
-        requestMap();
+        replaceState(source.withBase(base));
         rebuildWidgets();
     }
 
@@ -1253,19 +1278,24 @@ public final class AtlasScreen extends Screen {
         rebuildWidgets();
     }
 
-    private void update(TerrainSettings updated) {
-        if (settings.equals(updated)) return;
-        settings = updated;
-        selectedPreset = detectPreset(settings, heightTier);
+    private void update(TerrainSettings updatedBase) {
+        if (!effects.base().equals(updatedBase)) replaceState(effects.withBase(updatedBase));
+    }
+
+    private void replaceState(AtlasLivingEffects next) {
+        effects = next;
+        settings = effects.effective();
+        selectedPreset = detectPreset(effects.base(), heightTier);
         if (compareMode) refreshCompareState();
-        requestMap();
+        // A validation jump may return to a previous map instead of opening a new one.
+        if (!presetChooser || mapWidth > 0) requestMap();
     }
 
     private void reset() {
         TerrainSettings defaults = TerrainSettings.defaults();
-        TerrainSettings updated = settings;
+        TerrainSettings updated = effects.base();
         for (AtlasParameter parameter : tab.parameters()) {
-            if (parameter.inheritedFromShield(selected)) continue;
+            if (parameter.inheritedFromShield(selected) || effects.locks(parameter)) continue;
             FieldKey key = fieldKey(parameter);
             drafts.remove(key);
             invalid.remove(key);
@@ -1285,8 +1315,9 @@ public final class AtlasScreen extends Screen {
                 .flatMap(lookup -> lookup.get(dimKey))
                 .map(holder -> (Holder<DimensionType>) holder)
                 .orElse(previous.type());
-            return new WorldDimensions(WorldDimensions.withOverworld(dimensions.dimensions(), type,
-                generator.withSettings(settings)));
+            var next = generator.withSettings(settings);
+            if (effects.enabled()) APPLIED_EFFECTS.put(next, effects);
+            return new WorldDimensions(WorldDimensions.withOverworld(dimensions.dimensions(), type, next));
         });
         minecraft.gui.setScreen(parent);
     }
@@ -1318,6 +1349,7 @@ public final class AtlasScreen extends Screen {
         int inputX = x + w - inputWidth;
         AbstractWidget input;
         boolean inherited = parameter.inheritedFromShield(key.biome());
+        boolean locked = effects.locks(parameter);
         if (inherited) {
             input = Button.builder(label("woodland_parent"), ignored -> {})
                 .bounds(inputX, y, inputWidth, row - 2).build();
@@ -1326,15 +1358,17 @@ public final class AtlasScreen extends Screen {
             input = Button.builder(onOff(parameter.read(settings, key.biome()) == 1), toggle -> {
                 markFieldEdited(key);
                 boolean enabled = parameter.read(settings, key.biome()) == 0;
-                update(parameter.write(settings, key.biome(), enabled ? 1 : 0));
+                update(parameter.write(effects.base(), key.biome(), enabled ? 1 : 0));
                 toggle.setMessage(onOff(enabled));
             }).bounds(inputX, y, inputWidth, row - 2).build();
+            input.active = !locked;
         } else {
             input = numericField(key, title, inputX, y, inputWidth, row - 2);
         }
         String helpKey = "stratafront_wgo.editor." + parameter.key() + ".help";
         Component help = inherited ? label("woodland_inherited")
             : parameter.woodlandWeight(key.biome()) ? label("woodland_weight") : Component.translatable(helpKey);
+        if (locked) help = label("living_locked").copy().append("\n").append(help);
         input.setTooltip(Tooltip.create(help.getString().equals(helpKey) ? title : help));
         fields.add(new FieldLabel(key, title, x, y + (row - font.lineHeight) / 2, w - inputWidth - 4));
         addRenderableWidget(input);
@@ -1365,7 +1399,7 @@ public final class AtlasScreen extends Screen {
                 double numeric = parameter.parseDraft(value);
                 invalid.remove(key);
                 input.setTextColor(PAPER);
-                update(parameter.write(settings, key.biome(), numeric));
+                update(parameter.write(effects.base(), key.biome(), numeric));
             } catch (NumberFormatException ignored) {
                 invalid.add(key);
                 input.setTextColor(0xffffa2a3);
@@ -1473,17 +1507,16 @@ public final class AtlasScreen extends Screen {
             if (pendingWarningPreset != null) {
                 int textW = Math.max(120, w - 48);
                 int lineStep = font.lineHeight + 3;
-                boolean living = pendingWarningPreset == AtlasPreset.LIVING_WORLD;
-                List<String> lines = wrapLines(presetWarningBody(pendingWarningPreset).getString(), textW);
+                List<String> lines = wrapLines(label("warning_gigaphilia_body").getString(), textW);
                 int contentH = 30 + lines.size() * lineStep + 10 + 20 + 14;
                 int boxTop = Math.max(32, (height - contentH) / 2);
                 int boxBot = Math.min(height - 12, boxTop + contentH);
                 int maxTextY = Math.max(boxTop + 34, boxBot - 36);
-                int accent = living ? ACCENT : 0xffffb74d;
-                graphics.fill(x + 12, boxTop, x + w - 12, boxBot, living ? 0xff182427 : 0xff2b1c1c);
+                int accent = 0xffffb74d;
+                graphics.fill(x + 12, boxTop, x + w - 12, boxBot, 0xff2b1c1c);
                 graphics.fill(x + 12, boxTop, x + w - 12, boxTop + 2, accent);
-                graphics.fill(x + 12, boxBot - 1, x + w - 12, boxBot, living ? EDGE : 0xff8a4b38);
-                Component warnTitle = label(living ? "warning_living_title" : "warning_gigaphilia_title");
+                graphics.fill(x + 12, boxBot - 1, x + w - 12, boxBot, 0xff8a4b38);
+                Component warnTitle = label("warning_gigaphilia_title");
                 graphics.text(font, warnTitle, x + 12, 12, accent, false);
                 drawClipped(graphics, warnTitle, x + 20, boxTop + 11, w - 40, accent);
                 int ly = boxTop + 28;
@@ -1519,7 +1552,8 @@ public final class AtlasScreen extends Screen {
                 super.extractRenderState(graphics, mouseX, mouseY, delta);
                 return;
             }
-            graphics.text(font, label("preset_picker_title"), x + 12, 12, PAPER, false);
+            int titleWidth = livingCheck == null ? w - 24 : Math.max(0, livingCheck.getX() - x - 20);
+            drawClipped(graphics, label("preset_picker_title"), x + 12, 12, titleWidth, PAPER);
             if (customPresetTab) {
                 if (customPresets.isEmpty() && !libraryReadFailed) {
                     graphics.text(font, label("preset_empty"), x + 12, 112, MUTE, false);
@@ -1930,11 +1964,11 @@ public final class AtlasScreen extends Screen {
             double prevZ = settings.option(dev.stratafront.terrain.WorldOption.SPAWN_Z);
             double clearTol = span * 0.04;
             if (alreadyPinned && Math.hypot(bx - prevX, bz - prevZ) <= clearTol) {
-                update(settings.withOption(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM, 0)
+                update(effects.base().withOption(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM, 0)
                     .withOption(dev.stratafront.terrain.WorldOption.SPAWN_X, 0)
                     .withOption(dev.stratafront.terrain.WorldOption.SPAWN_Z, 0));
             } else {
-                update(settings.withOption(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM, 1)
+                update(effects.base().withOption(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM, 1)
                     .withOption(dev.stratafront.terrain.WorldOption.SPAWN_X, bx)
                     .withOption(dev.stratafront.terrain.WorldOption.SPAWN_Z, bz));
             }
@@ -2195,13 +2229,14 @@ public final class AtlasScreen extends Screen {
 
     private record FieldLabel(FieldKey key, Component title, int x, int y, int maxWidth) {}
 
-    private record CompareOption(Component label, TerrainSettings settings, AtlasPreset builtin) {
-        CompareOption(Component label, TerrainSettings settings) {
-            this(label, settings, null);
+    private record CompareOption(Component label, AtlasLivingEffects effects, TerrainSettings settings) {
+        CompareOption(Component label, AtlasLivingEffects effects) {
+            this(effects.enabled() ? label.copy().append(AtlasScreen.label("living_badge")) : label,
+                effects, effects.effective());
         }
 
-        boolean canAdopt(boolean hasInvalidDrafts) {
-            return builtin == null || builtin.canReplaceDrafts(hasInvalidDrafts);
+        CompareOption(Component label, TerrainSettings settings) {
+            this(label, new AtlasLivingEffects(settings, false));
         }
     }
 

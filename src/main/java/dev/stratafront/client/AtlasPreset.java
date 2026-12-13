@@ -20,8 +20,7 @@ enum AtlasPreset {
     EXTENDED(AtlasHeightTier.EXTENDED, false),
     GIGAPHILIA(AtlasHeightTier.ABYSS_4K, true),
     EXTREME_HILLS(AtlasHeightTier.TALL, false),
-    INFINITE_PLAINS(AtlasHeightTier.COMPACT, false),
-    LIVING_WORLD(AtlasHeightTier.STANDARD, false);
+    INFINITE_PLAINS(AtlasHeightTier.COMPACT, false);
 
     private final AtlasHeightTier heightTier;
     private final boolean heavyWarning;
@@ -39,14 +38,6 @@ enum AtlasPreset {
         return heavyWarning;
     }
 
-    boolean needsConfirmation() {
-        return hasHeavyWarning() || this == LIVING_WORLD;
-    }
-
-    boolean canReplaceDrafts(boolean hasInvalidDrafts) {
-        return this != LIVING_WORLD || !hasInvalidDrafts;
-    }
-
     String titleKey() {
         return "stratafront_wgo.preset." + name().toLowerCase(Locale.ROOT);
     }
@@ -57,7 +48,7 @@ enum AtlasPreset {
 
     TerrainSettings settings() {
         return switch (this) {
-            // Default Stratafront preset (built on the user's Skibidi tuning: grand 2x scale, 1700m peaks,
+            // Base Stratafront preset (built on the user's Skibidi tuning: grand 2x scale, 1700m peaks,
             // 6000m sharp ridges with 500m passes, 250m continental rivers >=10km, 1500m lakes, huge connected caves).
             case STRATAFRONT -> TerrainSettings.defaults();
 
@@ -542,17 +533,6 @@ enum AtlasPreset {
 
             // Endless gently rolling open plains with huge hidden interconnected caverns underneath.
             case INFINITE_PLAINS -> plains();
-
-            // Explicit opt-in only. Start from the regular world, never the active editor state.
-            case LIVING_WORLD -> profile(
-                at(SCENIC_DETAIL, 1),
-                at(ALPINE_SHALLOWS, 1),
-                at(EDGE_CROWNS, 1),
-                at(WATERFALL_STRATA, 1),
-                at(TREE_SILHOUETTES, 1),
-                at(WOODLAND_MIX, 1),
-                at(WOODLAND_BIOMES, 1)
-            );
         };
     }
 

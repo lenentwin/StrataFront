@@ -89,6 +89,8 @@ public final class TerrainEngine {
     private final CaveEntrances entrances;
     private final TerrainSettings settings;
     private final double scale;
+    private final RegionalClimate regionalClimate;
+    private final double moistureStrength;
     private final double duneHeight;
     private final double boundaryWarp;
     private final double temperatureScale, humidityScale, cooling, altitudeRain, continentality;
@@ -118,6 +120,9 @@ public final class TerrainEngine {
         entrances = new CaveEntrances(seed, this);
         this.seed = seed;
         scale = settings.effectiveScale();
+        moistureStrength = clamp(settings.option(OROGRAPHIC_MOISTURE), 0.0, 1.0);
+        regionalClimate = moistureStrength == 0 ? null
+            : new RegionalClimate(seed, (x, z) -> cell(x, z).island.height(x, z));
         reliefGrid = ThreadLocal.withInitial(() -> new ReliefGrid(scale, settings.mountains() > 0));
         int verticalBudget = Math.max(HEIGHT, bounds.height());
         duneHeight = Math.min(verticalBudget, settings.landscape().duneHeight());
@@ -441,6 +446,13 @@ public final class TerrainEngine {
         double humidity = clamp(settings.humidity() + 0.91 * noise(seed + 505, climateX, climateZ, 5600 * humidityScale)
             + 0.21 * noise(seed + 506, climateX, climateZ, 1920 * humidityScale) + 0.14 * continentality * (1 - smoother(63, 154, raw))
             - 0.095 * altitudeRain * smoother(310, 950, raw), -1.5, 1.5);
+
+        // Affect biome selection and the same column humidity used by the forest decorator.
+        // Taper at sea level so marine shelves retain their existing surface classification.
+        if (regionalClimate != null && raw > SEA_LEVEL) {
+            double moisture = regionalClimate.moisture(sampleX, sampleZ);
+            humidity = clamp(humidity + moisture * moistureStrength * smoother(SEA_LEVEL, SEA_LEVEL + 25, raw), -1.5, 1.5);
+        }
 
         BiomeKind biome;
         int waterLevel = NO_WATER;

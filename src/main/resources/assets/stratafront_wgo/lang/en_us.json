@@ -623,5 +623,7 @@
   "stratafront_wgo.editor.compare_pinned": "Pinned: seed %s · height %s · %s diffs",
   "stratafront_wgo.editor.compare_delta": "A Y %s · B Y %s (Δ %s)",
   "stratafront_wgo.editor.compare_prev": "Previous comparison variant",
-  "stratafront_wgo.editor.compare_next": "Next comparison variant"
+  "stratafront_wgo.editor.compare_next": "Next comparison variant",
+  "stratafront_wgo.editor.orographic_moisture": "Wind and rainfall",
+  "stratafront_wgo.editor.orographic_moisture.help": "From 0 to 1. Westerly winds carry moisture inland. Windward slopes support denser forests, while mountain ranges shelter dry valleys. Zero preserves the original climate."
 }

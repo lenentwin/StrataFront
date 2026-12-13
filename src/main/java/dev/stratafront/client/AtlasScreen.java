@@ -27,6 +27,7 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -137,6 +138,13 @@ public final class AtlasScreen extends Screen {
     private boolean hoveringSky;
     private Component mapToast = Component.empty();
     private long mapToastUntilNanos;
+    private boolean navigationOpen;
+    private boolean suppressNavigationKey;
+    private String navigationDraft = "";
+    private EditBox navigationInput;
+    private Button navigationSubmit;
+    private AtlasNavigation.Result navigationResult;
+    private AtlasNavigation.Point navigationTarget;
 
     public AtlasScreen(CreateWorldScreen parent, WorldCreationContext context) {
         super(label("title"));
@@ -173,6 +181,16 @@ public final class AtlasScreen extends Screen {
         mapHeight = layout.mapHeight();
         biomeRowY = layout.biomeRowY();
         pagerY = layout.pagerY();
+        if (navigationOpen) {
+            initNavigation();
+            if (mapWidth != previousWidth || mapHeight != previousHeight) requestMap();
+            return;
+        }
+        var nav = AtlasNavigation.header(width, font.width(getTitle()), font.width(seedLabel()));
+        Component title = label("navigate");
+        if (font.width(title) + 8 > nav.width()) title = Component.literal(nav.width() >= 48 ? "X Z [G]" : "G");
+        addRenderableWidget(Button.builder(title, ignored -> openNavigation())
+            .bounds(nav.x(), 3, nav.width(), 18).tooltip(Tooltip.create(label("navigate.help"))).build());
         if (compareMode) {
             refreshCompareState();
         }
@@ -249,6 +267,7 @@ public final class AtlasScreen extends Screen {
         int footer = layout.footerY();
         AtlasParameterSearch.MapFooterLayout mapFooter = AtlasParameterSearch.computeMapFooter(MARGIN, mapWidth);
         button(mapFooter.center().x(), footer, mapFooter.center().width(), label("center"), () -> {
+            navigationTarget = null;
             centerX = 0;
             centerZ = 0;
             span = MAP_DEFAULT_SPAN;
@@ -430,6 +449,86 @@ public final class AtlasScreen extends Screen {
             focusFieldOnInit = null;
         }
         if (mapWidth != previousWidth || mapHeight != previousHeight || revision == 0) requestMap();
+    }
+
+    private Component seedLabel() {
+        return Component.translatable("stratafront_wgo.editor.seed", Long.toString(seed));
+    }
+
+    private void openNavigation() {
+        mapDrag = mapPanning = dividerDrag = false;
+        navigationDraft = "";
+        navigationOpen = true;
+        rebuildWidgets();
+    }
+
+    private void initNavigation() {
+        var dialog = AtlasNavigation.dialog(width, height);
+        navigationInput = new EditBox(font, dialog.left(), dialog.inputY(), dialog.contentWidth(), 19,
+            label("navigate_title"));
+        // Keep the text limit above the parser limit so an oversized paste cannot become a valid prefix.
+        navigationInput.setMaxLength(256);
+        navigationInput.setHint(Component.literal("53760 -53760"));
+        navigationInput.setValue(navigationDraft);
+        addRenderableWidget(navigationInput);
+        button(dialog.left(), dialog.buttonsY(), dialog.buttonWidth(), label("cancel"), this::closeNavigation);
+        navigationSubmit = button(dialog.left() + dialog.buttonWidth() + 6, dialog.buttonsY(),
+            dialog.buttonWidth(), label("navigate_go"), this::submitNavigation);
+        navigationInput.setResponder(this::validateNavigation);
+        validateNavigation(navigationDraft);
+        setFocused(navigationInput);
+        navigationInput.setFocused(true);
+    }
+
+    private void validateNavigation(String text) {
+        navigationDraft = text;
+        navigationResult = AtlasNavigation.parse(text, AtlasNavigation.limits(span, mapWidth, mapHeight));
+        navigationSubmit.active = navigationResult.valid();
+        navigationInput.setTextColor(navigationResult.valid() || text.isBlank() ? PAPER : 0xffffa2a3);
+    }
+
+    private void submitNavigation() {
+        validateNavigation(navigationInput.getValue());
+        if (!navigationResult.valid()) return;
+        navigationTarget = navigationResult.point();
+        centerX = navigationTarget.x();
+        centerZ = navigationTarget.z();
+        requestMap();
+        closeNavigation();
+    }
+
+    private void closeNavigation() {
+        navigationOpen = suppressNavigationKey = false;
+        navigationDraft = "";
+        navigationInput = null;
+        navigationSubmit = null;
+        navigationResult = null;
+        rebuildWidgets();
+    }
+
+    private void drawNavigation(GuiGraphicsExtractor graphics) {
+        var dialog = AtlasNavigation.dialog(width, height);
+        int x = dialog.left(), y = dialog.y(), w = dialog.contentWidth();
+        graphics.fill(dialog.x(), y, dialog.x() + dialog.width(), y + dialog.height(), PANEL);
+        graphics.fill(dialog.x(), y, dialog.x() + dialog.width(), y + 2, ACCENT);
+        drawClipped(graphics, label("navigate_title"), x, y + 11, w, PAPER);
+        drawClipped(graphics, label("navigate_note"), x, y + 26, w, MUTE);
+        graphics.text(font, "X Z     /     X Y Z     /     /tp @s X Y Z", x, y + 41, ACCENT, false);
+        var limits = AtlasNavigation.limits(span, mapWidth, mapHeight);
+        Component status;
+        int color;
+        if (navigationResult.valid()) {
+            var target = navigationResult.point();
+            status = Component.translatable("stratafront_wgo.editor.navigate_marker", target.x(), target.z());
+            color = ACCENT;
+        } else {
+            status = navigationResult.issue() == AtlasNavigation.Issue.FORMAT
+                ? label("navigate_format")
+                : Component.translatable("stratafront_wgo.editor.navigate_limit", limits.x(), limits.z());
+            color = navigationResult.issue() == AtlasNavigation.Issue.EMPTY ? MUTE : 0xffffa2a3;
+        }
+        drawClipped(graphics, status, x, y + 81, w, color);
+        drawClipped(graphics, label("navigate_preview"), x, y + 97, w, MUTE);
     }
 
     private void clearSearch() {
@@ -1300,6 +1399,11 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        if (navigationOpen) {
+            drawNavigation(graphics);
+            super.extractRenderState(graphics, mouseX, mouseY, delta);
+            return;
+        }
         if (presetChooser) {
             int w = Math.min(416, width - 10);
             int x = (width - w) / 2;
@@ -1398,7 +1502,7 @@ public final class AtlasScreen extends Screen {
         }
         graphics.fill(MARGIN, 24, width - MARGIN, 25, EDGE);
         graphics.text(font, getTitle(), MARGIN, 10, PAPER, false);
-        Component seedText = Component.translatable("stratafront_wgo.editor.seed", Long.toString(seed));
+        Component seedText = seedLabel();
         graphics.text(font, seedText, width - MARGIN - font.width(seedText), 10, MUTE, false);
 
         graphics.fill(MARGIN - 1, MAP_TOP - 1, MARGIN + mapWidth + 1, MAP_TOP + mapHeight + 1, EDGE);
@@ -1547,6 +1651,7 @@ public final class AtlasScreen extends Screen {
             }
         }
 
+        if (navigationTarget != null && mapReady()) drawNavigationMarker(graphics);
         hover = pickMap(mouseX, mouseY);
         hoveringSky = hover == null && mapReady() && layer == AtlasRaster.Layer.RELIEF_3D
             && insideMap(mouseX, mouseY);
@@ -1632,6 +1737,38 @@ public final class AtlasScreen extends Screen {
         graphics.fill(mouseX, mouseY - 1, mouseX + 1, mouseY + 2, 0xccffffff);
     }
 
+    private void drawNavigationMarker(GuiGraphicsExtractor graphics) {
+        var pin = AtlasNavigation.marker(navigationTarget, rendered, compareReady() ? compareRendered : null,
+            compareSplit, mapWidth, mapHeight);
+        if (pin == null) {
+            if (layer == AtlasRaster.Layer.RELIEF_3D && centerX == navigationTarget.x() && centerZ == navigationTarget.z()) {
+                drawClipped(graphics, label("navigate_hidden"), MARGIN + 7, MAP_TOP + mapHeight - 29,
+                    mapWidth - 14, 0xffffab88);
+            }
+            return;
+        }
+        int x = MARGIN + pin.x(), y = MAP_TOP + pin.y();
+        int right = MARGIN + mapWidth, bottom = MAP_TOP + mapHeight;
+        graphics.enableScissor(MARGIN, MAP_TOP, right, bottom);
+        // Hollow coral target, distinct from the golden spawn cross and the ruler endpoints.
+        for (int d = -6; d <= 6; d++) {
+            int dy = 6 - Math.abs(d);
+            graphics.fill(x + d, y - dy - 1, x + d + 1, y - dy + 2, BACK);
+            graphics.fill(x + d, y + dy - 1, x + d + 1, y + dy + 2, BACK);
+            graphics.fill(x + d, y - dy, x + d + 1, y - dy + 1, 0xffffab88);
+            graphics.fill(x + d, y + dy, x + d + 1, y + dy + 1, 0xffffab88);
+        }
+        if (Math.abs(x - (MARGIN + mapWidth / 2)) <= 8 && Math.abs(y - (MAP_TOP + mapHeight / 2)) <= 8) {
+            Component tag = Component.translatable("stratafront_wgo.editor.navigate_marker",
+                navigationTarget.x(), navigationTarget.z());
+            int w = Math.min(mapWidth - 14, font.width(tag));
+            int tx = Math.clamp(x - w / 2, MARGIN + 7, right - w - 7);
+            graphics.fill(tx - 3, y + 9, tx + w + 3, y + 21, 0xd6152326);
+            drawClipped(graphics, tag, tx, y + 11, w, 0xffffab88);
+        }
+        graphics.disableScissor();
+    }
+
     private void drawCompareDivider(GuiGraphicsExtractor graphics, int splitX, int mouseX, int mouseY) {
         int bottom = MAP_TOP + mapHeight;
         boolean hovered = dividerDrag || (insideMap(mouseX, mouseY) && Math.abs(mouseX - splitX) <= AtlasCompare.DIVIDER_GRAB_HALF_WIDTH);
@@ -1713,6 +1850,7 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (navigationOpen) return super.mouseClicked(event, doubleClick);
         if (!presetChooser && event.button() == InputConstants.MOUSE_BUTTON_RIGHT
             && insideMap(event.x(), event.y()) && layer != AtlasRaster.Layer.RELIEF_3D) {
             AtlasCompare.Hit hit = pickMap(event.x(), event.y());
@@ -1803,7 +1941,31 @@ public final class AtlasScreen extends Screen {
     }
 
     @Override
+    public boolean charTyped(CharacterEvent event) {
+        if (navigationOpen && suppressNavigationKey) {
+            // GLFW can deliver the opening G as text after the EditBox has received focus.
+            suppressNavigationKey = false;
+            int letter = Character.toLowerCase(event.codepoint());
+            if (letter == 'g' || letter == 'п') return true;
+        }
+        return super.charTyped(event);
+    }
+
+    @Override
     public boolean keyPressed(KeyEvent event) {
+        if (navigationOpen) {
+            suppressNavigationKey = false;
+            if (event.key() == InputConstants.KEY_ESCAPE) {
+                closeNavigation();
+                return true;
+            }
+            if (navigationInput.isFocused() &&
+                (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER)) {
+                submitNavigation();
+                return true;
+            }
+            return super.keyPressed(event);
+        }
         if (!presetChooser && searchBox != null && searchBox.isFocused()) {
             if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
                 if (!searchMatches.isEmpty()) {
@@ -1817,6 +1979,11 @@ public final class AtlasScreen extends Screen {
             }
         }
         if (!presetChooser && !(getFocused() instanceof EditBox)) {
+            if (event.key() == InputConstants.KEY_G) {
+                openNavigation();
+                suppressNavigationKey = true;
+                return true;
+            }
             if (event.key() == InputConstants.KEY_C || event.isCopy()) {
                 copyMapCoordinates();
                 return true;
@@ -1835,6 +2002,7 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        if (navigationOpen) return super.mouseScrolled(x, y, scrollX, scrollY);
         if (!presetChooser && scrollY != 0 && x >= panelX && y >= MAP_TOP && y < height - 27) {
             if (compareMode && compareDiffView && compareDiffPages > 1) {
                 pageCompareDiffs(scrollY > 0 ? -1 : 1);
@@ -1864,6 +2032,10 @@ public final class AtlasScreen extends Screen {
 
     @Override
     public void onClose() {
+        if (navigationOpen) {
+            closeNavigation();
+            return;
+        }
         if (pendingWarningPreset != null) {
             pendingWarningPreset = null;
             rebuildWidgets();

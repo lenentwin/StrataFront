@@ -115,6 +115,11 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         return option(WorldOption.SCENIC_DETAIL) == 1;
     }
 
+    /** Opt-in, independent of scenic detail. Old worlds keep the original waterfall basins. */
+    public boolean alpineShallowsEnabled() {
+        return option(WorldOption.ALPINE_SHALLOWS) == 1;
+    }
+
     public TerrainSettings withOption(WorldOption option, double value) {
         if (!option.accepts(value)) throw new IllegalArgumentException(option.key());
         var updated = new java.util.HashMap<>(options);

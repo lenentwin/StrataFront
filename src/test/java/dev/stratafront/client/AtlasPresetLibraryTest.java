@@ -19,6 +19,19 @@ final class AtlasPresetLibraryTest {
     @TempDir Path temp;
 
     @Test
+    void alpineShallowsSurviveSf2AndDiskIndependently() throws IOException {
+        var settings = AtlasParameter.ALPINE_SHALLOWS.write(AtlasPreset.EXTREME_HILLS.settings(), null, 1);
+        var code = AtlasPresetLibrary.encodeShareCode(settings, AtlasHeightTier.TALL);
+        var entry = AtlasPresetLibrary.decodeShareCode(code);
+        assertTrue(entry.settings().alpineShallowsEnabled());
+        assertFalse(entry.settings().scenicDetailEnabled());
+        assertFalse(entry.settings().verticalBiomesEnabled());
+        var file = temp.resolve("shallows.json");
+        new AtlasPresetLibrary(file).saveNew("Alpine", entry.settings(), AtlasHeightTier.TALL).orElseThrow();
+        assertEquals(entry, new AtlasPresetLibrary(file).read().getFirst().preset());
+    }
+
+    @Test
     void bothOptInsSurviveSharingAndReopeningWithoutChangingExistingPresets() throws IOException {
         var path = temp.resolve("biomes.json");
         var library = new AtlasPresetLibrary(path);
@@ -66,6 +79,7 @@ final class AtlasPresetLibraryTest {
         var legacy = AtlasPresetLibrary.decodeShareCode("SF1:" + compressed(raw));
         assertFalse(legacy.settings().verticalBiomesEnabled());
         assertFalse(legacy.settings().scenicDetailEnabled());
+        assertFalse(legacy.settings().alpineShallowsEnabled());
         assertEquals(AtlasHeightTier.DEEP, legacy.resolveHeight(AtlasHeightTier.DEEP));
         assertEquals(settings, legacy.settings());
         var path = temp.resolve("old.json");

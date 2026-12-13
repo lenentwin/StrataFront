@@ -74,8 +74,12 @@ final class AtlasRaster {
         return Math.max(c.height(), c.waterLevel());
     }
 
+    static int centerLimit(double extent) {
+        return (int) Math.max(0, StrataHeightBypass.SPAWN_LIMIT - Math.ceil(extent / 2));
+    }
+
     static double clampCenter(double position, double extent) {
-        double max = Math.max(0, StrataHeightBypass.SPAWN_LIMIT - Math.ceil(extent / 2));
+        double max = centerLimit(extent);
         return Math.clamp(position, -max, max);
     }
 

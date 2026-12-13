@@ -13,6 +13,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasParameterTest {
     @Test
+    void shallowsAreSearchableAndOffInAllExistingPresets() {
+        var toggle = AtlasParameter.ALPINE_SHALLOWS;
+        assertTrue(toggle.isToggle());
+        assertFalse(toggle.accepts(0.5));
+        assertEquals(toggle, AtlasParameter.Tab.RIVERS.parameters().getFirst());
+        for (String query : new String[]{"Горные отмели", "Alpine shallows", "alpine_shallows"}) {
+            assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
+        }
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.alpineShallowsEnabled(), preset.name());
+            var active = toggle.write(base, null, 1);
+            assertTrue(active.alpineShallowsEnabled());
+            assertEquals(1, AtlasCompare.diff(base, active).size());
+            assertEquals(base, toggle.write(active, null, 0));
+        }
+    }
+
+    @Test
     void scenicDetailIsSearchableAndDoesNotChangeTheBuiltInPresets() {
         var toggle = AtlasParameter.SCENIC_DETAIL;
         assertTrue(toggle.isToggle());
@@ -102,6 +121,21 @@ final class AtlasParameterTest {
         for (String extraKey : new String[]{
             "stratafront_wgo.editor.vertical_biomes.help",
             "stratafront_wgo.editor.scenic_detail.help",
+            "stratafront_wgo.editor.alpine_shallows.help",
+            "stratafront_wgo.editor.navigate",
+            "stratafront_wgo.editor.navigate.help",
+            "stratafront_wgo.editor.navigate_title",
+            "stratafront_wgo.editor.navigate_note",
+            "stratafront_wgo.editor.navigate_preview",
+            "stratafront_wgo.editor.navigate_format",
+            "stratafront_wgo.editor.navigate_limit",
+            "stratafront_wgo.editor.navigate_go",
+            "stratafront_wgo.editor.navigate_marker",
+            "stratafront_wgo.editor.navigate_hidden",
+            "stratafront_wgo.command.fall_search",
+            "stratafront_wgo.command.fall_error",
+            "stratafront_wgo.command.no_falls",
+            "stratafront_wgo.command.falls",
             "stratafront_wgo.editor.hint_3d",
             "stratafront_wgo.editor.hint_3d_short",
             "stratafront_wgo.editor.massif_variation.help",

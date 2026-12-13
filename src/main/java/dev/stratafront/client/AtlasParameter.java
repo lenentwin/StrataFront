@@ -123,6 +123,7 @@ enum AtlasParameter {
     ALTITUDE_COOLING(Tab.CLIMATE, WorldOption.ALTITUDE_COOLING),
     ALTITUDE_RAIN(Tab.CLIMATE, WorldOption.ALTITUDE_RAIN),
     CONTINENTALITY(Tab.CLIMATE, WorldOption.CONTINENTALITY),
+    OROGRAPHIC_MOISTURE(Tab.CLIMATE, WorldOption.OROGRAPHIC_MOISTURE),
     SNOW_LINE_Y(Tab.CLIMATE, WorldOption.SNOW_LINE_Y),
     BIOME_PATCH_SCALE(Tab.BIOMES, WorldOption.BIOME_PATCH_SCALE),
     BIOME_PATCH_WEIGHT(Tab.BIOMES, WorldOption.BIOME_PATCH_WEIGHT),
@@ -309,6 +310,7 @@ enum AtlasParameter {
         if (caveControl != null) return caveControl.accepts(value);
         if (zoneControl != null) return zoneControl.accepts(value);
         if (waterfallControl != null) return waterfallControl.accepts(value);
+        if (option == WorldOption.OROGRAPHIC_MOISTURE) return value >= 0 && value <= 1;
         if (option == WorldOption.RIDGE_SECTIONS) return value >= 1 && value <= 24 && value == Math.rint(value);
         return Double.isFinite(value) && switch (sign) {
             case ANY -> true;

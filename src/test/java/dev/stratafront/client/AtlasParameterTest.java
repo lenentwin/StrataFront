@@ -313,6 +313,28 @@ final class AtlasParameterTest {
     }
 
     @Test
+    void jungleSoilIsSearchableReversibleAndIndependentOfLivingWorld() {
+        var flag = AtlasParameter.JUNGLE_SOIL;
+        assertTrue(flag.isToggle());
+        assertTrue(AtlasParameter.Tab.FORESTS.parameters().contains(flag));
+        for (String query : List.of("Почва джунглей", "Jungle soil", "jungle_soil",
+                "Грунт тропического леса", "Tropical forest floor")) {
+            assertEquals(flag, AtlasParameterSearch.search(query).getFirst());
+        }
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.options().containsKey("jungle_soil"), preset.name());
+            var living = new AtlasLivingEffects(base, true);
+            assertFalse(living.locks(flag));
+            assertEquals(0, flag.read(living.effective(), null));
+            var on = flag.write(base, null, 1);
+            assertEquals(1, flag.read(living.withBase(on).effective(), null));
+            assertEquals(List.of(new AtlasCompare.Difference(flag, null, 0, 1)), AtlasCompare.diff(base, on));
+            assertEquals(base, flag.write(on, null, 0));
+        }
+    }
+
+    @Test
     void dryHollowsAreSearchableButNotPartOfLivingWorld() {
         var flag = AtlasParameter.DRY_HOLLOWS;
         assertTrue(flag.isToggle());

@@ -18,7 +18,7 @@
 - **Analytical Tectonic Caves** — Column-analytical `O(1)` underground geology featuring karst galleries, mountain rifts, high-altitude glacial caverns, breakdown chambers with underground lakes, vadose shafts, lava tubes, sea caves, deep mantle caverns, and multi-block speleothems.
 - **Procedural Forests & Sized Wood** — 12 tree species × 30 procedural forms × 5 maturity tiers with terrain-hugging roots, sparse snow-only alpine spruces, sapling & village integration, fallen trunks with tapered multi-size stumps, and **`1.5×` / `1.25×` / `0.75×` / `0.5×`** wood blocks (logs, auto-connecting branches, slabs, stairs, vertical bark slabs) with custom selection/collision support.
 - **Alpine Meadows, Camps & Ambient Clutter** — Grassy alpine pocket meadows on rocky mountains, Highland Pocket Camps with alpine ponds and vanilla biome tents, stepped rock-slab terraces, mossy boulders, mushrooms, pebbles, reeds, and granular sand drifts.
-- **Live World Atlas Editor** — Configure ~200 terrain, climate, river, cave, ore, and biome parameters live on a pan/zoom map during world creation, search settings in English or Russian, choose from 7 built-in presets, or save/rename/duplicate/delete your own in `config/stratafront_wgo-presets.json` (with automatic `.bak` recovery).
+- **Live World Atlas Editor** — Configure ~200 terrain, climate, river, cave, ore, and biome parameters live on a pan/zoom map during world creation, search settings in English or Russian, choose from 8 built-in presets, or save/rename/duplicate/delete your own in `config/stratafront_wgo-presets.json` (with automatic `.bak` recovery).
 - **Quality of Life & Performance** — Terrain-graded vanilla structures, grounded Ocean Monuments, and instant recipe-book unlocks on ingredient pickup (all 874 recipes).
 
 ---
@@ -39,8 +39,14 @@
 3. Click **Customize** to open the **Atlas**:
    - Drag with the left mouse button to pan and scroll to zoom.
    - Click on any biome to inspect or tune its parameters.
-   - Pick a built-in preset (`StrataFront`, `Chill`, `Small World`, `Extended 2K`, `Gigaphilia 4K`, `Extreme Hills`, `Infinite Plains`) or enter custom values and click **Apply**.
+   - Pick a built-in preset (`StrataFront`, `Chill`, `Small World`, `Extended 2K`, `Gigaphilia 4K`, `Extreme Hills`, `Infinite Plains`, `Living World`) or enter custom values and click **Apply**.
 4. Save custom presets via **World Presets → My Presets → Save** (`config/stratafront_wgo-presets.json`). Saved presets and SF2 codes include world height. Older presets and SF1 codes keep your current height. Set the seed separately.
+
+### Living World (experimental)
+
+Select **World Presets → Living World** and confirm to replace the current Atlas settings. The preset starts from **StrataFront** at standard height (1792 blocks) and enables exactly seven options: scenic detail, alpine shallows, edge crowns, waterfall strata, natural tree silhouettes, alder and larch, and their Canadian Shield biomes.
+
+The original presets and the default are unchanged. Living World sets neither a seed nor a custom spawn, so the new landscapes may be far from spawn. To preview it without replacing anything, choose it as **B** in A/B comparison. Adopting B keeps your current height and seed. The map shows terrain and biome IDs, not individual trees or rock layers.
 
 ---
 

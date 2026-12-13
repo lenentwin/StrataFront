@@ -1,10 +1,12 @@
 package dev.stratafront.clutter;
 
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.ScheduledTickAccess;
 import net.minecraft.world.level.block.Block;
@@ -14,6 +16,7 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -52,6 +55,40 @@ public final class SandDriftBlock extends Block {
             || state.is(Blocks.RED_SAND);
     }
 
+    static final class Links {
+        private Links() {}
+
+        static boolean atRim(int x, int z) {
+            return (x & 15) == 0 || (x & 15) == 15 || (z & 15) == 0 || (z & 15) == 15;
+        }
+
+        static boolean joins(boolean sameLevel, boolean air, BooleanSupplier sandBelow) {
+            return sameLevel || (air && sandBelow.getAsBoolean());
+        }
+
+        // A ChunkAccess masks x/z to local coordinates. Never let a position wrap
+        // onto the opposite edge. For live placement/shape updates do not load chunks.
+        private static ChunkAccess available(BlockGetter view, BlockPos pos) {
+            if (view instanceof ChunkAccess chunk) return chunk.getPos().contains(pos) ? chunk : null;
+            if (view instanceof Level level) {
+                return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+            }
+            return null;
+        }
+
+        static boolean at(BlockGetter view, BlockPos neighbor) {
+            ChunkAccess column = available(view, neighbor);
+            return column != null && at(column, neighbor, column.getBlockState(neighbor));
+        }
+
+        static boolean at(BlockGetter view, BlockPos neighbor, BlockState state) {
+            return joins(connectsTo(state), state.isAir(), () -> {
+                ChunkAccess column = available(view, neighbor);
+                return column != null && column.getBlockState(neighbor.below()).is(Blocks.SAND);
+            });
+        }
+    }
+
     public BlockState withState(int layers, boolean north, boolean east, boolean south, boolean west) {
         return defaultBlockState()
             .setValue(LAYERS, Math.clamp(layers, 1, 3))
@@ -64,10 +101,10 @@ public final class SandDriftBlock extends Block {
     public BlockState connectedState(BlockGetter level, BlockPos pos, int layers) {
         return withState(
             layers,
-            connectsTo(level.getBlockState(pos.north())),
-            connectsTo(level.getBlockState(pos.east())),
-            connectsTo(level.getBlockState(pos.south())),
-            connectsTo(level.getBlockState(pos.west()))
+            Links.at(level, pos.north()),
+            Links.at(level, pos.east()),
+            Links.at(level, pos.south()),
+            Links.at(level, pos.west())
         );
     }
 
@@ -109,10 +146,10 @@ public final class SandDriftBlock extends Block {
             return Blocks.AIR.defaultBlockState();
         }
         return switch (direction) {
-            case NORTH -> state.setValue(NORTH, connectsTo(neighborState));
-            case EAST -> state.setValue(EAST, connectsTo(neighborState));
-            case SOUTH -> state.setValue(SOUTH, connectsTo(neighborState));
-            case WEST -> state.setValue(WEST, connectsTo(neighborState));
+            case NORTH -> state.setValue(NORTH, Links.at(level, neighbor, neighborState));
+            case EAST -> state.setValue(EAST, Links.at(level, neighbor, neighborState));
+            case SOUTH -> state.setValue(SOUTH, Links.at(level, neighbor, neighborState));
+            case WEST -> state.setValue(WEST, Links.at(level, neighbor, neighborState));
             default -> state;
         };
     }

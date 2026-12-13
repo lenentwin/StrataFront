@@ -1,5 +1,6 @@
 package dev.stratafront.client;
 
+import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import dev.stratafront.terrain.TerrainSettings;
 import org.junit.jupiter.api.Test;
@@ -19,16 +20,62 @@ final class AtlasPresetLibraryTest {
     @TempDir Path temp;
 
     @Test
-    void livingWorldSf2AndDiskPreserveAllSevenFlagsAndStandardHeight() throws IOException {
-        var living = AtlasPreset.LIVING_WORLD;
-        var shared = AtlasPresetLibrary.encodeShareCode(living.settings(), living.heightTier());
-        assertTrue(shared.startsWith("SF2:"));
-        var imported = AtlasPresetLibrary.decodeShareCode(shared);
-        assertEquals(living.settings(), imported.settings());
-        assertEquals(AtlasHeightTier.STANDARD, imported.resolveHeight(AtlasHeightTier.TALL));
-        var file = temp.resolve("living.json");
-        new AtlasPresetLibrary(file).saveNew("Living", imported.settings(), living.heightTier()).orElseThrow();
-        assertEquals(imported, new AtlasPresetLibrary(file).read().getFirst().preset());
+    void livingEffectsRestoreSparseOriginalsAndIntentAfterSf2AndDisk() throws IOException {
+        var base = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("""
+            {"algorithm_version":1,"scale":3.75,"world_options":{
+             "woodland_mix":1,"alpine_shallows":0,"spawn_custom":1,"spawn_x":-312,"spawn_z":76}}
+            """)).getOrThrow();
+        var mixed = new AtlasLivingEffects(base, true);
+        var all = new AtlasLivingEffects(mixed.effective(), true);
+        var library = new AtlasPresetLibrary(temp.resolve("living.json"));
+        for (var state : new AtlasLivingEffects[]{mixed, all, all.toggle(), mixed.toggle()}) {
+            var shared = AtlasPresetLibrary.encodeShareCode(state, AtlasHeightTier.DEEP);
+            assertTrue(shared.startsWith("SF2:"));
+            var imported = AtlasPresetLibrary.decodeShareCode(shared);
+            assertEquals(state, imported.effects());
+            assertEquals(state.effective(), imported.settings());
+            assertEquals(AtlasHeightTier.DEEP, imported.resolveHeight(AtlasHeightTier.TALL));
+            library.saveNew("Living " + library.read().size(), state, AtlasHeightTier.DEEP).orElseThrow();
+            var saved = library.read().getLast().preset();
+            assertEquals(imported, saved);
+            assertEquals(state.base(), saved.effects().base());
+            assertEquals(mixed.effective(), mixed.withBase(saved.effects().base()).effective());
+        }
+    }
+
+    @Test
+    void preOverlayLivingWorldNamedPresetsAndRawImportsNeverGuessIntent() throws IOException {
+        var original = new AtlasLivingEffects(TerrainSettings.defaults(), true).effective();
+        var raw = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, original).getOrThrow();
+        var file = temp.resolve("old.json");
+        var preset = "{\"name\":\"Живой мир\",\"height_tier\":\"overworld\",\"settings\":" + raw + "}";
+        Files.writeString(file, "{\"version\":2,\"presets\":[" + preset + "]}");
+        var item = new AtlasPresetLibrary(file).read().getFirst();
+        assertEquals("Живой мир", item.name());
+        assertEquals(original, item.preset().settings());
+        for (var imported : new AtlasPresetLibrary.Preset[]{item.preset(),
+            AtlasPresetLibrary.decodeShareCode("SF1:" + compressed(raw.toString())),
+            AtlasPresetLibrary.decodeShareCode("SF2:" + compressed(preset))}) {
+            assertFalse(imported.effects().enabled());
+            assertEquals(original, imported.effects().base());
+            assertEquals(original, imported.effects().toggle().toggle().effective());
+        }
+    }
+
+    @Test
+    void metadataCannotReplaceUnrelatedSettingsOrEnableEffectsBehindTheUsersBack() throws IOException {
+        var on = new AtlasLivingEffects(TerrainSettings.defaults(), true);
+        var raw = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, on.effective()).getOrThrow();
+        for (String base : new String[]{"{\"spawn_x\":0}", "{\"edge_crowns\":2}", "{\"woodland_mix\":1.5}"}) {
+            String data = "{\"height_tier\":\"overworld\",\"settings\":" + raw
+                + ",\"living_effects\":{\"enabled\":true,\"base\":" + base + "}}";
+            assertThrows(IOException.class, () -> AtlasPresetLibrary.decodeShareCode("SF2:" + compressed(data)));
+        }
+        String inconsistent = """
+            {"height_tier":"overworld","settings":{"world_options":{"scenic_detail":1}},
+             "living_effects":{"enabled":true,"base":{}}}
+            """;
+        assertThrows(IOException.class, () -> AtlasPresetLibrary.decodeShareCode("SF2:" + compressed(inconsistent)));
     }
 
     @Test

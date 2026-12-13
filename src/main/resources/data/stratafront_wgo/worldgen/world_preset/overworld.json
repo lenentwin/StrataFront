@@ -6,7 +6,16 @@
         "type": "stratafront_wgo:terrain",
         "biome_source": {
           "settings": {
-            "algorithm_version": 1
+            "algorithm_version": 1,
+            "world_options": {
+              "scenic_detail": 1,
+              "alpine_shallows": 1,
+              "edge_crowns": 1,
+              "waterfall_strata": 1,
+              "tree_silhouettes": 1,
+              "woodland_mix": 1,
+              "woodland_biomes": 1
+            }
           }
         }
       }

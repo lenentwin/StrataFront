@@ -24,7 +24,8 @@ final class AtlasWoodlandTest {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
         for (var preset : AtlasPreset.values()) {
-            assertEquals(preset == AtlasPreset.LIVING_WORLD ? 1 : 0, toggle.read(preset.settings(), null));
+            assertEquals(0, toggle.read(preset.settings(), null));
+            assertEquals(1, toggle.read(new AtlasLivingEffects(preset.settings(), true).effective(), null));
         }
         var waiting = toggle.write(TerrainSettings.defaults(), null, 1);
         assertEquals(1, toggle.read(waiting, null));

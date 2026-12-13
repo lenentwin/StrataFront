@@ -1,11 +1,17 @@
 package dev.stratafront.client;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TectonicCaveGenerator;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WorldOption;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -28,11 +34,11 @@ final class AtlasPresetTest {
     }
 
     @Test
-    void allEightPresetsBuildValidSettingsAndRespectForestDensityCap() {
+    void allSevenPresetsBuildValidSettingsAndRespectForestDensityCap() {
         AtlasPreset[] presets = AtlasPreset.values();
         assertArrayEquals(new AtlasPreset[]{
             AtlasPreset.STRATAFRONT, AtlasPreset.CHILL, AtlasPreset.SMALL_WORLD, AtlasPreset.EXTENDED,
-            AtlasPreset.GIGAPHILIA, AtlasPreset.EXTREME_HILLS, AtlasPreset.INFINITE_PLAINS, AtlasPreset.LIVING_WORLD
+            AtlasPreset.GIGAPHILIA, AtlasPreset.EXTREME_HILLS, AtlasPreset.INFINITE_PLAINS
         }, presets);
 
         for (AtlasPreset preset : presets) {
@@ -53,31 +59,85 @@ final class AtlasPresetTest {
     }
 
     @Test
-    void livingWorldIsStandardPlusExactlySevenExplicitOptions() {
+    void packagedNewWorldIsStandardPlusExactlySevenExplicitOptions() throws IOException {
+        var preset = resource("/data/stratafront_wgo/worldgen/world_preset/overworld.json");
+        var overworld = preset.getAsJsonObject("dimensions").getAsJsonObject("minecraft:overworld");
+        var generator = overworld.getAsJsonObject("generator");
+        assertEquals("stratafront_wgo:terrain", generator.get("type").getAsString());
+        var raw = generator.getAsJsonObject("biome_source").getAsJsonObject("settings");
+        assertEquals(Set.of("algorithm_version", "world_options"), raw.keySet());
+        var decoded = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow();
+        var tier = AtlasPreset.STRATAFRONT.heightTier();
+        assertEquals(AtlasHeightTier.STANDARD, tier);
+        assertEquals("stratafront_wgo:" + tier.dimensionPath(), overworld.get("type").getAsString());
+        var dimension = resource("/data/stratafront_wgo/dimension_type/" + tier.dimensionPath() + ".json");
+        assertEquals(1, dimension.get("coordinate_scale").getAsDouble());
+        assertEquals(tier.minY(), dimension.get("min_y").getAsInt());
+        assertEquals(tier.height(), dimension.get("height").getAsInt());
+        assertEquals(tier.height(), dimension.get("logical_height").getAsInt());
+
         var standard = AtlasPreset.STRATAFRONT.settings();
-        var living = AtlasPreset.LIVING_WORLD;
-        assertEquals(AtlasHeightTier.STANDARD, living.heightTier());
-        assertFalse(living.hasHeavyWarning());
-        var expected = standard;
+        var living = AtlasLivingEffects.initial(decoded, true);
+        assertTrue(living.enabled());
+        assertEquals(decoded, living.effective());
+        assertEquals(standard, living.toggle().effective());
+        assertEquals(TerrainSettings.defaults(), standard);
+        var stripped = decoded;
         for (var flag : new WorldOption[]{WorldOption.SCENIC_DETAIL, WorldOption.ALPINE_SHALLOWS,
             WorldOption.EDGE_CROWNS, WorldOption.WATERFALL_STRATA, WorldOption.TREE_SILHOUETTES,
             WorldOption.WOODLAND_MIX, WorldOption.WOODLAND_BIOMES}) {
-            expected = expected.withOption(flag, 1);
+            assertEquals(1, decoded.option(flag));
+            stripped = stripped.withOption(flag, 0);
         }
-        assertEquals(expected, living.settings());
-        assertEquals(7, living.settings().options().size());
-        assertFalse(living.settings().verticalBiomesEnabled());
-        assertTrue(living.settings().woodlandBiomesEnabled());
-        assertEquals(0, living.settings().option(WorldOption.SPAWN_CUSTOM));
-        assertEquals(TerrainSettings.defaults(), AtlasPreset.STRATAFRONT.settings());
+        assertEquals(standard, stripped); // the entire record, including algorithm, spawn, caves and biome rules
+        assertEquals(7, decoded.options().size());
+        assertEquals(new AtlasLivingEffects(decoded, false), AtlasLivingEffects.initial(decoded, false));
+        assertEquals(new AtlasLivingEffects(standard, false), AtlasLivingEffects.initial(standard, true));
+
+        raw.remove("world_options"); // original .34 new-world recipe
+        assertEquals(standard, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow());
+        raw.remove("algorithm_version");
+        assertEquals(standard.withAlgorithmVersion(0), TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow());
+    }
+
+    private static JsonObject resource(String path) throws IOException {
+        try (var stream = AtlasPresetTest.class.getResourceAsStream(path)) {
+            assertNotNull(stream, path);
+            return JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        }
     }
 
     @Test
-    void livingWorldGuardsInvalidDraftsWithoutChangingLegacyConfirmations() {
+    void overlayIsReversibleOnEveryPresetAndPreservesOrdinaryEdits() {
+        var state = new AtlasLivingEffects(TerrainSettings.defaults(), true);
         for (var preset : AtlasPreset.values()) {
-            assertEquals(preset == AtlasPreset.LIVING_WORLD || preset == AtlasPreset.GIGAPHILIA, preset.needsConfirmation());
-            assertTrue(preset.canReplaceDrafts(false));
-            assertEquals(preset != AtlasPreset.LIVING_WORLD, preset.canReplaceDrafts(true));
+            state = state.withBase(preset.settings());
+            assertTrue(state.enabled());
+            var actual = state.effective();
+            for (var flag : AtlasLivingEffects.FLAGS) {
+                assertEquals(1, actual.option(flag), preset.name());
+                actual = actual.withOption(flag, 0);
+            }
+            assertEquals(preset.settings(), actual);
+            assertEquals(preset.settings(), state.toggle().effective());
+        }
+        for (var parameter : AtlasParameter.values()) {
+            boolean locked = AtlasLivingEffects.FLAGS.stream().anyMatch(flag -> flag.key().equals(parameter.key()));
+            assertEquals(locked, state.locks(parameter), parameter.name());
+            assertFalse(state.toggle().locks(parameter));
+        }
+        var edited = state.base().withOption(WorldOption.SPAWN_CUSTOM, 1)
+            .withOption(WorldOption.SPAWN_X, -104).withOption(WorldOption.SPAWN_Z, 988)
+            .withOption(WorldOption.VERTICAL_BIOMES, 1)
+            .withRule(BiomeKind.SHIELD, new TerrainSettings.BiomeRule(0, 3, 5, 1, 0));
+        state = state.withBase(edited);
+        assertEquals(edited, state.toggle().effective());
+        assertFalse(state.effective().woodlandBiomesEnabled(), "Must not override zero Shield weight");
+        for (int mask = 0; mask < 128; mask++) {
+            var mixed = edited;
+            for (int i = 0; i < 7; i++) mixed = mixed.withOption(AtlasLivingEffects.FLAGS.get(i), mask >> i & 1);
+            assertEquals(state.effective(), state.withBase(mixed).effective());
+            assertEquals(mixed, state.withBase(mixed).toggle().effective());
         }
     }
 

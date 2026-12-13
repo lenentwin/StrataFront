@@ -20,7 +20,8 @@ final class AtlasCompareTest {
     @Test
     void livingWorldComparisonIsExactlySevenToggleChangesWithoutMutatingEitherSide() {
         var a = AtlasPreset.STRATAFRONT.settings();
-        var b = AtlasPreset.LIVING_WORLD.settings();
+        var overlay = new AtlasLivingEffects(a, true);
+        var b = overlay.effective();
         var differences = AtlasCompare.diff(a, b);
         assertEquals(7, differences.size());
         for (var difference : differences) {
@@ -31,7 +32,8 @@ final class AtlasCompareTest {
         }
         assertEquals(7, AtlasCompare.diff(b, a).size());
         assertEquals(AtlasPreset.STRATAFRONT.settings(), a);
-        assertEquals(AtlasPreset.LIVING_WORLD.settings(), b);
+        assertEquals(overlay.effective(), b);
+        assertEquals(a, overlay.toggle().effective());
     }
 
     @Test

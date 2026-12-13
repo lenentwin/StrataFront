@@ -1444,7 +1444,7 @@ public final class AtlasScreen extends Screen {
         drawClipped(graphics, font.width(legend) <= mapWidth ? legend : label(legendKey + ".short"),
             MARGIN, base, mapWidth, MUTE);
         Component detail = compareMode
-            ? Component.translatable("stratafront_wgo.editor.compare_hint", compareDiffs.size())
+            ? label("compare_hint")
             : label("hint");
         if (measureHasStart && layer != AtlasRaster.Layer.RELIEF_3D && (measureHasEnd || hoverValid)) {
             int x = measureHasEnd ? measureBx : hoverBlockX;

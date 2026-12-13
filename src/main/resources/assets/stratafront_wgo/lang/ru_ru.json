@@ -618,7 +618,7 @@
   "stratafront_wgo.editor.compare_snapshot_name": "Снимок",
   "stratafront_wgo.editor.compare_custom_name": "Свои",
   "stratafront_wgo.editor.compare_identical": "Параметры совпадают",
-  "stratafront_wgo.editor.compare_hint": "Тяни линию: разделитель · Тяни карту: сдвиг · V: выход · отличий: %s",
+  "stratafront_wgo.editor.compare_hint": "Тяни линию: разделитель · Тяни карту: сдвиг · V: выход",
   "stratafront_wgo.editor.compare_hint_short": "Разделитель · отл.: %s",
   "stratafront_wgo.editor.compare_pinned": "Закреплено: сид %s · высота %s · отличий: %s",
   "stratafront_wgo.editor.compare_delta": "A Y %s · B Y %s (Δ %s)",

@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasParameterTest {
     @Test
-    void alderAndLarchAreSearchableAndOffInAllExistingPresets() {
+    void alderAndLarchAreSearchableAndOnOnlyInLivingWorld() {
         var toggle = AtlasParameter.WOODLAND_MIX;
         assertTrue(toggle.isToggle());
         assertTrue(toggle.accepts(0));
@@ -26,8 +26,8 @@ final class AtlasParameterTest {
         }
         for (var preset : AtlasPreset.values()) {
             var base = preset.settings();
-            assertFalse(base.woodlandMixEnabled(), preset.name());
-            assertEquals(base, toggle.write(base, null, 0));
+            assertEquals(preset == AtlasPreset.LIVING_WORLD, base.woodlandMixEnabled(), preset.name());
+            assertEquals(base, toggle.write(base, null, base.woodlandMixEnabled() ? 1 : 0));
         }
     }
 
@@ -46,7 +46,7 @@ final class AtlasParameterTest {
     }
 
     @Test
-    void naturalTreeSilhouettesAreSearchableAndOffInEveryBuiltInPreset() {
+    void naturalTreeSilhouettesAreSearchableAndOnOnlyInLivingWorld() {
         var toggle = AtlasParameter.TREE_SILHOUETTES;
         assertTrue(toggle.isToggle());
         assertFalse(toggle.accepts(0.5));
@@ -55,8 +55,9 @@ final class AtlasParameterTest {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
-            assertFalse(base.treeSilhouettesEnabled(), preset.name());
+            assertEquals(preset == AtlasPreset.LIVING_WORLD, preset.settings().treeSilhouettesEnabled(), preset.name());
+            var base = toggle.write(preset.settings(), null, 0);
+            assertFalse(base.treeSilhouettesEnabled());
             var enabled = toggle.write(base, null, 1);
             assertTrue(enabled.treeSilhouettesEnabled());
             var changes = AtlasCompare.diff(base, enabled);
@@ -76,8 +77,9 @@ final class AtlasParameterTest {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
-            assertFalse(base.waterfallStrataEnabled(), preset.name());
+            assertEquals(preset == AtlasPreset.LIVING_WORLD, preset.settings().waterfallStrataEnabled(), preset.name());
+            var base = toggle.write(preset.settings(), null, 0);
+            assertFalse(base.waterfallStrataEnabled());
             var active = toggle.write(base, null, 1);
             assertTrue(active.waterfallStrataEnabled());
             assertEquals(1, AtlasCompare.diff(base, active).size());
@@ -86,7 +88,7 @@ final class AtlasParameterTest {
     }
 
     @Test
-    void edgeCrownsAreSearchableAndOffInAllExistingPresets() {
+    void edgeCrownsAreSearchableAndOnOnlyInLivingWorld() {
         var toggle = AtlasParameter.EDGE_CROWNS;
         assertTrue(toggle.isToggle());
         assertFalse(toggle.accepts(0.5));
@@ -95,8 +97,9 @@ final class AtlasParameterTest {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
-            assertFalse(base.edgeCrownsEnabled(), preset.name());
+            assertEquals(preset == AtlasPreset.LIVING_WORLD, preset.settings().edgeCrownsEnabled(), preset.name());
+            var base = toggle.write(preset.settings(), null, 0);
+            assertFalse(base.edgeCrownsEnabled());
             var active = toggle.write(base, null, 1);
             assertTrue(active.edgeCrownsEnabled());
             assertEquals(1, AtlasCompare.diff(base, active).size());
@@ -105,7 +108,7 @@ final class AtlasParameterTest {
     }
 
     @Test
-    void shallowsAreSearchableAndOffInAllExistingPresets() {
+    void shallowsAreSearchableAndOnOnlyInLivingWorld() {
         var toggle = AtlasParameter.ALPINE_SHALLOWS;
         assertTrue(toggle.isToggle());
         assertFalse(toggle.accepts(0.5));
@@ -114,8 +117,9 @@ final class AtlasParameterTest {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
-            assertFalse(base.alpineShallowsEnabled(), preset.name());
+            assertEquals(preset == AtlasPreset.LIVING_WORLD, preset.settings().alpineShallowsEnabled(), preset.name());
+            var base = toggle.write(preset.settings(), null, 0);
+            assertFalse(base.alpineShallowsEnabled());
             var active = toggle.write(base, null, 1);
             assertTrue(active.alpineShallowsEnabled());
             assertEquals(1, AtlasCompare.diff(base, active).size());
@@ -135,8 +139,9 @@ final class AtlasParameterTest {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
-            assertFalse(base.scenicDetailEnabled(), preset.name());
+            assertEquals(preset == AtlasPreset.LIVING_WORLD, preset.settings().scenicDetailEnabled(), preset.name());
+            var base = toggle.write(preset.settings(), null, 0);
+            assertFalse(base.scenicDetailEnabled());
             var active = toggle.write(base, null, 1);
             assertTrue(active.scenicDetailEnabled());
             var changes = AtlasCompare.diff(base, active);
@@ -217,6 +222,12 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.edge_crowns.help",
             "stratafront_wgo.editor.tree_silhouettes.help",
             "stratafront_wgo.editor.woodland_mix.help",
+            "stratafront_wgo.preset.living_world",
+            "stratafront_wgo.preset.living_world.desc",
+            "stratafront_wgo.editor.warning_living_title",
+            "stratafront_wgo.editor.warning_living_body",
+            "stratafront_wgo.editor.warning_living_confirm",
+            "stratafront_wgo.editor.compare_adopt_living",
             "stratafront_wgo.editor.woodland_biomes.help",
             "stratafront_wgo.editor.woodland_parent",
             "stratafront_wgo.editor.woodland_weight",

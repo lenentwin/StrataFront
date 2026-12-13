@@ -18,6 +18,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasCompareTest {
     @Test
+    void livingWorldComparisonIsExactlySevenToggleChangesWithoutMutatingEitherSide() {
+        var a = AtlasPreset.STRATAFRONT.settings();
+        var b = AtlasPreset.LIVING_WORLD.settings();
+        var differences = AtlasCompare.diff(a, b);
+        assertEquals(7, differences.size());
+        for (var difference : differences) {
+            assertTrue(difference.parameter().isToggle());
+            assertNull(difference.biome());
+            assertEquals(0, difference.leftValue());
+            assertEquals(1, difference.rightValue());
+        }
+        assertEquals(7, AtlasCompare.diff(b, a).size());
+        assertEquals(AtlasPreset.STRATAFRONT.settings(), a);
+        assertEquals(AtlasPreset.LIVING_WORLD.settings(), b);
+    }
+
+    @Test
     void diffDetectsSingleScalarBiomeAndPresetChanges() {
         TerrainSettings base = AtlasPreset.STRATAFRONT.settings();
         assertTrue(AtlasCompare.diff(base, base).isEmpty());

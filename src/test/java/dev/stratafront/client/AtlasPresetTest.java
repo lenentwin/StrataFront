@@ -28,9 +28,12 @@ final class AtlasPresetTest {
     }
 
     @Test
-    void allSevenPresetsBuildValidSettingsAndRespectForestDensityCap() {
+    void allEightPresetsBuildValidSettingsAndRespectForestDensityCap() {
         AtlasPreset[] presets = AtlasPreset.values();
-        assertEquals(7, presets.length);
+        assertArrayEquals(new AtlasPreset[]{
+            AtlasPreset.STRATAFRONT, AtlasPreset.CHILL, AtlasPreset.SMALL_WORLD, AtlasPreset.EXTENDED,
+            AtlasPreset.GIGAPHILIA, AtlasPreset.EXTREME_HILLS, AtlasPreset.INFINITE_PLAINS, AtlasPreset.LIVING_WORLD
+        }, presets);
 
         for (AtlasPreset preset : presets) {
             TerrainSettings s = preset.settings();
@@ -46,6 +49,35 @@ final class AtlasPresetTest {
             assertEquals(s, decoded.get(), preset.name() + " CODEC round-trip mismatch");
 
             assertEquals(preset == AtlasPreset.GIGAPHILIA, preset.hasHeavyWarning(), preset.name());
+        }
+    }
+
+    @Test
+    void livingWorldIsStandardPlusExactlySevenExplicitOptions() {
+        var standard = AtlasPreset.STRATAFRONT.settings();
+        var living = AtlasPreset.LIVING_WORLD;
+        assertEquals(AtlasHeightTier.STANDARD, living.heightTier());
+        assertFalse(living.hasHeavyWarning());
+        var expected = standard;
+        for (var flag : new WorldOption[]{WorldOption.SCENIC_DETAIL, WorldOption.ALPINE_SHALLOWS,
+            WorldOption.EDGE_CROWNS, WorldOption.WATERFALL_STRATA, WorldOption.TREE_SILHOUETTES,
+            WorldOption.WOODLAND_MIX, WorldOption.WOODLAND_BIOMES}) {
+            expected = expected.withOption(flag, 1);
+        }
+        assertEquals(expected, living.settings());
+        assertEquals(7, living.settings().options().size());
+        assertFalse(living.settings().verticalBiomesEnabled());
+        assertTrue(living.settings().woodlandBiomesEnabled());
+        assertEquals(0, living.settings().option(WorldOption.SPAWN_CUSTOM));
+        assertEquals(TerrainSettings.defaults(), AtlasPreset.STRATAFRONT.settings());
+    }
+
+    @Test
+    void livingWorldGuardsInvalidDraftsWithoutChangingLegacyConfirmations() {
+        for (var preset : AtlasPreset.values()) {
+            assertEquals(preset == AtlasPreset.LIVING_WORLD || preset == AtlasPreset.GIGAPHILIA, preset.needsConfirmation());
+            assertTrue(preset.canReplaceDrafts(false));
+            assertEquals(preset != AtlasPreset.LIVING_WORLD, preset.canReplaceDrafts(true));
         }
     }
 

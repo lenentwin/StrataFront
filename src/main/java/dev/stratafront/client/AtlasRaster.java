@@ -28,9 +28,14 @@ final class AtlasRaster {
     }
 
     record Raster(View view, int[] pixels, TerrainEngine.Column[] columns,
-                  TerrainEngine.GeologicalProvince[] provinces) {
+                  TerrainEngine.GeologicalProvince[] provinces, int[] projectedRows) {
         TerrainEngine.Column at(int x, int z) {
             return columns[z * (view.width() + 1) + x];
+        }
+
+        /** The last painted column wins. On tilted maps a zero entry means sky. */
+        int sourceRow(int x, int y) {
+            return projectedRows == null ? y : projectedRows[y * view.width() + x] - 1;
         }
 
         TerrainEngine.GeologicalProvince provinceAt(int x, int z) {
@@ -57,12 +62,16 @@ final class AtlasRaster {
 
     static int teleportY(TerrainEngine terrain, int x, int z) {
         var c = terrain.sample(x, z);
-        int surface = Math.max(c.height(), c.waterLevel());
+        int surface = surfaceY(c);
         if (c.biome() == BiomeKind.VOLCANIC_CALDERA
                 || terrain.settings().rule(BiomeKind.VOLCANIC_CALDERA).weight() == 0) {
             surface = Math.max(surface, terrain.volcanoActiveLavaY(x, z));
         }
         return Math.min(surface + 1, terrain.bounds().maxY() - 2);
+    }
+
+    static int surfaceY(TerrainEngine.Column c) {
+        return Math.max(c.height(), c.waterLevel());
     }
 
     static double clampCenter(double position, double extent) {
@@ -163,8 +172,9 @@ final class AtlasRaster {
         int stride = width + 1;
         int[] pixels = new int[width * height];
         if (view.layer() == Layer.RELIEF_3D) {
-            render3D(pixels, columns, width, height, stride, view, terrain);
-            return new Raster(view, pixels, columns, null);
+            int[] projectedRows = new int[pixels.length];
+            render3D(pixels, projectedRows, columns, width, height, stride, view, terrain);
+            return new Raster(view, pixels, columns, null, projectedRows);
         }
         for (int z = 0; z < height; z++) {
             if ((z & 15) == 0 && canceled.getAsBoolean()) return null;
@@ -188,11 +198,11 @@ final class AtlasRaster {
                 }
             }
         }
-        return new Raster(view, pixels, columns, provinces);
+        return new Raster(view, pixels, columns, provinces, null);
     }
 
     /** Back-to-front tilted 3D relief projection with sky gradient, atmospheric haze, snow & volcano calderas. */
-    private static void render3D(int[] pixels, TerrainEngine.Column[] columns, int width, int height,
+    private static void render3D(int[] pixels, int[] projectedRows, TerrainEngine.Column[] columns, int width, int height,
                                  int stride, View view, TerrainEngine terrain) {
         int skyTop = 0x3b6ea5;
         int skyHorizon = 0xb8d4e8;
@@ -243,7 +253,9 @@ final class AtlasRaster {
                 double elevNorm = Math.clamp((surfY - TerrainEngine.SEA_LEVEL) / maxElev, -0.05, 1.35);
                 int topRow = Math.clamp(baseRow - (int) Math.round(elevNorm * vertPixels), 0, height - 1);
                 for (int py = topRow; py <= rowFloor; py++) {
-                    pixels[py * width + x] = (py - topRow <= 1) ? litTop : litSide;
+                    int pixel = py * width + x;
+                    pixels[pixel] = (py - topRow <= 1) ? litTop : litSide;
+                    projectedRows[pixel] = z + 1;
                 }
             }
         }

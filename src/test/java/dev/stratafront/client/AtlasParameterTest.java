@@ -13,6 +13,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasParameterTest {
     @Test
+    void scenicDetailIsSearchableAndDoesNotChangeTheBuiltInPresets() {
+        var toggle = AtlasParameter.SCENIC_DETAIL;
+        assertTrue(toggle.isToggle());
+        assertTrue(AtlasParameter.VERTICAL_BIOMES.isToggle());
+        assertFalse(AtlasParameter.SPUR_STRENGTH.isToggle());
+        assertFalse(toggle.accepts(0.5));
+        assertEquals(toggle, AtlasParameter.Tab.RELIEF.parameters().getFirst());
+        for (String query : new String[]{"Живописный рельеф", "Scenic detail", "scenic_detail"}) {
+            assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
+        }
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.scenicDetailEnabled(), preset.name());
+            var active = toggle.write(base, null, 1);
+            assertTrue(active.scenicDetailEnabled());
+            var changes = AtlasCompare.diff(base, active);
+            assertEquals(1, changes.size());
+            assertEquals(new AtlasCompare.Difference(toggle, null, 0, 1), changes.getFirst());
+            assertEquals(base, toggle.write(active, null, 0));
+        }
+    }
+
+    @Test
     void caveBiomesAreOneGlobalToggleFoundInBothLanguagesAndComparedOnce() {
         var toggle = AtlasParameter.VERTICAL_BIOMES;
         assertEquals(AtlasParameter.Tab.UNDERGROUND, toggle.tab());
@@ -78,6 +101,11 @@ final class AtlasParameterTest {
 
         for (String extraKey : new String[]{
             "stratafront_wgo.editor.vertical_biomes.help",
+            "stratafront_wgo.editor.scenic_detail.help",
+            "stratafront_wgo.editor.hint_3d",
+            "stratafront_wgo.editor.hint_3d_short",
+            "stratafront_wgo.editor.massif_variation.help",
+            "stratafront_wgo.editor.spur_strength.help",
             "stratafront_wgo.command.algorithm_version",
             "stratafront_wgo.command.algorithm_legacy",
             "stratafront_wgo.editor.preset_rename",

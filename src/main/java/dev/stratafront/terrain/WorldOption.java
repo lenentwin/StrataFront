@@ -145,7 +145,8 @@ public enum WorldOption {
     FJORD_FREQUENCY(0),
     SPAWN_CUSTOM(0),
     SPAWN_X(0, true),
-    SPAWN_Z(0, true);
+    SPAWN_Z(0, true),
+    SCENIC_DETAIL(0);
 
     private final String key = name().toLowerCase(Locale.ROOT);
     private final double defaultValue;
@@ -172,8 +173,12 @@ public enum WorldOption {
         return signed;
     }
 
+    public boolean isToggle() {
+        return this == VERTICAL_BIOMES || this == SCENIC_DETAIL;
+    }
+
     public boolean accepts(double value) {
-        if (this == VERTICAL_BIOMES) return value == 0 || value == 1;
+        if (isToggle()) return value == 0 || value == 1;
         return Double.isFinite(value) && (signed || value >= 0);
     }
 }

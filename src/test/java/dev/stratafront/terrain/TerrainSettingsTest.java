@@ -9,6 +9,30 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class TerrainSettingsTest {
     @Test
+    void scenicDetailRequiresExplicitOptInAndIsIndependentOfCaveBiomes() {
+        var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(
+            "{\"world_options\":{\"massif_variation\":2.5,\"spur_strength\":0.8}}")).getOrThrow();
+        for (var base : new TerrainSettings[]{legacy, TerrainSettings.defaults(),
+                TerrainSettings.defaults().withOption(WorldOption.VERTICAL_BIOMES, 1)}) {
+            assertFalse(base.scenicDetailEnabled());
+            var active = base.withOption(WorldOption.SCENIC_DETAIL, 1);
+            assertTrue(active.scenicDetailEnabled());
+            assertEquals(base.algorithmVersion(), active.algorithmVersion());
+            assertEquals(base.verticalBiomesEnabled(), active.verticalBiomesEnabled());
+            var json = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, active).getOrThrow();
+            var options = json.getAsJsonObject().getAsJsonObject("world_options");
+            assertEquals(1, options.get("scenic_detail").getAsInt());
+            assertEquals(active, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());
+            assertEquals(base, active.withOption(WorldOption.SCENIC_DETAIL, 0));
+            for (double bad : new double[]{-1, 0.5, 2}) {
+                assertThrows(IllegalArgumentException.class, () -> base.withOption(WorldOption.SCENIC_DETAIL, bad));
+                options.addProperty("scenic_detail", bad);
+                assertTrue(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).error().isPresent());
+            }
+        }
+    }
+
+    @Test
     void caveBiomeOptInIsSparseAndIndependentOfAlgorithmVersion() {
         var old = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(
             "{\"world_options\":{\"custom_future_option\":2.5}}")).getOrThrow();

@@ -88,6 +88,7 @@ public final class TerrainEngine {
     private final TectonicCaveGenerator caves;
     private final CaveEntrances entrances;
     private final TerrainSettings settings;
+    private final boolean scenicDetail;
     private final double scale;
     private final RegionalClimate regionalClimate;
     private final double moistureStrength;
@@ -116,6 +117,7 @@ public final class TerrainEngine {
     public TerrainEngine(long seed, TerrainSettings settings, WorldBounds bounds) {
         this.bounds = bounds;
         this.settings = settings;
+        scenicDetail = settings.scenicDetailEnabled();
         caves = new TectonicCaveGenerator(seed, bounds, settings, this::surfaceHeight, this);
         entrances = new CaveEntrances(seed, this);
         this.seed = seed;
@@ -585,12 +587,13 @@ public final class TerrainEngine {
                     }
                 }
             }
+            Island.VolcanoSample vs = Island.VolcanoSample.NONE;
             if (surface < SEA_LEVEL && waterLevel == NO_WATER) {
                 waterLevel = SEA_LEVEL;
                 biome = choose(water, OCEAN, climateX, climateZ, temperature, humidity, raw, slope).biome();
             } else {
                 // Stratovolcanoes claim the dedicated VOLCANIC_CALDERA custom biome (with lava or turquoise crater lakes)
-                Island.VolcanoSample vs = island.sampleVolcano(sampleX, sampleZ);
+                vs = island.sampleVolcano(sampleX, sampleZ);
                 if (vs.influence() > 0.30) {
                     // Biome weights change labels and surfaces, not the crater or its fluid.
                     if (settings.rule(VOLCANIC_CALDERA).weight() > 0) biome = VOLCANIC_CALDERA;
@@ -630,6 +633,16 @@ public final class TerrainEngine {
                 } else if (surface > summitLimit - 160 * smoother(0.51, 1.12, slope)) {
                     biome = choose(peaks, biome, climateX, climateZ, temperature, humidity, surface, slope).biome();
                 }
+            }
+            // Keep the original water and biome decisions. Never sculpt a vault or a
+            // crater, even if its biome has weight zero. Fade out before banks and sea.
+            if (scenicDetail && waterLevel == NO_WATER && !underground.present()
+                    && mountainUplift > 56 && surface > SEA_LEVEL + 70 && inland > 0.04) {
+                double wet = Math.max(lakeInfluence, lakeShoreline);
+                double dry = smoother(0.62, 0.0, wet) * smoother(0.12, 0.0, vs.influence())
+                    * smoother(0.04, 0.084, inland) * smoother(SEA_LEVEL + 70, SEA_LEVEL + 196, surface);
+                if (dry > 0.0) dry *= drainage.scenicClearance(sampleX, sampleZ);
+                if (dry > 0.0) surface += dry * island.scenicShoulder(sampleX, sampleZ, mountainUplift);
             }
         }
 

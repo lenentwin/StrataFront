@@ -164,7 +164,7 @@
   "stratafront_wgo.editor.edge_crowns": "Edge crowns",
   "stratafront_wgo.editor.edge_crowns.help": "Turn the fuller side of some tree crowns toward openings at forest edges. Tree positions, species, size and density stay the same. Off in the base StrataFront preset.",
   "stratafront_wgo.editor.tree_silhouettes": "Natural tree silhouettes",
-  "stratafront_wgo.editor.tree_silhouettes.help": "Taller, slimmer birches and spreading oaks from medium size, plus tapered crowns on ordinary spruces of every size. Wild trees in new chunks outside tropics and floodplains only. Saplings are unaffected. Off in the base StrataFront preset.",
+  "stratafront_wgo.editor.tree_silhouettes.help": "Slender birches, spreading oaks and tapered spruces. Tropical trees grow layered crowns only in jungles and bamboo jungles. Affects wild trees in new chunks. Living World turns this effect on.",
   "stratafront_wgo.editor.woodland_mix": "Alder and larch",
   "stratafront_wgo.editor.woodland_mix.help": "Wild shapes in new chunks: alder on damp banks (dark oak blocks and drops) and larch on cool slopes (spruce blocks and drops). No new wood types. Also enable Alder carrs and larch woods for distinct biomes. Off in the base StrataFront preset.",
   "stratafront_wgo.editor.woodland_biomes": "Alder carrs and larch woods",

@@ -181,6 +181,18 @@ final class TreeShapes {
     }
 
     static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega, boolean silhouettes) {
+        return create(wood, site, size, biomeSalt, variant, mega, silhouettes, Jungle.NONE);
+    }
+
+    private enum Jungle { NONE, GROVE, BAMBOO }
+
+    static Voxel[] rainforest(Size size, int biomeSalt, int variant, boolean bamboo) {
+        return create(Wood.JUNGLE, Site.TROPICAL, size, biomeSalt, variant, false, false,
+            bamboo ? Jungle.BAMBOO : Jungle.GROVE);
+    }
+
+    private static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega,
+                                  boolean silhouettes, Jungle jungle) {
         boolean shaped = silhouettes && !mega && supportsSilhouette(wood, site, size);
         boolean birch = shaped && wood == Wood.BIRCH;
         SplittableRandom random = new SplittableRandom(mix(biomeSalt * 0x759B6A113224F923L
@@ -276,6 +288,9 @@ final class TreeShapes {
             if (wood != Wood.MANGROVE) tree.rootEnd = tree.wood.size();
         }
 
+        if (jungle != Jungle.NONE) {
+            return rainforest(tree, trunk, crownRadius, heading, scaffold, canopy, size, jungle == Jungle.BAMBOO);
+        }
         if (woodland) {
             if (wood == Wood.ALDER) alder(tree, trunk, crownRadius, heading, scaffold, size);
             else larch(tree, trunk, crownRadius, heading, scaffold, canopy);
@@ -803,6 +818,88 @@ final class TreeShapes {
         }
         double tipRadius = Math.max(1.24, radius * 0.68);
         tree.leaves(trunk[height].move(0, 1, 0), tipRadius, 2.4 + canopy * 0.28, tipRadius);
+    }
+
+    // New wild tropical crowns are constrained to the exact old XZ projection
+    // and highest leaf. Reuse the full bole (including the 2x2 taper) and roots.
+    private static Voxel[] rainforest(Builder old, Point[] trunk, double radius, double heading, int scaffold,
+                                      int canopy, Size size, boolean bamboo) {
+        Builder tree = new Builder(new SplittableRandom(mix(old.leafSalt)));
+        tree.wood.putAll(old.wood);
+        tree.trunkLength = old.trunkLength;
+        tree.rootStart = old.rootStart;
+        tree.rootEnd = old.rootEnd;
+        broadleaf(old, Wood.JUNGLE, trunk, radius, heading, scaffold, canopy, size);
+        long[] mask = new long[2 * REACH + 1];
+        int top = 0;
+        for (Voxel v : old.finish()) {
+            mask[v.z() + REACH] |= 1L << (v.x() + REACH);
+            top = Math.max(top, v.y());
+        }
+
+        int h = trunk.length - 1;
+        double age = size.ordinal() * 0.25;
+        double spread = radius * (bamboo ? 0.96 : 1.0);
+        // Keep a narrow leader on the young trees. Older ones develop a broad
+        // high parasol with asymmetric forks and light between the lower fans.
+        double cap = spread * (0.73 - age * 0.10);
+        tree.tuft(trunk[h].move(0, 1, 0), cap, Math.max(1.7, top - h - 0.5), cap * 0.98);
+        tree.tuft(trunk[h - 2], cap * 0.89, 2.2, cap * 0.83);
+        for (int y = h + 1; y <= top; y++) tree.leaves.add(trunk[h].move(0, y - h, 0));
+
+        // Young trees keep a vertical habit. In mature trees the lowest arms
+        // start well below the main tier. Leave an open sector among bamboo.
+        double angle = heading + tree.random.nextDouble(-0.5, 0.5);
+        int lower = 1 + (size.ordinal() + 1) / 2;
+        int arms = 4 + size.ordinal() + (scaffold & 1) + (age >= 0.5 ? 1 : 0) - (bamboo ? 1 : 0);
+        double skirt = (bamboo ? 0.34 : 0.25) - age * tree.random.nextDouble(0.06, 0.14);
+        for (int i = 0; i < arms; i++) {
+            double progress = (i + tree.random.nextDouble(0.10, 0.68)) / arms;
+            double swing = angle + i * 2.39996323 + tree.random.nextDouble(-0.23, 0.23);
+            if (bamboo) swing = angle + 0.83 * Math.IEEEremainder(swing - angle, Math.PI * 2);
+            boolean fork = i >= lower && age >= 0.5;
+            double reach = spread * (0.72 + 0.41 * progress + 0.12 * age) * tree.random.nextDouble(0.94, 1.08);
+            double tier = i < lower ? skirt + 0.24 * progress * arms / lower
+                : 0.47 + 0.36 * (progress * arms - lower) / (arms - lower);
+            int start = Math.max(4, (int) Math.round(h * tier));
+            int end = Math.min(h, start + (int) Math.round(h * tree.random.nextDouble(0.12, 0.22)));
+            double turn = tree.random.nextBoolean() ? 1 : -1;
+            double width = Math.max(1.78, spread * (0.43 + 0.15 * progress));
+            double depth = 1.61 + 0.92 * age + tree.random.nextDouble(-0.18, 0.22);
+            Point wrist = limb(tree, mask, trunk[start], swing - turn * 0.23, reach * 0.62,
+                end - start - 1, fork ? Girth.W10 : Girth.W075);
+            Point tip = limb(tree, mask, wrist, swing + turn * 0.54, reach * 0.53, 1, Girth.W05);
+            tree.tuft(tip.move(0, 1, 0), width, depth, width * 0.93);
+            tree.tuft(wrist, width * 0.71, depth * 0.84, width * 0.77);
+            if (fork) {
+                Point outer = limb(tree, mask, wrist, swing - turn * 0.72, reach * 0.61, i % 3, Girth.W05);
+                tree.tuft(outer.move(0, 1, 0), width * 0.97, depth, width * 1.07);
+            }
+            Point low = radial(tip, swing + turn * 1.32, width * 0.84, i % 3 == 1 ? -2 : -1);
+            tree.tuft(low, width * 0.67, depth * 0.91, width * 0.69);
+        }
+        int limit = top;
+        tree.leaves.removeIf(p -> p.y() > limit || !inside(mask, p.x(), p.z()));
+        return tree.finish(true);
+    }
+
+    private static Point limb(Builder tree, long[] mask, Point start, double angle, double reach, int rise, Girth girth) {
+        Point tip = start;
+        int length = (int) Math.ceil(reach);
+        for (int i = 1; i <= length; i++) {
+            double t = (double) i / length;
+            Point next = radial(start, angle, reach * t, (int) Math.round(rise * t * (1.45 - 0.45 * t)));
+            // Builder.line advances Y then X then Z. Each horizontal step is at
+            // most one cell; do not jump across a missing corner in the mask.
+            if (!inside(mask, next.x(), tip.z()) || !inside(mask, next.x(), next.z())) break;
+            tree.line(tip, next, girth);
+            tip = next;
+        }
+        return tip;
+    }
+
+    private static boolean inside(long[] mask, int x, int z) {
+        return Math.abs(x) <= REACH && Math.abs(z) <= REACH && (mask[z + REACH] & 1L << (x + REACH)) != 0;
     }
 
     private static void broadleaf(Builder tree, Wood wood, Point[] trunk, double radius,

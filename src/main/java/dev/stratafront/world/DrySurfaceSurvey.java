@@ -31,9 +31,11 @@ public final class DrySurfaceSurvey {
         boolean desert = generator.settings().option(WorldOption.DRY_HOLLOWS) == 1
             && generator.settings().landscape().duneHeight() > 0;
         boolean jungle = generator.settings().option(WorldOption.JUNGLE_SOIL) == 1;
-        if ((!desert && !jungle) || !level.getServer().isSameThread() || chunk.getPersistedStatus() != ChunkStatus.FULL
+        boolean ferns = generator.settings().option(WorldOption.JUNGLE_FERNS) == 1;
+        if ((!desert && !jungle && !ferns) || !level.getServer().isSameThread()
+            || chunk.getPersistedStatus() != ChunkStatus.FULL
             || chunk.isUpgrading() || chunk.isOldNoiseGeneration() || !chunk.isLightCorrect()
-            || containsStructure(chunk) || !containsTarget(chunk, desert, jungle)) return;
+            || containsStructure(chunk) || !containsTarget(chunk, desert, jungle || ferns)) return;
 
         int cx = chunk.getPos().x(), cz = chunk.getPos().z();
         var around = new ChunkAccess[9];
@@ -60,6 +62,8 @@ public final class DrySurfaceSurvey {
         var biomes = level.getBiomeManager().withDifferentSource((qx, qy, qz) ->
             around[((qz >> 2) - cz + 1) * 3 + (qx >> 2) - cx + 1].getNoiseBiome(qx, qy, qz));
         var terrain = generator.terrain(level.getSeed());
+        if (ferns) JungleFernSurvey.place(chunk, around, protectedAreas, biomes, terrain, level.getSeed());
+        if (!desert && !jungle) return;
         var field = desert ? new DryHollows(level.getSeed(), terrain.settings(), terrain.bounds().seaLevel()) : null;
         var soil = jungle ? new JungleSoil(level.getSeed(), terrain.settings()) : null;
         for (int z = cz * 16; z < cz * 16 + 16; z++) {
@@ -117,11 +121,7 @@ public final class DrySurfaceSurvey {
             || !chunk.getBlockState(top.above()).is(Blocks.AIR)
             || !chunk.getBlockState(top.above(2)).is(Blocks.AIR)) return null;
 
-        int leaves = 0;
-        var pos = top.mutable();
-        for (int dy = 3; dy <= 42 && y + dy <= chunk.getMaxY(); dy++) {
-            if (chunk.getBlockState(pos.set(x, y + dy, z)).is(BlockTags.LEAVES) && ++leaves == 4) break;
-        }
+        int leaves = canopy(chunk, top);
         Block block = switch (field.sample(x, z, column, leaves, clearance)) {
             case MOSS -> Blocks.MOSS_BLOCK;
             case HUMUS -> Blocks.PODZOL;
@@ -129,6 +129,16 @@ public final class DrySurfaceSurvey {
             case KEEP -> null;
         };
         return block == null ? null : new Proposal(top, block.defaultBlockState());
+    }
+
+    /** Count only as far as the most restrictive canopy test needs. */
+    static int canopy(ChunkAccess chunk, BlockPos top) {
+        int leaves = 0;
+        var pos = top.mutable();
+        for (int dy = 3; dy <= 42 && top.getY() + dy <= chunk.getMaxY(); dy++) {
+            if (chunk.getBlockState(pos.set(top.getX(), top.getY() + dy, top.getZ())).is(BlockTags.LEAVES) && ++leaves == 4) break;
+        }
+        return leaves;
     }
 
     static int clearance(List<BoundingBox> boxes, int x, int z) {

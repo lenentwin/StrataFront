@@ -38,7 +38,6 @@ public final class ForestDecorator {
     private static final double WOODLAND_DENSITY = 0.30;
     private static final int HABITAT_CELL = 16;
     private static final int[] HABITAT_RADII = { 9, 22, 43, 74, 120, 185, 265 };
-    private static final AtomicReferenceArray<CachedTree> SHAPES = new AtomicReferenceArray<>(SHAPE_CACHE_SIZE);
     private static final AtomicReferenceArray<CachedWillow> WILLOWS = new AtomicReferenceArray<>(WILLOW_CACHE_SIZE);
     private static final BlockState[][] LOGS = new BlockState[TreeShapes.Wood.values().length][3];
     private static final BlockState[][] LEAVES = new BlockState[TreeShapes.Wood.values().length * 3][8];
@@ -50,13 +49,57 @@ public final class ForestDecorator {
         }
     }
 
-    private record Template(TreeShapes.Wood wood, TreeShapes.Site site, TreeShapes.Size size, int biome, int variant) {
-        TreeShapes.Voxel[] make() {
-            return TreeShapes.create(wood, site, size, biome, variant);
+    record Template(TreeShapes.Wood wood, TreeShapes.Site site, TreeShapes.Size size, int biome, int variant) {
+        private static final AtomicReferenceArray<CachedTree> SHAPES = new AtomicReferenceArray<>(SHAPE_CACHE_SIZE);
+
+        private int slot() {
+            int hash = hashCode();
+            return (hash ^ hash >>> 16) & (SHAPE_CACHE_SIZE - 1);
+        }
+
+        TreeShapes.Voxel[] legacy() {
+            int slot = slot();
+            CachedTree cached = SHAPES.get(slot);
+            if (cached != null && cached.template().equals(this)) return cached.shape();
+            TreeShapes.Voxel[] shape = TreeShapes.create(wood, site, size, biome, variant);
+            SHAPES.set(slot, new CachedTree(this, shape));
+            return shape;
+        }
+
+        TreeShapes.Voxel[] silhouette(int trunkY, int maxYExclusive) {
+            if (!TreeShapes.supportsSilhouette(wood, site, size)) return legacy();
+            int slot = slot();
+            Silhouette cached = Silhouette.CACHE.get(slot);
+            if (cached == null || !cached.template().equals(this)) {
+                cached = Silhouette.measure(this, TreeShapes.create(wood, site, size, biome, variant, false, true));
+                Silhouette.CACHE.set(slot, cached);
+            }
+            // Never use local air, existing crowns or structure boxes to select a template.
+            // Every intersecting chunk must pick the same tree before rotation and clipping.
+            return cached.fits(trunkY, maxYExclusive) ? cached.shape() : legacy();
         }
     }
 
     private record CachedTree(Template template, TreeShapes.Voxel[] shape) { }
+
+    // Separate lazy storage keeps the original cache key, slots and generation cost when OFF.
+    // Bounds are measured once on a miss, including the highest leaf, not just the trunk.
+    record Silhouette(Template template, TreeShapes.Voxel[] shape, int height, int reach) {
+        private static final AtomicReferenceArray<Silhouette> CACHE = new AtomicReferenceArray<>(SHAPE_CACHE_SIZE);
+
+        static Silhouette measure(Template template, TreeShapes.Voxel[] shape) {
+            int height = 0, reach = 0;
+            for (TreeShapes.Voxel voxel : shape) {
+                height = Math.max(height, voxel.y() + 1);
+                reach = Math.max(reach, Math.max(Math.abs(voxel.x()), Math.abs(voxel.z())));
+            }
+            return new Silhouette(template, shape, height, reach);
+        }
+
+        boolean fits(int trunkY, int maxYExclusive) {
+            return height > 0 && reach <= TreeShapes.REACH && height <= maxYExclusive - trunkY;
+        }
+    }
 
     private record WillowTemplate(TreeShapes.Size age, int biome, int variant, int size) {
         TreeShapes.Voxel[] make() {
@@ -88,7 +131,7 @@ public final class ForestDecorator {
     private static final class ForestGrowth {
         private final TerrainEngine terrain;
         private final double width;
-        private final boolean edgeCrowns;
+        private final boolean edgeCrowns, silhouettes;
         private final int patchScale;
         private final double edge, gaps, gapsOption, edgeWidthOption, agePower, oldShare;
 
@@ -97,6 +140,7 @@ public final class ForestDecorator {
             var settings = terrain.settings();
             this.width = Math.max(12, settings.landscape().forestMaturityDistance());
             edgeCrowns = settings.edgeCrownsEnabled();
+            silhouettes = settings.treeSilhouettesEnabled();
             patchScale = NaturalTransitions.forestPatchScale(terrain);
             edgeWidthOption = Math.clamp(settings.option(FOREST_EDGE_WIDTH), 0, 4);
             edge = NaturalTransitions.forestEdgeThreshold(terrain);
@@ -619,7 +663,7 @@ public final class ForestDecorator {
             TreeShapes.Size size = sizeRoll < 0.38 ? TreeShapes.Size.SMALL
                 : (sizeRoll < 0.80 ? TreeShapes.Size.MEDIUM_SMALL : TreeShapes.Size.MEDIUM);
             Template template = new Template(SPRUCE, ALPINE, size, biome.hashCode(), variant);
-            return new Plant(SPRUCE, 0, forestShape(template));
+            return new Plant(SPRUCE, 0, template.legacy());
         }
 
         Profile profile = FORESTS.get(biome);
@@ -691,7 +735,8 @@ public final class ForestDecorator {
         if (maturity >= 0.57 && growth.oldShare > 1) maturity += (growth.oldShare - 1) * 0.12;
         TreeShapes.Size size = forestSize(maturity, growth.oldShare, random);
         Template template = new Template(wood, profile.site(), size, biome.hashCode(), variant);
-        TreeShapes.Voxel[] shape = forestShape(template);
+        TreeShapes.Voxel[] shape = growth.silhouettes
+            ? template.silhouette(column.height() + 1, terrain.bounds().maxY()) : template.legacy();
         if (!growth.edgeCrowns || !Plant.eligible(wood, profile.site(), column, woodland, edge)) {
             return new Plant(wood, foliage, shape);
         }
@@ -728,18 +773,6 @@ public final class ForestDecorator {
             return TreeShapes.Size.LARGE;
         }
         return TreeShapes.Size.MEDIUM_LARGE;
-    }
-
-    private static TreeShapes.Voxel[] forestShape(Template template) {
-        int hash = template.hashCode();
-        int slot = (hash ^ hash >>> 16) & (SHAPE_CACHE_SIZE - 1);
-        CachedTree cached = SHAPES.get(slot);
-        if (cached != null && cached.template().equals(template)) {
-            return cached.shape();
-        }
-        TreeShapes.Voxel[] shape = template.make();
-        SHAPES.set(slot, new CachedTree(template, shape));
-        return shape;
     }
 
     private static final int[][] WILLOW_BANK_DIRS = {
@@ -926,16 +959,7 @@ public final class ForestDecorator {
         int clampedVariant = Math.floorMod(variant, TreeShapes.VARIANTS);
         int rot = rotation & 3;
         Template template = new Template(wood, site, age, biomeKey.hashCode(), clampedVariant);
-        int hash = template.hashCode();
-        int slot = (hash ^ hash >>> 16) & (SHAPE_CACHE_SIZE - 1);
-        CachedTree cached = SHAPES.get(slot);
-        TreeShapes.Voxel[] shape;
-        if (cached != null && cached.template().equals(template)) {
-            shape = cached.shape();
-        } else {
-            shape = template.make();
-            SHAPES.set(slot, new CachedTree(template, shape));
-        }
+        TreeShapes.Voxel[] shape = template.legacy();
 
         int minX = chunk != null ? chunk.getPos().getMinBlockX() : Integer.MIN_VALUE;
         int maxX = chunk != null ? minX + 15 : Integer.MAX_VALUE;

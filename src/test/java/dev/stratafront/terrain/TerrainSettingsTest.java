@@ -9,6 +9,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class TerrainSettingsTest {
     @Test
+    void flowerDriftsAreSparseAndStrictlyBinaryInLegacyAndCurrentWorlds() {
+        var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE,
+            JsonParser.parseString("{\"world_options\":{\"meadow_flowers\":0}}")).getOrThrow();
+        for (var base : new TerrainSettings[]{legacy, TerrainSettings.defaults()}) {
+            assertFalse(base.naturalMeadowsEnabled());
+            var enabled = base.withOption(WorldOption.NATURAL_MEADOWS, 1);
+            assertTrue(enabled.naturalMeadowsEnabled());
+            assertEquals(base.algorithmVersion(), enabled.algorithmVersion());
+            assertEquals(base.option(WorldOption.MEADOW_FLOWERS), enabled.option(WorldOption.MEADOW_FLOWERS));
+            var json = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, enabled).getOrThrow();
+            assertEquals(enabled, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());
+            assertEquals(base, enabled.withOption(WorldOption.NATURAL_MEADOWS, 0));
+            var options = json.getAsJsonObject().getAsJsonObject("world_options");
+            assertEquals(1, options.get("natural_meadows").getAsInt());
+            for (double bad : new double[]{-1, 0.5, 2}) {
+                assertThrows(IllegalArgumentException.class, () -> base.withOption(WorldOption.NATURAL_MEADOWS, bad));
+                options.addProperty("natural_meadows", bad);
+                assertTrue(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).error().isPresent());
+            }
+        }
+    }
+
+    @Test
     void woodlandBiomesNeedBothSwitchesTheirParentAndTheirOwnPositiveWeight() {
         var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
         for (var base : new TerrainSettings[]{legacy, TerrainSettings.defaults()}) {

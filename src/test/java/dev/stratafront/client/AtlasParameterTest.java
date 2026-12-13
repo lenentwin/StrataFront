@@ -278,6 +278,9 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.copy_coords",
             "stratafront_wgo.editor.copy_coords.help",
             "stratafront_wgo.editor.coords_copied",
+            "stratafront_wgo.editor.natural_meadows.search_alias",
+            "stratafront_wgo.editor.natural_meadows.help",
+            "stratafront_wgo.editor.meadow_flowers.help",
             "stratafront_wgo.editor.water_depth",
             "stratafront_wgo.editor.slope_value",
             "stratafront_wgo.editor.province_label",
@@ -302,6 +305,34 @@ final class AtlasParameterTest {
         }) {
             assertTrue(en.has(extraKey), "Missing en_us translation for " + extraKey);
             assertTrue(ru.has(extraKey), "Missing ru_ru translation for " + extraKey);
+        }
+    }
+
+    @Test
+    void flowerDriftsAreSearchableIndependentAndOffInEveryPreset() {
+        var drifts = AtlasParameter.NATURAL_MEADOWS;
+        var density = AtlasParameter.MEADOW_FLOWERS;
+        var plants = AtlasParameter.Tab.PLANTS.parameters();
+        assertTrue(drifts.isToggle());
+        assertFalse(drifts.accepts(0.5));
+        assertFalse(density.isToggle());
+        assertTrue(plants.contains(drifts));
+        assertEquals(plants.indexOf(drifts) + 1, plants.indexOf(density));
+        for (String query : new String[]{"Цветы группами", "Flower drifts", "Естественные цветочные луга",
+                "Natural wildflower meadows", "natural_meadows"}) {
+            assertEquals(drifts, AtlasParameterSearch.search(query).getFirst());
+        }
+        assertEquals(density, AtlasParameterSearch.search("Луговые цветы").getFirst());
+        assertEquals(density, AtlasParameterSearch.search("Meadow flowers").getFirst());
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.naturalMeadowsEnabled(), preset.name());
+            assertFalse(base.options().containsKey("natural_meadows"), preset.name());
+            var on = drifts.write(base, null, 1);
+            assertTrue(on.naturalMeadowsEnabled());
+            assertEquals(density.read(base, null), density.read(on, null));
+            assertEquals(List.of(new AtlasCompare.Difference(drifts, null, 0, 1)), AtlasCompare.diff(base, on));
+            assertEquals(base, drifts.write(on, null, 0));
         }
     }
 

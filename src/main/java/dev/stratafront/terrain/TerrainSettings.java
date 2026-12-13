@@ -152,6 +152,11 @@ public record TerrainSettings(double temperature, double humidity, double erosio
             && woodlandBiomesEnabled() && rule(biome).weight() > 0;
     }
 
+    /** Placement pattern only. The numeric meadow flower density remains independent. */
+    public boolean naturalMeadowsEnabled() {
+        return option(WorldOption.NATURAL_MEADOWS) == 1;
+    }
+
     public TerrainSettings withOption(WorldOption option, double value) {
         if (!option.accepts(value)) throw new IllegalArgumentException(option.key());
         var updated = new java.util.HashMap<>(options);

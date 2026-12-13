@@ -17,8 +17,13 @@ final class MeadowFlowers {
     private MeadowFlowers() {}
 
     static void place(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns, long seed) {
+        place(chunk, terrain, columns, seed, false);
+    }
+
+    static void place(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns, long seed, boolean drifts) {
         double density = terrain.settings().option(WorldOption.MEADOW_FLOWERS);
         if (density == 0) return;
+        MeadowPatches patches = new MeadowPatches(seed, density, drifts);
         int x0 = chunk.getPos().getMinBlockX();
         int z0 = chunk.getPos().getMinBlockZ();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -33,26 +38,14 @@ final class MeadowFlowers {
                 int bx = x0 + x;
                 int bz = z0 + z;
                 int height = column.height();
-                long patch = hash(seed, Math.floorDiv(bx, 18), Math.floorDiv(bz, 18));
-                double coverage = 0.006 + 0.11 * Math.pow(unit(patch), 4) * Math.max(0.25, 1 - column.slope());
-                if (unit(hash(seed + 83, bx, bz)) >= -Math.expm1(-coverage * density) ||
+                int flower = patches.flower(bx, bz, column.slope());
+                if (flower == MeadowPatches.NONE ||
                     !chunk.getBlockState(pos.set(bx, height, bz)).is(Blocks.GRASS_BLOCK)) continue;
                 pos.set(bx, height + 1, bz);
                 if (chunk.getBlockState(pos).isAir()) {
-                    chunk.setBlockState(pos, MIX[(int) Long.remainderUnsigned(patch >>> 8, MIX.length)]);
+                    chunk.setBlockState(pos, MIX[flower]);
                 }
             }
         }
-    }
-
-    private static long hash(long seed, int x, int z) {
-        long n = seed ^ x * 0x9e3779b97f4a7c15L ^ z * 0xd1b54a32d192ed03L;
-        n = (n ^ (n >>> 30)) * 0xbf58476d1ce4e5b9L;
-        n = (n ^ (n >>> 27)) * 0x94d049bb133111ebL;
-        return n ^ (n >>> 31);
-    }
-
-    private static double unit(long bits) {
-        return (bits >>> 11) * 0x1.0p-53;
     }
 }

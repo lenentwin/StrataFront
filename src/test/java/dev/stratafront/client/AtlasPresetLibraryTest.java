@@ -146,6 +146,29 @@ final class AtlasPresetLibraryTest {
     }
 
     @Test
+    void oldMeadowDensitiesStayUnchangedInSf1AndSf2AndNewDriftsSurviveSharing() throws IOException {
+        var file = temp.resolve("meadows.json");
+        var library = new AtlasPresetLibrary(file);
+        for (double density : new double[]{0, 1.75}) {
+            var base = AtlasParameter.MEADOW_FLOWERS.write(TerrainSettings.defaults(), null, density);
+            var raw = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, base).getOrThrow().toString();
+            var old = AtlasPresetLibrary.decodeShareCode("SF1:" + compressed(raw));
+            assertFalse(old.settings().naturalMeadowsEnabled());
+            assertEquals(base, old.settings());
+            var tier = AtlasHeightTier.STANDARD;
+            var sf2 = AtlasPresetLibrary.encodeShareCode(base, tier);
+            assertEquals(base, AtlasPresetLibrary.decodeShareCode(sf2).settings());
+            var active = AtlasParameter.NATURAL_MEADOWS.write(old.settings(), null, 1);
+            assertEquals(density, AtlasParameter.MEADOW_FLOWERS.read(active, null));
+            var entry = AtlasPresetLibrary.decodeShareCode(AtlasPresetLibrary.encodeShareCode(active, tier));
+            assertEquals(active, entry.settings());
+            assertTrue(entry.settings().naturalMeadowsEnabled());
+            library.saveNew("Meadow " + density, entry.settings(), tier).orElseThrow();
+            assertEquals(entry, new AtlasPresetLibrary(file).read().getLast().preset());
+        }
+    }
+
+    @Test
     void allHeightsSurviveSharingAndReopening() throws IOException {
         var path = temp.resolve("custom.json");
         var library = new AtlasPresetLibrary(path);

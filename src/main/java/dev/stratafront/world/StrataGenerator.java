@@ -217,7 +217,7 @@ public final class StrataGenerator extends ChunkGenerator {
             MountainWaterfallDecorator.place(chunk, terrain, columns, seed, x0, z0);
             StructureTerrainIntegration.apply(chunk, terrain, columns, structures, region, seed, x0, z0);
             LakePlantDecorator.place(chunk, terrain, columns, seed);
-            MeadowFlowers.place(chunk, terrain, columns, seed);
+            MeadowFlowers.place(chunk, terrain, columns, seed, terrain.settings().naturalMeadowsEnabled());
             Heightmap.primeHeightmaps(chunk, EnumSet.of(Heightmap.Types.OCEAN_FLOOR_WG, Heightmap.Types.WORLD_SURFACE_WG));
             if (chunk instanceof ProtoChunk proto) {
                 markFallingWater(proto, terrain, columns, x0, z0);

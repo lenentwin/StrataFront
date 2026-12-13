@@ -18,6 +18,7 @@ import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.material.Fluids;
 
@@ -393,21 +394,16 @@ public final class AmbientClutterDecorator {
                 if (y > sea + 12 || y < chunk.getMinY() + 2 || y >= chunk.getMaxY() - 2) continue;
                 BlockState state = chunk.getBlockState(pos.set(bx, y, bz));
                 if (!state.is(ClutterBlocks.SAND_DRIFT)) continue;
-                boolean n = lz > 0 && isDriftNeighbor(chunk, bx, y, bz - 1, pos);
-                boolean e = lx < 15 && isDriftNeighbor(chunk, bx + 1, y, bz, pos);
-                boolean s = lz < 15 && isDriftNeighbor(chunk, bx, y, bz + 1, pos);
-                boolean w = lx > 0 && isDriftNeighbor(chunk, bx - 1, y, bz, pos);
-                chunk.setBlockState(pos.set(bx, y, bz),
-                    ClutterBlocks.SAND_DRIFT.withState(state.getValue(SandDriftBlock.LAYERS), n, e, s, w));
+                BlockPos anchor = pos.immutable();
+                chunk.setBlockState(anchor, ClutterBlocks.SAND_DRIFT.connectedState(
+                    chunk, anchor, state.getValue(SandDriftBlock.LAYERS)));
+                // Worldgen may only inspect this chunk. Vanilla recomputes all faces once
+                // the surrounding 3x3 is FULL, before this chunk starts ticking.
+                if (chunk instanceof ProtoChunk proto && SandDriftBlock.Links.atRim(bx, bz)) {
+                    proto.markPosForPostProcessing(anchor);
+                }
             }
         }
-    }
-
-    private static boolean isDriftNeighbor(ChunkAccess chunk, int x, int y, int z, BlockPos.MutableBlockPos pos) {
-        BlockState at = chunk.getBlockState(pos.set(x, y, z));
-        if (SandDriftBlock.connectsTo(at)) return true;
-        // Also connect cleanly into adjacent full sand blocks one step down/same level
-        return chunk.getBlockState(pos.set(x, y - 1, z)).is(Blocks.SAND) && at.isAir();
     }
 
     private static void placeChunkMicroFeatures(ChunkAccess chunk, TerrainEngine terrain, long seed,

@@ -20,7 +20,10 @@ public enum BiomeKind {
     BRYCE_HOODOOS("stratafront_wgo", 0xc86e46),
     YOSEMITE_VALLEY("stratafront_wgo", 0x5a8c58),
     TSINGY_SPIRES("stratafront_wgo", 0x4b7054),
-    VOLCANIC_CALDERA("stratafront_wgo", 0x524844);
+    VOLCANIC_CALDERA("stratafront_wgo", 0x524844),
+    // Surface overlays, never candidates in the terrain/climate competition.
+    ALDER_CARR("stratafront_wgo", 0x386f59),
+    LARCH_WOODLAND("stratafront_wgo", 0x9dae57);
 
     private final String namespace;
     private final String key = name().toLowerCase(Locale.ROOT);

@@ -89,6 +89,7 @@ public final class TerrainEngine {
     private final CaveEntrances entrances;
     private final TerrainSettings settings;
     private final boolean scenicDetail;
+    private final boolean alderCarr, larchWoodland;
     private final double scale;
     private final RegionalClimate regionalClimate;
     private final double moistureStrength;
@@ -118,6 +119,8 @@ public final class TerrainEngine {
         this.bounds = bounds;
         this.settings = settings;
         scenicDetail = settings.scenicDetailEnabled();
+        alderCarr = settings.woodlandBiomeEnabled(ALDER_CARR);
+        larchWoodland = settings.woodlandBiomeEnabled(LARCH_WOODLAND);
         caves = new TectonicCaveGenerator(seed, bounds, settings, this::surfaceHeight, this);
         entrances = new CaveEntrances(seed, this);
         this.seed = seed;
@@ -385,6 +388,30 @@ public final class TerrainEngine {
         Column computed = computeColumn(x, z);
         columnCache.set(slot, new CachedColumn(x, z, computed));
         return computed;
+    }
+
+    /** Display and registry surface; the cached column is always the unchanged physical parent. */
+    public BiomeKind surfaceBiome(int x, int z) {
+        return surfaceBiome(x, z, sample(x, z));
+    }
+
+    public BiomeKind surfaceBiome(int x, int z, Column column) {
+        BiomeKind woodland = woodlandAt(x, z, column);
+        return woodland == null ? column.biome() : woodland;
+    }
+
+    /** Only the optional woodland overlay, or null outside either core. */
+    public BiomeKind woodlandAt(int x, int z) {
+        return alderCarr || larchWoodland ? woodlandAt(x, z, sample(x, z)) : null;
+    }
+
+    public BiomeKind woodlandAt(int x, int z, Column column) {
+        return WoodlandBiomes.core(woodlandWeights(x, z, column));
+    }
+
+    /** Continuous, opt-in field for the understory, also available outside the discrete cores. */
+    public WoodlandBiomes.Weights woodlandWeights(int x, int z, Column column) {
+        return WoodlandBiomes.surfaceWeights(seed, x, z, column, alderCarr, larchWoodland);
     }
 
     /** For sand spilling onto neighbouring land biomes, keep only a narrow fringe. */

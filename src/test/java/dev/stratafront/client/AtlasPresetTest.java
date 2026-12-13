@@ -13,6 +13,21 @@ import static org.junit.jupiter.api.Assertions.*;
 final class AtlasPresetTest {
 
     @Test
+    void infinitePlainsStillMatchesThePreWoodlandRuleMap() {
+        var current = AtlasPreset.INFINITE_PLAINS.settings();
+        var old = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, current).getOrThrow().getAsJsonObject();
+        var rules = old.getAsJsonObject("biomes");
+        rules.remove("alder_carr");
+        rules.remove("larch_woodland");
+        assertEquals(current, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, old).getOrThrow());
+        old.remove("algorithm_version");
+        assertTrue(current.sameParametersAs(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, old).getOrThrow()));
+        assertEquals(0, current.rule(BiomeKind.SHIELD).weight());
+        assertFalse(current.withOption(WorldOption.WOODLAND_MIX, 1)
+            .withOption(WorldOption.WOODLAND_BIOMES, 1).woodlandBiomesEnabled());
+    }
+
+    @Test
     void allSevenPresetsBuildValidSettingsAndRespectForestDensityCap() {
         AtlasPreset[] presets = AtlasPreset.values();
         assertEquals(7, presets.length);

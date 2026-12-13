@@ -57,6 +57,8 @@ final class CaveBiomePalette {
             if (!holder.isBound() || holder.unwrapKey().isEmpty() || holder.is(other)) continue;
             var id = holder.unwrapKey().orElseThrow().identifier();
             if (id.getNamespace().equals("minecraft") || surface.containsValue(holder)) continue;
+            // Disabled woodland holders are deliberately absent from the source palette.
+            if (id.toString().equals(BiomeKind.ALDER_CARR.id()) || id.toString().equals(BiomeKind.LARCH_WOODLAND.id())) continue;
             if (holder != fallback && !compatible(holder.value().getGenerationSettings(),
                     fallback.value().getGenerationSettings())) continue;
             sorted.put(id.toString(), holder);

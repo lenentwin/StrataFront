@@ -7,6 +7,7 @@ import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.VerticalBiomes;
+import dev.stratafront.terrain.WoodlandBiomes;
 import dev.stratafront.terrain.WorldBounds;
 import java.util.EnumMap;
 import java.util.Map;
@@ -38,6 +39,7 @@ public final class StrataBiomeSource extends BiomeSource {
     private final TerrainSettings settings;
     private final Map<BiomeKind, Holder<Biome>> biomes;
     private final boolean vertical;
+    private final boolean woodland;
     private volatile CaveBiomePalette palette;
     private volatile SeededTerrain cachedTerrain;
     private volatile WorldBounds bounds = TerrainEngine.DEFAULT_BOUNDS;
@@ -49,10 +51,13 @@ public final class StrataBiomeSource extends BiomeSource {
         this.vertical = VerticalBiomes.enabled(settings);
         Map<BiomeKind, Holder<Biome>> found = new EnumMap<>(BiomeKind.class);
         for (BiomeKind biome : BiomeKind.values()) {
+            // Old sources need neither holder and must not advertise disabled children.
+            if (WoodlandBiomes.isWoodland(biome) && !settings.woodlandBiomeEnabled(biome)) continue;
             ResourceKey<Biome> key = ResourceKey.create(Registries.BIOME, Identifier.parse(biome.id()));
             found.put(biome, registry.getOrThrow(key));
         }
         biomes = Map.copyOf(found);
+        woodland = found.containsKey(BiomeKind.ALDER_CARR) || found.containsKey(BiomeKind.LARCH_WOODLAND);
     }
 
     public TerrainSettings settings() {
@@ -144,22 +149,27 @@ public final class StrataBiomeSource extends BiomeSource {
     public BiomeResolver createResolver(Climate.Sampler sampler) {
         long seed = ((SeededSampler) (Object) sampler).stratafront$getSeed();
         TerrainEngine engine = terrain(seed);
-        if (!vertical) return (quartX, quartY, quartZ) -> biomeAt(engine, quartX, quartZ);
+        if (!vertical && !woodland) return (quartX, quartY, quartZ) -> biomeAt(engine, quartX, quartZ);
 
         // General resolvers also serve structure checks and /locate. Never walk
         // a cave graph just to answer a surface query. Bounded and resolver-local
         // so neither the seed nor the dimension can leak across snapshots.
-        CaveBiomePalette available = cavePalette();
+        CaveBiomePalette available = vertical ? cavePalette() : null;
         AtomicReferenceArray<BiomeColumn> cache = new AtomicReferenceArray<>(64);
-        int floor = VerticalBiomes.floor(engine);
+        int floor = vertical ? VerticalBiomes.floor(engine) : Integer.MAX_VALUE;
         return (qx, qy, qz) -> {
             int x = QuartPos.toBlock(qx), y = QuartPos.toBlock(qy), z = QuartPos.toBlock(qz);
             int i = (qx & 7) | ((qz & 7) << 3);
             BiomeColumn column = cache.get(i);
             if (column == null || column.x() != x || column.z() != z) {
                 TerrainEngine.Column top = engine.sample(x, z);
-                if (y < floor || y > VerticalBiomes.ceiling(top, settings.caves())) return biomes.get(top.biome());
-                column = verticalColumn(engine, seed, x, z);
+                boolean belowRoof = vertical && y >= floor && y <= VerticalBiomes.ceiling(top, settings.caves());
+                if (!woodland && !belowRoof) return biomes.get(top.biome());
+                column = biomeColumn(engine, x, z, top, belowRoof ? VerticalBiomes.sample(engine, seed, x, z) : null);
+                cache.set(i, column);
+            } else if (vertical && column.caves() == null && y >= floor && y <= column.ceiling()) {
+                // A surface lookup may have populated this slot before the first cave query.
+                column = column.withCaves(VerticalBiomes.sample(engine, seed, x, z));
                 cache.set(i, column);
             }
             return column.at(available, seed, y);
@@ -172,10 +182,10 @@ public final class StrataBiomeSource extends BiomeSource {
     ) {
         long seed = ((SeededSampler) (Object) sampler).stratafront$getSeed();
         TerrainEngine engine = terrain(seed);
-        if (vertical) {
+        if (vertical || woodland) {
             // Exactly sizeX * sizeZ columns (16 per chunk), independent of the
             // dimension height. No per-Y surface, climate or graph resampling.
-            CaveBiomePalette available = cavePalette();
+            CaveBiomePalette available = vertical ? cavePalette() : null;
             BiomeColumn[] columns = new BiomeColumn[sizeX * sizeZ];
             for (int z = 0; z < sizeZ; z++) {
                 for (int x = 0; x < sizeX; x++) {
@@ -213,14 +223,30 @@ public final class StrataBiomeSource extends BiomeSource {
     }
 
     private BiomeColumn verticalColumn(TerrainEngine engine, long seed, int x, int z) {
-        VerticalBiomes.Column caves = VerticalBiomes.sample(engine, seed, x, z);
-        return new BiomeColumn(x, z, biomes.get(caves.surface().biome()), caves);
+        VerticalBiomes.Column caves = vertical ? VerticalBiomes.sample(engine, seed, x, z) : null;
+        TerrainEngine.Column top = caves == null ? engine.sample(x, z) : caves.surface();
+        return biomeColumn(engine, x, z, top, caves);
     }
 
-    private record BiomeColumn(int x, int z, Holder<Biome> surface, VerticalBiomes.Column caves) {
+    private BiomeColumn biomeColumn(TerrainEngine engine, int x, int z, TerrainEngine.Column top, VerticalBiomes.Column caves) {
+        Holder<Biome> base = biomes.get(top.biome());
+        Holder<Biome> surface = woodland ? biomes.get(engine.surfaceBiome(x, z, top)) : base;
+        return new BiomeColumn(x, z, base, surface, VerticalBiomes.ceiling(top, settings.caves()), caves);
+    }
+
+    private record BiomeColumn(int x, int z, Holder<Biome> base, Holder<Biome> surface, int ceiling,
+                               VerticalBiomes.Column caves) {
+        BiomeColumn withCaves(VerticalBiomes.Column sampled) {
+            return new BiomeColumn(x, z, base, surface, ceiling, sampled);
+        }
+
         Holder<Biome> at(CaveBiomePalette palette, long seed, int y) {
+            // The late woodland ID belongs only above the nominal cave roof, even
+            // with vertical caves disabled. Solid rock below keeps the parent.
+            if (y > ceiling) return surface;
+            if (caves == null) return base;
             var kind = caves.kindAt(y);
-            return kind == VerticalBiomes.Kind.SURFACE ? surface : palette.choose(kind, seed, x, z);
+            return kind == VerticalBiomes.Kind.SURFACE ? base : palette.choose(kind, seed, x, z);
         }
     }
 

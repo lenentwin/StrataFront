@@ -2,6 +2,8 @@ package dev.stratafront.clutter;
 
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.TerrainNoise;
+import dev.stratafront.terrain.WoodlandBiomes;
 import dev.stratafront.terrain.WorldOption;
 import dev.stratafront.trees.NaturalTransitions;
 import dev.stratafront.trees.SizedWoodParts;
@@ -31,12 +33,30 @@ public final class AmbientClutterDecorator {
 
     private AmbientClutterDecorator() {}
 
+    // Select a palette only, never a new position. Opposite ends of the same
+    // independent draw keep the other habitat stable when one rule is disabled.
+    enum Understory {
+        KEEP, FERN, MOSSY_PEBBLES, BERRIES, PINECONES;
+
+        static Understory pick(long seed, int x, int z, WoodlandBiomes.Weights weights) {
+            if (weights.alder() <= 0 && weights.larch() <= 0) return KEEP;
+            long bits = TerrainNoise.hash(seed ^ 0x7AE2D3C8B1564F09L, x, z);
+            double draw = TerrainNoise.unit(bits);
+            // The shared field sums to at most 0.5. Leave at least 20% of the
+            // original scatter even in the middle of the strongest stand.
+            if (draw < 1.6 * weights.alder()) return (bits & 7) < 5 ? FERN : MOSSY_PEBBLES;
+            if (1 - draw < 1.6 * weights.larch()) return (bits & 7) < 5 ? BERRIES : PINECONES;
+            return KEEP;
+        }
+    }
+
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed, List<BoundingBox> structureBoxes) {
         int x0 = chunk.getPos().getMinBlockX();
         int z0 = chunk.getPos().getMinBlockZ();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         double meadowFlowerDensity = terrain.settings().option(WorldOption.MEADOW_FLOWERS);
         double gapsOption = terrain.settings().option(WorldOption.FOREST_GAPS);
+        boolean woodlandBiomes = terrain.settings().woodlandBiomesEnabled();
 
         // 1. Macro micro-terrain features (rare per chunk): fallen logs, old stumps, and boulders.
         placeChunkMicroFeatures(chunk, terrain, seed, x0, z0, structureBoxes, pos);
@@ -256,22 +276,39 @@ public final class AmbientClutterDecorator {
                     }
                 }
                 if (isConifer(biome)) {
+                    GroundClutterBlock scatter;
+                    int count;
                     if (underTree && roll < 0.15) {
-                        int cnt = 1 + (int) (unit(mix(h + 12)) * 3.6);
-                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.PINECONES.withCount(cnt, false));
+                        scatter = ClutterBlocks.PINECONES;
+                        count = 1 + (int) (unit(mix(h + 12)) * 3.6);
                     } else if (underTree && roll < 0.22) {
-                        int cnt = 1 + (int) (unit(mix(h + 13)) * 3.2);
-                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false));
+                        scatter = ClutterBlocks.FALLEN_TWIGS;
+                        count = 1 + (int) (unit(mix(h + 13)) * 3.2);
                     } else if (underTree && roll < 0.275) {
-                        GroundClutterBlock mush = (h & 3L) == 0L ? ClutterBlocks.RED_MUSHROOM_CLUSTER : ClutterBlocks.BROWN_MUSHROOM_CLUSTER;
-                        chunk.setBlockState(pos.set(bx, y, bz), mush.withCount(1 + (int) (unit(mix(h + 28)) * 3.4), false));
+                        scatter = (h & 3L) == 0L ? ClutterBlocks.RED_MUSHROOM_CLUSTER : ClutterBlocks.BROWN_MUSHROOM_CLUSTER;
+                        count = 1 + (int) (unit(mix(h + 28)) * 3.4);
                     } else if (cluster > 0.62 && roll < 0.048 && isSoil(below)) {
-                        chunk.setBlockState(pos.set(bx, y, bz),
-                            ClutterBlocks.WILD_BERRY_CLUMP.withCount(1 + (int) (unit(mix(h + 29)) * 3.2), false));
+                        scatter = ClutterBlocks.WILD_BERRY_CLUMP;
+                        count = 1 + (int) (unit(mix(h + 29)) * 3.2);
                     } else if (cluster > 0.50 && roll < 0.088) {
-                        int cnt = 1 + (int) (unit(mix(h + 14)) * 5.2);
-                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.MOSSY_PEBBLES.withCount(cnt, false));
+                        scatter = ClutterBlocks.MOSSY_PEBBLES;
+                        count = 1 + (int) (unit(mix(h + 14)) * 5.2);
+                    } else {
+                        continue;
                     }
+                    // Use the continuous rule-filtered field, not the winning biome ID:
+                    // a few ferns and cones overlap across the transition into bare Shield.
+                    Understory palette = woodlandBiomes && biome == BiomeKind.SHIELD && isAir && waterDepth == 0
+                        && isSoil(below) && !below.is(Blocks.MUD) && below.is(BlockTags.SUPPORTS_VEGETATION)
+                        ? Understory.pick(seed, bx, bz, terrain.woodlandWeights(bx, bz, col)) : Understory.KEEP;
+                    BlockState state = switch (palette) {
+                        case KEEP -> scatter.withCount(count, false);
+                        case FERN -> Blocks.FERN.defaultBlockState();
+                        case MOSSY_PEBBLES -> ClutterBlocks.MOSSY_PEBBLES.withCount(count, false);
+                        case BERRIES -> ClutterBlocks.WILD_BERRY_CLUMP.withCount(count, false);
+                        case PINECONES -> ClutterBlocks.PINECONES.withCount(count, false);
+                    };
+                    chunk.setBlockState(pos.set(bx, y, bz), state);
                     continue;
                 }
 

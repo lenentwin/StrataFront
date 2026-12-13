@@ -756,9 +756,10 @@ public final class AtlasScreen extends Screen {
         if (diff.biome() != null) {
             name = name + " (" + biomeName(diff.biome()).getString() + ")";
         }
-        if (diff.parameter().isToggle()) {
-            return Component.literal(name + ": ").append(onOff(diff.leftValue() == 1))
-                .append(" → ").append(onOff(diff.rightValue() == 1));
+        if (diff.parameter().isToggle() || diff.parameter().woodlandWeight(diff.biome())
+                && (diff.leftValue() > 0) != (diff.rightValue() > 0)) {
+            return Component.literal(name + ": ").append(onOff(diff.leftValue() > 0))
+                .append(" → ").append(onOff(diff.rightValue() > 0));
         }
         return Component.literal(name + ": "
             + AtlasCompare.formatNumber(diff.leftValue()) + " → "
@@ -1252,6 +1253,7 @@ public final class AtlasScreen extends Screen {
         TerrainSettings defaults = TerrainSettings.defaults();
         TerrainSettings updated = settings;
         for (AtlasParameter parameter : tab.parameters()) {
+            if (parameter.inheritedFromShield(selected)) continue;
             FieldKey key = fieldKey(parameter);
             drafts.remove(key);
             invalid.remove(key);
@@ -1303,7 +1305,12 @@ public final class AtlasScreen extends Screen {
         int inputWidth = Math.clamp(w * 37 / 100, 54, 95);
         int inputX = x + w - inputWidth;
         AbstractWidget input;
-        if (parameter.isToggle()) {
+        boolean inherited = parameter.inheritedFromShield(key.biome());
+        if (inherited) {
+            input = Button.builder(label("woodland_parent"), ignored -> {})
+                .bounds(inputX, y, inputWidth, row - 2).build();
+            input.active = false;
+        } else if (parameter.isToggle()) {
             input = Button.builder(onOff(parameter.read(settings, key.biome()) == 1), toggle -> {
                 markFieldEdited(key);
                 boolean enabled = parameter.read(settings, key.biome()) == 0;
@@ -1314,7 +1321,8 @@ public final class AtlasScreen extends Screen {
             input = numericField(key, title, inputX, y, inputWidth, row - 2);
         }
         String helpKey = "stratafront_wgo.editor." + parameter.key() + ".help";
-        Component help = Component.translatable(helpKey);
+        Component help = inherited ? label("woodland_inherited")
+            : parameter.woodlandWeight(key.biome()) ? label("woodland_weight") : Component.translatable(helpKey);
         input.setTooltip(Tooltip.create(help.getString().equals(helpKey) ? title : help));
         fields.add(new FieldLabel(key, title, x, y + (row - font.lineHeight) / 2, w - inputWidth - 4));
         addRenderableWidget(input);
@@ -1724,7 +1732,7 @@ public final class AtlasScreen extends Screen {
         TerrainEngine.Column cell = hover.cell();
         Component coordinates = Component.translatable("stratafront_wgo.editor.coordinates",
             hover.blockX(), hover.blockZ(), hover.surfaceY());
-        Component primaryTitle = biomeName(cell.biome());
+        Component primaryTitle = biomeName(hover.biome());
         Component extra = Component.empty();
         int extraColor = 0xff9ad6df;
         if (compareReady()) {
@@ -1980,7 +1988,7 @@ public final class AtlasScreen extends Screen {
         mapDrag = false;
         AtlasCompare.Hit hit = mapPanning ? null : pickMap(event.x(), event.y());
         if (hit != null) {
-            selected = hit.cell().biome();
+            selected = hit.biome();
             selectTab(AtlasParameter.Tab.BIOMES);
         }
         return true;

@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.CaveZones;
 import dev.stratafront.terrain.TerrainEngine;
@@ -28,7 +29,8 @@ import static org.junit.jupiter.api.Assertions.*;
 final class BiomeAndOresOverhaulTest {
     private static final String[] CUSTOM_BIOMES = {
         "white_cliffs", "sea_cliffs", "shield", "desert_oasis",
-        "bryce_hoodoos", "yosemite_valley", "tsingy_spires", "volcanic_caldera"
+        "bryce_hoodoos", "yosemite_valley", "tsingy_spires", "volcanic_caldera",
+        "alder_carr", "larch_woodland"
     };
     private static final String[] NEW_CLUTTER = {
         "red_mushroom_cluster", "brown_mushroom_cluster",
@@ -38,7 +40,7 @@ final class BiomeAndOresOverhaulTest {
     private static final String[] ORES = { "coal", "iron", "copper", "gold", "redstone", "lapis", "diamond", "emerald" };
 
     @Test
-    void allSevenCustomBiomesAreValid26_3JsonAndExcludedBiomesStayAbsent() throws Exception {
+    void customSurfaceBiomesAreValid26_3JsonAndExcludedBiomesStayAbsent() throws Exception {
         JsonObject en = loadJson("/assets/stratafront_wgo/lang/en_us.json");
         JsonObject ru = loadJson("/assets/stratafront_wgo/lang/ru_ru.json");
         JsonObject overworldTag = loadJson("/data/minecraft/tags/worldgen/biome/is_overworld.json");
@@ -64,6 +66,53 @@ final class BiomeAndOresOverhaulTest {
             assertTrue(attrs.get("minecraft:visual/sky_color").getAsString().startsWith("#"), id + " sky_color must be #hex");
             JsonObject effects = biome.getAsJsonObject("effects");
             assertTrue(effects.get("water_color").getAsString().startsWith("#"), id + " water_color must be #hex");
+        }
+    }
+
+    @Test
+    void woodlandsKeepTheShieldsFilteredFeatureOrderAndDistinctTints() throws Exception {
+        String base = "/data/stratafront_wgo/worldgen/biome/";
+        var shield = loadJson(base + "shield.json");
+        // The Shield has one tree placement. StrataGenerator also suppresses vanilla lakes and springs.
+        var skipped = Set.of("minecraft:lake_lava_surface", "minecraft:lake_lava_underground",
+            "minecraft:spring_water", "minecraft:spring_lava", "minecraft:trees_taiga");
+        var filtered = new JsonArray();
+        for (var group : shield.getAsJsonArray("features")) {
+            var accepted = new JsonArray();
+            for (var feature : group.getAsJsonArray()) {
+                if (!skipped.contains(feature.getAsString())) accepted.add(feature);
+            }
+            filtered.add(accepted);
+        }
+        var tints = new HashSet<String>();
+        for (var biome : new BiomeKind[]{BiomeKind.ALDER_CARR, BiomeKind.LARCH_WOODLAND}) {
+            var data = loadJson(base + biome.key() + ".json");
+            assertEquals(filtered, data.getAsJsonArray("features"), biome.key());
+            assertEquals(shield.get("carvers"), data.get("carvers"));
+            assertEquals(shield.get("temperature"), data.get("temperature"));
+            assertEquals(shield.get("downfall"), data.get("downfall"));
+            for (String key : new String[]{"foliage_color", "grass_color", "water_color"}) {
+                assertTrue(tints.add(data.getAsJsonObject("effects").get(key).getAsString()));
+            }
+            assertTrue(tints.add(data.getAsJsonObject("attributes").get("minecraft:visual/water_fog_color").getAsString()));
+        }
+    }
+
+    @Test
+    void woodlandTagsMatchShieldEligibility() throws Exception {
+        for (var tag : new String[]{"is_overworld", "is_forest", "is_taiga", "is_mountain", "is_hill",
+                "is_badlands", "is_jungle", "stronghold_biased_to", "has_structure/mineshaft",
+                "has_structure/trial_chambers", "has_structure/mineshaft_mesa", "has_structure/stronghold",
+                "has_structure/ruined_portal_standard", "has_structure/ruined_portal_desert",
+                "has_structure/ruined_portal_jungle", "has_structure/ruined_portal_mountain",
+                "has_structure/village_desert", "has_structure/village_taiga", "has_structure/village_plains"}) {
+            var data = loadJson("/data/minecraft/tags/worldgen/biome/" + tag + ".json");
+            assertFalse(data.get("replace").getAsBoolean());
+            var values = data.getAsJsonArray("values");
+            boolean shield = values.contains(new JsonPrimitive(BiomeKind.SHIELD.id()));
+            for (var biome : new BiomeKind[]{BiomeKind.ALDER_CARR, BiomeKind.LARCH_WOODLAND}) {
+                assertEquals(shield, values.contains(new JsonPrimitive(biome.id())), tag + " " + biome);
+            }
         }
     }
 

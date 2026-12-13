@@ -1,5 +1,6 @@
 package dev.stratafront.world;
 
+import dev.stratafront.terrain.AlpineShallows;
 import dev.stratafront.terrain.MountainWaterfalls;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
@@ -87,6 +88,7 @@ public final class MountainWaterfallDecorator {
         double cpx = -cdz;
         double cpz = cdx;
         long bits = s.bits();
+        boolean shallows = terrain.settings().alpineShallowsEnabled();
 
         double lowerRimOuter = s.lowerRadius() + 20.0;
         double wallOuter = s.lowerRadius() + 30.0;
@@ -106,12 +108,8 @@ public final class MountainWaterfallDecorator {
             for (int lx = 0; lx < 16; lx++) {
                 int wx = x0 + lx;
 
-                double warpU = TerrainNoise.simplex(bits + 41L, wx, wz, 15.0) * 3.4
-                    + TerrainNoise.simplex(bits + 43L, wx, wz, 6.5) * 1.3;
-                double warpL = TerrainNoise.simplex(bits + 42L, wx, wz, 18.0) * 4.2
-                    + TerrainNoise.simplex(bits + 44L, wx, wz, 7.5) * 1.6;
-                double uDist = Math.hypot(wx - s.upperX(), wz - s.upperZ()) + warpU;
-                double lDist = Math.hypot(wx - s.lowerX(), wz - s.lowerZ()) + warpL;
+                double uDist = AlpineShallows.distance(s, true, wx, wz);
+                double lDist = AlpineShallows.distance(s, false, wx, wz);
 
                 double relX = wx - s.lipX();
                 double relZ = wz - s.lipZ();
@@ -152,15 +150,14 @@ public final class MountainWaterfallDecorator {
                 if (inUpperZone && !inSpillway) {
                     int uwY = s.upperWaterY();
                     if (uDist <= s.upperRadius()) {
-                        double frac = Math.max(0.0, 1.0 - uDist / s.upperRadius());
-                        int depth = 4 + (int) Math.round(frac * 6.5);
-                        int bedY = Math.max(minY + 4, uwY - depth);
-                        // Anchor the upper lake floor solidly into the cliff/mountain below (ZERO floating undersides!)
-                        int baseY = Math.max(minY, Math.min(bedY - 6, Math.min(natTop - 2, s.lowerWaterY())));
+                        var profile = AlpineShallows.sample(s, true, wx, wz, uDist, shallows);
+                        int bedY = Math.max(minY + 4, uwY - profile.depth());
+                        int originalBedY = Math.max(minY + 4, uwY - profile.originalDepth());
+                        int baseY = Math.max(minY, Math.min(originalBedY - 6, Math.min(natTop - 2, s.lowerWaterY())));
                         for (int y = baseY; y < bedY; y++) {
                             chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, false));
                         }
-                        chunk.setBlockState(pos.set(wx, bedY, wz), bedBlock(h));
+                        chunk.setBlockState(pos.set(wx, bedY, wz), basinBed(h, profile.sediment()));
                         for (int y = bedY + 1; y <= uwY; y++) {
                             chunk.setBlockState(pos.set(wx, y, wz), STATIC_WATER);
                         }
@@ -211,14 +208,15 @@ public final class MountainWaterfallDecorator {
 
                     // 1. Lower lake basin & watertight 360-degree mossy boulder dam rim
                     if (lDist <= s.lowerRadius() && along >= 0.4) {
-                        double frac = Math.max(0.0, 1.0 - lDist / s.lowerRadius());
-                        int depth = 5 + (int) Math.round(frac * 7.5); // 5..12.5m deep basin
-                        int bedY = Math.max(minY + 4, lwY - depth);
-                        int baseY = Math.max(minY, bedY - 6);
+                        var profile = AlpineShallows.sample(s, false, wx, wz, lDist, shallows);
+                        int bedY = Math.max(minY + 4, lwY - profile.depth());
+                        int originalBedY = Math.max(minY + 4, lwY - profile.originalDepth());
+                        // Keep the entire old foundation, even where the new shelf is shallower.
+                        int baseY = Math.max(minY, originalBedY - 6);
                         for (int y = baseY; y < bedY; y++) {
                             chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, false));
                         }
-                        chunk.setBlockState(pos.set(wx, bedY, wz), bedBlock(h));
+                        chunk.setBlockState(pos.set(wx, bedY, wz), basinBed(h, profile.sediment()));
                         for (int y = bedY + 1; y <= lwY; y++) {
                             chunk.setBlockState(pos.set(wx, y, wz), STATIC_WATER);
                         }
@@ -574,6 +572,16 @@ public final class MountainWaterfallDecorator {
             case 1 -> ANDESITE;
             case 2 -> (mix & 8L) == 0L ? COBBLESTONE : TUFF;
             default -> STONE;
+        };
+    }
+
+    private static BlockState basinBed(long h, AlpineShallows.Sediment sediment) {
+        return switch (sediment) {
+            case NATURAL -> bedBlock(h);
+            case MOSSY_COBBLE -> MOSSY_COBBLE;
+            case ANDESITE -> ANDESITE;
+            case TUFF -> TUFF;
+            case CLAY -> Blocks.CLAY.defaultBlockState();
         };
     }
 

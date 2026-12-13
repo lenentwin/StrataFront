@@ -9,6 +9,31 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class TerrainSettingsTest {
     @Test
+    void alpineShallowsAreSparseAndIndependentAcrossAlgorithmVersions() {
+        var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
+        var previous = TerrainSettings.defaults().withOption(WorldOption.VERTICAL_BIOMES, 1)
+            .withOption(WorldOption.SCENIC_DETAIL, 1);
+        for (var base : new TerrainSettings[]{legacy, TerrainSettings.defaults(), previous}) {
+            assertFalse(base.alpineShallowsEnabled());
+            var enabled = base.withOption(WorldOption.ALPINE_SHALLOWS, 1);
+            assertTrue(enabled.alpineShallowsEnabled());
+            assertEquals(base.algorithmVersion(), enabled.algorithmVersion());
+            assertEquals(base.verticalBiomesEnabled(), enabled.verticalBiomesEnabled());
+            assertEquals(base.scenicDetailEnabled(), enabled.scenicDetailEnabled());
+            var json = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, enabled).getOrThrow();
+            var options = json.getAsJsonObject().getAsJsonObject("world_options");
+            assertEquals(1, options.get("alpine_shallows").getAsInt());
+            assertEquals(enabled, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());
+            assertEquals(base, enabled.withOption(WorldOption.ALPINE_SHALLOWS, 0));
+            for (double bad : new double[]{-1, 0.5, 2}) {
+                assertThrows(IllegalArgumentException.class, () -> base.withOption(WorldOption.ALPINE_SHALLOWS, bad));
+                options.addProperty("alpine_shallows", bad);
+                assertTrue(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).error().isPresent());
+            }
+        }
+    }
+
+    @Test
     void scenicDetailRequiresExplicitOptInAndIsIndependentOfCaveBiomes() {
         var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(
             "{\"world_options\":{\"massif_variation\":2.5,\"spur_strength\":0.8}}")).getOrThrow();

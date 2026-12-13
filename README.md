@@ -61,6 +61,12 @@ Point `JAVA_HOME` to **JDK 25** and run:
 
 ---
 
+## Rivers and regional climate
+
+Low-gradient bends of major rivers can form floodplain meadows and oxbow lakes. Try newly generated chunks around X=3706, Z=28431 on seed `42` with the standard preset.
+
+In the Atlas, open **Climate → Wind and rainfall**. The default `0` keeps the original climate. At `1`, westerlies bring moisture inland and ridges cast rain shadows. Pin the original view and change only this parameter to compare both maps at the same seed and height.
+
 ## Compatibility
 
 - **Incompatible with other global Overworld terrain/biome overhauls:** Tectonic, Terralith, JJThunder To The Max, Biomes O' Plenty, TerraBlender, TerraForged / ReTerraForged, William Wythers' Overhauled Overworld (WWOO), and similar Overworld generators.

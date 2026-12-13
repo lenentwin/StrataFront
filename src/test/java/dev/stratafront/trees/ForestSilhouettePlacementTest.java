@@ -1,5 +1,8 @@
 package dev.stratafront.trees;
 
+import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.TerrainSettings;
+import dev.stratafront.terrain.WorldOption;
 import dev.stratafront.trees.ForestDecorator.Silhouette;
 import dev.stratafront.trees.ForestDecorator.Template;
 import dev.stratafront.trees.TreeShapes.Site;
@@ -88,6 +91,36 @@ final class ForestSilhouettePlacementTest {
             assertFalse(fits.fits(81, 90));
             assertFalse(Silhouette.measure(key, new Voxel[]{leaf, tip(sign * (limit + 1), 0)}).fits(80, 90));
             assertFalse(Silhouette.measure(key, new Voxel[]{leaf, tip(0, sign * (limit + 1))}).fits(80, 90));
+        }
+    }
+
+    @Test
+    void onlyWildJungleWoodInTheTwoJungleBiomesUsesTheNewCache() {
+        var base = TerrainSettings.defaults().withOption(WorldOption.TREE_SILHOUETTES, 0);
+        var on = base.withOption(WorldOption.TREE_SILHOUETTES, 1);
+        for (var habitat : BiomeKind.values()) {
+            int salt = habitat.key().hashCode();
+            var oak = new Template(Wood.OAK, Site.TROPICAL, Size.LARGE, salt, 11);
+            assertSame(oak.legacy(), oak.wild(habitat, true, 80, 320));
+            for (var size : Size.values()) {
+                var key = new Template(Wood.JUNGLE, Site.TROPICAL, size, salt, 17);
+                var old = key.legacy();
+                assertSame(old, key.wild(habitat, base.treeSilhouettesEnabled(), 80, 320));
+                var fit = key.wild(habitat, on.treeSilhouettesEnabled(), 80, 320);
+                if (habitat != BiomeKind.JUNGLE && habitat != BiomeKind.BAMBOO_JUNGLE) {
+                    assertSame(old, fit);
+                    continue;
+                }
+                assertNotSame(old, fit);
+                assertArrayEquals(TreeShapes.rainforest(size, salt, 17, habitat == BiomeKind.BAMBOO_JUNGLE), fit);
+                int ceiling = 81 + Arrays.stream(fit).mapToInt(Voxel::y).max().orElseThrow();
+                assertSame(old, key.wild(habitat, true, 81, ceiling));
+                assertSame(fit, key.wild(habitat, true, 80, ceiling));
+                assertSame(old, key.wild(BiomeKind.DESERT_OASIS, true, 80, 320));
+                assertSame(old, key.wild(BiomeKind.TSINGY_SPIRES, true, 80, 320));
+                assertSame(old, key.wild(habitat, false, 80, 320));
+                assertArrayEquals(old, TreeShapes.create(Wood.JUNGLE, Site.TROPICAL, size, salt, 17, false, true));
+            }
         }
     }
 

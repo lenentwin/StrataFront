@@ -66,6 +66,31 @@ public final class ForestDecorator {
             return shape;
         }
 
+        TreeShapes.Voxel[] wild(BiomeKind habitat, boolean enabled, int trunkY, int maxYExclusive) {
+            if (!enabled) return legacy();
+            // The TROPICAL site also covers oases and tsingy. Gate on the actual
+            // column, never on a salt hash or a neighboring chunk's contents.
+            boolean bamboo = habitat == BiomeKind.BAMBOO_JUNGLE;
+            if (wood != JUNGLE || site != TROPICAL || !(bamboo || habitat == BiomeKind.JUNGLE)) {
+                return silhouette(trunkY, maxYExclusive);
+            }
+            int slot = ((bamboo ? JungleCache.AGES : 0) + size.ordinal()) * TreeShapes.VARIANTS + variant;
+            Silhouette candidate = JungleCache.TREES.get(slot);
+            if (candidate == null || !candidate.template().equals(this)) {
+                candidate = Silhouette.measure(this, TreeShapes.rainforest(size, biome, variant, bamboo));
+                JungleCache.TREES.set(slot, candidate);
+            }
+            return candidate.fits(trunkY, maxYExclusive) ? candidate.shape() : legacy();
+        }
+
+        // Two habitats, five ages and thirty variants. Avoid re-measuring the
+        // old footprint on hash collisions in dense stands; allocate only on use.
+        private static final class JungleCache {
+            static final int AGES = TreeShapes.Size.values().length;
+            static final AtomicReferenceArray<Silhouette> TREES =
+                new AtomicReferenceArray<>(2 * AGES * TreeShapes.VARIANTS);
+        }
+
         TreeShapes.Voxel[] silhouette(int trunkY, int maxYExclusive) {
             if (!TreeShapes.supportsSilhouette(wood, site, size)) return legacy();
             Silhouette candidate = bounded(trunkY, maxYExclusive);
@@ -759,8 +784,7 @@ public final class ForestDecorator {
             foliage = 0;
             shape = mixed.shape();
         } else {
-            shape = growth.silhouettes
-                ? template.silhouette(column.height() + 1, terrain.bounds().maxY()) : template.legacy();
+            shape = template.wild(column.biome(), growth.silhouettes, column.height() + 1, terrain.bounds().maxY());
         }
         if (!growth.edgeCrowns || !Plant.eligible(wood, profile.site(), column, woodland, edge)) {
             return new Plant(wood, foliage, shape);

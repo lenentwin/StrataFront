@@ -75,6 +75,7 @@ public enum WorldOption {
     BIOME_TEMPERATURE_WEIGHT(1),
     BIOME_HUMIDITY_WEIGHT(1),
     BIOME_PEAK_THRESHOLD(535),
+    VERTICAL_BIOMES(0),
     CAVE_RIVER_CHANCE(0.92),
     CAVE_RIVER_ROOF(28),
     CAVE_RIVER_AIR(22),
@@ -172,6 +173,7 @@ public enum WorldOption {
     }
 
     public boolean accepts(double value) {
+        if (this == VERTICAL_BIOMES) return value == 0 || value == 1;
         return Double.isFinite(value) && (signed || value >= 0);
     }
 }

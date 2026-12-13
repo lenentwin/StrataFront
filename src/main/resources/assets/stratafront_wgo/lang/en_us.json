@@ -618,7 +618,7 @@
   "stratafront_wgo.editor.compare_snapshot_name": "Snapshot",
   "stratafront_wgo.editor.compare_custom_name": "Custom",
   "stratafront_wgo.editor.compare_identical": "No parameter differences",
-  "stratafront_wgo.editor.compare_hint": "Drag divider: split · Drag map: pan both · V: exit · %s diffs",
+  "stratafront_wgo.editor.compare_hint": "Drag divider: split · Drag map: pan both · V: exit",
   "stratafront_wgo.editor.compare_hint_short": "Drag split · %s diffs",
   "stratafront_wgo.editor.compare_pinned": "Pinned: seed %s · height %s · %s diffs",
   "stratafront_wgo.editor.compare_delta": "A Y %s · B Y %s (Δ %s)",

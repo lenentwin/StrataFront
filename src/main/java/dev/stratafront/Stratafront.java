@@ -1,6 +1,7 @@
 package dev.stratafront;
 
 import dev.stratafront.clutter.ClutterBlocks;
+import dev.stratafront.world.DrySurfaceSurvey;
 import dev.stratafront.world.StrataBiomeSource;
 import dev.stratafront.world.StrataGenerator;
 import dev.stratafront.world.StrataLocateCommand;
@@ -9,6 +10,7 @@ import dev.stratafront.world.TreeStudioGenerator;
 import dev.stratafront.wetland.WetlandBlocks;
 import dev.stratafront.trees.WoodParts;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -41,6 +43,7 @@ public final class Stratafront implements ModInitializer {
         Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("tree_studio"), TreeStudioGenerator.CODEC);
         TreeStudioGenerator.registerCommands();
         StrataLocateCommand.register();
+        ServerChunkEvents.CHUNK_GENERATE.register(DrySurfaceSurvey::place);
         LOGGER.info("Registered StrataFront: WorldGen Overhaul generator");
     }
 }

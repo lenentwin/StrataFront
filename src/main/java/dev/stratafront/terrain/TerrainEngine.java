@@ -967,13 +967,18 @@ public final class TerrainEngine {
         };
     }
 
+    // Same phase for the height field and the optional surface survey. No block or chunk lookup.
+    static double duneBands(long seed, double u, double v) {
+        double warp = 121 * simplex(seed + 803, u * 0.63, v, 574)
+            + 29 * simplex(seed + 804, u, v * 0.81, 182);
+        return (u + warp) / 83;
+    }
+
     private double dunes(double x, double z) {
         double u = x * 0.831 - z * 0.556;
         double v = x * 0.556 + z * 0.831;
         double exposure = simplex(seed + 805, x, z, 782);
-        double warp = 121 * simplex(seed + 803, u * 0.63, v, 574)
-            + 29 * simplex(seed + 804, u, v * 0.81, 182);
-        double bands = (u + warp) / 83;
+        double bands = duneBands(seed, u, v);
         double fraction = bands - Math.floor(bands);
         double windward = 0.73 + 0.12 * exposure;
         double crest = fraction < windward ? smoother(0, windward, fraction)

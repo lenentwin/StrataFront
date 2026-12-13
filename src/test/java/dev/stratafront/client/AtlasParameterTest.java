@@ -3,6 +3,8 @@ package dev.stratafront.client;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.DryHollows;
+import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -278,6 +280,8 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.copy_coords",
             "stratafront_wgo.editor.copy_coords.help",
             "stratafront_wgo.editor.coords_copied",
+            "stratafront_wgo.editor.dry_hollows.search_alias",
+            "stratafront_wgo.editor.dry_hollows.help",
             "stratafront_wgo.editor.natural_meadows.search_alias",
             "stratafront_wgo.editor.natural_meadows.help",
             "stratafront_wgo.editor.meadow_flowers.help",
@@ -306,6 +310,36 @@ final class AtlasParameterTest {
             assertTrue(en.has(extraKey), "Missing en_us translation for " + extraKey);
             assertTrue(ru.has(extraKey), "Missing ru_ru translation for " + extraKey);
         }
+    }
+
+    @Test
+    void dryHollowsAreSearchableButNotPartOfLivingWorld() {
+        var flag = AtlasParameter.DRY_HOLLOWS;
+        assertTrue(flag.isToggle());
+        var relief = AtlasParameter.Tab.RELIEF.parameters();
+        assertEquals(relief.indexOf(AtlasParameter.DUNE_HEIGHT) + 1, relief.indexOf(flag));
+        for (String query : List.of("Сухие ложбины", "Dry hollows", "dry_hollows",
+                "Песчаник и терракота в пустыне", "Desert sandstone and terracotta")) {
+            assertEquals(flag, AtlasParameterSearch.search(query).getFirst());
+        }
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.options().containsKey("dry_hollows"), preset.name());
+            var living = new AtlasLivingEffects(base, true);
+            assertFalse(living.locks(flag));
+            assertEquals(0, flag.read(living.effective(), null));
+            var on = flag.write(base, null, 1);
+            assertEquals(1, flag.read(living.withBase(on).effective(), null));
+            assertEquals(List.of(new AtlasCompare.Difference(flag, null, 0, 1)), AtlasCompare.diff(base, on));
+            assertEquals(base, flag.write(on, null, 0));
+        }
+
+        var settings = flag.write(TerrainSettings.defaults(), null, 1);
+        var flat = AtlasParameter.DUNE_HEIGHT.write(settings, null, 0);
+        var terrain = new TerrainEngine(-7282931717569368816L, flat);
+        var mask = new DryHollows(-7282931717569368816L, flat, terrain.bounds().seaLevel());
+        var site = terrain.sample(-48448, 55488);
+        assertEquals(DryHollows.Mark.KEEP, mask.sample(-48448, 55488, site));
     }
 
     @Test

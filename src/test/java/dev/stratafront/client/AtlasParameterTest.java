@@ -13,6 +13,27 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasParameterTest {
     @Test
+    void naturalTreeSilhouettesAreSearchableAndOffInEveryBuiltInPreset() {
+        var toggle = AtlasParameter.TREE_SILHOUETTES;
+        assertTrue(toggle.isToggle());
+        assertFalse(toggle.accepts(0.5));
+        assertTrue(AtlasParameter.Tab.FORESTS.parameters().contains(toggle));
+        for (String query : new String[]{"Реалистичные кроны", "Natural tree silhouettes", "tree_silhouettes"}) {
+            assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
+        }
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.treeSilhouettesEnabled(), preset.name());
+            var enabled = toggle.write(base, null, 1);
+            assertTrue(enabled.treeSilhouettesEnabled());
+            var changes = AtlasCompare.diff(base, enabled);
+            assertEquals(1, changes.size());
+            assertEquals(new AtlasCompare.Difference(toggle, null, 0, 1), changes.getFirst());
+            assertEquals(base, toggle.write(enabled, null, 0));
+        }
+    }
+
+    @Test
     void waterfallStrataCanBeFoundAndEnabledWithoutChangingExistingPresets() {
         var toggle = AtlasParameter.WATERFALL_STRATA;
         assertTrue(toggle.isToggle());
@@ -161,6 +182,7 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.scenic_detail.help",
             "stratafront_wgo.editor.alpine_shallows.help",
             "stratafront_wgo.editor.edge_crowns.help",
+            "stratafront_wgo.editor.tree_silhouettes.help",
             "stratafront_wgo.editor.waterfall_strata.help",
             "stratafront_wgo.editor.jump_invalid",
             "stratafront_wgo.editor.jump_invalid.help",

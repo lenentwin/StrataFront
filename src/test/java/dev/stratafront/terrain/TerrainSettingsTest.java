@@ -9,6 +9,42 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class TerrainSettingsTest {
     @Test
+    void naturalTreeSilhouettesAreIndependentOfEdgeCrownsAndWaterfallStrataOnBothAlgorithms() {
+        var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
+        for (var initial : new TerrainSettings[]{legacy, TerrainSettings.defaults()}) {
+            for (int mask = 0; mask < 4; mask++) {
+                var previous = initial.withOption(WorldOption.EDGE_CROWNS, mask & 1)
+                    .withOption(WorldOption.WATERFALL_STRATA, (mask >> 1) & 1);
+                var before = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, previous).getOrThrow();
+                var base = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, before).getOrThrow();
+                assertFalse(base.treeSilhouettesEnabled());
+                assertFalse(base.options().containsKey("tree_silhouettes"));
+                var enabled = base.withOption(WorldOption.TREE_SILHOUETTES, 1);
+                assertTrue(enabled.treeSilhouettesEnabled());
+                assertEquals(initial.algorithmVersion(), enabled.algorithmVersion());
+                assertEquals(previous.edgeCrownsEnabled(), enabled.edgeCrownsEnabled());
+                assertEquals(previous.waterfallStrataEnabled(), enabled.waterfallStrataEnabled());
+                var json = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, enabled).getOrThrow();
+                assertEquals(1, json.getAsJsonObject().getAsJsonObject("world_options").get("tree_silhouettes").getAsInt());
+                assertEquals(enabled, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow());
+                var disabled = enabled.withOption(WorldOption.TREE_SILHOUETTES, 0);
+                assertEquals(previous, disabled);
+                assertEquals(before, TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, disabled).getOrThrow());
+            }
+        }
+    }
+
+    @Test
+    void naturalTreeSilhouettesOnlyAcceptZeroOrOne() {
+        for (double bad : new double[]{-1, 0.5, 2}) {
+            assertThrows(IllegalArgumentException.class,
+                () -> TerrainSettings.defaults().withOption(WorldOption.TREE_SILHOUETTES, bad));
+            var json = JsonParser.parseString("{\"world_options\":{\"tree_silhouettes\":" + bad + "}}");
+            assertTrue(TerrainSettings.CODEC.parse(JsonOps.INSTANCE, json).error().isPresent());
+        }
+    }
+
+    @Test
     void waterfallStrataOnlyAcceptSparseExplicitOptInOnAllOlderSettings() {
         var legacy = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("{}")).getOrThrow();
         var previous = TerrainSettings.defaults().withOption(WorldOption.VERTICAL_BIOMES, 1)

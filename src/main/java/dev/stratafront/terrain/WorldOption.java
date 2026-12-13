@@ -154,7 +154,8 @@ public enum WorldOption {
     WOODLAND_MIX(0),
     WOODLAND_BIOMES(0),
     NATURAL_MEADOWS(0),
-    DRY_HOLLOWS(0);
+    DRY_HOLLOWS(0),
+    JUNGLE_SOIL(0);
 
     private final String key = name().toLowerCase(Locale.ROOT);
     private final double defaultValue;
@@ -185,7 +186,7 @@ public enum WorldOption {
         return this == VERTICAL_BIOMES || this == SCENIC_DETAIL || this == ALPINE_SHALLOWS
             || this == EDGE_CROWNS || this == WATERFALL_STRATA || this == TREE_SILHOUETTES
             || this == WOODLAND_MIX || this == WOODLAND_BIOMES || this == NATURAL_MEADOWS
-            || this == DRY_HOLLOWS;
+            || this == DRY_HOLLOWS || this == JUNGLE_SOIL;
     }
 
     public boolean accepts(double value) {

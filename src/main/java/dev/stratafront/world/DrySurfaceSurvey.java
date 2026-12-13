@@ -1,12 +1,15 @@
 package dev.stratafront.world;
 
+import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.DryHollows;
+import dev.stratafront.terrain.JungleSoil;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.WorldOption;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -24,12 +27,13 @@ public final class DrySurfaceSurvey {
     private DrySurfaceSurvey() {}
 
     public static void place(ServerLevel level, LevelChunk chunk) {
-        if (!(level.getChunkSource().getGenerator() instanceof StrataGenerator generator)
-            || generator.settings().option(WorldOption.DRY_HOLLOWS) != 1
-            || generator.settings().landscape().duneHeight() <= 0
-            || !level.getServer().isSameThread() || chunk.getPersistedStatus() != ChunkStatus.FULL
+        if (!(level.getChunkSource().getGenerator() instanceof StrataGenerator generator)) return;
+        boolean desert = generator.settings().option(WorldOption.DRY_HOLLOWS) == 1
+            && generator.settings().landscape().duneHeight() > 0;
+        boolean jungle = generator.settings().option(WorldOption.JUNGLE_SOIL) == 1;
+        if ((!desert && !jungle) || !level.getServer().isSameThread() || chunk.getPersistedStatus() != ChunkStatus.FULL
             || chunk.isUpgrading() || chunk.isOldNoiseGeneration() || !chunk.isLightCorrect()
-            || containsStructure(chunk) || !containsDesert(chunk)) return;
+            || containsStructure(chunk) || !containsTarget(chunk, desert, jungle)) return;
 
         int cx = chunk.getPos().x(), cz = chunk.getPos().z();
         var around = new ChunkAccess[9];
@@ -56,22 +60,31 @@ public final class DrySurfaceSurvey {
         var biomes = level.getBiomeManager().withDifferentSource((qx, qy, qz) ->
             around[((qz >> 2) - cz + 1) * 3 + (qx >> 2) - cx + 1].getNoiseBiome(qx, qy, qz));
         var terrain = generator.terrain(level.getSeed());
-        var field = new DryHollows(level.getSeed(), terrain.settings(), terrain.bounds().seaLevel());
+        var field = desert ? new DryHollows(level.getSeed(), terrain.settings(), terrain.bounds().seaLevel()) : null;
+        var soil = jungle ? new JungleSoil(level.getSeed(), terrain.settings()) : null;
         for (int z = cz * 16; z < cz * 16 + 16; z++) {
             for (int x = cx * 16; x < cx * 16 + 16; x++) {
                 var column = terrain.sample(x, z);
-                var p = inspect(chunk, protectedAreas, field, x, z, column);
-                if (p == null || !biomes.getBiome(p.target()).is(Biomes.DESERT)
-                    || chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) != p.target().getY()) continue;
+                Proposal p;
+                if (soil != null && column.biome() == BiomeKind.JUNGLE) {
+                    p = inspectJungle(chunk, protectedAreas, soil, x, z, column);
+                    if (p == null || !biomes.getBiome(p.target()).is(Biomes.JUNGLE)) continue;
+                } else {
+                    if (field == null) continue;
+                    p = inspect(chunk, protectedAreas, field, x, z, column);
+                    if (p == null || !biomes.getBiome(p.target()).is(Biomes.DESERT)
+                        || chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) != p.target().getY()) continue;
+                }
                 // Full opaque cube for full opaque cube. Never change fluid, headroom or neighbours.
                 chunk.setBlockState(p.target(), p.after(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
             }
         }
     }
 
-    private static boolean containsDesert(ChunkAccess c) {
+    private static boolean containsTarget(ChunkAccess c, boolean desert, boolean jungle) {
         for (var section : c.getSections()) {
-            if (section.getBiomes().maybeHas(b -> b.is(Biomes.DESERT))) return true;
+            if (section.getBiomes().maybeHas(b -> (desert && b.is(Biomes.DESERT))
+                || (jungle && b.is(Biomes.JUNGLE)))) return true;
         }
         return false;
     }
@@ -85,12 +98,49 @@ public final class DrySurfaceSurvey {
 
     static boolean protectedFootprint(List<BoundingBox> boxes, int x, int z) {
         // Include paths and terrain adjustments even when the structure floor is higher or lower.
-        if (boxes == null) return true;
-        for (BoundingBox b : boxes) {
-            if (x >= b.minX() - BUFFER && x <= b.maxX() + BUFFER
-                && z >= b.minZ() - BUFFER && z <= b.maxZ() + BUFFER) return true;
+        return clearance(boxes, x, z) == 0;
+    }
+
+    private static Proposal inspectJungle(ChunkAccess chunk, List<BoundingBox> boxes, JungleSoil field,
+                                          int x, int z, TerrainEngine.Column column) {
+        int y = column.height();
+        if (column.biome() != BiomeKind.JUNGLE || y <= chunk.getMinY() || y + 2 >= chunk.getMaxY()
+            || !chunk.getNoiseBiome(x >> 2, y >> 2, z >> 2).is(Biomes.JUNGLE)) return null;
+
+        int clearance = clearance(boxes, x, z);
+        if (clearance <= 0) return null;
+        BlockPos top = new BlockPos(x, y, z);
+        // Never paint a root, a plant support or a lower layer of an existing woodland floor.
+        // MOTION_BLOCKING alone would mistake the canopy for the ground.
+        if (chunk.getBlockState(top) != Blocks.GRASS_BLOCK.defaultBlockState()
+            || !chunk.getBlockState(top.below()).is(Blocks.DIRT)
+            || !chunk.getBlockState(top.above()).is(Blocks.AIR)
+            || !chunk.getBlockState(top.above(2)).is(Blocks.AIR)) return null;
+
+        int leaves = 0;
+        var pos = top.mutable();
+        for (int dy = 3; dy <= 42 && y + dy <= chunk.getMaxY(); dy++) {
+            if (chunk.getBlockState(pos.set(x, y + dy, z)).is(BlockTags.LEAVES) && ++leaves == 4) break;
         }
-        return false;
+        Block block = switch (field.sample(x, z, column, leaves, clearance)) {
+            case MOSS -> Blocks.MOSS_BLOCK;
+            case HUMUS -> Blocks.PODZOL;
+            case OPEN -> Blocks.COARSE_DIRT;
+            case KEEP -> null;
+        };
+        return block == null ? null : new Proposal(top, block.defaultBlockState());
+    }
+
+    static int clearance(List<BoundingBox> boxes, int x, int z) {
+        if (boxes == null) return 0;
+        int remaining = 8;
+        for (var b : boxes) {
+            int dx = Math.max(b.minX() - x, x - b.maxX());
+            int dz = Math.max(b.minZ() - z, z - b.maxZ());
+            remaining = Math.min(remaining, Math.max(dx, dz) - BUFFER);
+            if (remaining <= 0) return 0;
+        }
+        return remaining;
     }
 
     static Proposal inspect(ChunkAccess chunk, List<BoundingBox> boxes, DryHollows field,

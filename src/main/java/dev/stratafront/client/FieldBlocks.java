@@ -1,6 +1,7 @@
 package dev.stratafront.client;
 
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 /**
  * One bounded snapshot of the visible topmost non-air cells, not a history of visits.
@@ -11,6 +12,7 @@ final class FieldBlocks {
     record Hit(int x, int z, Top top) {}
     interface Columns {
         Top get(int x, int z);
+        default int walkY(int x, int z) { return FieldPath.BLOCKED; }
         default FieldLine.Reading inspect(int x, int z) { return FieldLine.Reading.UNKNOWN; }
     }
     interface Loaded { Columns find(int cx, int cz); }
@@ -29,6 +31,11 @@ final class FieldBlocks {
 
     FieldBlocks(FieldAtlasView view, int playerX, int playerZ, int distance, Loaded cache,
                 FieldLine.Point a, FieldLine.Point b) {
+        this(view, playerX, playerZ, distance, cache, a, b, null);
+    }
+
+    FieldBlocks(FieldAtlasView view, int playerX, int playerZ, int distance, Loaded cache,
+                FieldLine.Point a, FieldLine.Point b, Consumer<FieldPath.Probe> observe) {
         grid = view.sampleView();
         cx = playerX >> 4;
         cz = playerZ >> 4;
@@ -71,12 +78,15 @@ final class FieldBlocks {
         empty = !any;
         // Reuse only the chunks already examined by this frame. Never reach out to the cache
         // to complete an unknown side of the line, even at a missing diagonal corner.
-        line = FieldLine.inspect(a, b, (x, z) -> {
-            int chunkX = x >> 4, chunkZ = z >> 4;
-            if (!near(chunkX, chunkZ)) return FieldLine.Reading.UNKNOWN;
-            Columns chunk = local[(chunkZ - cz + radius) * side + chunkX - cx + radius];
-            return chunk == null ? FieldLine.Reading.UNKNOWN : chunk.inspect(x, z);
-        });
+        line = FieldLine.inspect(a, b, (x, z) -> column(local, side, x, z).inspect(x, z));
+        if (observe != null) observe.accept((x, z) -> column(local, side, x, z).walkY(x, z));
+    }
+
+    private Columns column(Columns[] local, int side, int x, int z) {
+        int chunkX = x >> 4, chunkZ = z >> 4;
+        if (!near(chunkX, chunkZ)) return ABSENT;
+        Columns columns = local[(chunkZ - cz + radius) * side + chunkX - cx + radius];
+        return columns == null ? ABSENT : columns;
     }
 
     FieldLine line() { return line; }

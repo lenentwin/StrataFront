@@ -27,6 +27,11 @@ final class FieldAtlas {
         open = KeyMappingHelper.registerKeyMapping(
             new KeyMapping("key.stratafront_wgo.field_atlas", InputConstants.KEY_M, KeyMapping.Category.GAMEPLAY),
             KeyMappingContext.IN_GAME);
+        ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level == level && mc.gui.screen() instanceof FieldAtlasScreen atlas)
+                atlas.loaded(chunk.getPos().x(), chunk.getPos().z());
+        });
         ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level == level && mc.gui.screen() instanceof FieldAtlasScreen atlas)

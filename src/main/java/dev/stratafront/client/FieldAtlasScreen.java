@@ -40,7 +40,10 @@ public final class FieldAtlasScreen extends Screen {
     private boolean closed, failed, dragging;
     private double dragX, dragY;
     private Button biomes, heightLayer, blocks, lineButton, pathButton;
+    private Button viaButton, removeViaButton;
     private FieldPathSearch path;
+    private FieldLine.Point lineC;
+    private boolean choosingVia;
     private boolean pathMode;
     private boolean drawingLine;
     private FieldLine.Point lineA, lineB;
@@ -82,6 +85,17 @@ public final class FieldAtlasScreen extends Screen {
         lineButton = addButton(biomes.getX() - size - 5, size, label("line"), "line_help", this::toggleLine);
         int pathSize = font.width(label("path")) + padding;
         pathButton = addButton(lineButton.getX() - pathSize - 2, pathSize, label("path"), "path_help", this::startPath);
+        int viaWidth = Math.max(font.width(label("via_replace")),
+            Math.max(font.width(label("via")), font.width(label("via_cancel")))) + padding;
+        viaButton = addButton(right - viaWidth, viaWidth, label("via"), "via_help", this::toggleVia);
+        removeViaButton = addButton(0, font.width(label("via_remove")) + padding,
+            label("via_remove"), "via_remove_help", () -> changeVia(null));
+        removeViaButton.setX(viaButton.getX() - removeViaButton.getWidth() - 3);
+        for (var button : new Button[]{viaButton, removeViaButton}) {
+            button.setY(height - 16);
+            button.setHeight(15);
+        }
+        updateViaButtons();
         updateLayers();
         request(0);
     }
@@ -208,6 +222,7 @@ public final class FieldAtlasScreen extends Screen {
                 || snapshot == null || !snapshot.current(view, x, z, distance))) cancelPath();
         if (pathMode && lineB != null && path == null) {
             path = new FieldPathSearch(view, lineA, lineB, x, player.getBlockY(), z);
+            if (lineC != null) path.via(lineC);
             refreshIn = 0;
         }
         if (path != null) path.poll();
@@ -264,6 +279,9 @@ public final class FieldAtlasScreen extends Screen {
         if (pathButton != null) pathButton.active = showingBlocks;
         lineA = null;
         lineB = null;
+        lineC = null;
+        choosingVia = false;
+        updateViaButtons();
         notice = null;
         refreshIn = 0;
         if (lineButton != null) {
@@ -272,12 +290,55 @@ public final class FieldAtlasScreen extends Screen {
         }
     }
 
-    private void selectPoint(int x, int y) {
+    private void updateViaButtons() {
+        if (viaButton == null) return;
+        viaButton.visible = viaButton.active = pathMode && lineB != null;
+        removeViaButton.visible = removeViaButton.active = viaButton.visible && lineC != null;
+        viaButton.setMessage(label(choosingVia ? "via_cancel" : lineC == null ? "via" : "via_replace"));
+        viaButton.setTooltip(Tooltip.create(label(choosingVia ? "via_cancel_help" : "via_help")));
+    }
+
+    private void toggleVia() {
+        if (!pathMode || lineB == null) return;
+        choosingVia = !choosingVia;
+        notice = null;
+        updateViaButtons();
+    }
+
+    private void changeVia(FieldLine.Point point) {
+        if (!pathMode || lineB == null) return;
+        lineC = point;
+        if (path != null) path.via(point);
+        choosingVia = false;
+        notice = null;
+        refreshIn = 0;
+        updateViaButtons();
+    }
+
+    private void selectVia(int x, int y) {
+        if (!choosingVia) toggleVia();
+        var hit = snapshot == null ? null : snapshot.pick(view, x, y);
+        if (hit == null || path == null || hit.top() == null) {
+            notice = "via_unknown";
+            return;
+        }
+        var point = new FieldLine.Point(hit.x(), hit.z());
+        if (point.equals(lineA) || point.equals(lineB)) notice = "via_same";
+        else if (!path.contains(point)) notice = "via_outside";
+        else changeVia(point);
+    }
+
+    private void selectPoint(int x, int y, boolean shift) {
         if (x >= 4 && x < 21 && y >= 4 && y < 21) return; // compass
         if (x < 95 && y >= view.height() - 20) return; // scale
         if (pathMode && lineB != null) {
+            if (choosingVia || shift) {
+                selectVia(x, y);
+                return;
+            }
             cancelPath();
-            lineA = lineB = null;
+            lineA = lineB = lineC = null;
+            updateViaButtons();
         }
         var hit = snapshot == null ? null : snapshot.pick(view, x, y);
         if (hit == null || hit.top() == null) {
@@ -297,6 +358,7 @@ public final class FieldAtlasScreen extends Screen {
             return;
         } else {
             lineB = point;
+            updateViaButtons();
         }
         notice = null;
         // Never show a stale verdict for a different pair, even within a single frame.
@@ -304,8 +366,13 @@ public final class FieldAtlasScreen extends Screen {
     }
 
     @Override public boolean keyPressed(KeyEvent event) {
+        if (pathMode && lineB != null && event.key() == InputConstants.KEY_C && event.modifiers() == 0) {
+            toggleVia();
+            return true;
+        }
         if (drawingLine && event.key() == InputConstants.KEY_ESCAPE) {
-            clearLine();
+            if (choosingVia) toggleVia();
+            else clearLine();
             return true;
         }
         return super.keyPressed(event);
@@ -316,7 +383,7 @@ public final class FieldAtlasScreen extends Screen {
         if (e.button() != InputConstants.MOUSE_BUTTON_LEFT || !inside(e.x(), e.y()))
             return super.mouseClicked(e, doubleClick);
         if (drawingLine) {
-            selectPoint((int) e.x() - LEFT, (int) e.y() - TOP);
+            selectPoint((int) e.x() - LEFT, (int) e.y() - TOP, (e.modifiers() & InputConstants.MOD_SHIFT) != 0);
             return true;
         }
         dragging = true;
@@ -399,8 +466,9 @@ public final class FieldAtlasScreen extends Screen {
         else if (showingBlocks) describeBlock(g, mx, my, right, bottom);
         else describeForecast(g, mx, my, right, bottom);
         g.fill(LEFT, bottom + 28, right, bottom + 29, EDGE);
+        int playerRight = removeViaButton.visible ? removeViaButton.getX() : viaButton.visible ? viaButton.getX() : right;
         text(g, label("player", player.getBlockX(), player.getBlockY(), player.getBlockZ()),
-            LEFT + 2, bottom + 33, width - 16, SUN);
+            LEFT + 2, bottom + 33, playerRight - LEFT - 4, SUN);
         super.extractRenderState(g, mx, my, delta);
     }
 
@@ -413,22 +481,28 @@ public final class FieldAtlasScreen extends Screen {
     private void describePath(GuiGraphicsExtractor g, int bottom) {
         var route = currentPath();
         Component status = notice != null ? label(notice)
+            : choosingVia ? label("via_pick")
             : lineA == null ? label("path_start") : lineB == null ? label("line_end", lineA.x(), lineA.z())
             : route == null ? label("path_wait")
             : switch (route.status()) {
                 case TOO_FAR -> label("path_far");
                 case NONE -> label("path_none");
+                case VIA_BLOCKED -> label("via_blocked");
+                case FIRST_GAP -> label("via_first");
+                case SECOND_GAP -> label("via_second");
                 case LIMITED -> label("path_limit");
-                case FOUND -> label("path_found", Math.round(route.distance() * 10) / 10.0, route.jumps(), route.descents());
+                case FOUND -> label(lineC == null ? "path_found" : "via_found",
+                    Math.round(route.distance() * 10) / 10.0, route.jumps(), route.descents());
             };
         text(g, status, LEFT + 2, bottom + 5, width - 16, notice != null ? SUN : PAPER);
-        text(g, label(route != null && route.status() == FieldPath.Status.FOUND && route.jumps() > 0
-            ? "path_jump" : "path_hint"), LEFT + 2, bottom + 16, width - 16, MUTE);
+        boolean jump = route != null && route.status() == FieldPath.Status.FOUND && route.jumps() > 0;
+        text(g, label(choosingVia ? "via_bound" : jump ? "path_jump" : "path_hint"),
+            LEFT + 2, bottom + 16, width - 16, MUTE);
     }
 
     private void drawPath(GuiGraphicsExtractor g) {
         var route = currentPath();
-        if (route != null && route.status() == FieldPath.Status.FOUND) {
+        if (route != null && route.status() == FieldPath.Status.FOUND && notice == null) {
             var steps = route.steps();
             for (int pass = 0; pass <= 1; pass++) {
                 int r = pass == 0 ? 2 : 1;
@@ -448,6 +522,7 @@ public final class FieldAtlasScreen extends Screen {
             }
         }
         if (lineB != null) pin(g, LEFT + view.mapX(lineB.x()), TOP + view.mapZ(lineB.z()), "B");
+        if (lineC != null) pin(g, LEFT + view.mapX(lineC.x()), TOP + view.mapZ(lineC.z()), "C");
         pin(g, LEFT + view.mapX(lineA.x()), TOP + view.mapZ(lineA.z()), "A");
     }
 
@@ -514,9 +589,15 @@ public final class FieldAtlasScreen extends Screen {
         int px = Math.clamp(x, LEFT + 6, LEFT + Math.max(6, view.width() - 6));
         boolean below = y < TOP + 16 || (name.equals("B") && y + 16 < TOP + view.height()
             && Math.abs(LEFT + view.mapX(lineA.x()) - x) < 14 && Math.abs(TOP + view.mapZ(lineA.z()) - y) < 14);
+        if (name.equals("C") && y + 16 < TOP + view.height()
+                && (nearPin(x, y, lineA) || nearPin(x, y, lineB))) below = true;
         int py = below ? y + 10 : y - 10;
         g.fill(px - 6, py - 6, px + 6, py + 6, INK);
         g.text(font, name, px - 3, py - 4, SUN, false);
+    }
+
+    private boolean nearPin(int x, int y, FieldLine.Point p) {
+        return p != null && Math.abs(LEFT + view.mapX(p.x()) - x) < 14 && Math.abs(TOP + view.mapZ(p.z()) - y) < 14;
     }
 
     private void describeBlock(GuiGraphicsExtractor g, int mx, int my, int right, int bottom) {

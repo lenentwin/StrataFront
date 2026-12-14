@@ -14,6 +14,8 @@ final class FieldPathSearch {
     private CompletableFuture<FieldPath.Result> job;
     private FieldPath.Result answer;
     private int slices;
+    private Point waypoint;
+    private AtomicBoolean superseded = new AtomicBoolean();
 
     FieldPathSearch(FieldAtlasView view, Point a, Point b, int originX, int originY, int originZ) {
         this.originX = originX;
@@ -35,6 +37,21 @@ final class FieldPathSearch {
 
     void cancel() {
         invalid.set(true);
+        discardAnswer();
+    }
+
+    boolean contains(Point point) { return grid != null && !invalid.get() && grid.contains(point); }
+
+    /** Replace the requested itinerary, never the existing A/B window or partially filled grid. */
+    void via(Point point) {
+        if (grid == null || invalid.get() || java.util.Objects.equals(waypoint, point)) return;
+        discardAnswer();
+        superseded = new AtomicBoolean();
+        waypoint = point;
+    }
+
+    private void discardAnswer() {
+        superseded.set(true);
         if (job != null) job.cancel(false);
         job = null;
         answer = null;
@@ -61,13 +78,18 @@ final class FieldPathSearch {
             return;
         }
         // One slice per local map refresh: bound both elapsed time and work on the client.
-        if (++slices > 24) {
-            answer = FieldPath.Result.stopped(FieldPath.Status.LIMITED);
-            return;
+        if (!grid.complete()) {
+            if (++slices > 24) {
+                answer = FieldPath.Result.stopped(FieldPath.Status.LIMITED);
+                return;
+            }
+            if (!grid.capture(probe, 4096, 2_000_000L)) return;
         }
-        if (!grid.capture(probe, 4096, 2_000_000L)) return;
         var data = grid;
         var token = invalid;
-        job = CompletableFuture.supplyAsync(() -> FieldPath.search(data, token::get, 24_000, 150_000_000L), pool);
+        var replaced = superseded;
+        var through = waypoint;
+        job = CompletableFuture.supplyAsync(() -> FieldPath.search(data, through,
+            () -> token.get() || replaced.get(), 24_000, 150_000_000L), pool);
     }
 }

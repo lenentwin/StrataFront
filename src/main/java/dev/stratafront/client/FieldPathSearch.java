@@ -31,8 +31,36 @@ final class FieldPathSearch {
         return invalid.get() || originX != x || originY != y || originZ != z;
     }
 
-    void mark(int x, int y, int z) {
-        if (!invalid.get() && grid != null && grid.relevant(x, y, z)) invalid.set(true);
+    void mark(int x, int y, int z) { mark(x, y, z, false); }
+
+    /** Report only an observed removal of one of the dry floor's two required blocks. */
+    boolean mark(int x, int y, int z, boolean removed) {
+        if (invalid.get() || grid == null || !grid.relevant(x, y, z)) return false;
+        boolean supportLost = removed
+            && usesRouteColumn((px, py, pz) -> px == x && pz == z && (py == y || py - 1 == y));
+        invalid.set(true);
+        return supportLost;
+    }
+
+    boolean usesChunk(int cx, int cz) {
+        return usesRouteColumn((x, y, z) -> (x >> 4) == cx && (z >> 4) == cz);
+    }
+
+    @FunctionalInterface
+    private interface RouteColumn { boolean test(int x, int y, int z); }
+
+    private boolean usesRouteColumn(RouteColumn test) {
+        if (invalid.get() || answer == null || answer.status() != FieldPath.Status.FOUND) return false;
+        Point previous = null;
+        for (Point p : answer.steps()) {
+            int y = grid.at(p);
+            if (test.test(p.x(), y, p.z())) return true;
+            // A level diagonal depends on the two side columns, not just its endpoints.
+            if (previous != null && previous.x() != p.x() && previous.z() != p.z()
+                    && (test.test(previous.x(), y, p.z()) || test.test(p.x(), y, previous.z()))) return true;
+            previous = p;
+        }
+        return false;
     }
 
     void cancel() {

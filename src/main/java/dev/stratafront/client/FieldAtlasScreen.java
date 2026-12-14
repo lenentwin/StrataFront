@@ -18,6 +18,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
@@ -42,6 +43,13 @@ public final class FieldAtlasScreen extends Screen {
     private Button biomes, heightLayer, blocks, lineButton, pathButton;
     private Button viaButton, removeViaButton;
     private FieldPathSearch path;
+    private RoutePause routePause;
+
+    record RoutePause(String message, BlockPos origin, int distance) {
+        boolean appliesTo(BlockPos position, int renderDistance) {
+            return origin.equals(position) && distance == renderDistance;
+        }
+    }
     private FieldLine.Point lineC;
     private boolean choosingVia;
     private boolean pathMode;
@@ -140,15 +148,34 @@ public final class FieldAtlasScreen extends Screen {
     }
 
     void unloaded(int cx, int cz) {
-        if (snapshot != null && snapshot.near(cx, cz)) clearMap();
+        if (snapshot == null || !snapshot.near(cx, cz)) return;
+        if (currentPath() != null && path.usesChunk(cx, cz)) pauseRoute("path_chunk_unloaded");
+        discardMap();
     }
 
     void loaded(int cx, int cz) {
-        if (pathMode) unloaded(cx, cz);
+        // Loading can invalidate the observation, but it is not evidence of an unload.
+        if (pathMode && snapshot != null && snapshot.near(cx, cz)) discardMap();
     }
 
-    public void markFieldChange(net.minecraft.core.BlockPos pos) {
-        if (path != null) path.mark(pos.getX(), pos.getY(), pos.getZ());
+    public void markFieldChange(BlockPos pos, boolean removed) {
+        if (path == null) return;
+        boolean verifiedRemoval = removed && currentPath() != null;
+        if (path.mark(pos.getX(), pos.getY(), pos.getZ(), verifiedRemoval)) pauseRoute("path_support_changed");
+    }
+
+    private void pauseRoute(String message) {
+        routePause = new RoutePause(message, session.player().blockPosition().immutable(),
+            minecraft.options.getEffectiveRenderDistance());
+    }
+
+    private boolean hasCurrentRoutePause() {
+        return routePause != null && routePause.appliesTo(session.player().blockPosition(),
+            minecraft.options.getEffectiveRenderDistance());
+    }
+
+    private String pendingPathMessage() {
+        return hasCurrentRoutePause() ? routePause.message() : "path_wait";
     }
 
     private void cancelPath() {
@@ -157,6 +184,11 @@ public final class FieldAtlasScreen extends Screen {
     }
 
     private void clearMap() {
+        routePause = null;
+        discardMap();
+    }
+
+    private void discardMap() {
         cancelPath();
         if (raster != null || snapshot != null) minecraft.getTextureManager().release(MAP);
         raster = null;
@@ -225,15 +257,18 @@ public final class FieldAtlasScreen extends Screen {
             if (lineC != null) path.via(lineC);
             refreshIn = 0;
         }
+        if (routePause != null && !hasCurrentRoutePause()) routePause = null;
         if (path != null) path.poll();
-        if (snapshot != null && snapshot.current(view, x, z, distance) && --refreshIn > 0) return;
-        refreshIn = 10;
-        var cache = session.level().getChunkSource();
-        var next = new FieldBlocks(view, x, z, distance,
-            (cx, cz) -> FieldBlockReader.find(cache, cx, cz), pathMode ? null : lineA, pathMode ? null : lineB,
-            path == null ? null : probe -> path.refresh(probe, workers));
-        if (!next.sameAs(snapshot)) upload(view.sampleView(), next.pixels());
-        snapshot = next;
+        if (snapshot == null || !snapshot.current(view, x, z, distance) || --refreshIn <= 0) {
+            refreshIn = 10;
+            var cache = session.level().getChunkSource();
+            var next = new FieldBlocks(view, x, z, distance,
+                (cx, cz) -> FieldBlockReader.find(cache, cx, cz), pathMode ? null : lineA, pathMode ? null : lineB,
+                path == null ? null : probe -> path.refresh(probe, workers));
+            if (!next.sameAs(snapshot)) upload(view.sampleView(), next.pixels());
+            snapshot = next;
+        }
+        if (path != null && path.result() != null) routePause = null;
     }
 
     private void install(AtlasRaster.Raster next) {
@@ -273,6 +308,7 @@ public final class FieldAtlasScreen extends Screen {
     }
 
     private void clearLine() {
+        routePause = null;
         cancelPath();
         pathMode = false;
         drawingLine = false;
@@ -301,6 +337,7 @@ public final class FieldAtlasScreen extends Screen {
     private void toggleVia() {
         if (!pathMode || lineB == null) return;
         choosingVia = !choosingVia;
+        routePause = null;
         notice = null;
         updateViaButtons();
     }
@@ -308,6 +345,7 @@ public final class FieldAtlasScreen extends Screen {
     private void changeVia(FieldLine.Point point) {
         if (!pathMode || lineB == null) return;
         lineC = point;
+        routePause = null;
         if (path != null) path.via(point);
         choosingVia = false;
         notice = null;
@@ -336,6 +374,7 @@ public final class FieldAtlasScreen extends Screen {
                 selectVia(x, y);
                 return;
             }
+            routePause = null;
             cancelPath();
             lineA = lineB = lineC = null;
             updateViaButtons();
@@ -360,6 +399,7 @@ public final class FieldAtlasScreen extends Screen {
             lineB = point;
             updateViaButtons();
         }
+        routePause = null;
         notice = null;
         // Never show a stale verdict for a different pair, even within a single frame.
         refreshIn = 0;
@@ -475,6 +515,8 @@ public final class FieldAtlasScreen extends Screen {
     private FieldPath.Result currentPath() {
         if (path == null || snapshot == null) return null;
         var player = session.player();
+        if (!snapshot.current(view, player.getBlockX(), player.getBlockZ(),
+                minecraft.options.getEffectiveRenderDistance())) return null;
         return path.stale(player.getBlockX(), player.getBlockY(), player.getBlockZ()) ? null : path.result();
     }
 
@@ -483,7 +525,7 @@ public final class FieldAtlasScreen extends Screen {
         Component status = notice != null ? label(notice)
             : choosingVia ? label("via_pick")
             : lineA == null ? label("path_start") : lineB == null ? label("line_end", lineA.x(), lineA.z())
-            : route == null ? label("path_wait")
+            : route == null ? label(pendingPathMessage())
             : switch (route.status()) {
                 case TOO_FAR -> label("path_far");
                 case NONE -> label("path_none");

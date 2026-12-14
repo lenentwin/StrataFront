@@ -80,6 +80,8 @@
   "stratafront_wgo.field.path_hint": "Visible surface only · Esc resets",
   "stratafront_wgo.field.path_far": "Up to 64 per axis. Pick a closer B.",
   "stratafront_wgo.field.path_wait": "Checking a dry route…",
+  "stratafront_wgo.field.path_chunk_unloaded": "Route chunk unloaded. Rechecking…",
+  "stratafront_wgo.field.path_support_changed": "Route support changed. Rechecking…",
   "stratafront_wgo.field.path_none": "No verified route in this area.",
   "stratafront_wgo.field.path_limit": "Search limit reached. Pick a closer B.",
   "stratafront_wgo.field.path_found": "%1$s blocks · Jumps: %2$s · Drops: %3$s",

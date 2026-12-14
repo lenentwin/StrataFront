@@ -292,6 +292,7 @@ public final class AtlasScreen extends Screen {
                 rebuildWidgets();
             });
         } else {
+            var summary = AtlasEditorTools.summarize(settings, heightTier, effects.enabled());
             button(panelX, 74, half, label("presets"), () -> {
                 presetChooser = true;
                 presetPage = 0;
@@ -300,7 +301,13 @@ public final class AtlasScreen extends Screen {
                 presetStatus = Component.empty();
                 if (customPresetTab) readPresets();
                 rebuildWidgets();
-            });
+            }).setTooltip(Tooltip.create(Component.translatable(
+                "stratafront_wgo.editor.profile_summary",
+                summary.heightBlocks(), summary.minY(), summary.maxY(),
+                summary.peakBlocks(), summary.modifiedParameters(),
+                Math.round(summary.villageFrequency() * 100),
+                Math.round(summary.outpostFrequency() * 100),
+                Math.round(summary.landmarkFrequency() * 100))));
         }
         button(panelX + half + 4, 74, panelWidth - half - 4,
             Component.translatable("stratafront_wgo.editor.world_height", heightTier.height()), () -> {
@@ -348,7 +355,8 @@ public final class AtlasScreen extends Screen {
         );
         compareBtn.setTooltip(Tooltip.create(label("compare.help")));
         button(mapFooter.cancel().x(), footer, mapFooter.cancel().width(), label("cancel"), this::onClose);
-        button(panelX, footer, half, label("reset"), this::reset);
+        button(panelX, footer, half, label("reset"), this::reset)
+            .setTooltip(Tooltip.create(Component.translatable("stratafront_wgo.editor.reset_tab.help", label(tab.key()))));
         applyButton = button(panelX + half + 4, footer, panelWidth - half - 4, label("apply"), this::apply);
         int controlsX = layout.controlsX() - extra / 2;
         int controlsWidth = layout.controlsWidth() + extra;
@@ -1424,14 +1432,13 @@ public final class AtlasScreen extends Screen {
     private void reset() {
         presetHistory.invalidate();
         TerrainSettings defaults = TerrainSettings.defaults();
-        TerrainSettings updated = effects.base();
         for (AtlasParameter parameter : tab.parameters()) {
             if (parameter.inheritedFromShield(selected) || effects.locks(parameter)) continue;
             FieldKey key = fieldKey(parameter);
             drafts.remove(key);
             invalid.remove(key);
-            updated = parameter.write(updated, selected, parameter.read(defaults, selected));
         }
+        TerrainSettings updated = AtlasEditorTools.resetTab(effects.base(), defaults, tab, selected, effects);
         var next = effects.withBase(updated);
         if (tab == AtlasParameter.LOCAL_BOULDERS.tab()) next = next.inheritBoulders();
         if (!next.equals(effects)) replaceState(next);

@@ -107,6 +107,9 @@ final class MeadowMill {
     static Site nearby(long seed, ChunkPos chunk, TerrainEngine terrain, List<BoundingBox> boxes, boolean stoneMills) {
         Candidate c = candidate(seed, chunk.x(), chunk.z());
         if (Math.abs(c.cx - chunk.x()) > 1 || Math.abs(c.cz - chunk.z()) > 1) return null;
+        if (!SettlementLayouts.passesFrequency(terrain.settings().landmarkFrequency(), seed, c.cx, c.cz, SettlementLayouts.MILL_SALT)) {
+            return null;
+        }
         int x = c.cx * 16 + 8, z = c.cz * 16 + 8;
         if (terrain.surfaceBiome(x, z) != BiomeKind.MEADOW) return null;
         Design design = stoneMills && c.variant == 0 ? Design.STONE : Design.TIMBER;

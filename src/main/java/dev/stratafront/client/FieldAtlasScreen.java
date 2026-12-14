@@ -510,6 +510,7 @@ public final class FieldAtlasScreen extends Screen {
                     var grid = view.sampleView();
                     g.blit(RenderPipelines.GUI_TEXTURED, MAP, LEFT, TOP, 0, 0, view.width(), view.height(),
                         grid.width(), grid.height(), grid.width(), grid.height());
+                    drawObservedLandmarks(g, snapshot);
                 }
             } else if (raster != null && view.layer() == raster.view().layer()) drawForecast(g);
             int x = LEFT + view.mapX(player.getBlockX()), z = TOP + view.mapZ(player.getBlockZ());
@@ -588,7 +589,8 @@ public final class FieldAtlasScreen extends Screen {
     private void drawRouteProfile(GuiGraphicsExtractor g, FieldRouteProfile profile, int right, int bottom) {
         int textWidth = right - LEFT - 20;
         text(g, label("profile_title"), LEFT + 10, TOP + 10, textWidth, PAPER);
-        text(g, label("profile_distance", Math.round(profile.distance() * 10) / 10.0),
+        text(g, label("profile_metrics", Math.round(profile.distance() * 10) / 10.0,
+                profile.totalAscent(), profile.totalDescent(), profile.maxGradePercent()),
             LEFT + 10, TOP + 23, textWidth, MUTE);
         int third = textWidth / 3;
         g.text(font, "A  Y " + profile.startY(), LEFT + 10, TOP + 36, PAPER, false);
@@ -762,8 +764,25 @@ public final class FieldAtlasScreen extends Screen {
         Component name = top != null ? Component.translatable(top.translation())
             : label(hit != null || snapshot == null || snapshot.empty() ? "unknown" : "inspect");
         text(g, name, LEFT + 2, bottom + 5, posX - LEFT - 8, PAPER);
-        Component detail = top == null ? label("coverage") : label("top_y", top.y());
+        Component detail = top == null
+            ? (snapshot != null && !snapshot.observedLandmarks().isEmpty()
+                ? label("landmarks_observed", snapshot.observedLandmarks().size())
+                : label("coverage"))
+            : label("top_y", top.y());
         text(g, detail, LEFT + 2, bottom + 16, width - 16, MUTE);
+    }
+
+    private void drawObservedLandmarks(GuiGraphicsExtractor g, FieldBlocks blocks) {
+        var marks = blocks.observedLandmarks();
+        for (int i = 0; i < marks.size(); i++) {
+            var mark = marks.get(i);
+            int mx = LEFT + view.mapX(mark.x());
+            int mz = TOP + view.mapZ(mark.z());
+            if (!inside(mx, mz)) continue;
+            g.fill(mx - 3, mz - 3, mx + 4, mz + 4, INK);
+            g.fill(mx - 2, mz - 2, mx + 3, mz + 3, SUN);
+            g.fill(mx, mz, mx + 1, mz + 1, PAPER);
+        }
     }
 
     private void describeForecast(GuiGraphicsExtractor g, int mx, int my, int right, int bottom) {

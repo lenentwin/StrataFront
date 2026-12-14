@@ -157,7 +157,10 @@ public enum WorldOption {
     DRY_HOLLOWS(0),
     JUNGLE_SOIL(0),
     JUNGLE_FERNS(0),
-    LOCAL_BOULDERS(0);
+    LOCAL_BOULDERS(0),
+    VILLAGE_FREQUENCY(1.0),
+    OUTPOST_FREQUENCY(1.0),
+    LANDMARK_FREQUENCY(1.0);
 
     private final String key = name().toLowerCase(Locale.ROOT);
     private final double defaultValue;

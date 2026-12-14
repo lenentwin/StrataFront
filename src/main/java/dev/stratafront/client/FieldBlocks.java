@@ -1,6 +1,8 @@
 package dev.stratafront.client;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -10,6 +12,8 @@ import java.util.function.Consumer;
 final class FieldBlocks {
     record Top(int y, String translation, int rgb) {}
     record Hit(int x, int z, Top top) {}
+    enum LandmarkKind { BELL, CHEST, BED, LANTERN }
+    record ObservedLandmark(int x, int y, int z, LandmarkKind kind) {}
     interface Columns {
         Top get(int x, int z);
         default int walkY(int x, int z) { return FieldPath.BLOCKED; }
@@ -24,6 +28,7 @@ final class FieldBlocks {
     private final Top[] tops;
     private final boolean empty;
     private final FieldLine line;
+    private List<ObservedLandmark> landmarks;
 
     FieldBlocks(FieldAtlasView view, int playerX, int playerZ, int distance, Loaded cache) {
         this(view, playerX, playerZ, distance, cache, null, null);
@@ -92,6 +97,55 @@ final class FieldBlocks {
     FieldLine line() { return line; }
 
     boolean empty() { return empty; }
+
+    /**
+     * Detects visible settlement/landmark markers strictly from already-observed {@link #tops} cells in this snapshot.
+     * Never triggers chunk loading or external cache lookups (N092).
+     */
+    List<ObservedLandmark> observedLandmarks() {
+        if (landmarks != null) return landmarks;
+        if (empty) {
+            landmarks = List.of();
+            return landmarks;
+        }
+        var found = new ArrayList<ObservedLandmark>();
+        int w = grid.width(), h = grid.height();
+        for (int j = 0; j < h; j++) {
+            int row = j * w;
+            int bz = grid.blockZ(j + 0.5);
+            for (int i = 0; i < w; i++) {
+                Top top = tops[row + i];
+                if (top == null || top.translation() == null) continue;
+                LandmarkKind kind = classifyLandmark(top.translation());
+                if (kind == null) continue;
+                int bx = grid.blockX(i + 0.5);
+                boolean merged = false;
+                for (int k = 0; k < found.size(); k++) {
+                    ObservedLandmark prev = found.get(k);
+                    if (Math.abs(prev.x() - bx) <= 12 && Math.abs(prev.z() - bz) <= 12) {
+                        if (kind.ordinal() < prev.kind().ordinal()) {
+                            found.set(k, new ObservedLandmark(bx, top.y(), bz, kind));
+                        }
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged) {
+                    found.add(new ObservedLandmark(bx, top.y(), bz, kind));
+                }
+            }
+        }
+        landmarks = List.copyOf(found);
+        return landmarks;
+    }
+
+    private static LandmarkKind classifyLandmark(String translation) {
+        if ("block.minecraft.bell".equals(translation)) return LandmarkKind.BELL;
+        if ("block.minecraft.chest".equals(translation)) return LandmarkKind.CHEST;
+        if (translation.startsWith("block.minecraft.") && translation.endsWith("_bed")) return LandmarkKind.BED;
+        if ("block.minecraft.lantern".equals(translation)) return LandmarkKind.LANTERN;
+        return null;
+    }
 
     boolean near(int chunkX, int chunkZ) {
         return Math.abs(chunkX - cx) <= radius && Math.abs(chunkZ - cz) <= radius;

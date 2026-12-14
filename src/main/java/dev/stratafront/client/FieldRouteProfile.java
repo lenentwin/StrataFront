@@ -9,6 +9,8 @@ record FieldRouteProfile(FieldPath.Result route, List<Sample> samples, int viaIn
     private static final int MAX_NODES = 513;
 
     record Sample(double distance, int y) {}
+    record GapSample(double distance, int y, boolean verified) {}
+    record Segment(int startIndex, int endIndex, boolean verified) {}
 
     FieldRouteProfile {
         samples = List.copyOf(samples);
@@ -44,12 +46,100 @@ record FieldRouteProfile(FieldPath.Result route, List<Sample> samples, int viaIn
         return new FieldRouteProfile(route, result, c, min, max);
     }
 
+    /**
+     * Captures a bounded profile over arbitrary consecutive points, marking missing/blocked supports as explicit
+     * unverified gaps instead of fabricating a continuous bridge (N097).
+     */
+    static List<GapSample> captureWithGaps(List<FieldLine.Point> points, ToIntFunction<FieldLine.Point> floor) {
+        if (points == null || points.size() < 2 || points.size() > MAX_NODES) return List.of();
+        var result = new ArrayList<GapSample>(points.size());
+        double along = 0;
+        FieldLine.Point previous = null;
+        for (FieldLine.Point point : points) {
+            if (previous != null) {
+                along += Math.hypot((double) point.x() - previous.x(), (double) point.z() - previous.z());
+            }
+            int y = floor.applyAsInt(point);
+            boolean verified = y != FieldPath.BLOCKED;
+            result.add(new GapSample(along, verified ? y : FieldPath.BLOCKED, verified));
+            previous = point;
+        }
+        return List.copyOf(result);
+    }
+
+    /** Splits a gap-aware sample list into contiguous verified and unverified runs (N097). */
+    static List<Segment> segmentGaps(List<GapSample> points) {
+        if (points == null || points.isEmpty()) return List.of();
+        var segments = new ArrayList<Segment>();
+        int start = 0;
+        boolean state = points.getFirst().verified();
+        for (int i = 1; i < points.size(); i++) {
+            if (points.get(i).verified() != state) {
+                segments.add(new Segment(start, i - 1, state));
+                start = i;
+                state = points.get(i).verified();
+            }
+        }
+        segments.add(new Segment(start, points.size() - 1, state));
+        return List.copyOf(segments);
+    }
+
     boolean current(FieldPath.Result result) { return route == result; }
     boolean hasVia() { return viaIndex >= 0; }
     int startY() { return samples.getFirst().y(); }
     int finishY() { return samples.getLast().y(); }
     int viaY() { return samples.get(viaIndex).y(); }
     double distance() { return samples.getLast().distance(); }
+
+    /** Cumulative upward elevation gain across the verified route (N095). */
+    int totalAscent() {
+        int sum = 0;
+        for (int i = 1; i < samples.size(); i++) {
+            int dy = samples.get(i).y() - samples.get(i - 1).y();
+            if (dy > 0) sum += dy;
+        }
+        return sum;
+    }
+
+    /** Cumulative downward elevation loss across the verified route (N095). */
+    int totalDescent() {
+        int sum = 0;
+        for (int i = 1; i < samples.size(); i++) {
+            int dy = samples.get(i - 1).y() - samples.get(i).y();
+            if (dy > 0) sum += dy;
+        }
+        return sum;
+    }
+
+    /** Largest single-step climb along the route (N095). */
+    int maxStepRise() {
+        int best = 0;
+        for (int i = 1; i < samples.size(); i++) {
+            best = Math.max(best, samples.get(i).y() - samples.get(i - 1).y());
+        }
+        return best;
+    }
+
+    /** Largest single-step drop along the route (N095). */
+    int maxStepDrop() {
+        int best = 0;
+        for (int i = 1; i < samples.size(); i++) {
+            best = Math.max(best, samples.get(i - 1).y() - samples.get(i).y());
+        }
+        return best;
+    }
+
+    /** Steepest step grade in percent (100 * |dy| / ds), rounded to integer percent (N095). */
+    int maxGradePercent() {
+        double best = 0.0;
+        for (int i = 1; i < samples.size(); i++) {
+            double ds = samples.get(i).distance() - samples.get(i - 1).distance();
+            if (ds <= 1.0e-9) continue;
+            double grade = Math.abs(samples.get(i).y() - samples.get(i - 1).y()) / ds * 100.0;
+            if (grade > best) best = grade;
+        }
+        return (int) Math.round(best);
+    }
 
     int x(Sample point, int left, int right) {
         return left + (int) Math.round((right - left) * point.distance() / distance());

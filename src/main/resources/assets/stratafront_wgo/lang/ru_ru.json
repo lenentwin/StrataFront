@@ -786,5 +786,18 @@
   "stratafront_wgo.editor.orographic_moisture": "Перенос влаги",
   "stratafront_wgo.editor.orographic_moisture.help": "От 0 до 1. Западные ветры приносят влагу с океана. На наветренных склонах лес гуще, за хребтами суше. При 0 сохраняется прежний климат.",
   "stratafront_wgo.editor.fjord_frequency": "Частота фьордов",
-  "stratafront_wgo.editor.fjord_frequency.help": "От 0 до 1. Вероятность поиска ледниковой долины на острове. Требуется горный выход к морю, масштаб от 0,25 и нулевое заполнение сушей. При 0 фьорды отключены."
+  "stratafront_wgo.editor.fjord_frequency.help": "От 0 до 1. Вероятность поиска ледниковой долины на острове. Требуется горный выход к морю, масштаб от 0,25 и нулевое заполнение сушей. При 0 фьорды отключены.",
+  "stratafront_wgo.editor.village_frequency": "Частота деревень",
+  "stratafront_wgo.editor.village_frequency.search_alias": "Поселения, деревни, джунгли, террасы",
+  "stratafront_wgo.editor.village_frequency.help": "От 0 до 1. Регулирует появление фирменных биомных и джунглевых деревень, не меняя рельеф, аванпосты и ориентиры. При 0 фирменные деревни отключены.",
+  "stratafront_wgo.editor.outpost_frequency": "Частота аванпостов",
+  "stratafront_wgo.editor.outpost_frequency.search_alias": "Разбойники, аванпосты, дозоры, башни",
+  "stratafront_wgo.editor.outpost_frequency.help": "От 0 до 1. Регулирует появление фирменных аванпостов разбойников, не меняя рельеф, деревни и ориентиры. При 0 фирменные аванпосты отключены.",
+  "stratafront_wgo.editor.landmark_frequency": "Частота ориентиров",
+  "stratafront_wgo.editor.landmark_frequency.search_alias": "Мельницы, землянки, переправы, караван-сарай",
+  "stratafront_wgo.editor.landmark_frequency.help": "От 0 до 1. Регулирует появление отдельных ориентиров (мельницы, землянки, старая переправа, караван-сарай), не меняя рельеф и деревни. При 0 ориентиры отключены.",
+  "stratafront_wgo.editor.profile_summary": "Высота %1$s (%2$s..%3$s) · Пики ~%4$s · Правок: %5$s · Деревни %6$s%% · Аванпосты %7$s%% · Ориентиры %8$s%%",
+  "stratafront_wgo.editor.reset_tab.help": "Сбросить к значениям по умолчанию только вкладку «%s». Остальные вкладки не изменятся.",
+  "stratafront_wgo.field.profile_metrics": "%1$s бл. · ↑%2$s ↓%3$s · уклон до %4$s%%",
+  "stratafront_wgo.field.landmarks_observed": "Ориентиров в кадре: %s · Только загруженный верх"
 }

@@ -306,6 +306,48 @@ public final class StrataGenerator extends ChunkGenerator {
                     HillHome.protectClearance(region, chunk.getPos(), hill);
                 }
             }
+            LandmarkSite ferry = LandmarkSite.nearbyFerry(seed, chunk.getPos(), terrain);
+            if (ferry != null && !LandmarkPlacer.conflicts(ferry, structureBoxes)) {
+                if (ferry.ownerCx() == chunk.getPos().x() && ferry.ownerCz() == chunk.getPos().z()) {
+                    BoundingBox placed = LandmarkPlacer.place(region, chunk.getPos(), ferry, structureBoxes);
+                    if (placed != null) {
+                        structureBoxes = new ArrayList<>(structureBoxes);
+                        structureBoxes.add(placed);
+                    }
+                } else {
+                    structureBoxes = new ArrayList<>(structureBoxes);
+                    structureBoxes.add(ferry.bounds());
+                    LandmarkPlacer.protectClearance(region, chunk.getPos(), ferry);
+                }
+            }
+            LandmarkSite caravanserai = LandmarkSite.nearbyCaravanserai(seed, chunk.getPos(), terrain);
+            if (caravanserai != null && !LandmarkPlacer.conflicts(caravanserai, structureBoxes)) {
+                if (caravanserai.ownerCx() == chunk.getPos().x() && caravanserai.ownerCz() == chunk.getPos().z()) {
+                    BoundingBox placed = LandmarkPlacer.place(region, chunk.getPos(), caravanserai, structureBoxes);
+                    if (placed != null) {
+                        structureBoxes = new ArrayList<>(structureBoxes);
+                        structureBoxes.add(placed);
+                    }
+                } else {
+                    structureBoxes = new ArrayList<>(structureBoxes);
+                    structureBoxes.add(caravanserai.bounds());
+                    LandmarkPlacer.protectClearance(region, chunk.getPos(), caravanserai);
+                }
+            }
+            JungleSettlement.Site jungle = JungleSettlement.nearby(seed, chunk.getPos(), terrain);
+            if (jungle != null && !JungleSettlement.conflicts(jungle, structureBoxes)) {
+                if (jungle.ownerCx() == chunk.getPos().x() && jungle.ownerCz() == chunk.getPos().z()) {
+                    BoundingBox placed = JungleSettlement.place(region, chunk.getPos(), jungle, structureBoxes);
+                    if (placed != null) {
+                        structureBoxes = new ArrayList<>(structureBoxes);
+                        structureBoxes.add(placed);
+                    }
+                } else {
+                    structureBoxes = new ArrayList<>(structureBoxes);
+                    structureBoxes.add(jungle.bounds());
+                    JungleSettlement.protectClearance(region, chunk.getPos(), jungle);
+                }
+            }
         }
         ForestDecorator.place(chunk, terrain, seed, structureBoxes);
         AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);

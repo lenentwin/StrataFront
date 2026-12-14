@@ -329,7 +329,7 @@ public final class ForestDecorator {
             BoundingBox b = boxes.get(i);
             if (StructurePlacementRules.withinBox(
                 b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ(),
-                x, y, z, 5, 6, 10)) {
+                x, y, z, 7, 6, 10)) {
                 return true;
             }
         }
@@ -342,7 +342,7 @@ public final class ForestDecorator {
             BoundingBox b = boxes.get(i);
             if (StructurePlacementRules.withinBox(
                 b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ(),
-                x, y, z, 1, 1, 1)) {
+                x, y, z, 2, 1, 1)) {
                 return true;
             }
         }

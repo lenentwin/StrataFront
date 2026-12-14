@@ -16,6 +16,9 @@ record HillSite(int x, int y, int z, int turn) {
         Random random = new Random(seed + gi * 341873128712L + gj * 132897987541L + 1643089);
         if (Math.floorMod(cx, GRID) != 1 + random.nextInt(GRID - 2)
             || Math.floorMod(cz, GRID) != 1 + random.nextInt(GRID - 2)) return null;
+        if (!SettlementLayouts.passesFrequency(terrain.settings().landmarkFrequency(), seed, cx, cz, SettlementLayouts.HILL_SALT)) {
+            return null;
+        }
         return findAt(cx, cz, terrain);
     }
 
@@ -27,6 +30,9 @@ record HillSite(int x, int y, int z, int turn) {
         int cx = gi * GRID + 1 + random.nextInt(GRID - 2);
         int cz = gj * GRID + 1 + random.nextInt(GRID - 2);
         if (Math.abs(cx - chunk.x()) > 1 || Math.abs(cz - chunk.z()) > 1) return null;
+        if (!SettlementLayouts.passesFrequency(terrain.settings().landmarkFrequency(), seed, cx, cz, SettlementLayouts.HILL_SALT)) {
+            return null;
+        }
         return findAt(cx, cz, terrain);
     }
 

@@ -5,6 +5,7 @@ import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WorldBounds;
 import dev.stratafront.world.StrataGenerator;
 import java.util.UUID;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingContext;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
@@ -26,6 +27,11 @@ final class FieldAtlas {
         open = KeyMappingHelper.registerKeyMapping(
             new KeyMapping("key.stratafront_wgo.field_atlas", InputConstants.KEY_M, KeyMapping.Category.GAMEPLAY),
             KeyMappingContext.IN_GAME);
+        ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level == level && mc.gui.screen() instanceof FieldAtlasScreen atlas)
+                atlas.unloaded(chunk.getPos().x(), chunk.getPos().z());
+        });
     }
 
     static void tick(Minecraft mc, boolean captureActive) {

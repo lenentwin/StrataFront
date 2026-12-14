@@ -20,7 +20,7 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
-/** Read-only, session-bound map. The marker is real; all terrain here is a prediction. */
+/** Read-only, session-bound map. Forecasts and client observations never share a frame. */
 final class FieldAtlasScreen extends Screen {
     private static final Identifier MAP = Stratafront.id("field_atlas");
     private static final int PAPER = 0xfff0ecdd, MUTE = 0xffb7c8bb, SUN = 0xffffce72;
@@ -38,7 +38,10 @@ final class FieldAtlasScreen extends Screen {
     private long scheduled = -1, startAt;
     private boolean closed, failed, dragging;
     private double dragX, dragY;
-    private Button biomes, heightLayer;
+    private Button biomes, heightLayer, blocks;
+    private FieldBlocks snapshot;
+    private boolean showingBlocks;
+    private int refreshIn;
 
     FieldAtlasScreen(FieldAtlas.Session session, FieldAtlasView.Source source) {
         super(label("forecast"));
@@ -56,14 +59,18 @@ final class FieldAtlasScreen extends Screen {
 
         int right = width - LEFT;
         addButton(right - 18, 18, Component.literal("×"), "close", this::onClose);
-        int home = right - 22 - font.width(label("center")) - 16;
+        int padding = width < 400 ? 10 : 14;
+        int home = right - 22 - font.width(label("center")) - padding;
         addButton(home, right - 22 - home, label("center"), "center_help",
             () -> change(view.center(player.getBlockX(), player.getBlockZ())));
-        int size = 14 + Math.max(font.width(label("biomes")), font.width(label("height")));
-        heightLayer = addButton(home - size - 5, size, label("height"), "height_help",
-            () -> change(view.layer(AtlasRaster.Layer.HEIGHT)));
-        biomes = addButton(home - size * 2 - 7, size, label("biomes"), "biomes_help",
-            () -> change(view.layer(AtlasRaster.Layer.BIOMES)));
+        int blockWidth = font.width(label("blocks")) + padding;
+        int heightWidth = font.width(label("height")) + padding;
+        int biomeWidth = font.width(label("biomes")) + padding;
+        blocks = addButton(home - blockWidth - 5, blockWidth, label("blocks"), "blocks_help", this::showBlocks);
+        heightLayer = addButton(blocks.getX() - heightWidth - 2, heightWidth, label("height"), "height_help",
+            () -> showForecast(AtlasRaster.Layer.HEIGHT));
+        biomes = addButton(heightLayer.getX() - biomeWidth - 2, biomeWidth, label("biomes"), "biomes_help",
+            () -> showForecast(AtlasRaster.Layer.BIOMES));
         updateLayers();
         request(0);
     }
@@ -74,8 +81,42 @@ final class FieldAtlasScreen extends Screen {
     }
 
     private void updateLayers() {
-        biomes.active = view.layer() != AtlasRaster.Layer.BIOMES;
-        heightLayer.active = view.layer() != AtlasRaster.Layer.HEIGHT;
+        biomes.active = showingBlocks || view.layer() != AtlasRaster.Layer.BIOMES;
+        heightLayer.active = showingBlocks || view.layer() != AtlasRaster.Layer.HEIGHT;
+        blocks.active = !showingBlocks;
+    }
+
+    private void showBlocks() {
+        if (closed || showingBlocks) return;
+        showingBlocks = true;
+        clearMap();
+        // Keep the focus (even if it is far away), but make nearby individual blocks legible.
+        view = new FieldAtlasView(view.x(), view.z(), Math.min(view.span(), 160),
+            view.width(), view.height(), view.layer());
+        updateLayers();
+        request(0);
+    }
+
+    private void showForecast(AtlasRaster.Layer layer) {
+        if (!showingBlocks) {
+            change(view.layer(layer));
+            return;
+        }
+        showingBlocks = false;
+        clearMap();
+        view = view.layer(layer);
+        updateLayers();
+        request(0);
+    }
+
+    void unloaded(int cx, int cz) {
+        if (snapshot != null && snapshot.near(cx, cz)) clearMap();
+    }
+
+    private void clearMap() {
+        if (raster != null || snapshot != null) minecraft.getTextureManager().release(MAP);
+        raster = null;
+        snapshot = null;
     }
 
     private void change(FieldAtlasView next) {
@@ -87,6 +128,7 @@ final class FieldAtlasScreen extends Screen {
 
     private void request(long delay) {
         revision.incrementAndGet();
+        if (showingBlocks) clearMap();
         startAt = System.nanoTime() + delay;
         failed = false;
     }
@@ -108,6 +150,10 @@ final class FieldAtlasScreen extends Screen {
             }
             pending = null;
         }
+        if (showingBlocks) {
+            readBlocks();
+            return;
+        }
         if (pending != null || scheduled == current || dragging || System.nanoTime() < startAt) return;
         if (engine == null) engine = source.engine();
         scheduled = current;
@@ -124,14 +170,31 @@ final class FieldAtlasScreen extends Screen {
         }, workers);
     }
 
+    private void readBlocks() {
+        var player = session.player();
+        int x = player.getBlockX(), z = player.getBlockZ();
+        int distance = minecraft.options.getEffectiveRenderDistance();
+        if (snapshot != null && snapshot.current(view, x, z, distance) && --refreshIn > 0) return;
+        refreshIn = 10;
+        var cache = session.level().getChunkSource();
+        var next = new FieldBlocks(view, x, z, distance, (cx, cz) -> FieldBlockReader.find(cache, cx, cz));
+        if (next.sameAs(snapshot)) return;
+        upload(view.sampleView(), next.pixels());
+        snapshot = next;
+    }
+
     private void install(AtlasRaster.Raster next) {
-        int w = next.view().width(), h = next.view().height();
+        upload(next.view(), next.pixels());
+        raster = next;
+    }
+
+    private void upload(AtlasRaster.View grid, int[] colors) {
+        int w = grid.width(), h = grid.height();
         NativeImage pixels = new NativeImage(w, h, false);
         for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) pixels.setPixel(x, y, next.pixels()[y * w + x]);
+            for (int x = 0; x < w; x++) pixels.setPixel(x, y, colors[y * w + x]);
         }
         minecraft.getTextureManager().register(MAP, new DynamicTexture(() -> "StrataFront field atlas", pixels));
-        raster = next;
     }
 
     private boolean inside(double x, double y) {
@@ -194,14 +257,45 @@ final class FieldAtlasScreen extends Screen {
         g.enableScissor(LEFT, TOP, right, bottom);
         // Keep only the georeferenced overlap during a drag/zoom. Never label an old texel
         // as a new hit, or render an old session, layer or displaced center as current.
-        if (raster != null && view.layer() == raster.view().layer()) drawForecast(g);
+        if (showingBlocks) {
+            if (snapshot != null) {
+                var grid = view.sampleView();
+                g.blit(RenderPipelines.GUI_TEXTURED, MAP, LEFT, TOP, 0, 0, view.width(), view.height(),
+                    grid.width(), grid.height(), grid.width(), grid.height());
+            }
+        } else if (raster != null && view.layer() == raster.view().layer()) drawForecast(g);
         var player = session.player();
         int x = LEFT + view.mapX(player.getBlockX()), z = TOP + view.mapZ(player.getBlockZ());
         if (inside(x, z)) drawPlayer(g, x, z);
         drawCompassAndScale(g, bottom);
         g.disableScissor();
 
-        text(g, title, LEFT + 2, 10, biomes.getX() - LEFT - 6, PAPER);
+        int space = biomes.getX() - LEFT - 6;
+        Component heading = showingBlocks ? label("top") : title;
+        if (font.width(heading) > space) heading = label(showingBlocks ? "observed" : "prediction");
+        text(g, heading, LEFT + 2, 10, space, PAPER);
+        if (showingBlocks) describeBlock(g, mx, my, right, bottom);
+        else describeForecast(g, mx, my, right, bottom);
+        g.fill(LEFT, bottom + 28, right, bottom + 29, EDGE);
+        text(g, label("player", player.getBlockX(), player.getBlockY(), player.getBlockZ()),
+            LEFT + 2, bottom + 33, width - 16, SUN);
+        super.extractRenderState(g, mx, my, delta);
+    }
+
+    private void describeBlock(GuiGraphicsExtractor g, int mx, int my, int right, int bottom) {
+        var hit = snapshot == null ? null : snapshot.pick(view, mx - LEFT, my - TOP);
+        var top = hit == null ? null : hit.top();
+        String pos = hit == null ? "" : "X " + hit.x() + "   Z " + hit.z();
+        int posX = right - font.width(pos) - 2;
+        g.text(font, pos, posX, bottom + 5, MUTE, false);
+        Component name = top != null ? Component.translatable(top.translation())
+            : label(hit != null || snapshot == null || snapshot.empty() ? "unknown" : "inspect");
+        text(g, name, LEFT + 2, bottom + 5, posX - LEFT - 8, PAPER);
+        Component detail = top == null ? label("coverage") : label("top_y", top.y());
+        text(g, detail, LEFT + 2, bottom + 16, width - 16, MUTE);
+    }
+
+    private void describeForecast(GuiGraphicsExtractor g, int mx, int my, int right, int bottom) {
         var hit = view.pick(raster, mx - LEFT, my - TOP);
         boolean ready = raster != null && view.sampleView().equals(raster.view());
         if (failed || !ready || hit == null) {
@@ -219,10 +313,6 @@ final class FieldAtlasScreen extends Screen {
             if (c.waterLevel() > c.height()) ground = ground.copy().append("    ").append(label("water", c.waterLevel()));
             text(g, ground, LEFT + 2, y + 11, width - 16, MUTE);
         }
-        g.fill(LEFT, bottom + 28, right, bottom + 29, EDGE);
-        text(g, label("player", player.getBlockX(), player.getBlockY(), player.getBlockZ()),
-            LEFT + 2, bottom + 33, width - 16, SUN);
-        super.extractRenderState(g, mx, my, delta);
     }
 
     private void drawForecast(GuiGraphicsExtractor g) {
@@ -273,10 +363,9 @@ final class FieldAtlasScreen extends Screen {
         closed = true;
         revision.incrementAndGet();
         workers.shutdownNow();
-        if (raster != null) minecraft.getTextureManager().release(MAP);
+        clearMap();
         source = null;
         engine = null;
-        raster = null;
         pending = null;
     }
 }

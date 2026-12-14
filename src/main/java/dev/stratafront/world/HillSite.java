@@ -3,16 +3,34 @@ package dev.stratafront.world;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
 import java.util.Random;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 /** A single 16 by 15 house inside its owner chunk, with the path facing downhill. */
 record HillSite(int x, int y, int z, int turn) {
     static final int GRID = 6;
 
     static HillSite find(long seed, int cx, int cz, TerrainEngine terrain) {
-        Random random = new Random(seed + Math.floorDiv(cx, GRID) * 341873128712L
-            + Math.floorDiv(cz, GRID) * 132897987541L + 1643089);
+        int gi = Math.floorDiv(cx, GRID), gj = Math.floorDiv(cz, GRID);
+        Random random = new Random(seed + gi * 341873128712L + gj * 132897987541L + 1643089);
         if (Math.floorMod(cx, GRID) != 1 + random.nextInt(GRID - 2)
             || Math.floorMod(cz, GRID) != 1 + random.nextInt(GRID - 2)) return null;
+        return findAt(cx, cz, terrain);
+    }
+
+    // Candidates stay inside a 1..4 margin of each 6x6 cell, so every chunk in a site's
+    // 3x3 neighbourhood shares the same grid cell and resolves the exact same HillSite.
+    static HillSite nearby(long seed, ChunkPos chunk, TerrainEngine terrain) {
+        int gi = Math.floorDiv(chunk.x(), GRID), gj = Math.floorDiv(chunk.z(), GRID);
+        Random random = new Random(seed + gi * 341873128712L + gj * 132897987541L + 1643089);
+        int cx = gi * GRID + 1 + random.nextInt(GRID - 2);
+        int cz = gj * GRID + 1 + random.nextInt(GRID - 2);
+        if (Math.abs(cx - chunk.x()) > 1 || Math.abs(cz - chunk.z()) > 1) return null;
+        return findAt(cx, cz, terrain);
+    }
+
+    private static HillSite findAt(int cx, int cz, TerrainEngine terrain) {
         int x = cx * 16 + 8, z = cz * 16 + 8;
         BiomeKind biome = terrain.surfaceBiome(x, z);
         if (biome != BiomeKind.PLAINS && biome != BiomeKind.MEADOW && biome != BiomeKind.FOREST
@@ -32,6 +50,20 @@ record HillSite(int x, int y, int z, int turn) {
             if (site.fits(terrain, grade)) return new HillSite(site.x, grade + 1, site.z, turn);
         }
         return null;
+    }
+
+    int chunkX() { return x >> 4; }
+
+    int chunkZ() { return z >> 4; }
+
+    BlockPos offset(int u, int dy, int v) {
+        int dx = switch (turn) { case 0 -> u; case 1 -> -v; case 2 -> -u; default -> v; };
+        int dz = switch (turn) { case 0 -> v; case 1 -> u; case 2 -> -v; default -> -u; };
+        return new BlockPos(x + dx, y + dy, z + dz);
+    }
+
+    BoundingBox bounds() {
+        return BoundingBox.fromCorners(offset(-8, -1, -8), offset(7, 8, 6));
     }
 
     private boolean fits(TerrainEngine terrain, int grade) {

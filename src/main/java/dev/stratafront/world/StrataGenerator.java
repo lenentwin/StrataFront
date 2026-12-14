@@ -292,11 +292,19 @@ public final class StrataGenerator extends ChunkGenerator {
             structureBoxes.add(mill.bounds());
         }
         if (settlementLayouts && structures.shouldGenerateStructures() && level instanceof WorldGenRegion region) {
-            HillSite hill = HillSite.find(seed, chunk.getPos().x(), chunk.getPos().z(), terrain);
-            BoundingBox home = HillHome.place(region, hill, structureBoxes);
-            if (home != null) {
-                structureBoxes = new ArrayList<>(structureBoxes);
-                structureBoxes.add(home);
+            HillSite hill = HillSite.nearby(seed, chunk.getPos(), terrain);
+            if (hill != null && !HillHome.conflicts(hill, structureBoxes)) {
+                if (hill.chunkX() == chunk.getPos().x() && hill.chunkZ() == chunk.getPos().z()) {
+                    BoundingBox home = HillHome.place(region, hill, structureBoxes);
+                    if (home != null) {
+                        structureBoxes = new ArrayList<>(structureBoxes);
+                        structureBoxes.add(home);
+                    }
+                } else {
+                    structureBoxes = new ArrayList<>(structureBoxes);
+                    structureBoxes.add(hill.bounds());
+                    HillHome.protectClearance(region, chunk.getPos(), hill);
+                }
             }
         }
         ForestDecorator.place(chunk, terrain, seed, structureBoxes);

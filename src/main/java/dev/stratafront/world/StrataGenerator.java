@@ -69,7 +69,8 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 public final class StrataGenerator extends ChunkGenerator {
     public static final MapCodec<StrataGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
         StrataBiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.source),
-        com.mojang.serialization.Codec.BOOL.optionalFieldOf("meadow_mills", false).forGetter(g -> g.meadowMills)
+        com.mojang.serialization.Codec.BOOL.optionalFieldOf("meadow_mills", false).forGetter(g -> g.meadowMills),
+        com.mojang.serialization.Codec.BOOL.optionalFieldOf("stone_mills", false).forGetter(g -> g.stoneMills)
     ).apply(instance, StrataGenerator::new));
 
     private static final Strategy<BlockState> BLOCK_PALETTE = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
@@ -77,6 +78,7 @@ public final class StrataGenerator extends ChunkGenerator {
     private static final ThreadLocal<SectionFillScratch> SECTION_SCRATCH = ThreadLocal.withInitial(SectionFillScratch::new);
     private final StrataBiomeSource source;
     private final boolean meadowMills;
+    private final boolean stoneMills;
 
     private static final class SectionFillScratch {
         final BlockState[] palette = new BlockState[16];
@@ -84,12 +86,13 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     public StrataGenerator(StrataBiomeSource source) {
-        this(source, false);
+        this(source, false, false);
     }
 
-    private StrataGenerator(StrataBiomeSource source, boolean meadowMills) {
+    private StrataGenerator(StrataBiomeSource source, boolean meadowMills, boolean stoneMills) {
         super(source, new VanillaDecoration()::get);
         this.meadowMills = meadowMills;
+        this.stoneMills = stoneMills;
         this.source = source;
     }
 
@@ -102,7 +105,7 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     public StrataGenerator withSettings(TerrainSettings updated) {
-        return new StrataGenerator(source.withSettings(updated), meadowMills);
+        return new StrataGenerator(source.withSettings(updated), meadowMills, stoneMills);
     }
 
     @Override
@@ -273,7 +276,7 @@ public final class StrataGenerator extends ChunkGenerator {
         TerrainEngine terrain = source.terrain(seed);
         List<BoundingBox> structureBoxes = collectSurfaceStructureBoxes(level, chunk, structures);
         MeadowMill.Site mill = meadowMills && structures.shouldGenerateStructures() && level instanceof WorldGenRegion
-            ? MeadowMill.nearby(seed, chunk.getPos(), terrain, structureBoxes) : null;
+            ? MeadowMill.nearby(seed, chunk.getPos(), terrain, structureBoxes, stoneMills) : null;
         if (mill != null) {
             structureBoxes = new ArrayList<>(structureBoxes);
             structureBoxes.add(mill.bounds());

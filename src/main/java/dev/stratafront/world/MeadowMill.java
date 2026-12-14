@@ -51,13 +51,28 @@ final class MeadowMill {
     private record Cell(BlockPos offset, BlockState state) {}
     private record Write(BlockPos pos, BlockState state) {}
 
-    private static class Plan {
-        static final List<Cell> CELLS = load();
+    enum Design {
+        TIMBER(12, 12, -6, new BlockPos(-2, 0, -1), Blocks.BARREL),
+        STONE(13, 14, -7, new BlockPos(-7, 7, -3), Blocks.DARK_OAK_LOG);
+
+        final int radius;
+        final BlockPos door;
+        final BlockPos marker;
+        final Block markerBlock;
+        final List<Cell> cells;
+
+        Design(int number, int radius, int doorX, BlockPos marker, Block markerBlock) {
+            this.radius = radius;
+            this.door = new BlockPos(doorX, 0, -1);
+            this.marker = marker;
+            this.markerBlock = markerBlock;
+            this.cells = load(number);
+        }
 
         // Null denotes a required natural soil/support block. The spring goes in last.
-        private static List<Cell> load() {
+        private static List<Cell> load(int number) {
             List<Cell> cells = new ArrayList<>();
-            var stream = Objects.requireNonNull(MeadowMill.class.getResourceAsStream("/stratafront_wgo/mill12.txt"));
+            var stream = Objects.requireNonNull(MeadowMill.class.getResourceAsStream("/stratafront_wgo/mill" + number + ".txt"));
             try (var reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
                 for (String line; (line = reader.readLine()) != null;) {
                     String[] v = line.split(" ");
@@ -79,27 +94,31 @@ final class MeadowMill {
         }
     }
 
-    record Site(BlockPos origin, Rotation rotation) {
+    record Site(BlockPos origin, Rotation rotation, Design design) {
         BoundingBox bounds() {
             int x = origin.getX(), y = origin.getY(), z = origin.getZ();
-            return new BoundingBox(x - 12, y - 2, z - 12, x + 12, y + TOP, z + 12);
+            int r = design.radius;
+            return new BoundingBox(x - r, y - 2, z - r, x + r, y + TOP, z + r);
         }
     }
 
     // Every affected chunk reserves the same space before its own trees and clutter.
     // Candidate centres are at least three chunks apart, so at most one can overlap.
-    static Site nearby(long seed, ChunkPos chunk, TerrainEngine terrain, List<BoundingBox> boxes) {
+    static Site nearby(long seed, ChunkPos chunk, TerrainEngine terrain, List<BoundingBox> boxes, boolean stoneMills) {
         Candidate c = candidate(seed, chunk.x(), chunk.z());
         if (Math.abs(c.cx - chunk.x()) > 1 || Math.abs(c.cz - chunk.z()) > 1) return null;
-        return survey(c.cx * 16 + 8, c.cz * 16 + 8, c.turn, terrain, boxes);
+        int x = c.cx * 16 + 8, z = c.cz * 16 + 8;
+        if (terrain.surfaceBiome(x, z) != BiomeKind.MEADOW) return null;
+        Design design = stoneMills && c.variant == 0 ? Design.STONE : Design.TIMBER;
+        return survey(x, z, c.turn, terrain, boxes, design);
     }
 
-    private static Site survey(int x, int z, int turn, TerrainEngine terrain, List<BoundingBox> boxes) {
-        if (terrain.surfaceBiome(x, z) != BiomeKind.MEADOW) return null;
-        for (var box : boxes) if (box.intersects(x - 13, z - 13, x + 13, z + 13)) return null;
+    private static Site survey(int x, int z, int turn, TerrainEngine terrain, List<BoundingBox> boxes, Design design) {
+        int margin = design.radius + 1;
+        for (var box : boxes) if (box.intersects(x - margin, z - margin, x + margin, z + margin)) return null;
         Rotation rotation = Rotation.values()[turn];
         int low = Integer.MAX_VALUE, high = Integer.MIN_VALUE;
-        for (Cell cell : Plan.CELLS) {
+        for (Cell cell : design.cells) {
             if (cell.offset.getY() != -1) continue;
             var point = cell.offset.rotate(rotation);
             var col = terrain.sample(x + point.getX(), z + point.getZ());
@@ -108,7 +127,7 @@ final class MeadowMill {
             high = Math.max(high, col.height());
             if (high - low > 1) return null;
         }
-        return new Site(new BlockPos(x, high + 1, z), rotation);
+        return new Site(new BlockPos(x, high + 1, z), rotation, design);
     }
 
     static void decorate(WorldGenRegion region, ChunkPos chunk, Site site) {
@@ -126,7 +145,7 @@ final class MeadowMill {
         }
         List<BlockPos> grassTops = new ArrayList<>();
         List<Write> writes = new ArrayList<>();
-        for (Cell cell : Plan.CELLS) {
+        for (Cell cell : site.design.cells) {
             BlockPos pos = origin.offset(cell.offset.rotate(rotation));
             if (!region.ensureCanWrite(pos)) return;
             BlockState current = region.getBlockState(pos);
@@ -165,9 +184,9 @@ final class MeadowMill {
     private static void protectClearance(WorldGenRegion region, ChunkPos chunk, Site site) {
         BlockPos origin = site.origin();
         Rotation turn = site.rotation();
-        if (!region.getBlockState(origin.offset(new BlockPos(-2, 0, -1).rotate(turn))).is(Blocks.BARREL)
-            || !region.getBlockState(origin.offset(new BlockPos(-6, 0, -1).rotate(turn))).is(Blocks.SPRUCE_DOOR)) return;
-        for (Cell cell : Plan.CELLS) {
+        if (!region.getBlockState(origin.offset(site.design.marker.rotate(turn))).is(site.design.markerBlock)
+            || !region.getBlockState(origin.offset(site.design.door.rotate(turn))).is(Blocks.SPRUCE_DOOR)) return;
+        for (Cell cell : site.design.cells) {
             if (cell.state == null || !cell.state.isAir() || cell.offset.getY() != 0) continue;
             BlockPos pos = origin.offset(cell.offset.rotate(turn));
             int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;

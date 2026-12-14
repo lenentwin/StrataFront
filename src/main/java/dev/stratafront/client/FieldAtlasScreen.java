@@ -384,20 +384,21 @@ public final class FieldAtlasScreen extends Screen {
     private void selectPoint(int x, int y, boolean shift) {
         if (x >= 4 && x < 21 && y >= 4 && y < 21) return; // compass
         if (x < 95 && y >= view.height() - 20) return; // scale
-        if (pathMode && lineB != null) {
-            if (choosingVia || shift) {
-                selectVia(x, y);
-                return;
-            }
+        boolean replacingPath = pathMode && lineB != null;
+        if (replacingPath && (choosingVia || shift)) {
+            selectVia(x, y);
+            return;
+        }
+        var hit = snapshot == null ? null : snapshot.pick(view, x, y);
+        if (hit == null || hit.top() == null) {
+            if (!replacingPath) notice = "line_missing";
+            return;
+        }
+        if (replacingPath) {
             routePause = null;
             cancelPath();
             lineA = lineB = lineC = null;
             updateViaButtons();
-        }
-        var hit = snapshot == null ? null : snapshot.pick(view, x, y);
-        if (hit == null || hit.top() == null) {
-            notice = "line_missing";
-            return;
         }
         var point = new FieldLine.Point(hit.x(), hit.z());
         if (lineA == null || lineB != null) {

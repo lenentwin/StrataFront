@@ -361,6 +361,30 @@ final class AtlasParameterTest {
     }
 
     @Test
+    void localBouldersAreOptionalForEveryPresetAndEveryLivingState() {
+        var flag = AtlasParameter.LOCAL_BOULDERS;
+        assertTrue(flag.isToggle());
+        assertTrue(AtlasParameter.Tab.RELIEF.parameters().contains(flag));
+        for (String query : List.of("Камень места", "Local boulders", "local_boulders",
+                "Гранит и диорит валунов", "Granite and diorite boulders")) {
+            assertEquals(flag, AtlasParameterSearch.search(query).getFirst());
+        }
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.options().containsKey("local_boulders"));
+            var on = flag.write(base, null, 1);
+            for (boolean active : new boolean[]{true, false}) {
+                var living = new AtlasLivingEffects(base, active);
+                assertFalse(living.locks(flag));
+                assertEquals(0, flag.read(living.effective(), null));
+                assertEquals(1, flag.read(living.withBase(on).effective(), null));
+            }
+            assertEquals(List.of(new AtlasCompare.Difference(flag, null, 0, 1)), AtlasCompare.diff(base, on));
+            assertEquals(base, flag.write(on, null, 0));
+        }
+    }
+
+    @Test
     void dryHollowsAreSearchableButNotPartOfLivingWorld() {
         var flag = AtlasParameter.DRY_HOLLOWS;
         assertTrue(flag.isToggle());

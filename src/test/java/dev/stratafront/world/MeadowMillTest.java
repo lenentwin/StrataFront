@@ -61,4 +61,52 @@ final class MeadowMillTest {
         assertEquals(34, plots);
         assertEquals(17, crops);
     }
+    @Test void stonePlanHasClearEntryAndContainedSource() throws Exception {
+        var plan = new HashMap<Point, String>();
+        try (var in = new BufferedReader(new InputStreamReader(
+                getClass().getResourceAsStream("/stratafront_wgo/mill13.txt"), StandardCharsets.UTF_8))) {
+            for (String line : in.lines().toList()) {
+                var parts = line.split(" ");
+                var point = new Point(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+                assertTrue(Math.abs(point.x) <= 14 && Math.abs(point.z) <= 14);
+                assertTrue(point.y >= -2 && point.y <= MeadowMill.TOP);
+                assertNull(plan.put(point, parts[3]), line);
+            }
+        }
+        assertEquals(1, plan.values().stream().filter("water"::equals).count());
+        assertEquals("water", plan.get(new Point(5, -1, 4)));
+        for (var point : new Point[]{new Point(5,-2,4), new Point(4,-1,4), new Point(6,-1,4),
+                                     new Point(5,-1,3), new Point(5,-1,5)}) {
+            assertEquals("support", plan.get(point));
+        }
+        for (int z = -14; z < -1; z++) for (int y = 0; y <= 1; y++) {
+            assertEquals("air", plan.get(new Point(-7, y, z)));
+        }
+        assertTrue(plan.get(new Point(-7, 0, -1)).startsWith("minecraft:spruce_door"));
+        assertTrue(plan.get(new Point(-7, 7, -3)).startsWith("minecraft:dark_oak_log"));
+        int crops = 0, plots = 0;
+        for (var entry : plan.entrySet()) {
+            Point at = entry.getKey();
+            if (entry.getValue().startsWith("minecraft:wheat[")) {
+                assertEquals("minecraft:farmland[moisture=7]", plan.get(new Point(at.x, at.y - 1, at.z)));
+                crops++;
+            } else if (entry.getValue().startsWith("minecraft:farmland[")) {
+                assertTrue(Math.abs(at.x - 5) <= 4 && Math.abs(at.z - 4) <= 4 && at.y == -1);
+                plots++;
+            }
+        }
+        assertEquals(54, plots);
+        assertEquals(49, crops);
+    }
+
+    @Test void everyChunkInCellAgreesOnOneCandidate() {
+        for (long seed : new long[]{42L, -1L, Long.MAX_VALUE}) {
+            for (int i = -10; i <= 10; i++) {
+                var expected = MeadowMill.candidate(seed, i * 6, -6);
+                for (int u = 0; u < 6; u++) for (int v = 0; v < 6; v++) {
+                    assertEquals(expected, MeadowMill.candidate(seed, i * 6 + u, -6 + v));
+                }
+            }
+        }
+    }
 }

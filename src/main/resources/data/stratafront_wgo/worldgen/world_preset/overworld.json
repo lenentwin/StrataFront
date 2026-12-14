@@ -5,6 +5,7 @@
       "generator": {
         "type": "stratafront_wgo:terrain",
         "meadow_mills": true,
+        "stone_mills": true,
         "biome_source": {
           "settings": {
             "algorithm_version": 1,

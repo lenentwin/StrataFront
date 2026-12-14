@@ -68,13 +68,15 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 
 public final class StrataGenerator extends ChunkGenerator {
     public static final MapCodec<StrataGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
-        StrataBiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.source)
+        StrataBiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.source),
+        com.mojang.serialization.Codec.BOOL.optionalFieldOf("meadow_mills", false).forGetter(g -> g.meadowMills)
     ).apply(instance, StrataGenerator::new));
 
     private static final Strategy<BlockState> BLOCK_PALETTE = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
     private static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
     private static final ThreadLocal<SectionFillScratch> SECTION_SCRATCH = ThreadLocal.withInitial(SectionFillScratch::new);
     private final StrataBiomeSource source;
+    private final boolean meadowMills;
 
     private static final class SectionFillScratch {
         final BlockState[] palette = new BlockState[16];
@@ -82,7 +84,12 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     public StrataGenerator(StrataBiomeSource source) {
+        this(source, false);
+    }
+
+    private StrataGenerator(StrataBiomeSource source, boolean meadowMills) {
         super(source, new VanillaDecoration()::get);
+        this.meadowMills = meadowMills;
         this.source = source;
     }
 
@@ -95,7 +102,7 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     public StrataGenerator withSettings(TerrainSettings updated) {
-        return new StrataGenerator(source.withSettings(updated));
+        return new StrataGenerator(source.withSettings(updated), meadowMills);
     }
 
     @Override
@@ -265,10 +272,20 @@ public final class StrataGenerator extends ChunkGenerator {
         long seed = level.getSeed();
         TerrainEngine terrain = source.terrain(seed);
         List<BoundingBox> structureBoxes = collectSurfaceStructureBoxes(level, chunk, structures);
+        MeadowMill.Site mill = meadowMills && structures.shouldGenerateStructures() && level instanceof WorldGenRegion
+            ? MeadowMill.nearby(seed, chunk.getPos(), terrain, structureBoxes) : null;
+        if (mill != null) {
+            structureBoxes = new ArrayList<>(structureBoxes);
+            structureBoxes.add(mill.bounds());
+        }
         ForestDecorator.place(chunk, terrain, seed, structureBoxes);
         AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);
         HighlandTerraceDecorator.place(chunk, terrain, seed, structureBoxes);
         remapVanillaOresToStrata(chunk);
+        if (mill != null && chunk.getPos().getMinBlockX() + 8 == mill.origin().getX()
+            && chunk.getPos().getMinBlockZ() + 8 == mill.origin().getZ() && level instanceof WorldGenRegion region) {
+            MeadowMill.decorate(region, chunk.getPos(), mill);
+        }
     }
 
     private static final java.util.function.Predicate<BlockState> IS_VANILLA_STONE_ORE = state -> {

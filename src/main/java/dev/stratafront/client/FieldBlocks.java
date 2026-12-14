@@ -9,7 +9,10 @@ import java.util.Arrays;
 final class FieldBlocks {
     record Top(int y, String translation, int rgb) {}
     record Hit(int x, int z, Top top) {}
-    interface Columns { Top get(int x, int z); }
+    interface Columns {
+        Top get(int x, int z);
+        default FieldLine.Reading inspect(int x, int z) { return FieldLine.Reading.UNKNOWN; }
+    }
     interface Loaded { Columns find(int cx, int cz); }
 
     private static final Columns ABSENT = (x, z) -> null;
@@ -18,8 +21,14 @@ final class FieldBlocks {
     private final int cx, cz, radius;
     private final Top[] tops;
     private final boolean empty;
+    private final FieldLine line;
 
     FieldBlocks(FieldAtlasView view, int playerX, int playerZ, int distance, Loaded cache) {
+        this(view, playerX, playerZ, distance, cache, null, null);
+    }
+
+    FieldBlocks(FieldAtlasView view, int playerX, int playerZ, int distance, Loaded cache,
+                FieldLine.Point a, FieldLine.Point b) {
         grid = view.sampleView();
         cx = playerX >> 4;
         cz = playerZ >> 4;
@@ -60,7 +69,17 @@ final class FieldBlocks {
             }
         }
         empty = !any;
+        // Reuse only the chunks already examined by this frame. Never reach out to the cache
+        // to complete an unknown side of the line, even at a missing diagonal corner.
+        line = FieldLine.inspect(a, b, (x, z) -> {
+            int chunkX = x >> 4, chunkZ = z >> 4;
+            if (!near(chunkX, chunkZ)) return FieldLine.Reading.UNKNOWN;
+            Columns chunk = local[(chunkZ - cz + radius) * side + chunkX - cx + radius];
+            return chunk == null ? FieldLine.Reading.UNKNOWN : chunk.inspect(x, z);
+        });
     }
+
+    FieldLine line() { return line; }
 
     boolean empty() { return empty; }
 

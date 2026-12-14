@@ -66,22 +66,41 @@ final class SettlementTemplatesTest {
     @Test void marketHasHomesWaterAndResidents() throws IOException {
         var data = read("market_green");
         var map = cells(data, 69, 10, 45);
-        assertEquals(6, map.values().stream().filter("minecraft:lime_bed"::equals).count());
+        assertEquals(12, map.values().stream().filter("minecraft:lime_bed"::equals).count());
         assertEquals(5, map.values().stream().filter("minecraft:water"::equals).count());
         assertEquals(30, map.values().stream().filter("minecraft:carrots"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
+        assertEquals(10, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:composter"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:stonecutter"::equals).count());
+        assertEquals(2, map.values().stream().filter("minecraft:barrel"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:loom"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:fletching_table"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:cartography_table"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:smithing_table"::equals).count());
         var people = data.getListOrEmpty("entities");
-        assertEquals(3, people.size());
+        assertEquals(9, people.size());
+        int villagers = 0, golems = 0, cats = 0;
         for (int i = 0; i < people.size(); i++) {
-            var villager = people.getCompoundOrEmpty(i);
-            assertEquals("minecraft:villager", villager.getCompoundOrEmpty("nbt").getStringOr("id",""));
-            var p = villager.getListOrEmpty("blockPos");
-            int x = p.getIntOr(0,-1), y = p.getIntOr(1,-1), z = p.getIntOr(2,-1);
-            assertNotNull(map.get(new Pos(x,y-1,z)));
-            for (int h = 0; h <= 1; h++) {
-                assertEquals("minecraft:air", map.getOrDefault(new Pos(x,y+h,z), "minecraft:air"));
+            var entity = people.getCompoundOrEmpty(i);
+            String id = entity.getCompoundOrEmpty("nbt").getStringOr("id", "");
+            switch (id) {
+                case "minecraft:villager" -> villagers++;
+                case "minecraft:iron_golem" -> golems++;
+                case "minecraft:cat" -> cats++;
+                default -> fail("Unexpected entity id: " + id);
+            }
+            var p = entity.getListOrEmpty("blockPos");
+            int x = p.getIntOr(0, -1), y = p.getIntOr(1, -1), z = p.getIntOr(2, -1);
+            assertNotNull(map.get(new Pos(x, y - 1, z)));
+            int headroom = "minecraft:iron_golem".equals(id) ? 2 : 1;
+            for (int h = 0; h <= headroom; h++) {
+                assertEquals("minecraft:air", map.getOrDefault(new Pos(x, y + h, z), "minecraft:air"));
             }
         }
+        assertEquals(6, villagers);
+        assertEquals(1, golems);
+        assertEquals(2, cats);
     }
 
     @Test void homeHasRecessedDoorBedAndSmoker() throws IOException {
@@ -105,6 +124,18 @@ final class SettlementTemplatesTest {
         for (var site : new HillSite[]{new HillSite(5800,75,-8857,3), new HillSite(-18793,83,15816,1)}) {
             int cx = site.x() >> 4, cz = site.z() >> 4;
             assertEquals(site, HillSite.find(42, cx, cz, terrain));
+            assertEquals(cx, site.chunkX());
+            assertEquals(cz, site.chunkZ());
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    assertEquals(site, HillSite.nearby(42, new net.minecraft.world.level.ChunkPos(cx + dx, cz + dz), terrain),
+                        "Every 3x3 neighbour chunk must resolve the same HillSite");
+                }
+            }
+            var bounds = site.bounds();
+            assertEquals(10, bounds.getYSpan());
+            assertTrue((bounds.getXSpan() == 16 && bounds.getZSpan() == 15)
+                || (bounds.getXSpan() == 15 && bounds.getZSpan() == 16));
             for (int u : new int[]{-8,7}) for (int v : new int[]{-8,6}) {
                 int dx = u, dz = v;
                 for (int i = 0; i < site.turn(); i++) {
@@ -114,7 +145,141 @@ final class SettlementTemplatesTest {
                 }
                 assertEquals(cx, (site.x() + dx) >> 4);
                 assertEquals(cz, (site.z() + dz) >> 4);
+                assertTrue(bounds.isInside(site.x() + dx, site.y(), site.z() + dz));
             }
         }
+    }
+
+    private static void assertVillageEntities(CompoundTag data, Map<Pos, String> map,
+                                              String villagerType, int expectedVillagers) {
+        var entities = data.getListOrEmpty("entities");
+        assertEquals(expectedVillagers + 3, entities.size());
+        int villagers = 0, golems = 0, cats = 0;
+        for (int i = 0; i < entities.size(); i++) {
+            var entity = entities.getCompoundOrEmpty(i);
+            var nbt = entity.getCompoundOrEmpty("nbt");
+            String id = nbt.getStringOr("id", "");
+            switch (id) {
+                case "minecraft:villager" -> {
+                    villagers++;
+                    assertEquals(villagerType, nbt.getCompoundOrEmpty("VillagerData").getStringOr("type", ""));
+                }
+                case "minecraft:iron_golem" -> golems++;
+                case "minecraft:cat" -> cats++;
+                default -> fail("Unexpected entity id: " + id);
+            }
+            var p = entity.getListOrEmpty("blockPos");
+            int x = p.getIntOr(0, -1), y = p.getIntOr(1, -1), z = p.getIntOr(2, -1);
+            String floor = map.get(new Pos(x, y - 1, z));
+            assertNotNull(floor, "Missing floor under " + id + " at " + x + "," + y + "," + z);
+            assertNotEquals("minecraft:air", floor);
+            assertNotEquals("minecraft:water", floor);
+            int headroom = "minecraft:iron_golem".equals(id) ? 2 : 1;
+            for (int h = 0; h <= headroom; h++) {
+                assertEquals("minecraft:air", map.getOrDefault(new Pos(x, y + h, z), "minecraft:air"),
+                    "Blocked headroom for " + id + " at " + x + "," + (y + h) + "," + z);
+            }
+        }
+        assertEquals(expectedVillagers, villagers);
+        assertEquals(1, golems);
+        assertEquals(2, cats);
+    }
+
+    @Test void desertWellHasWaterBellBedsLanternsAndResidents() throws IOException {
+        var data = read("desert_well");
+        var map = cells(data, 30, 7, 43);
+        assertEquals(12, map.values().stream().filter("minecraft:lime_bed"::equals).count());
+        assertEquals(2, map.values().stream().filter("minecraft:water"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
+        assertEquals(7, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:composter"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:loom"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:fletching_table"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:cartography_table"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:stonecutter"::equals).count());
+        assertVillageEntities(data, map, "minecraft:desert", 6);
+    }
+
+    @Test void savannaSquareHasBellBedsLanternsAndResidents() throws IOException {
+        var data = read("savanna_square");
+        var map = cells(data, 50, 9, 29);
+        assertEquals(8, map.values().stream().filter("minecraft:orange_bed"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
+        assertEquals(8, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:loom"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:fletching_table"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:cartography_table"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:smithing_table"::equals).count());
+        assertVillageEntities(data, map, "minecraft:savanna", 4);
+    }
+
+    @Test void taigaYardHasBellBedsLanternsAndResidents() throws IOException {
+        var data = read("taiga_yard");
+        var map = cells(data, 36, 10, 32);
+        assertEquals(8, map.values().stream().filter("minecraft:red_bed"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
+        assertEquals(3, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:stonecutter"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:smithing_table"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:barrel"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:fletching_table"::equals).count());
+        assertVillageEntities(data, map, "minecraft:taiga", 4);
+    }
+
+    @Test void snowyLaneHasBellBedsLanternsAndResidents() throws IOException {
+        var data = read("snowy_lane");
+        var map = cells(data, 31, 13, 32);
+        assertEquals(8, map.values().stream().filter("minecraft:light_blue_bed"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
+        assertEquals(4, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:loom"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:barrel"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:cartography_table"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:fletching_table"::equals).count());
+        assertVillageEntities(data, map, "minecraft:snow", 4);
+    }
+
+    @Test void aridOutpostHasLootChestAndCages() throws IOException {
+        var data = read("arid_outpost");
+        var map = cells(data, 23, 9, 20);
+        assertEquals("minecraft:chest", map.get(new Pos(10, 1, 18)));
+        var blocks = data.getListOrEmpty("blocks");
+        int loot = 0;
+        for (int i = 0; i < blocks.size(); i++) {
+            var tag = blocks.getCompoundOrEmpty(i).getCompoundOrEmpty("nbt");
+            if ("minecraft:chests/pillager_outpost".equals(tag.getStringOr("LootTable", ""))) loot++;
+        }
+        assertEquals(1, loot);
+        assertTrue(map.values().stream().filter("minecraft:iron_bars"::equals).count() >= 30);
+    }
+
+    @Test void hillHomeClearableAllowsSurfaceBushesNotTrees() {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        assertTrue(HillHome.clearable(net.minecraft.world.level.block.Blocks.BUSH.defaultBlockState()));
+        assertTrue(HillHome.clearable(net.minecraft.world.level.block.Blocks.FIREFLY_BUSH.defaultBlockState()));
+        assertTrue(HillHome.clearable(net.minecraft.world.level.block.Blocks.LEAF_LITTER.defaultBlockState()));
+        assertTrue(HillHome.clearable(net.minecraft.world.level.block.Blocks.PINK_PETALS.defaultBlockState()));
+        assertTrue(HillHome.clearable(net.minecraft.world.level.block.Blocks.BROWN_MUSHROOM.defaultBlockState()));
+        assertTrue(HillHome.clearable(net.minecraft.world.level.block.Blocks.RED_MUSHROOM.defaultBlockState()));
+        assertTrue(HillHome.clearable(net.minecraft.world.level.block.Blocks.MOSS_CARPET.defaultBlockState()));
+        assertTrue(HillHome.clearable(net.minecraft.world.level.block.Blocks.SHORT_GRASS.defaultBlockState()));
+        assertTrue(HillHome.clearable(net.minecraft.world.level.block.Blocks.ROSE_BUSH.defaultBlockState()));
+        assertFalse(HillHome.clearable(net.minecraft.world.level.block.Blocks.OAK_LEAVES.defaultBlockState()));
+        assertFalse(HillHome.clearable(net.minecraft.world.level.block.Blocks.CHERRY_LEAVES.defaultBlockState()));
+        assertFalse(HillHome.clearable(net.minecraft.world.level.block.Blocks.OAK_LOG.defaultBlockState()));
+        assertFalse(HillHome.clearable(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState()));
+    }
+
+    @Test void hillHomeConflictRespectsTwoBlockMargin() {
+        var site = new HillSite(5800, 75, -8857, 3);
+        var b = site.bounds();
+        assertFalse(HillHome.conflicts(site, java.util.List.of()));
+        assertTrue(HillHome.conflicts(site, java.util.List.of(
+            new net.minecraft.world.level.levelgen.structure.BoundingBox(
+                b.maxX() + 2, b.minY(), b.minZ(), b.maxX() + 4, b.maxY(), b.maxZ()))));
+        assertFalse(HillHome.conflicts(site, java.util.List.of(
+            new net.minecraft.world.level.levelgen.structure.BoundingBox(
+                b.maxX() + 3, b.minY(), b.minZ(), b.maxX() + 5, b.maxY(), b.maxZ()))));
     }
 }

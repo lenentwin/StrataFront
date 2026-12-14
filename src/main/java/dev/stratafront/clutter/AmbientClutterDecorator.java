@@ -568,6 +568,7 @@ public final class AmbientClutterDecorator {
         if (startX < x0 + 1 || startX > x0 + 14 || startZ < z0 + 1 || startZ > z0 + 14) return false;
         int baseY = terrain.sample(startX, startZ).height();
         int actualLen = 0;
+        boolean gradeCut = false;
         for (int i = 0; i < len; i++) {
             int x = startX + dir.getStepX() * i;
             int z = startZ + dir.getStepZ() * i;
@@ -577,6 +578,11 @@ public final class AmbientClutterDecorator {
             BlockState ground = chunk.getBlockState(pos.set(x, c.height(), z));
             if (!isSoil(ground)) break;
             if (!chunk.getBlockState(pos.set(x, c.height() + 1, z)).isAir()) break;
+            // The tapered models are horizontal; a whole-block step disconnects their end faces.
+            if (c.height() != baseY) {
+                gradeCut = true;
+                break;
+            }
             actualLen++;
         }
         if (actualLen < 4) return false;
@@ -647,10 +653,10 @@ public final class AmbientClutterDecorator {
             }
         }
 
-        // Small crown leaf tuft right past the tapered tip
+        // Keep the normal tuft, but do not decorate the rejected axial continuation.
         int tipX = startX + dir.getStepX() * actualLen;
         int tipZ = startZ + dir.getStepZ() * actualLen;
-        if (tipX >= x0 && tipX <= x0 + 15 && tipZ >= z0 && tipZ <= z0 + 15) {
+        if (!gradeCut && tipX >= x0 && tipX <= x0 + 15 && tipZ >= z0 && tipZ <= z0 + 15) {
             int tipY = terrain.sample(tipX, tipZ).height();
             if (Math.abs(tipY - baseY) <= 1 && isNaturalSupport(chunk.getBlockState(pos.set(tipX, tipY, tipZ)))
                 && chunk.getBlockState(pos.set(tipX, tipY + 1, tipZ)).isAir()) {

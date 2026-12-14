@@ -17,6 +17,6 @@ abstract class FieldPathChangeMixin {
     private void stratafront$markPath(BlockPos pos, BlockState before, BlockState after, CallbackInfo ci) {
         var mc = Minecraft.getInstance();
         if (mc != null && mc.isSameThread() && mc.level == (Object) this && mc.gui.screen() instanceof FieldAtlasScreen map)
-            map.markFieldChange(pos);
+            map.markFieldChange(pos, !before.isAir() && after.isAir());
     }
 }

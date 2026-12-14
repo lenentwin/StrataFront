@@ -41,8 +41,11 @@ public final class FieldAtlasScreen extends Screen {
     private boolean closed, failed, dragging;
     private double dragX, dragY;
     private Button biomes, heightLayer, blocks, lineButton, pathButton;
-    private Button viaButton, removeViaButton;
+    private Button viaButton, removeViaButton, profileButton;
     private FieldPathSearch path;
+    private FieldRouteProfile selectedProfile;
+    // The previous chart still owns viewport input until a map frame replaces it.
+    private boolean profileInLastFrame;
     private RoutePause routePause;
 
     record RoutePause(String message, BlockPos origin, int distance) {
@@ -103,7 +106,17 @@ public final class FieldAtlasScreen extends Screen {
             button.setY(height - 16);
             button.setHeight(15);
         }
+        int profileWidth = Math.max(font.width(label("profile_open")), font.width(label("profile_map"))) + padding;
+        profileButton = addRenderableWidget(Button.builder(label("profile_open"), ignored -> toggleProfile())
+            .bounds(right - profileWidth, TOP + h + 14, profileWidth, 13)
+            .tooltip(Tooltip.create(label("profile_help")))
+            .createNarration(defaultMessage -> {
+                var message = defaultMessage.get();
+                var profile = activeProfile();
+                return profile == null ? message : message.append(". ").append(profileNarration(profile));
+            }).build());
         updateViaButtons();
+        updateProfileButton();
         updateLayers();
         request(0);
     }
@@ -179,6 +192,7 @@ public final class FieldAtlasScreen extends Screen {
     }
 
     private void cancelPath() {
+        selectedProfile = null;
         if (path != null) path.cancel();
         path = null;
     }
@@ -337,6 +351,7 @@ public final class FieldAtlasScreen extends Screen {
     private void toggleVia() {
         if (!pathMode || lineB == null) return;
         choosingVia = !choosingVia;
+        selectedProfile = null;
         routePause = null;
         notice = null;
         updateViaButtons();
@@ -420,6 +435,7 @@ public final class FieldAtlasScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
+        if (profileInLastFrame && inside(e.x(), e.y())) return true;
         if (e.button() != InputConstants.MOUSE_BUTTON_LEFT || !inside(e.x(), e.y()))
             return super.mouseClicked(e, doubleClick);
         if (drawingLine) {
@@ -440,6 +456,7 @@ public final class FieldAtlasScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
+        if (profileInLastFrame) return true;
         if (!dragging || e.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseDragged(e, dx, dy);
         move(e.x(), e.y());
         return true;
@@ -447,6 +464,7 @@ public final class FieldAtlasScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent e) {
+        if (profileInLastFrame && inside(e.x(), e.y())) return true;
         if (!dragging || e.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseReleased(e);
         move(e.x(), e.y());
         dragging = false;
@@ -456,7 +474,7 @@ public final class FieldAtlasScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
-        if (drawingLine && inside(x, y)) return true;
+        if ((drawingLine || profileInLastFrame) && inside(x, y)) return true;
         if (dragging || scrollY == 0 || !inside(x, y)) return super.mouseScrolled(x, y, scrollX, scrollY);
         change(view.zoom(x - LEFT, y - TOP, scrollY));
         return true;
@@ -477,23 +495,30 @@ public final class FieldAtlasScreen extends Screen {
         g.fill(LEFT - 1, TOP - 1, right + 1, bottom + 1, EDGE);
         g.fill(LEFT, TOP, right, bottom, 0xff253b3a);
         g.enableScissor(LEFT, TOP, right, bottom);
-        // Keep only the georeferenced overlap during a drag/zoom. Never label an old texel
-        // as a new hit, or render an old session, layer or displaced center as current.
-        if (showingBlocks) {
-            if (snapshot != null) {
-                var grid = view.sampleView();
-                g.blit(RenderPipelines.GUI_TEXTURED, MAP, LEFT, TOP, 0, 0, view.width(), view.height(),
-                    grid.width(), grid.height(), grid.width(), grid.height());
-            }
-        } else if (raster != null && view.layer() == raster.view().layer()) drawForecast(g);
         var player = session.player();
-        int x = LEFT + view.mapX(player.getBlockX()), z = TOP + view.mapZ(player.getBlockZ());
-        if (inside(x, z)) drawPlayer(g, x, z);
-        if (drawingLine && lineA != null) {
-            if (pathMode) drawPath(g);
-            else drawLine(g);
+        updateProfileButton();
+        var profile = selectedProfile;
+        if (profile != null) {
+            drawRouteProfile(g, profile, right, bottom);
+            dragging = false;
+        } else {
+            // Keep only the georeferenced overlap during a drag/zoom. Never label an old texel
+            // as a new hit, or render an old session, layer or displaced center as current.
+            if (showingBlocks) {
+                if (snapshot != null) {
+                    var grid = view.sampleView();
+                    g.blit(RenderPipelines.GUI_TEXTURED, MAP, LEFT, TOP, 0, 0, view.width(), view.height(),
+                        grid.width(), grid.height(), grid.width(), grid.height());
+                }
+            } else if (raster != null && view.layer() == raster.view().layer()) drawForecast(g);
+            int x = LEFT + view.mapX(player.getBlockX()), z = TOP + view.mapZ(player.getBlockZ());
+            if (inside(x, z)) drawPlayer(g, x, z);
+            if (drawingLine && lineA != null) {
+                if (pathMode) drawPath(g);
+                else drawLine(g);
+            }
+            drawCompassAndScale(g, bottom);
         }
-        drawCompassAndScale(g, bottom);
         g.disableScissor();
 
         int space = (showingBlocks ? pathButton : biomes).getX() - LEFT - 6;
@@ -501,7 +526,7 @@ public final class FieldAtlasScreen extends Screen {
         if (font.width(heading) > space) heading = label(showingBlocks ? "observed" : "prediction");
         if (font.width(heading) > space && showingBlocks) heading = label("blocks");
         if (font.width(heading) <= space) text(g, heading, LEFT + 2, 10, space, PAPER);
-        if (pathMode) describePath(g, bottom);
+        if (pathMode) describePath(g, bottom, profile);
         else if (drawingLine) describeLine(g, bottom);
         else if (showingBlocks) describeBlock(g, mx, my, right, bottom);
         else describeForecast(g, mx, my, right, bottom);
@@ -510,6 +535,7 @@ public final class FieldAtlasScreen extends Screen {
         text(g, label("player", player.getBlockX(), player.getBlockY(), player.getBlockZ()),
             LEFT + 2, bottom + 33, playerRight - LEFT - 4, SUN);
         super.extractRenderState(g, mx, my, delta);
+        profileInLastFrame = profile != null;
     }
 
     private FieldPath.Result currentPath() {
@@ -520,7 +546,89 @@ public final class FieldAtlasScreen extends Screen {
         return path.stale(player.getBlockX(), player.getBlockY(), player.getBlockZ()) ? null : path.result();
     }
 
-    private void describePath(GuiGraphicsExtractor g, int bottom) {
+    private boolean profileFits() {
+        return view != null && FieldRouteProfile.fits(view.width(), view.height());
+    }
+
+    private FieldPath.Result profileCandidate() {
+        if (closed || !session.valid(minecraft) || !showingBlocks || !pathMode || !drawingLine
+                || choosingVia || notice != null || !profileFits()) return null;
+        var route = currentPath();
+        return route != null && route.status() == FieldPath.Status.FOUND ? route : null;
+    }
+
+    private FieldRouteProfile activeProfile() {
+        return selectedProfile != null && selectedProfile.current(profileCandidate()) ? selectedProfile : null;
+    }
+
+    private void updateProfileButton() {
+        var current = profileCandidate();
+        if (selectedProfile != null && !selectedProfile.current(current)) selectedProfile = null;
+        profileButton.visible = showingBlocks && pathMode && profileFits();
+        profileButton.active = profileButton.visible && current != null;
+        var title = label(selectedProfile == null ? "profile_open" : "profile_map");
+        if (!profileButton.getMessage().equals(title)) profileButton.setMessage(title);
+    }
+
+    private void toggleProfile() {
+        var current = profileCandidate();
+        boolean open = selectedProfile != null && selectedProfile.current(current);
+        selectedProfile = current == null || open ? null
+            : FieldRouteProfile.capture(current, lineC, path::floor);
+        updateProfileButton();
+    }
+
+    private Component profileNarration(FieldRouteProfile profile) {
+        return profile.hasVia()
+            ? label("profile_narration_via", profile.startY(), profile.viaY(), profile.finishY(), profile.minY(), profile.maxY())
+            : label("profile_narration", profile.startY(), profile.finishY(), profile.minY(), profile.maxY());
+    }
+
+    private void drawRouteProfile(GuiGraphicsExtractor g, FieldRouteProfile profile, int right, int bottom) {
+        int textWidth = right - LEFT - 20;
+        text(g, label("profile_title"), LEFT + 10, TOP + 10, textWidth, PAPER);
+        text(g, label("profile_distance", Math.round(profile.distance() * 10) / 10.0),
+            LEFT + 10, TOP + 23, textWidth, MUTE);
+        int third = textWidth / 3;
+        g.text(font, "A  Y " + profile.startY(), LEFT + 10, TOP + 36, PAPER, false);
+        if (profile.hasVia())
+            g.text(font, "C  Y " + profile.viaY(), LEFT + 10 + third, TOP + 36, PAPER, false);
+        g.text(font, "B  Y " + profile.finishY(), LEFT + 10 + 2 * third, TOP + 36, PAPER, false);
+
+        int left = LEFT + 36, edge = right - 16, top = TOP + 52, base = bottom - 27;
+        g.fill(left, top, edge + 1, top + 1, EDGE);
+        g.fill(left, base, edge + 1, base + 1, EDGE);
+        String high = Integer.toString(profile.maxY()), low = Integer.toString(profile.minY());
+        g.text(font, high, left - font.width(high) - 5, profile.y(profile.maxY(), top, base) - 4, MUTE, false);
+        if (profile.minY() != profile.maxY())
+            g.text(font, low, left - font.width(low) - 5, base - 4, MUTE, false);
+
+        // Draw every verified support; even steps sharing one display X retain their extrema.
+        var points = profile.samples();
+        int x = left, y = profile.y(points.getFirst().y(), top, base);
+        for (int i = 1; i < points.size(); i++) {
+            var point = points.get(i);
+            int nextX = profile.x(point, left, edge), nextY = profile.y(point.y(), top, base);
+            g.fill(x, y, nextX + 1, y + 1, PAPER);
+            g.fill(nextX, Math.min(y, nextY), nextX + 1, Math.max(y, nextY) + 1, PAPER);
+            x = nextX;
+            y = nextY;
+        }
+        routeProfilePin(g, profile, 0, "A", left, edge, top, base, 5);
+        routeProfilePin(g, profile, points.size() - 1, "B", left, edge, top, base, 5);
+        if (profile.hasVia()) routeProfilePin(g, profile, profile.viaIndex(), "C", left, edge, top, base, 15);
+    }
+
+    private void routeProfilePin(GuiGraphicsExtractor g, FieldRouteProfile profile, int i, String title,
+                                 int left, int edge, int top, int base, int labelGap) {
+        var point = profile.samples().get(i);
+        int x = profile.x(point, left, edge), y = profile.y(point.y(), top, base);
+        g.fill(x, base + 1, x + 1, base + labelGap - 1, EDGE);
+        g.fill(x - 1, y - 1, x + 2, y + 2, SUN);
+        g.text(font, title, x - font.width(title) / 2, base + labelGap, PAPER, false);
+    }
+
+    private void describePath(GuiGraphicsExtractor g, int bottom, FieldRouteProfile profile) {
         var route = currentPath();
         Component status = notice != null ? label(notice)
             : choosingVia ? label("via_pick")
@@ -538,8 +646,10 @@ public final class FieldAtlasScreen extends Screen {
             };
         text(g, status, LEFT + 2, bottom + 5, width - 16, notice != null ? SUN : PAPER);
         boolean jump = route != null && route.status() == FieldPath.Status.FOUND && route.jumps() > 0;
-        text(g, label(choosingVia ? "via_bound" : jump ? "path_jump" : "path_hint"),
-            LEFT + 2, bottom + 16, width - 16, MUTE);
+        int hintWidth = profileButton.visible ? profileButton.getX() - LEFT - 6 : width - 16;
+        Component hint = profile != null ? label("profile_legend", profile.hasVia() ? "A / C / B" : "A / B")
+            : label(choosingVia ? "via_bound" : jump ? "path_jump" : "path_hint");
+        text(g, hint, LEFT + 2, bottom + 16, hintWidth, MUTE);
     }
 
     private void drawPath(GuiGraphicsExtractor g) {

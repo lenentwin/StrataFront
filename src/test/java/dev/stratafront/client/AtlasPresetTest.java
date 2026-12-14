@@ -59,7 +59,7 @@ final class AtlasPresetTest {
     }
 
     @Test
-    void packagedNewWorldIsStandardPlusExactlySevenExplicitOptions() throws IOException {
+    void packagedNewWorldIsStandardPlusSevenLockedEffectsAndAutomaticBoulders() throws IOException {
         var preset = resource("/data/stratafront_wgo/worldgen/world_preset/overworld.json");
         var overworld = preset.getAsJsonObject("dimensions").getAsJsonObject("minecraft:overworld");
         var generator = overworld.getAsJsonObject("generator");
@@ -85,12 +85,13 @@ final class AtlasPresetTest {
         var stripped = decoded;
         for (var flag : new WorldOption[]{WorldOption.SCENIC_DETAIL, WorldOption.ALPINE_SHALLOWS,
             WorldOption.EDGE_CROWNS, WorldOption.WATERFALL_STRATA, WorldOption.TREE_SILHOUETTES,
-            WorldOption.WOODLAND_MIX, WorldOption.WOODLAND_BIOMES}) {
+            WorldOption.WOODLAND_MIX, WorldOption.WOODLAND_BIOMES, WorldOption.LOCAL_BOULDERS}) {
             assertEquals(1, decoded.option(flag));
             stripped = stripped.withOption(flag, 0);
         }
         assertEquals(standard, stripped); // the entire record, including algorithm, spawn, caves and biome rules
-        assertEquals(7, decoded.options().size());
+        assertEquals(8, decoded.options().size());
+        assertTrue(living.automaticBoulders());
         assertEquals(new AtlasLivingEffects(decoded, false), AtlasLivingEffects.initial(decoded, false));
         assertEquals(new AtlasLivingEffects(standard, false), AtlasLivingEffects.initial(standard, true));
 
@@ -118,7 +119,8 @@ final class AtlasPresetTest {
                 assertEquals(1, actual.option(flag), preset.name());
                 actual = actual.withOption(flag, 0);
             }
-            assertEquals(preset.settings(), actual);
+            assertEquals(1, actual.option(WorldOption.LOCAL_BOULDERS));
+            assertEquals(preset.settings(), actual.withOption(WorldOption.LOCAL_BOULDERS, 0));
             assertEquals(preset.settings(), state.toggle().effective());
         }
         for (var parameter : AtlasParameter.values()) {

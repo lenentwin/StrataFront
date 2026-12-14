@@ -14,7 +14,8 @@
               "waterfall_strata": 1,
               "tree_silhouettes": 1,
               "woodland_mix": 1,
-              "woodland_biomes": 1
+              "woodland_biomes": 1,
+              "local_boulders": 1
             }
           }
         }

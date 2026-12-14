@@ -109,4 +109,36 @@ class FieldRouteProfileTest {
         assertFalse(FieldRouteProfile.fits(235, 167));
         assertFalse(FieldRouteProfile.fits(308, 109));
     }
+
+    @Test void elevationMetricsComputeAscentDescentAndMaxGrade() {
+        var pts = List.of(p(0, 0), p(1, 0), p(2, 0), p(3, 0), p(4, 0));
+        var route = new FieldPath.Result(FieldPath.Status.FOUND, pts, 10, 2, 1, 4.0);
+        Map<FieldLine.Point, Integer> heights = Map.of(
+            p(0, 0), 70, p(1, 0), 71, p(2, 0), 72, p(3, 0), 72, p(4, 0), 69);
+        var profile = FieldRouteProfile.capture(route, null, heights::get);
+        assertNotNull(profile);
+        assertEquals(2, profile.totalAscent());
+        assertEquals(3, profile.totalDescent());
+        assertEquals(1, profile.maxStepRise());
+        assertEquals(3, profile.maxStepDrop());
+        assertEquals(300, profile.maxGradePercent());
+    }
+
+    @Test void gapAwareProfileSplitsUnloadedSegmentsWithoutFabricatingBridges() {
+        var pts = List.of(p(0, 0), p(1, 0), p(2, 0), p(3, 0), p(4, 0), p(5, 0));
+        var samples = FieldRouteProfile.captureWithGaps(pts, pt -> (pt.x() == 2 || pt.x() == 3) ? FieldPath.BLOCKED : 80 + pt.x());
+        assertEquals(6, samples.size());
+        assertTrue(samples.get(0).verified());
+        assertTrue(samples.get(1).verified());
+        assertFalse(samples.get(2).verified());
+        assertFalse(samples.get(3).verified());
+        assertTrue(samples.get(4).verified());
+        assertTrue(samples.get(5).verified());
+        var segments = FieldRouteProfile.segmentGaps(samples);
+        assertEquals(List.of(
+            new FieldRouteProfile.Segment(0, 1, true),
+            new FieldRouteProfile.Segment(2, 3, false),
+            new FieldRouteProfile.Segment(4, 5, true)
+        ), segments);
+    }
 }

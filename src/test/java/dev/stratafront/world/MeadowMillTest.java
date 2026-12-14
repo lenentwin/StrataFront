@@ -40,7 +40,13 @@ final class MeadowMillTest {
                 assertNull(plan.put(p, parts[3]), line);
             }
         }
-        assertEquals(882, plan.size());
+        assertEquals(894, plan.size());
+        // A level side path from the landing to the outdoor barrel, including headroom.
+        for (int x = -5; x <= -2; x++) {
+            assertEquals("support", plan.get(new Point(x, -1, -2)));
+            assertEquals("air", plan.get(new Point(x, 0, -2)));
+            assertEquals("air", plan.get(new Point(x, 1, -2)));
+        }
         assertEquals(1, plan.values().stream().filter("water"::equals).count());
         assertEquals("water", plan.get(new Point(7, -1, 3)));
         for (var p : new Point[]{new Point(7,-2,3), new Point(6,-1,3), new Point(8,-1,3),

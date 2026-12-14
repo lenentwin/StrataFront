@@ -7,6 +7,7 @@ import dev.stratafront.terrain.WoodlandBiomes;
 import dev.stratafront.terrain.WorldOption;
 import dev.stratafront.trees.NaturalTransitions;
 import dev.stratafront.trees.SizedWoodParts;
+import dev.stratafront.world.LocalBoulders;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -471,7 +472,7 @@ public final class AmbientClutterDecorator {
         if (col.slope() <= 0.42 && pick >= 0.33 && pick < boulderLimit
             && (isConifer(biome) || isBroadleafForest(biome) || biome == BiomeKind.PLAINS
                 || biome == BiomeKind.MEADOW || isArid(biome))) {
-            placeBoulder(chunk, terrain, bx, bz, x0, z0, biome, bits, pos);
+            placeBoulder(chunk, terrain, bx, bz, x0, z0, biome, bits, pos, seed, structureBoxes);
         }
     }
 
@@ -695,13 +696,17 @@ public final class AmbientClutterDecorator {
     }
 
     private static void placeBoulder(ChunkAccess chunk, TerrainEngine terrain, int cx, int cz,
-                                     int x0, int z0, BiomeKind biome, long bits, BlockPos.MutableBlockPos pos) {
+                                     int x0, int z0, BiomeKind biome, long bits, BlockPos.MutableBlockPos pos,
+                                     long seed, List<BoundingBox> structureBoxes) {
         int baseY = terrain.sample(cx, cz).height();
         if (!isNaturalSupport(chunk.getBlockState(pos.set(cx, baseY, cz)))) return;
         boolean mossy = isConifer(biome) || isBroadleafForest(biome) || isSwamp(biome);
         boolean arid = isArid(biome);
         BlockState primary = arid ? Blocks.SANDSTONE.defaultBlockState()
             : mossy ? Blocks.MOSSY_COBBLESTONE.defaultBlockState() : Blocks.ANDESITE.defaultBlockState();
+        if (!arid && !mossy && terrain.settings().option(WorldOption.LOCAL_BOULDERS) == 1) {
+            primary = LocalBoulders.primary(chunk, terrain, seed, cx, cz, structureBoxes, primary);
+        }
         BlockState secondary = arid ? Blocks.SMOOTH_SANDSTONE.defaultBlockState()
             : mossy ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.COBBLESTONE.defaultBlockState();
         GroundClutterBlock pebbles = arid ? ClutterBlocks.SANDSTONE_PEBBLES

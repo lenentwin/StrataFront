@@ -70,6 +70,18 @@ final class FieldBlockReader {
             return FieldLine.Reading.floor(y);
         }
 
+        @Override public int walkY(int x, int z) {
+            var sample = inspect(x, z);
+            if (sample.mark() != FieldLine.Mark.LEVEL) return FieldPath.BLOCKED;
+            int y = sample.y();
+            // The same exposed support and headroom as the line, plus conservative clearance
+            // for a one-block jump from either side. Never look below an unknown top.
+            if (chunk.isOutsideBuildHeight(y + 4)
+                    || !chunk.getBlockState(pos.set(x, y + 3, z)).isAir()
+                    || !chunk.getBlockState(pos.set(x, y + 4, z)).isAir()) return FieldPath.BLOCKED;
+            return y;
+        }
+
         private FieldLine.Reading liquid(BlockState cell) {
             return cell.getFluidState().is(FluidTags.WATER) ? FieldLine.Reading.WATER : FieldLine.Reading.FLUID;
         }

@@ -108,6 +108,12 @@ tasks.register('generateExtendedClutterResources') {
             elements: brownVanillaEls
         ])
 
+        // A single, asymmetric cap-and-bud pair. Let vanilla pick a stable quarter-turn per position.
+        ['red_mushroom', 'brown_mushroom'].each { id ->
+            def turns = [0, 90, 180, 270].collect { yaw -> [model: "minecraft:block/$id", y: yaw] }
+            write("assets/minecraft/blockstates/${id}.json", [variants: ['': turns]])
+        }
+
         // -----------------------------------------------------------------
         // 2. Six New Stackable 3D Ground Clutter Blocks (count 1..4)
         // -----------------------------------------------------------------

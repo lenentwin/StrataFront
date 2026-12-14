@@ -149,6 +149,22 @@ final class BiomeAndOresOverhaulTest {
     }
 
     @Test
+    void vanillaMushroomPairsTurnWithoutAddingAnyStateOrChangingTheModel() throws Exception {
+        for (String id : new String[]{"red_mushroom", "brown_mushroom"}) {
+            JsonObject states = loadJson("/assets/minecraft/blockstates/" + id + ".json").getAsJsonObject("variants");
+            assertEquals(Set.of(""), states.keySet(), id);
+            Set<Integer> turns = new HashSet<>();
+            for (JsonElement entry : states.getAsJsonArray("")) {
+                JsonObject choice = entry.getAsJsonObject();
+                assertEquals(Set.of("model", "y"), choice.keySet(), id);
+                assertEquals("minecraft:block/" + id, choice.get("model").getAsString());
+                assertTrue(turns.add(choice.get("y").getAsInt()), "Keep the four turns equally likely: " + id);
+            }
+            assertEquals(Set.of(0, 90, 180, 270), turns, id);
+        }
+    }
+
+    @Test
     void new3dClutterAndVanilla3dMushroomsHaveValidModelsLootAndExistingPngs() throws Exception {
         JsonObject en = loadJson("/assets/stratafront_wgo/lang/en_us.json");
         JsonObject ru = loadJson("/assets/stratafront_wgo/lang/ru_ru.json");

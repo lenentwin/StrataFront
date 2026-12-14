@@ -365,7 +365,7 @@ final class AtlasParameterTest {
         var flag = AtlasParameter.LOCAL_BOULDERS;
         assertTrue(flag.isToggle());
         assertTrue(AtlasParameter.Tab.RELIEF.parameters().contains(flag));
-        for (String query : List.of("Камень места", "Local boulders", "local_boulders",
+        for (String query : List.of("Местные валуны", "Камень места", "Local boulders", "local_boulders",
                 "Гранит и диорит валунов", "Granite and diorite boulders")) {
             assertEquals(flag, AtlasParameterSearch.search(query).getFirst());
         }

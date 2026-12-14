@@ -203,8 +203,11 @@ public final class AtlasScreen extends Screen {
         boolean searching = !diffMode && !searchQuery.isBlank();
         AtlasParameterSearch.EditorLayout layout = AtlasParameterSearch.computeLayout(
             width, height, biome || diffMode, searching);
-        panelWidth = layout.panelWidth();
-        panelX = layout.panelX();
+        // Use the two gutters on narrow screens. Keep the map and all its hit coordinates fixed.
+        int extra = Math.clamp(font.width(label("local_boulders")) + boulderToggleWidth() + 4
+            - layout.controlsWidth(), 0, 12);
+        panelWidth = layout.panelWidth() + extra;
+        panelX = layout.panelX() - extra / 2;
         mapWidth = layout.mapWidth();
         mapHeight = layout.mapHeight();
         biomeRowY = layout.biomeRowY();
@@ -347,13 +350,13 @@ public final class AtlasScreen extends Screen {
         button(mapFooter.cancel().x(), footer, mapFooter.cancel().width(), label("cancel"), this::onClose);
         button(panelX, footer, half, label("reset"), this::reset);
         applyButton = button(panelX + half + 4, footer, panelWidth - half - 4, label("apply"), this::apply);
+        int controlsX = layout.controlsX() - extra / 2;
+        int controlsWidth = layout.controlsWidth() + extra;
         validationButton = addRenderableWidget(Button.builder(Component.empty(), ignored -> jumpToInvalid())
-            .bounds(layout.controlsX(), layout.validationY(), layout.controlsWidth(), AtlasParameterSearch.VALIDATION_HEIGHT)
+            .bounds(controlsX, layout.validationY(), controlsWidth, AtlasParameterSearch.VALIDATION_HEIGHT)
             .build());
         refreshValidationGuide();
 
-        int controlsX = layout.controlsX();
-        int controlsWidth = layout.controlsWidth();
         int startY = layout.fieldsStartY();
         int row = layout.rowHeight();
         int fit = layout.fit();
@@ -1478,15 +1481,15 @@ public final class AtlasScreen extends Screen {
         highlightedField = key;
     }
 
+    private int boulderToggleWidth() {
+        return Math.max(54, 8 + Math.max(font.width(label("local_boulders.auto_on")),
+            font.width(label("local_boulders.auto_off"))));
+    }
+
     private void parameterField(AtlasParameter parameter, int x, int y, int w, int row) {
         Component title = label(parameter.key());
         FieldKey key = fieldKey(parameter);
-        int minWidth = 54;
-        if (parameter == AtlasParameter.LOCAL_BOULDERS) {
-            // Reserve enough for both Auto states without truncating the longer English title.
-            minWidth = Math.max(minWidth, 8 + Math.max(font.width(label("local_boulders.auto_on")),
-                font.width(label("local_boulders.auto_off"))));
-        }
+        int minWidth = parameter == AtlasParameter.LOCAL_BOULDERS ? boulderToggleWidth() : 54;
         int inputWidth = Math.clamp(w * 37 / 100, Math.min(minWidth, 95), 95);
         int inputX = x + w - inputWidth;
         AbstractWidget input;

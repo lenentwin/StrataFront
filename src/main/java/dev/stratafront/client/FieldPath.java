@@ -17,7 +17,7 @@ final class FieldPath {
     private static final int MAX_STEPS = 512;
 
     interface Probe { int floor(int x, int z); }
-    enum Status { FOUND, NONE, LIMITED, TOO_FAR }
+    enum Status { FOUND, NONE, LIMITED, TOO_FAR, VIA_BLOCKED, FIRST_GAP, SECOND_GAP }
     record Result(Status status, List<Point> steps, int cost, int jumps, int descents, double distance) {
         static Result stopped(Status status) {
             return new Result(status, List.of(), 0, 0, 0, 0);
@@ -66,6 +66,12 @@ final class FieldPath {
             return i < filled && (floors[i] == BLOCKED || y >= floors[i] - 1);
         }
 
+        boolean contains(Point p) {
+            return p.x() >= x0 && p.z() >= z0 && p.x() < (long) x0 + w && p.z() < (long) z0 + h;
+        }
+
+        boolean complete() { return filled == floors.length; }
+
         int at(Point p) { return floors[index(p)]; }
         private int index(Point p) { return (p.z() - z0) * w + (p.x() - x0); }
         private Point point(int i) { return new Point(x0 + i % w, z0 + i / w); }
@@ -95,11 +101,51 @@ final class FieldPath {
         return 10 * Math.max(dx, dz) + 4 * Math.min(dx, dz);
     }
 
+    /** Both legs share the same bounded snapshot, work budget and deadline. */
+    private static final class Budget {
+        private final BooleanSupplier cancelled;
+        private final long until;
+        private int remaining;
+
+        Budget(BooleanSupplier cancelled, int limit, long nanos) {
+            this.cancelled = cancelled;
+            remaining = limit;
+            until = System.nanoTime() + nanos;
+        }
+
+        boolean expired() { return cancelled.getAsBoolean() || System.nanoTime() - until >= 0; }
+        boolean next() { return --remaining >= 0 && !expired(); }
+    }
+
     static Result search(Grid g, BooleanSupplier cancelled, int budget, long nanos) {
+        return search(g, null, cancelled, budget, nanos);
+    }
+
+    static Result search(Grid g, Point via, BooleanSupplier cancelled, int budget, long nanos) {
         if (g == null) return Result.stopped(Status.TOO_FAR);
-        if (g.filled != g.floors.length || cancelled.getAsBoolean()) return Result.stopped(Status.LIMITED);
-        long until = System.nanoTime() + nanos;
-        int n = g.floors.length, a = g.index(g.start), b = g.index(g.end);
+        var work = new Budget(cancelled, budget, nanos);
+        if (!g.complete() || work.expired()) return Result.stopped(Status.LIMITED);
+        if (via == null) return leg(g, g.start, g.end, work);
+        if (!g.contains(via) || via.equals(g.start) || via.equals(g.end) || g.at(via) == BLOCKED)
+            return Result.stopped(Status.VIA_BLOCKED);
+
+        Result first = leg(g, g.start, via, work);
+        if (first.status != Status.FOUND)
+            return Result.stopped(first.status == Status.NONE ? Status.FIRST_GAP : first.status);
+        if (work.expired()) return Result.stopped(Status.LIMITED);
+        Result second = leg(g, via, g.end, work);
+        if (second.status != Status.FOUND)
+            return Result.stopped(second.status == Status.NONE ? Status.SECOND_GAP : second.status);
+        if (first.steps.size() + second.steps.size() - 2 > MAX_STEPS || work.expired())
+            return Result.stopped(Status.LIMITED);
+        var joined = new ArrayList<>(first.steps);
+        joined.addAll(second.steps.subList(1, second.steps.size()));
+        return new Result(Status.FOUND, List.copyOf(joined), first.cost + second.cost,
+            first.jumps + second.jumps, first.descents + second.descents, first.distance + second.distance);
+    }
+
+    private static Result leg(Grid g, Point fromPoint, Point toPoint, Budget work) {
+        int n = g.floors.length, a = g.index(fromPoint), b = g.index(toPoint);
         if (g.floors[a] == BLOCKED || g.floors[b] == BLOCKED) return Result.stopped(Status.NONE);
         var queue = new PriorityQueue<>(ORDER);
         int[] best = new int[n], jumps = new int[n], prev = new int[n];
@@ -107,8 +153,7 @@ final class FieldPath {
         best[a] = 0;
         queue.add(new Node(a, 0, 0, heuristic(g, a, b)));
         while (!queue.isEmpty()) {
-            if (--budget < 0 || cancelled.getAsBoolean() || System.nanoTime() - until >= 0)
-                return Result.stopped(Status.LIMITED);
+            if (!work.next()) return Result.stopped(Status.LIMITED);
             var node = queue.remove();
             int i = node.index;
             if (node.cost != best[i] || node.jumps != jumps[i]) continue;
@@ -123,7 +168,7 @@ final class FieldPath {
                     if (g.floors[from] > g.floors[j]) down++;
                     distance += j / g.w == from / g.w || j % g.w == from % g.w ? 1 : Math.sqrt(2);
                 }
-                steps.add(g.start);
+                steps.add(fromPoint);
                 Collections.reverse(steps);
                 return new Result(Status.FOUND, List.copyOf(steps), best[b], jumps[b], down, distance);
             }

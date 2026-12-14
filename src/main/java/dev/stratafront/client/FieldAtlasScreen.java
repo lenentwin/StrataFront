@@ -22,7 +22,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
 /** Read-only, session-bound map. Forecasts and client observations never share a frame. */
-final class FieldAtlasScreen extends Screen {
+public final class FieldAtlasScreen extends Screen {
     private static final Identifier MAP = Stratafront.id("field_atlas");
     private static final int PAPER = 0xfff0ecdd, MUTE = 0xffb7c8bb, SUN = 0xffffce72;
     private static final int INK = 0xff112428, TINT = 0xd8122428, EDGE = 0xff59746a;
@@ -39,7 +39,9 @@ final class FieldAtlasScreen extends Screen {
     private long scheduled = -1, startAt;
     private boolean closed, failed, dragging;
     private double dragX, dragY;
-    private Button biomes, heightLayer, blocks, lineButton;
+    private Button biomes, heightLayer, blocks, lineButton, pathButton;
+    private FieldPathSearch path;
+    private boolean pathMode;
     private boolean drawingLine;
     private FieldLine.Point lineA, lineB;
     private String notice;
@@ -64,7 +66,7 @@ final class FieldAtlasScreen extends Screen {
 
         int right = width - LEFT;
         addButton(right - 18, 18, Component.literal("×"), "close", this::onClose);
-        int padding = width < 400 ? 10 : 14;
+        int padding = width < 400 ? 8 : 14;
         int home = right - 22 - font.width(label("center")) - padding;
         addButton(home, right - 22 - home, label("center"), "center_help",
             () -> { clearLine(); change(view.center(player.getBlockX(), player.getBlockZ())); });
@@ -78,6 +80,8 @@ final class FieldAtlasScreen extends Screen {
             () -> showForecast(AtlasRaster.Layer.BIOMES));
         int size = Math.max(font.width(label("line")), font.width(label("reset"))) + padding;
         lineButton = addButton(biomes.getX() - size - 5, size, label("line"), "line_help", this::toggleLine);
+        int pathSize = font.width(label("path")) + padding;
+        pathButton = addButton(lineButton.getX() - pathSize - 2, pathSize, label("path"), "path_help", this::startPath);
         updateLayers();
         request(0);
     }
@@ -93,6 +97,8 @@ final class FieldAtlasScreen extends Screen {
         blocks.active = !showingBlocks;
         lineButton.visible = showingBlocks;
         lineButton.active = showingBlocks;
+        pathButton.visible = showingBlocks;
+        pathButton.active = showingBlocks && !drawingLine;
     }
 
     private void showBlocks() {
@@ -123,7 +129,21 @@ final class FieldAtlasScreen extends Screen {
         if (snapshot != null && snapshot.near(cx, cz)) clearMap();
     }
 
+    void loaded(int cx, int cz) {
+        if (pathMode) unloaded(cx, cz);
+    }
+
+    public void markFieldChange(net.minecraft.core.BlockPos pos) {
+        if (path != null) path.mark(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    private void cancelPath() {
+        if (path != null) path.cancel();
+        path = null;
+    }
+
     private void clearMap() {
+        cancelPath();
         if (raster != null || snapshot != null) minecraft.getTextureManager().release(MAP);
         raster = null;
         snapshot = null;
@@ -184,11 +204,19 @@ final class FieldAtlasScreen extends Screen {
         var player = session.player();
         int x = player.getBlockX(), z = player.getBlockZ();
         int distance = minecraft.options.getEffectiveRenderDistance();
+        if (path != null && (path.stale(x, player.getBlockY(), z)
+                || snapshot == null || !snapshot.current(view, x, z, distance))) cancelPath();
+        if (pathMode && lineB != null && path == null) {
+            path = new FieldPathSearch(view, lineA, lineB, x, player.getBlockY(), z);
+            refreshIn = 0;
+        }
+        if (path != null) path.poll();
         if (snapshot != null && snapshot.current(view, x, z, distance) && --refreshIn > 0) return;
         refreshIn = 10;
         var cache = session.level().getChunkSource();
         var next = new FieldBlocks(view, x, z, distance,
-            (cx, cz) -> FieldBlockReader.find(cache, cx, cz), lineA, lineB);
+            (cx, cz) -> FieldBlockReader.find(cache, cx, cz), pathMode ? null : lineA, pathMode ? null : lineB,
+            path == null ? null : probe -> path.refresh(probe, workers));
         if (!next.sameAs(snapshot)) upload(view.sampleView(), next.pixels());
         snapshot = next;
     }
@@ -211,6 +239,12 @@ final class FieldAtlasScreen extends Screen {
         return x >= LEFT && x < LEFT + view.width() && y >= TOP && y < TOP + view.height();
     }
 
+    private void startPath() {
+        if (!showingBlocks || drawingLine) return;
+        pathMode = true;
+        toggleLine();
+    }
+
     private void toggleLine() {
         if (drawingLine) {
             clearLine();
@@ -219,11 +253,15 @@ final class FieldAtlasScreen extends Screen {
         dragging = false;
         drawingLine = true;
         lineButton.setMessage(label("reset"));
-        lineButton.setTooltip(Tooltip.create(label("reset_help")));
+        lineButton.setTooltip(Tooltip.create(label(pathMode ? "path_reset" : "reset_help")));
+        pathButton.active = false;
     }
 
     private void clearLine() {
+        cancelPath();
+        pathMode = false;
         drawingLine = false;
+        if (pathButton != null) pathButton.active = showingBlocks;
         lineA = null;
         lineB = null;
         notice = null;
@@ -237,6 +275,10 @@ final class FieldAtlasScreen extends Screen {
     private void selectPoint(int x, int y) {
         if (x >= 4 && x < 21 && y >= 4 && y < 21) return; // compass
         if (x < 95 && y >= view.height() - 20) return; // scale
+        if (pathMode && lineB != null) {
+            cancelPath();
+            lineA = lineB = null;
+        }
         var hit = snapshot == null ? null : snapshot.pick(view, x, y);
         if (hit == null || hit.top() == null) {
             notice = "line_missing";
@@ -248,6 +290,10 @@ final class FieldAtlasScreen extends Screen {
             lineB = null;
         } else if (lineA.equals(point)) {
             notice = "line_same";
+            return;
+        } else if (pathMode && (Math.abs(lineA.x() - point.x()) > FieldPath.RANGE
+                || Math.abs(lineA.z() - point.z()) > FieldPath.RANGE)) {
+            notice = "path_far";
             return;
         } else {
             lineB = point;
@@ -336,22 +382,73 @@ final class FieldAtlasScreen extends Screen {
         var player = session.player();
         int x = LEFT + view.mapX(player.getBlockX()), z = TOP + view.mapZ(player.getBlockZ());
         if (inside(x, z)) drawPlayer(g, x, z);
-        if (drawingLine && lineA != null) drawLine(g);
+        if (drawingLine && lineA != null) {
+            if (pathMode) drawPath(g);
+            else drawLine(g);
+        }
         drawCompassAndScale(g, bottom);
         g.disableScissor();
 
-        int space = (showingBlocks ? lineButton : biomes).getX() - LEFT - 6;
+        int space = (showingBlocks ? pathButton : biomes).getX() - LEFT - 6;
         Component heading = showingBlocks ? label("top") : title;
         if (font.width(heading) > space) heading = label(showingBlocks ? "observed" : "prediction");
         if (font.width(heading) > space && showingBlocks) heading = label("blocks");
         if (font.width(heading) <= space) text(g, heading, LEFT + 2, 10, space, PAPER);
-        if (drawingLine) describeLine(g, bottom);
+        if (pathMode) describePath(g, bottom);
+        else if (drawingLine) describeLine(g, bottom);
         else if (showingBlocks) describeBlock(g, mx, my, right, bottom);
         else describeForecast(g, mx, my, right, bottom);
         g.fill(LEFT, bottom + 28, right, bottom + 29, EDGE);
         text(g, label("player", player.getBlockX(), player.getBlockY(), player.getBlockZ()),
             LEFT + 2, bottom + 33, width - 16, SUN);
         super.extractRenderState(g, mx, my, delta);
+    }
+
+    private FieldPath.Result currentPath() {
+        if (path == null || snapshot == null) return null;
+        var player = session.player();
+        return path.stale(player.getBlockX(), player.getBlockY(), player.getBlockZ()) ? null : path.result();
+    }
+
+    private void describePath(GuiGraphicsExtractor g, int bottom) {
+        var route = currentPath();
+        Component status = notice != null ? label(notice)
+            : lineA == null ? label("path_start") : lineB == null ? label("line_end", lineA.x(), lineA.z())
+            : route == null ? label("path_wait")
+            : switch (route.status()) {
+                case TOO_FAR -> label("path_far");
+                case NONE -> label("path_none");
+                case LIMITED -> label("path_limit");
+                case FOUND -> label("path_found", Math.round(route.distance() * 10) / 10.0, route.jumps(), route.descents());
+            };
+        text(g, status, LEFT + 2, bottom + 5, width - 16, notice != null ? SUN : PAPER);
+        text(g, label(route != null && route.status() == FieldPath.Status.FOUND && route.jumps() > 0
+            ? "path_jump" : "path_hint"), LEFT + 2, bottom + 16, width - 16, MUTE);
+    }
+
+    private void drawPath(GuiGraphicsExtractor g) {
+        var route = currentPath();
+        if (route != null && route.status() == FieldPath.Status.FOUND) {
+            var steps = route.steps();
+            for (int pass = 0; pass <= 1; pass++) {
+                int r = pass == 0 ? 2 : 1;
+                for (int i = 1; i < steps.size(); i++) {
+                    var p = steps.get(i - 1);
+                    var q = steps.get(i);
+                    int x0 = LEFT + view.mapX(p.x()), y0 = TOP + view.mapZ(p.z());
+                    int dx = LEFT + view.mapX(q.x()) - x0, dy = TOP + view.mapZ(q.z()) - y0;
+                    int n = Math.max(1, Math.max(Math.abs(dx), Math.abs(dy)));
+                    int color = pass == 0 ? INK : path.floor(q) > path.floor(p) ? SUN : 0xffb3f6ea;
+                    for (int j = 0; j <= n; j++) {
+                        int x = x0 + (int) Math.round((double) j * dx / n);
+                        int y = y0 + (int) Math.round((double) j * dy / n);
+                        g.fill(x - r, y - r, x + r + 1, y + r + 1, color);
+                    }
+                }
+            }
+        }
+        if (lineB != null) pin(g, LEFT + view.mapX(lineB.x()), TOP + view.mapZ(lineB.z()), "B");
+        pin(g, LEFT + view.mapX(lineA.x()), TOP + view.mapZ(lineA.z()), "A");
     }
 
     private FieldLine currentLine() {

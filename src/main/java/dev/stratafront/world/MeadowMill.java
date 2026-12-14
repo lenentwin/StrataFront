@@ -34,11 +34,18 @@ final class MeadowMill {
     private MeadowMill() {}
 
     // One candidate inside each six-chunk cell, leaving a one-chunk margin on every side.
-    static int rotation(long seed, int cx, int cz) {
+    record Candidate(int cx, int cz, int turn, int variant) {}
+
+    static Candidate candidate(long seed, int cx, int cz) {
         int i = Math.floorDiv(cx, 6), j = Math.floorDiv(cz, 6);
         Random random = new Random(seed ^ (i * 341873128712L + j * 132897987541L + 7413951));
-        if (cx != 6 * i + 1 + random.nextInt(4) || cz != 6 * j + 1 + random.nextInt(4)) return -1;
-        return random.nextInt(4);
+        return new Candidate(6 * i + 1 + random.nextInt(4), 6 * j + 1 + random.nextInt(4),
+            random.nextInt(4), random.nextInt(3));
+    }
+
+    static int rotation(long seed, int cx, int cz) {
+        Candidate c = candidate(seed, cx, cz);
+        return c.cx == cx && c.cz == cz ? c.turn : -1;
     }
 
     private record Cell(BlockPos offset, BlockState state) {}
@@ -82,12 +89,9 @@ final class MeadowMill {
     // Every affected chunk reserves the same space before its own trees and clutter.
     // Candidate centres are at least three chunks apart, so at most one can overlap.
     static Site nearby(long seed, ChunkPos chunk, TerrainEngine terrain, List<BoundingBox> boxes) {
-        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
-            int cx = chunk.x() + dx, cz = chunk.z() + dz;
-            int turn = rotation(seed, cx, cz);
-            if (turn >= 0) return survey(cx * 16 + 8, cz * 16 + 8, turn, terrain, boxes);
-        }
-        return null;
+        Candidate c = candidate(seed, chunk.x(), chunk.z());
+        if (Math.abs(c.cx - chunk.x()) > 1 || Math.abs(c.cz - chunk.z()) > 1) return null;
+        return survey(c.cx * 16 + 8, c.cz * 16 + 8, c.turn, terrain, boxes);
     }
 
     private static Site survey(int x, int z, int turn, TerrainEngine terrain, List<BoundingBox> boxes) {
@@ -111,6 +115,10 @@ final class MeadowMill {
         BlockPos origin = site.origin();
         Rotation rotation = site.rotation();
         if (!region.isInsideBuildHeight(origin.getY() - 2) || !region.isInsideBuildHeight(origin.getY() + TOP)) return;
+        if (chunk.getMinBlockX() + 8 != origin.getX() || chunk.getMinBlockZ() + 8 != origin.getZ()) {
+            protectClearance(region, chunk, site);
+            return;
+        }
         // The entire rotated plan fits inside this 3x3 neighbourhood. Never load a chunk.
         for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
             var c = region.getChunk(chunk.x() + dx, chunk.z() + dz, ChunkStatus.TERRAIN, false);
@@ -149,6 +157,29 @@ final class MeadowMill {
         for (var top : grassTops) region.setBlock(top, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
         for (Write write : writes) {
             region.setBlock(write.pos, write.state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        }
+    }
+
+    // A neighbouring vanilla flower patch can run after the mill. Only remove low
+    // plants in explicit clearance cells of a confirmed mill during FEATURES.
+    private static void protectClearance(WorldGenRegion region, ChunkPos chunk, Site site) {
+        BlockPos origin = site.origin();
+        Rotation turn = site.rotation();
+        if (!region.getBlockState(origin.offset(new BlockPos(-2, 0, -1).rotate(turn))).is(Blocks.BARREL)
+            || !region.getBlockState(origin.offset(new BlockPos(-6, 0, -1).rotate(turn))).is(Blocks.SPRUCE_DOOR)) return;
+        for (Cell cell : Plan.CELLS) {
+            if (cell.state == null || !cell.state.isAir() || cell.offset.getY() != 0) continue;
+            BlockPos pos = origin.offset(cell.offset.rotate(turn));
+            int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
+            if (Math.abs(cx - chunk.x()) > 1 || Math.abs(cz - chunk.z()) > 1) continue;
+            var target = region.getChunk(cx, cz, ChunkStatus.TERRAIN, false);
+            if (!(target instanceof ProtoChunk) || target instanceof ImposterProtoChunk) continue;
+            BlockState plant = region.getBlockState(pos);
+            if (plant.isAir() || !clear(plant) || !region.ensureCanWrite(pos)) continue;
+            if (plant.is(Blocks.TALL_GRASS) && region.getBlockState(pos.above()).is(Blocks.TALL_GRASS)) {
+                region.setBlock(pos.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+            }
+            region.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
         }
     }
 

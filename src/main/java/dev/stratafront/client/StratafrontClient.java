@@ -54,6 +54,7 @@ public final class StratafrontClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         FieldAtlas.register();
+        TuffOreModel.register();
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             dispatcher.register(ClientCommands.literal("sfpanorama")
                 .executes(ctx -> startPanorama(ctx.getSource(), DEFAULT_WARMUP_TICKS))

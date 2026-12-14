@@ -99,4 +99,29 @@ final class FieldBlocksTest {
         assertEquals(LEAVES, original.pick(v, 320, 166).top());
         assertTrue(original.sameAs(new FieldBlocks(v, -2, 2, 2, GREEN)));
     }
+
+    @Test
+    void observedLandmarksScanOnlyCapturedTopsWithoutLoadingChunks() {
+        var v = new FieldAtlasView(0, 0, 128, 128, 128, AtlasRaster.Layer.HEIGHT);
+        var bell = new FieldBlocks.Top(82, "block.minecraft.bell", 0xe8c550);
+        var chest = new FieldBlocks.Top(81, "block.minecraft.chest", 0x9c6d36);
+        AtomicInteger chunkReads = new AtomicInteger();
+        var shot = new FieldBlocks(v, 0, 0, 2, (cx, cz) -> {
+            chunkReads.incrementAndGet();
+            return (x, z) -> {
+                if (x == 0 && z == 0) return bell;
+                if (x == 24 && z == 24) return chest;
+                return LEAVES;
+            };
+        });
+        int readsAfterCapture = chunkReads.get();
+        var landmarks = shot.observedLandmarks();
+        assertEquals(readsAfterCapture, chunkReads.get(), "observedLandmarks must never trigger extra chunk lookups");
+        assertEquals(2, landmarks.size());
+        assertTrue(landmarks.stream().anyMatch(m -> m.kind() == FieldBlocks.LandmarkKind.BELL));
+        assertTrue(landmarks.stream().anyMatch(m -> m.kind() == FieldBlocks.LandmarkKind.CHEST));
+
+        var naturalOnly = new FieldBlocks(v, 0, 0, 2, GREEN);
+        assertTrue(naturalOnly.observedLandmarks().isEmpty());
+    }
 }

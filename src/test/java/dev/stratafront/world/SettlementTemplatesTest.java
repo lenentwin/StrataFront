@@ -282,4 +282,160 @@ final class SettlementTemplatesTest {
             new net.minecraft.world.level.levelgen.structure.BoundingBox(
                 b.maxX() + 3, b.minY(), b.minZ(), b.maxX() + 5, b.maxY(), b.maxZ()))));
     }
+
+    @Test void terraceVillageHasTwoLevelsRetainingMasonryBedsBellAndResidents() throws IOException {
+        var data = read("terrace_village");
+        var map = cells(data, 27, 13, 25);
+        assertEquals(8, map.values().stream().filter("minecraft:white_bed"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
+        assertEquals(4, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:stonecutter"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:loom"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:cartography_table"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:barrel"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:cobblestone"::equals).count() >= 150,
+            "Terrace village must include solid retaining foundation masonry");
+        assertVillageEntities(data, map, "minecraft:plains", 4);
+    }
+
+    @Test void slopeWatchHasLootChestLanternsAndRetainingBase() throws IOException {
+        var data = read("slope_watch");
+        var map = cells(data, 19, 9, 24);
+        assertEquals(1, map.values().stream().filter("minecraft:chest"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:lantern"::equals).count() >= 2);
+        assertTrue(map.values().stream().filter("minecraft:cobblestone"::equals).count() >= 50);
+        var blocks = data.getListOrEmpty("blocks");
+        int loot = 0;
+        for (int i = 0; i < blocks.size(); i++) {
+            var tag = blocks.getCompoundOrEmpty(i).getCompoundOrEmpty("nbt");
+            if ("minecraft:chests/pillager_outpost".equals(tag.getStringOr("LootTable", ""))) loot++;
+        }
+        assertEquals(1, loot);
+    }
+
+    @Test void oldFerryHasLandingBarrelsAndHangingLanterns() throws IOException {
+        var data = read("old_ferry");
+        var map = cells(data, 8, 7, 8);
+        assertEquals(2, map.values().stream().filter("minecraft:barrel"::equals).count());
+        assertEquals(2, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:oak_planks"::equals).count() >= 20);
+        assertEquals("minecraft:barrel", map.get(new Pos(6, 1, 3)));
+    }
+
+    @Test void caravanseraiHasArchesBedsBarrelsLanternsAndDesertLoot() throws IOException {
+        var data = read("caravanserai");
+        var map = cells(data, 17, 8, 23);
+        assertEquals(4, map.values().stream().filter("minecraft:brown_bed"::equals).count());
+        assertEquals(2, map.values().stream().filter("minecraft:barrel"::equals).count());
+        assertEquals(2, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:chest"::equals).count());
+        var blocks = data.getListOrEmpty("blocks");
+        int loot = 0;
+        for (int i = 0; i < blocks.size(); i++) {
+            var tag = blocks.getCompoundOrEmpty(i).getCompoundOrEmpty("nbt");
+            if ("minecraft:chests/village/village_desert_house".equals(tag.getStringOr("LootTable", ""))) loot++;
+        }
+        assertEquals(1, loot);
+    }
+
+    @Test void jungleCrownsHasLivingTreeDeckBedsBellAndJungleResidents() throws IOException {
+        var data = read("jungle_crowns");
+        var map = cells(data, 13, 21, 31);
+        assertEquals(4, map.values().stream().filter("minecraft:green_bed"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
+        assertEquals(4, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:jungle_log"::equals).count() >= 140,
+            "Jungle crowns must embed a rooted 3x3 living jungle trunk");
+        assertTrue(map.values().stream().filter("minecraft:jungle_leaves"::equals).count() >= 250,
+            "Jungle crowns must embed a persistent rainforest canopy");
+        var entities = data.getListOrEmpty("entities");
+        assertEquals(4, entities.size()); // 2 jungle villagers + 1 golem + 1 cat
+        int villagers = 0, golems = 0, cats = 0;
+        for (int i = 0; i < entities.size(); i++) {
+            var entity = entities.getCompoundOrEmpty(i);
+            var nbt = entity.getCompoundOrEmpty("nbt");
+            String id = nbt.getStringOr("id", "");
+            switch (id) {
+                case "minecraft:villager" -> {
+                    villagers++;
+                    assertEquals("minecraft:jungle", nbt.getCompoundOrEmpty("VillagerData").getStringOr("type", ""));
+                }
+                case "minecraft:iron_golem" -> golems++;
+                case "minecraft:cat" -> cats++;
+                default -> fail("Unexpected entity id: " + id);
+            }
+            var p = entity.getListOrEmpty("blockPos");
+            int x = p.getIntOr(0, -1), y = p.getIntOr(1, -1), z = p.getIntOr(2, -1);
+            String floor = map.get(new Pos(x, y - 1, z));
+            assertNotNull(floor);
+            assertNotEquals("minecraft:air", floor);
+            int headroom = "minecraft:iron_golem".equals(id) ? 2 : 1;
+            for (int h = 0; h <= headroom; h++) {
+                assertEquals("minecraft:air", map.getOrDefault(new Pos(x, y + h, z), "minecraft:air"));
+            }
+        }
+        assertEquals(2, villagers);
+        assertEquals(1, golems);
+        assertEquals(1, cats);
+    }
+
+    @Test void jungleTiersHasWaterWellTwinStairsBedsBellAndJungleResidents() throws IOException {
+        var data = read("jungle_tiers");
+        var map = cells(data, 16, 17, 30);
+        assertEquals(1, map.values().stream().filter("minecraft:water"::equals).count());
+        assertEquals(8, map.values().stream().filter("minecraft:green_bed"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
+        assertEquals(4, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:composter"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:barrel"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:cartography_table"::equals).count());
+        assertEquals(1, map.values().stream().filter("minecraft:stonecutter"::equals).count());
+        assertVillageEntities(data, map, "minecraft:jungle", 4);
+    }
+
+    @Test void frequencyGateIsDeterministicMonotonicAndRespectsZeroAndOne() {
+        int passHalf = 0;
+        for (int cx = -25; cx < 25; cx++) {
+            for (int cz = -25; cz < 25; cz++) {
+                assertFalse(SettlementLayouts.passesFrequency(0.0, 42L, cx, cz, SettlementLayouts.VILLAGE_SALT));
+                assertTrue(SettlementLayouts.passesFrequency(1.0, 42L, cx, cz, SettlementLayouts.VILLAGE_SALT));
+                boolean p25 = SettlementLayouts.passesFrequency(0.25, 42L, cx, cz, SettlementLayouts.VILLAGE_SALT);
+                boolean p50 = SettlementLayouts.passesFrequency(0.50, 42L, cx, cz, SettlementLayouts.VILLAGE_SALT);
+                boolean p75 = SettlementLayouts.passesFrequency(0.75, 42L, cx, cz, SettlementLayouts.VILLAGE_SALT);
+                if (p25) assertTrue(p50);
+                if (p50) {
+                    assertTrue(p75);
+                    passHalf++;
+                }
+            }
+        }
+        assertTrue(passHalf > 1050 && passHalf < 1450, "Expected ~50% pass rate, got " + passHalf + "/2500");
+    }
+
+    @Test void jungleSettlementExcludesBambooJungleAndRespectsFrequencyZero() {
+        var base = TerrainSettings.defaults().withAlgorithmVersion(1);
+        var terrain = new TerrainEngine(42L, base);
+        var zeroVillages = new TerrainEngine(42L, base.withOption(WorldOption.VILLAGE_FREQUENCY, 0.0));
+        int tested = 0;
+        for (int gi = -20; gi <= 20; gi++) {
+            for (int gj = -20; gj <= 20; gj++) {
+                int cx = gi * JungleSettlement.GRID + 3;
+                int cz = gj * JungleSettlement.GRID + 3;
+                var site = JungleSettlement.nearby(42L, new net.minecraft.world.level.ChunkPos(cx, cz), terrain);
+                if (site == null) continue;
+                tested++;
+                assertEquals(dev.stratafront.terrain.BiomeKind.JUNGLE, terrain.surfaceBiome(site.x(), site.z()));
+                assertNull(JungleSettlement.nearby(42L, new net.minecraft.world.level.ChunkPos(site.ownerCx(), site.ownerCz()), zeroVillages),
+                    "VILLAGE_FREQUENCY=0 must disable jungle settlements");
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        assertEquals(site, JungleSettlement.nearby(42L,
+                            new net.minecraft.world.level.ChunkPos(site.ownerCx() + dx, site.ownerCz() + dz), terrain),
+                            "All 3x3 neighbours must agree on the exact same JungleSettlement.Site");
+                    }
+                }
+                if (tested >= 4) return;
+            }
+        }
+    }
 }

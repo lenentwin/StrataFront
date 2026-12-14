@@ -80,6 +80,8 @@
   "stratafront_wgo.field.path_hint": "Только видимый верх · Esc — сброс",
   "stratafront_wgo.field.path_far": "До 64 блоков по каждой оси. Выбери B ближе.",
   "stratafront_wgo.field.path_wait": "Проверяю сухой путь…",
+  "stratafront_wgo.field.path_chunk_unloaded": "Чанк пути выгружен. Перепроверяю…",
+  "stratafront_wgo.field.path_support_changed": "Опора пути изменилась. Перепроверяю…",
   "stratafront_wgo.field.path_none": "Нет проверенного пути в этой области.",
   "stratafront_wgo.field.path_limit": "Достигнут предел поиска. Выбери B ближе.",
   "stratafront_wgo.field.path_found": "%1$s бл. · Прыжков: %2$s · Спусков: %3$s",

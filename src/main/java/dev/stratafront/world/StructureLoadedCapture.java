@@ -3,6 +3,7 @@ package dev.stratafront.world;
 import dev.stratafront.world.StructureSitePreflight.Chunk;
 import dev.stratafront.world.StructureSitePreflight.Position;
 import dev.stratafront.world.StructureSitePreflight.References;
+import dev.stratafront.world.StructureSitePreflight.SiteMask;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -30,13 +31,15 @@ final class StructureLoadedCapture {
     private StructureLoadedCapture() {}
 
     enum Failure {
-        WRONG_THREAD, UNKNOWN_AUTHORITY, WRONG_SCOPE, EXCESS_OR_INCOMPLETE_MASK, UNKNOWN_BIRTH,
+        WRONG_THREAD, UNKNOWN_AUTHORITY, WRONG_SCOPE, EXCESS_OR_INCOMPLETE_MASK,
+        INVALID_CANONICAL_MASK, MASK_DIGEST_MISMATCH, UNKNOWN_BIRTH,
         NOT_LOADED, WRONG_RESIDENT, OLD_RESIDENT, NOT_READY_FULL, LOCAL_STRUCTURE,
         UNKNOWN_REFERENCES, PENDING_LOCAL_WORK, UNKNOWN_CELL, EXPIRED_EVIDENCE, READ_FAILED
     }
 
     enum ResidentStatus { READY_FULL, NOT_READY_FULL, OLD }
 
+    /** blueprintSha is the external artifact identity; influenceSha is the expected transformed v1 mask. */
     record Key(UUID worldBirth, UUID serverSession, String dimension, long registryEpoch,
                String structureId, String engineeringRevision, String blueprintSha, String influenceSha) {
         Key {
@@ -55,12 +58,12 @@ final class StructureLoadedCapture {
     }
 
     /** Returned only by a future trusted approval + session authority, not an incoming boolean. */
-    record Scope(Key key, Object levelIdentity, Set<Chunk> chunks, Set<Position> cells) {
+    record Scope(Key key, Object levelIdentity, Set<Chunk> chunks, SiteMask mask) {
         Scope {
             Objects.requireNonNull(key);
             Objects.requireNonNull(levelIdentity);
             chunks = Set.copyOf(chunks);
-            cells = Set.copyOf(cells);
+            Objects.requireNonNull(mask);
         }
     }
 
@@ -99,7 +102,7 @@ final class StructureLoadedCapture {
     record Observation(Position position, RawCell contents) {}
 
     /** Sorted value copies only. There is no live LevelChunk, map, authority or load callback. */
-    record Witness(Key key, List<ChunkStamp> chunks, List<Observation> cells) {
+    record Witness(Key key, String observedMaskSha256, List<ChunkStamp> chunks, List<Observation> cells) {
         Witness {
             chunks = List.copyOf(chunks);
             cells = List.copyOf(cells);
@@ -133,13 +136,25 @@ final class StructureLoadedCapture {
             if (scope == null) return stop(Failure.UNKNOWN_AUTHORITY, null, null);
             if (!key.equals(scope.key()) || levelIdentity != scope.levelIdentity()
                 || !key.dimension().equals(source.dimension())) return stop(Failure.WRONG_SCOPE, null, null);
+            var observed = scope.mask();
+            var cells = observed.influence();
             if (scope.chunks().isEmpty() || scope.chunks().size() > MAX_CHUNKS
-                || scope.cells().isEmpty() || scope.cells().size() > MAX_CELLS) {
+                || cells.isEmpty() || cells.size() > MAX_CELLS || observed.writes().size() > MAX_CELLS
+                || observed.drySupport().size() > MAX_CELLS || observed.dryClearance().size() > MAX_CELLS) {
                 return stop(Failure.EXCESS_OR_INCOMPLETE_MASK, null, null);
             }
             var owners = new TreeSet<Chunk>();
-            for (Position p : scope.cells()) owners.add(p.chunk());
+            for (Position p : cells) owners.add(p.chunk());
             if (!owners.equals(scope.chunks())) return stop(Failure.EXCESS_OR_INCOMPLETE_MASK, null, null);
+
+            var digest = StructureSitePreflight.checkMask(observed);
+            if (!digest.valid()) {
+                Position p = digest.position();
+                return stop(Failure.INVALID_CANONICAL_MASK, p == null ? null : p.chunk(), p);
+            }
+            if (!key.influenceSha().equals(digest.sha256())) {
+                return stop(Failure.MASK_DIGEST_MISMATCH, null, null);
+            }
 
             var births = new HashMap<Chunk, Birth>();
             var residents = new HashMap<Chunk, Resident>();
@@ -165,7 +180,7 @@ final class StructureLoadedCapture {
             }
 
             var observations = new ArrayList<Observation>();
-            for (Position p : new TreeSet<>(scope.cells())) {
+            for (Position p : new TreeSet<>(cells)) {
                 RawCell raw = residents.get(p.chunk()).read(p);
                 if (raw == null) return stop(Failure.UNKNOWN_CELL, p.chunk(), p);
                 observations.add(new Observation(p, raw));
@@ -183,7 +198,7 @@ final class StructureLoadedCapture {
                     return stop(Failure.EXPIRED_EVIDENCE, p, null);
                 }
             }
-            return new Result(new Witness(key, stamps, observations), null, null, null);
+            return new Result(new Witness(key, digest.sha256(), stamps, observations), null, null, null);
         } catch (RuntimeException unavailable) {
             return stop(Failure.READ_FAILED, null, null);
         }

@@ -188,4 +188,62 @@ class StructureSitePreflightTest {
         assertThrows(UnsupportedOperationException.class, () -> input.chunks().clear());
         assertThrows(UnsupportedOperationException.class, () -> rules.writes().clear());
     }
+
+    @Test
+    void v1MaskHashMatchesIndependentGoldenBytesAndIgnoresInputOrder() {
+        List<Write> submitted = new ArrayList<>(List.of(WRITES.get(1), WRITES.get(0)));
+        var rules = entitlement(true, influence());
+        var shuffled = new SiteMask(submitted, rules.drySupport(), rules.dryClearance(), new HashSet<>(rules.influence()));
+        String pinned = "f1ce4dd8dcade7dd4be416061123e4abf0497c11aaa5cd5bb59ee936a7b90ae5";
+        assertEquals(pinned, checkMask(shuffled).sha256());
+        assertEquals(pinned, checkMask(rules.siteMask()).sha256());
+        assertEquals(pinned, evaluate(snapshot(), rules, submitted).plan().maskSha256());
+        assertEquals(List.of(WRITES.get(1), WRITES.get(0)), submitted);
+        assertThrows(UnsupportedOperationException.class, () -> shuffled.writes().clear());
+        assertThrows(UnsupportedOperationException.class, () -> shuffled.influence().clear());
+    }
+
+    @Test
+    void aBitOfRoleGeometryExactStateOrHaloCannotKeepTheHash() {
+        var rules = entitlement(true, influence());
+        String trusted = checkMask(rules.siteMask()).sha256();
+        var moved = new Position(0, 72, -4);
+        var anotherRole = new Position(0, 71, -4);
+        var extended = influence();
+        extended.add(new Position(1, 75, -5));
+        var mutations = List.of(
+            new SiteMask(List.of(WRITES.get(0), new Write(moved, WOOD)),
+                rules.drySupport(), rules.dryClearance(), rules.influence()),
+            new SiteMask(List.of(WRITES.get(0), new Write(RIGHT, "minecraft:spruce_log[axis=z]")),
+                rules.drySupport(), rules.dryClearance(), rules.influence()),
+            new SiteMask(WRITES, rules.drySupport(), Set.of(anotherRole), rules.influence()),
+            new SiteMask(WRITES, rules.drySupport(), rules.dryClearance(), extended)
+        );
+        for (SiteMask changed : mutations) {
+            MaskCheck result = checkMask(changed);
+            assertTrue(result.valid(), () -> result.toString());
+            assertNotEquals(trusted, result.sha256());
+        }
+    }
+
+    @Test
+    void invalidCoordinatesDuplicateWritesAndNoncanonicalStateKeysNeverProduceHash() {
+        var rules = entitlement(true, influence());
+        for (String bad : List.of("air", "minecraft:stone[]", "minecraft:oak_log[axis=y,axis=x]",
+                "minecraft:oak_log[waterlogged=false,axis=x]", "minecraft:stone[axis=y]junk")) {
+            var mask = new SiteMask(List.of(new Write(LEFT, bad), WRITES.get(1)),
+                rules.drySupport(), rules.dryClearance(), rules.influence());
+            var r = checkMask(mask);
+            assertEquals(Reason.MALFORMED_STATE_KEY, r.reason());
+            assertNull(r.sha256());
+        }
+        var dup = new SiteMask(List.of(WRITES.get(0), WRITES.get(0), WRITES.get(1)),
+            rules.drySupport(), rules.dryClearance(), rules.influence());
+        assertEquals(Reason.DUPLICATE_WRITE, checkMask(dup).reason());
+        assertNull(checkMask(dup).sha256());
+        var edge = new Position(Integer.MAX_VALUE, 2, 0);
+        var overflow = new SiteMask(List.of(new Write(edge, STONE)), Set.of(SUPPORT), Set.of(), Set.of(edge, SUPPORT));
+        assertEquals(Reason.POSITION_OVERFLOW, checkMask(overflow).reason());
+        assertNull(checkMask(overflow).sha256());
+    }
 }

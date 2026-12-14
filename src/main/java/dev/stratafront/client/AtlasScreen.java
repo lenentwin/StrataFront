@@ -71,6 +71,8 @@ public final class AtlasScreen extends Screen {
     private TerrainSettings settings;
     private AtlasLivingEffects effects;
     private Checkbox livingCheck;
+    private final AtlasPresetHistory presetHistory = new AtlasPresetHistory();
+    private Button historyButton;
     private AtlasHeightTier heightTier;
     private BiomeKind selected = BiomeKind.PLAINS;
     private AtlasRaster.Layer layer = AtlasRaster.Layer.BIOMES;
@@ -187,6 +189,7 @@ public final class AtlasScreen extends Screen {
         fields.clear();
         sectionButton = null;
         livingCheck = null;
+        historyButton = null;
         validationButton = null;
         if (invalid.isEmpty()) lastInvalidTarget = null;
         if (presetChooser) {
@@ -298,6 +301,7 @@ public final class AtlasScreen extends Screen {
         }
         button(panelX + half + 4, 74, panelWidth - half - 4,
             Component.translatable("stratafront_wgo.editor.world_height", heightTier.height()), () -> {
+            presetHistory.invalidate();
             heightTier = heightTier.next();
             selectedPreset = detectPreset(effects.base(), heightTier);
             requestMap();
@@ -769,9 +773,9 @@ public final class AtlasScreen extends Screen {
     private void adoptCompareTarget() {
         if (!invalid.isEmpty()) return;
         var target = activeCompareOption().effects();
-        drafts.clear();
-        invalid.clear();
-        replaceState(target.withBase(target.base().withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION)));
+        presetHistory.invalidate();
+        restoreSelection(new AtlasPresetHistory.State(target.withBase(
+            target.base().withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION)), heightTier, Map.of()));
         rebuildWidgets();
     }
 
@@ -943,19 +947,48 @@ public final class AtlasScreen extends Screen {
         rebuildWidgets();
     }
 
-    private void addLivingCheckbox(int gridWidth) {
+    private void addPresetHeader(int gridWidth) {
+        Component undo = label("history.undo");
+        Component redo = label("history.redo");
+        int historyWidth = Math.max(font.width(undo), font.width(redo)) + 14;
         int right = (width + gridWidth) / 2;
-        int available = gridWidth - font.width(label("preset_picker_title")) - 10;
+        int available = gridWidth - font.width(label("preset_picker_title")) - historyWidth - 20;
         Component title = label("living_effects");
         if (font.width(title) + Checkbox.getBoxSize(font) + 4 > available) title = label("living_short");
         livingCheck = Checkbox.builder(title, font)
             .pos(0, 7).selected(effects.enabled())
             .tooltip(Tooltip.create(label("living_effects.help")))
             .onValueChange((box, enabled) -> {
-                if (enabled != effects.enabled()) replaceState(effects.toggle());
+                if (enabled != effects.enabled()) {
+                    presetHistory.invalidate();
+                    replaceState(effects.toggle());
+                    refreshHistoryButton();
+                }
             }).build();
         livingCheck.setX(right - livingCheck.getWidth());
         addRenderableWidget(livingCheck);
+        historyButton = addRenderableWidget(Button.builder(undo, ignored -> reversePreset())
+            .bounds(livingCheck.getX() - historyWidth - 8, 6, historyWidth, 17).build());
+        refreshHistoryButton();
+    }
+
+    private void refreshHistoryButton() {
+        var target = presetHistory.target();
+        historyButton.setMessage(label(presetHistory.redo() ? "history.redo" : "history.undo"));
+        historyButton.active = target != null && invalid.isEmpty();
+        Component hint;
+        if (!invalid.isEmpty()) {
+            hint = label("history.invalid");
+        } else if (target == null) {
+            hint = label(presetHistory.edited() ? "history.edited" : "history.empty");
+        } else {
+            var preset = detectPreset(target.effects().base(), target.height());
+            Component name = preset == null ? label("preset_custom_active") : Component.translatable(preset.titleKey());
+            hint = Component.translatable(presetHistory.redo()
+                ? "stratafront_wgo.editor.history.redo_to" : "stratafront_wgo.editor.history.undo_to",
+                name, target.height().height(), onOff(target.effects().enabled()));
+        }
+        historyButton.setTooltip(Tooltip.create(hint));
     }
 
     private void initPresets() {
@@ -1001,7 +1034,7 @@ public final class AtlasScreen extends Screen {
             button(width / 2 + 5, btnY, btnW, label("preset_delete_confirm"), () -> confirmDeletePreset(target));
             return;
         }
-        addLivingCheckbox(gridWidth);
+        addPresetHeader(gridWidth);
         int columnWidth = (gridWidth - 8) / 2;
         button(x0, 29, columnWidth, label("preset_builtin"), () -> selectPresetTab(false)).active = customPresetTab;
         button(x0 + columnWidth + 8, 29, columnWidth, label("preset_custom"), () -> selectPresetTab(true)).active = !customPresetTab;
@@ -1294,9 +1327,7 @@ public final class AtlasScreen extends Screen {
 
     private void selectBuiltinPreset(AtlasPreset preset) {
         if (!invalid.isEmpty()) return;
-        heightTier = preset.heightTier();
-        drafts.clear();
-        replaceState(effects.withBase(preset.settings()));
+        choosePreset(effects.withBase(preset.settings()), preset.heightTier());
         rebuildWidgets();
     }
 
@@ -1306,12 +1337,43 @@ public final class AtlasScreen extends Screen {
         // describes the entire selection; an older code never opts in implicitly.
         var source = fromCatalog ? effects : preset.effects();
         var base = preset.effects().base().withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION);
-        heightTier = preset.resolveHeight(heightTier);
-        drafts.clear();
-        if (fromCatalog) presetChooser = false;
+        var next = source.withBase(base);
+        var height = preset.resolveHeight(heightTier);
         pendingWarningPreset = null;
-        replaceState(source.withBase(base));
+        if (fromCatalog) {
+            presetChooser = false;
+            choosePreset(next, height);
+        } else {
+            presetHistory.invalidate();
+            restoreSelection(new AtlasPresetHistory.State(next, height, Map.of()));
+        }
         rebuildWidgets();
+    }
+
+    private AtlasPresetHistory.State currentSelection() {
+        return new AtlasPresetHistory.State(effects, heightTier, drafts);
+    }
+
+    private void choosePreset(AtlasLivingEffects next, AtlasHeightTier height) {
+        var choice = new AtlasPresetHistory.State(next, height, Map.of());
+        if (presetHistory.select(currentSelection(), choice, invalid.isEmpty())) restoreSelection(choice);
+    }
+
+    private void reversePreset() {
+        var target = presetHistory.reverse(currentSelection(), invalid.isEmpty());
+        if (target == null) return;
+        restoreSelection(target);
+        rebuildWidgets();
+    }
+
+    private void restoreSelection(AtlasPresetHistory.State state) {
+        heightTier = state.height();
+        drafts.clear();
+        drafts.putAll(state.drafts());
+        // The last raster and ruler belong to the previous terrain. Drop them now;
+        // requestMap's revision check also rejects the previous worker's late reply.
+        releasePreview();
+        replaceState(state.effects());
     }
 
     private static AtlasPreset detectPreset(TerrainSettings current, AtlasHeightTier tier) {
@@ -1337,7 +1399,10 @@ public final class AtlasScreen extends Screen {
     }
 
     private void update(TerrainSettings updatedBase) {
-        if (!effects.base().equals(updatedBase)) replaceState(effects.withBase(updatedBase));
+        if (!effects.base().equals(updatedBase)) {
+            presetHistory.invalidate();
+            replaceState(effects.withBase(updatedBase));
+        }
     }
 
     private void replaceState(AtlasLivingEffects next) {
@@ -1350,6 +1415,7 @@ public final class AtlasScreen extends Screen {
     }
 
     private void reset() {
+        presetHistory.invalidate();
         TerrainSettings defaults = TerrainSettings.defaults();
         TerrainSettings updated = effects.base();
         for (AtlasParameter parameter : tab.parameters()) {
@@ -1455,6 +1521,7 @@ public final class AtlasScreen extends Screen {
             drafts.put(key, value);
             try {
                 double numeric = parameter.parseDraft(value);
+                presetHistory.checkDraft(key, value);
                 invalid.remove(key);
                 input.setTextColor(PAPER);
                 update(parameter.write(effects.base(), key.biome(), numeric));
@@ -1626,8 +1693,9 @@ public final class AtlasScreen extends Screen {
                 super.extractRenderState(graphics, mouseX, mouseY, delta);
                 return;
             }
-            int titleWidth = livingCheck == null ? w - 24 : Math.max(0, livingCheck.getX() - x - 20);
-            drawClipped(graphics, label("preset_picker_title"), x + 12, 12, titleWidth, PAPER);
+            int titleWidth = historyButton == null ? w - 24 : Math.max(0, historyButton.getX() - x - 20);
+            drawClipped(graphics, label(invalid.isEmpty() ? "preset_picker_title" : "history.fix"),
+                x + 12, 12, titleWidth, invalid.isEmpty() ? PAPER : 0xffffa2a3);
             if (customPresetTab) {
                 if (customPresets.isEmpty() && !libraryReadFailed) {
                     graphics.text(font, label("preset_empty"), x + 12, 112, MUTE, false);
@@ -2309,9 +2377,14 @@ public final class AtlasScreen extends Screen {
     @Override
     public void removed() {
         revision++;
+        releasePreview();
+    }
+
+    private void releasePreview() {
         discardSection();
-        mapDrag = false;
-        dividerDrag = false;
+        measureMode = false;
+        measureStart = measureEnd = hover = null;
+        mapDrag = mapPanning = dividerDrag = false;
         previewTerrain = null;
         compareTerrain = null;
         if (texturePresent) minecraft.getTextureManager().release(MAP_TEXTURE);

@@ -282,8 +282,7 @@ public final class StrataGenerator extends ChunkGenerator {
         AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);
         HighlandTerraceDecorator.place(chunk, terrain, seed, structureBoxes);
         remapVanillaOresToStrata(chunk);
-        if (mill != null && chunk.getPos().getMinBlockX() + 8 == mill.origin().getX()
-            && chunk.getPos().getMinBlockZ() + 8 == mill.origin().getZ() && level instanceof WorldGenRegion region) {
+        if (mill != null && level instanceof WorldGenRegion region) {
             MeadowMill.decorate(region, chunk.getPos(), mill);
         }
     }

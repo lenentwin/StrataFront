@@ -70,7 +70,8 @@ public final class StrataGenerator extends ChunkGenerator {
     public static final MapCodec<StrataGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
         StrataBiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.source),
         com.mojang.serialization.Codec.BOOL.optionalFieldOf("meadow_mills", false).forGetter(g -> g.meadowMills),
-        com.mojang.serialization.Codec.BOOL.optionalFieldOf("stone_mills", false).forGetter(g -> g.stoneMills)
+        com.mojang.serialization.Codec.BOOL.optionalFieldOf("stone_mills", false).forGetter(g -> g.stoneMills),
+        com.mojang.serialization.Codec.BOOL.optionalFieldOf("settlement_layouts", false).forGetter(g -> g.settlementLayouts)
     ).apply(instance, StrataGenerator::new));
 
     private static final Strategy<BlockState> BLOCK_PALETTE = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
@@ -79,6 +80,7 @@ public final class StrataGenerator extends ChunkGenerator {
     private final StrataBiomeSource source;
     private final boolean meadowMills;
     private final boolean stoneMills;
+    private final boolean settlementLayouts;
 
     private static final class SectionFillScratch {
         final BlockState[] palette = new BlockState[16];
@@ -86,13 +88,14 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     public StrataGenerator(StrataBiomeSource source) {
-        this(source, false, false);
+        this(source, false, false, false);
     }
 
-    private StrataGenerator(StrataBiomeSource source, boolean meadowMills, boolean stoneMills) {
+    private StrataGenerator(StrataBiomeSource source, boolean meadowMills, boolean stoneMills, boolean settlementLayouts) {
         super(source, new VanillaDecoration()::get);
         this.meadowMills = meadowMills;
         this.stoneMills = stoneMills;
+        this.settlementLayouts = settlementLayouts;
         this.source = source;
     }
 
@@ -105,7 +108,7 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     public StrataGenerator withSettings(TerrainSettings updated) {
-        return new StrataGenerator(source.withSettings(updated), meadowMills, stoneMills);
+        return new StrataGenerator(source.withSettings(updated), meadowMills, stoneMills, settlementLayouts);
     }
 
     @Override
@@ -246,6 +249,7 @@ public final class StrataGenerator extends ChunkGenerator {
         TerrainEngine terrain = source.terrain(structureState.getLevelSeed());
         var structureRegistry = registries.lookupOrThrow(Registries.STRUCTURE);
         List<Structure> rejected = null;
+        StructureStart replacement = null;
         for (Map.Entry<Structure, StructureStart> entry : starts.entrySet()) {
             Structure structure = entry.getKey();
             StructureStart start = entry.getValue();
@@ -260,7 +264,13 @@ public final class StrataGenerator extends ChunkGenerator {
             if (!fitsSurfaceTerrain(terrain, start, path)) {
                 if (rejected == null) rejected = new ArrayList<>(2);
                 rejected.add(structure);
+            } else if (settlementLayouts && replacement == null) {
+                var layout = SettlementLayouts.select(start, id, structureState.getLevelSeed(), terrain, templates);
+                if (layout != start && layout.getBoundingBox().maxY() < chunk.getMaxY()) replacement = layout;
             }
+        }
+        if (replacement != null) {
+            structures.setStartForStructure(replacement.getStructure(), replacement, chunk);
         }
         if (rejected != null) {
             for (Structure structure : rejected) {
@@ -280,6 +290,14 @@ public final class StrataGenerator extends ChunkGenerator {
         if (mill != null) {
             structureBoxes = new ArrayList<>(structureBoxes);
             structureBoxes.add(mill.bounds());
+        }
+        if (settlementLayouts && structures.shouldGenerateStructures() && level instanceof WorldGenRegion region) {
+            HillSite hill = HillSite.find(seed, chunk.getPos().x(), chunk.getPos().z(), terrain);
+            BoundingBox home = HillHome.place(region, hill, structureBoxes);
+            if (home != null) {
+                structureBoxes = new ArrayList<>(structureBoxes);
+                structureBoxes.add(home);
+            }
         }
         ForestDecorator.place(chunk, terrain, seed, structureBoxes);
         AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);

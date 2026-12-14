@@ -1,0 +1,282 @@
+package dev.stratafront.client;
+
+import static dev.stratafront.client.FieldAtlas.label;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.NativeImage;
+import dev.stratafront.Stratafront;
+import dev.stratafront.terrain.TerrainEngine;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.atomic.AtomicLong;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+
+/** Read-only, session-bound map. The marker is real; all terrain here is a prediction. */
+final class FieldAtlasScreen extends Screen {
+    private static final Identifier MAP = Stratafront.id("field_atlas");
+    private static final int PAPER = 0xfff0ecdd, MUTE = 0xffb7c8bb, SUN = 0xffffce72;
+    private static final int INK = 0xff112428, TINT = 0xd8122428, EDGE = 0xff59746a;
+    private static final int LEFT = 6, TOP = 28, BOTTOM = 45;
+
+    private final FieldAtlas.Session session;
+    private final AtomicLong revision = new AtomicLong();
+    private final ForkJoinPool workers = new ForkJoinPool(2);
+    private FieldAtlasView.Source source;
+    private FieldAtlasView view;
+    private TerrainEngine engine;
+    private AtlasRaster.Raster raster;
+    private CompletableFuture<AtlasRaster.Raster> pending;
+    private long scheduled = -1, startAt;
+    private boolean closed, failed, dragging;
+    private double dragX, dragY;
+    private Button biomes, heightLayer;
+
+    FieldAtlasScreen(FieldAtlas.Session session, FieldAtlasView.Source source) {
+        super(label("forecast"));
+        this.session = session;
+        this.source = source;
+    }
+
+    @Override
+    protected void init() {
+        int w = Math.max(1, width - LEFT * 2);
+        int h = Math.max(1, height - TOP - BOTTOM);
+        var player = session.player();
+        view = view == null ? FieldAtlasView.around(player.getBlockX(), player.getBlockZ(), w, h) : view.resize(w, h);
+        dragging = false;
+
+        int right = width - LEFT;
+        addButton(right - 18, 18, Component.literal("×"), "close", this::onClose);
+        int home = right - 22 - font.width(label("center")) - 16;
+        addButton(home, right - 22 - home, label("center"), "center_help",
+            () -> change(view.center(player.getBlockX(), player.getBlockZ())));
+        int size = 14 + Math.max(font.width(label("biomes")), font.width(label("height")));
+        heightLayer = addButton(home - size - 5, size, label("height"), "height_help",
+            () -> change(view.layer(AtlasRaster.Layer.HEIGHT)));
+        biomes = addButton(home - size * 2 - 7, size, label("biomes"), "biomes_help",
+            () -> change(view.layer(AtlasRaster.Layer.BIOMES)));
+        updateLayers();
+        request(0);
+    }
+
+    private Button addButton(int x, int w, Component title, String hint, Runnable action) {
+        return addRenderableWidget(Button.builder(title, ignored -> action.run())
+            .bounds(x, 5, w, 18).tooltip(Tooltip.create(label(hint))).build());
+    }
+
+    private void updateLayers() {
+        biomes.active = view.layer() != AtlasRaster.Layer.BIOMES;
+        heightLayer.active = view.layer() != AtlasRaster.Layer.HEIGHT;
+    }
+
+    private void change(FieldAtlasView next) {
+        if (closed || (next.equals(view) && !failed)) return;
+        view = next;
+        updateLayers();
+        request(view.canRecolor(raster) ? 0 : 90_000_000L);
+    }
+
+    private void request(long delay) {
+        revision.incrementAndGet();
+        startAt = System.nanoTime() + delay;
+        failed = false;
+    }
+
+    @Override
+    public void tick() {
+        if (closed) return;
+        if (!session.valid(minecraft)) {
+            onClose();
+            return;
+        }
+        long current = revision.get();
+        if (pending != null && pending.isDone()) {
+            try {
+                AtlasRaster.Raster next = pending.join();
+                if (scheduled == current && next != null && next.view().equals(view.sampleView())) install(next);
+            } catch (CompletionException error) {
+                if (scheduled == current) failed = true;
+            }
+            pending = null;
+        }
+        if (pending != null || scheduled == current || dragging || System.nanoTime() < startAt) return;
+        if (engine == null) engine = source.engine();
+        scheduled = current;
+        TerrainEngine terrain = engine;
+        AtomicLong token = revision;
+        AtlasRaster.View target = view.sampleView();
+        AtlasRaster.Raster reuse = view.canRecolor(raster) ? raster : null;
+        // Only immutable forecast inputs and a cancellation token reach the sampler.
+        // One outstanding job; the local pool also bounds AtlasRaster's parallel rows.
+        pending = CompletableFuture.supplyAsync(() -> {
+            if (token.get() != current) return null;
+            if (reuse != null) return AtlasRaster.recolor(reuse, terrain, target.layer());
+            return AtlasRaster.render(terrain, target, () -> token.get() != current);
+        }, workers);
+    }
+
+    private void install(AtlasRaster.Raster next) {
+        int w = next.view().width(), h = next.view().height();
+        NativeImage pixels = new NativeImage(w, h, false);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) pixels.setPixel(x, y, next.pixels()[y * w + x]);
+        }
+        minecraft.getTextureManager().register(MAP, new DynamicTexture(() -> "StrataFront field atlas", pixels));
+        raster = next;
+    }
+
+    private boolean inside(double x, double y) {
+        return x >= LEFT && x < LEFT + view.width() && y >= TOP && y < TOP + view.height();
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
+        if (e.button() != InputConstants.MOUSE_BUTTON_LEFT || !inside(e.x(), e.y()))
+            return super.mouseClicked(e, doubleClick);
+        dragging = true;
+        dragX = e.x();
+        dragY = e.y();
+        return true;
+    }
+
+    private void move(double x, double y) {
+        change(view.drag(x - dragX, y - dragY));
+        dragX = x;
+        dragY = y;
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
+        if (!dragging || e.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseDragged(e, dx, dy);
+        move(e.x(), e.y());
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent e) {
+        if (!dragging || e.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseReleased(e);
+        move(e.x(), e.y());
+        dragging = false;
+        startAt = 0;
+        return true;
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        if (dragging || scrollY == 0 || !inside(x, y)) return super.mouseScrolled(x, y, scrollX, scrollY);
+        change(view.zoom(x - LEFT, y - TOP, scrollY));
+        return true;
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        graphics.fill(0, 0, width, height, INK);
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
+        if (closed || !session.valid(minecraft)) {
+            g.fill(0, 0, width, height, INK);
+            return;
+        }
+        int right = LEFT + view.width(), bottom = TOP + view.height();
+        g.fill(LEFT - 1, TOP - 1, right + 1, bottom + 1, EDGE);
+        g.fill(LEFT, TOP, right, bottom, 0xff253b3a);
+        g.enableScissor(LEFT, TOP, right, bottom);
+        // Keep only the georeferenced overlap during a drag/zoom. Never label an old texel
+        // as a new hit, or render an old session, layer or displaced center as current.
+        if (raster != null && view.layer() == raster.view().layer()) drawForecast(g);
+        var player = session.player();
+        int x = LEFT + view.mapX(player.getBlockX()), z = TOP + view.mapZ(player.getBlockZ());
+        if (inside(x, z)) drawPlayer(g, x, z);
+        drawCompassAndScale(g, bottom);
+        g.disableScissor();
+
+        text(g, title, LEFT + 2, 10, biomes.getX() - LEFT - 6, PAPER);
+        var hit = view.pick(raster, mx - LEFT, my - TOP);
+        boolean ready = raster != null && view.sampleView().equals(raster.view());
+        if (failed || !ready || hit == null) {
+            text(g, label(failed ? "error" : !ready ? "drawing" : "hint"),
+                LEFT + 2, bottom + 5, width - 16, failed ? 0xffffaf8c : PAPER);
+            text(g, label("limits"), LEFT + 2, bottom + 16, width - 16, MUTE);
+        } else {
+            var c = hit.cell();
+            int y = bottom + 5;
+            String pos = "X " + hit.blockX() + "   Z " + hit.blockZ();
+            int posX = right - font.width(pos) - 2;
+            g.text(font, pos, posX, y, MUTE, false);
+            text(g, Component.translatable(hit.biome().translationKey()), LEFT + 2, y, posX - LEFT - 8, PAPER);
+            Component ground = label("ground", c.height());
+            if (c.waterLevel() > c.height()) ground = ground.copy().append("    ").append(label("water", c.waterLevel()));
+            text(g, ground, LEFT + 2, y + 11, width - 16, MUTE);
+        }
+        g.fill(LEFT, bottom + 28, right, bottom + 29, EDGE);
+        text(g, label("player", player.getBlockX(), player.getBlockY(), player.getBlockZ()),
+            LEFT + 2, bottom + 33, width - 16, SUN);
+        super.extractRenderState(g, mx, my, delta);
+    }
+
+    private void drawForecast(GuiGraphicsExtractor g) {
+        var old = raster.view();
+        double scale = view.width() / view.span();
+        int w = Math.max(1, (int) Math.round(old.span() * scale));
+        int h = Math.max(1, (int) Math.round(w * old.height() / (double) old.width()));
+        int x = LEFT + view.mapX(old.x()) - w / 2;
+        int y = TOP + view.mapZ(old.z()) - h / 2;
+        if (view.sampleView().equals(old)) {
+            x = LEFT;
+            y = TOP;
+            w = view.width();
+            h = view.height();
+        }
+        g.blit(RenderPipelines.GUI_TEXTURED, MAP, x, y, 0, 0, w, h, old.width(), old.height(), old.width(), old.height());
+    }
+
+    private void drawPlayer(GuiGraphicsExtractor g, int x, int z) {
+        for (int dy = -6; dy <= 6; dy++) {
+            int r = 6 - Math.abs(dy);
+            g.fill(x - r, z + dy, x + r + 1, z + dy + 1, INK);
+            if (r > 1) g.fill(x - r + 2, z + dy, x + r - 1, z + dy + 1, SUN);
+        }
+        g.fill(x - 1, z - 1, x + 2, z + 2, INK);
+    }
+
+    private void drawCompassAndScale(GuiGraphicsExtractor g, int bottom) {
+        g.fill(LEFT + 4, TOP + 4, LEFT + 21, TOP + 21, TINT);
+        g.text(font, "N", LEFT + 10, TOP + 9, PAPER, false);
+        int blocks = Integer.highestOneBit(Math.max(1, (int) (view.span() / view.width() * 76)));
+        int pixels = Math.max(1, (int) Math.round(blocks * view.width() / view.span()));
+        String legend = label("scale", blocks).getString();
+        int x = LEFT + 9, y = bottom - 9;
+        g.fill(x - 5, y - 10, x + Math.max(pixels, font.width(legend)) + 5, y + 6, TINT);
+        g.text(font, legend, x, y - 9, PAPER, false);
+        g.fill(x, y + 1, x + pixels, y + 2, PAPER);
+        g.fill(x, y - 1, x + 1, y + 2, PAPER);
+        g.fill(x + pixels - 1, y - 1, x + pixels, y + 2, PAPER);
+    }
+
+    private void text(GuiGraphicsExtractor g, Component text, int x, int y, int w, int color) {
+        g.text(font, font.plainSubstrByWidth(text.getString(), Math.max(0, w)), x, y, color, false);
+    }
+
+    @Override
+    public void removed() {
+        closed = true;
+        revision.incrementAndGet();
+        workers.shutdownNow();
+        if (raster != null) minecraft.getTextureManager().release(MAP);
+        source = null;
+        engine = null;
+        raster = null;
+        pending = null;
+    }
+}

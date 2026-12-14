@@ -18,19 +18,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class AtlasCompareTest {
     @Test
-    void livingWorldComparisonIsExactlySevenToggleChangesWithoutMutatingEitherSide() {
+    void livingWorldComparisonAddsSevenLockedEffectsAndOneAutomaticValue() {
         var a = AtlasPreset.STRATAFRONT.settings();
         var overlay = new AtlasLivingEffects(a, true);
         var b = overlay.effective();
         var differences = AtlasCompare.diff(a, b);
-        assertEquals(7, differences.size());
+        assertEquals(8, differences.size());
         for (var difference : differences) {
             assertTrue(difference.parameter().isToggle());
             assertNull(difference.biome());
             assertEquals(0, difference.leftValue());
             assertEquals(1, difference.rightValue());
         }
-        assertEquals(7, AtlasCompare.diff(b, a).size());
+        assertEquals(8, AtlasCompare.diff(b, a).size());
         assertEquals(AtlasPreset.STRATAFRONT.settings(), a);
         assertEquals(overlay.effective(), b);
         assertEquals(a, overlay.toggle().effective());

@@ -1327,7 +1327,7 @@ public final class AtlasScreen extends Screen {
 
     private void selectBuiltinPreset(AtlasPreset preset) {
         if (!invalid.isEmpty()) return;
-        choosePreset(effects.withBase(preset.settings()), preset.heightTier());
+        choosePreset(effects.pickBase(preset.settings()), preset.heightTier());
         rebuildWidgets();
     }
 
@@ -1337,7 +1337,7 @@ public final class AtlasScreen extends Screen {
         // describes the entire selection; an older code never opts in implicitly.
         var source = fromCatalog ? effects : preset.effects();
         var base = preset.effects().base().withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION);
-        var next = source.withBase(base);
+        var next = fromCatalog ? source.pickBase(base) : source.withBase(base);
         var height = preset.resolveHeight(heightTier);
         pendingWarningPreset = null;
         if (fromCatalog) {
@@ -1377,6 +1377,10 @@ public final class AtlasScreen extends Screen {
     }
 
     private static AtlasPreset detectPreset(TerrainSettings current, AtlasHeightTier tier) {
+        // This preference follows the draft across base picks, like the Living checkbox.
+        if (current.options().containsKey(AtlasParameter.LOCAL_BOULDERS.key())) {
+            current = current.withOption(dev.stratafront.terrain.WorldOption.LOCAL_BOULDERS, 0);
+        }
         for (AtlasPreset preset : AtlasPreset.values()) {
             if (preset.heightTier() == tier && preset.settings().sameParametersAs(current)) {
                 return preset;
@@ -1425,7 +1429,9 @@ public final class AtlasScreen extends Screen {
             invalid.remove(key);
             updated = parameter.write(updated, selected, parameter.read(defaults, selected));
         }
-        update(updated);
+        var next = effects.withBase(updated);
+        if (tab == AtlasParameter.LOCAL_BOULDERS.tab()) next = next.inheritBoulders();
+        if (!next.equals(effects)) replaceState(next);
         rebuildWidgets();
     }
 
@@ -1440,7 +1446,7 @@ public final class AtlasScreen extends Screen {
                 .map(holder -> (Holder<DimensionType>) holder)
                 .orElse(previous.type());
             var next = generator.withSettings(settings);
-            if (effects.enabled()) APPLIED_EFFECTS.put(next, effects);
+            APPLIED_EFFECTS.put(next, effects);
             return new WorldDimensions(WorldDimensions.withOverworld(dimensions.dimensions(), type, next));
         });
         minecraft.gui.setScreen(parent);
@@ -1458,6 +1464,12 @@ public final class AtlasScreen extends Screen {
         return Component.translatable(enabled ? "options.on" : "options.off");
     }
 
+    private Component boulderLabel() {
+        boolean on = AtlasParameter.LOCAL_BOULDERS.read(settings, null) == 1;
+        return effects.automaticBoulders()
+            ? label(on ? "local_boulders.auto_on" : "local_boulders.auto_off") : onOff(on);
+    }
+
     private void markFieldEdited(FieldKey key) {
         if (!key.equals(lastFocusedField)) {
             previousFocusedField = lastFocusedField;
@@ -1469,7 +1481,13 @@ public final class AtlasScreen extends Screen {
     private void parameterField(AtlasParameter parameter, int x, int y, int w, int row) {
         Component title = label(parameter.key());
         FieldKey key = fieldKey(parameter);
-        int inputWidth = Math.clamp(w * 37 / 100, 54, 95);
+        int minWidth = 54;
+        if (parameter == AtlasParameter.LOCAL_BOULDERS) {
+            // Reserve enough for both Auto states without truncating the longer English title.
+            minWidth = Math.max(minWidth, 8 + Math.max(font.width(label("local_boulders.auto_on")),
+                font.width(label("local_boulders.auto_off"))));
+        }
+        int inputWidth = Math.clamp(w * 37 / 100, Math.min(minWidth, 95), 95);
         int inputX = x + w - inputWidth;
         AbstractWidget input;
         boolean inherited = parameter.inheritedFromShield(key.biome());
@@ -1478,6 +1496,13 @@ public final class AtlasScreen extends Screen {
             input = Button.builder(label("woodland_parent"), ignored -> {})
                 .bounds(inputX, y, inputWidth, row - 2).build();
             input.active = false;
+        } else if (parameter == AtlasParameter.LOCAL_BOULDERS) {
+            input = Button.builder(boulderLabel(), toggle -> {
+                markFieldEdited(key);
+                presetHistory.invalidate();
+                replaceState(effects.cycleBoulders());
+                toggle.setMessage(boulderLabel());
+            }).bounds(inputX, y, inputWidth, row - 2).build();
         } else if (parameter.isToggle()) {
             input = Button.builder(onOff(parameter.read(settings, key.biome()) == 1), toggle -> {
                 markFieldEdited(key);

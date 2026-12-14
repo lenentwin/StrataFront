@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.mojang.serialization.JsonOps;
 import dev.stratafront.terrain.TerrainSettings;
+import static dev.stratafront.terrain.WorldOption.LOCAL_BOULDERS;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -246,6 +247,9 @@ final class AtlasPresetLibrary {
             }
             overlay.addProperty("enabled", true);
             overlay.add("base", base);
+            // Keep the original seven-key base readable by .50. New readers can
+            // now tell an inherited 1 from an identical, explicitly pinned 1.
+            if (preset.effects().automaticBoulders()) overlay.addProperty("auto_local_boulders", true);
             item.add("living_effects", overlay);
         }
         return item;
@@ -280,8 +284,16 @@ final class AtlasPresetLibrary {
             }
         }
         if (restored != saved.size()) throw new IOException("Unknown Living World effect");
+        boolean legacyOff = !options.has(LOCAL_BOULDERS.key());
+        if (overlay.has("auto_local_boulders")) {
+            if (!new JsonPrimitive(true).equals(overlay.get("auto_local_boulders"))
+                || settings.option(LOCAL_BOULDERS) != 1) {
+                throw new IOException("Inconsistent automatic local boulders");
+            }
+            options.remove(LOCAL_BOULDERS.key());
+        }
         var base = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, original).getOrThrow();
-        var effects = new AtlasLivingEffects(base, true);
+        var effects = new AtlasLivingEffects(base, true, legacyOff);
         if (!effects.effective().equals(settings)) throw new IOException("Inconsistent Living World effects");
         return new Preset(effects, tier);
     }

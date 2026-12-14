@@ -157,10 +157,20 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         return option(WorldOption.NATURAL_MEADOWS) == 1;
     }
 
+    /** Preserve a manual OFF in a preset/world even when the ordinary sparse default is zero. */
+    public TerrainSettings withExplicitToggle(WorldOption option, boolean enabled) {
+        if (!option.isToggle()) throw new IllegalArgumentException(option.key());
+        return withOption(option, enabled ? 1 : 0, true);
+    }
+
     public TerrainSettings withOption(WorldOption option, double value) {
+        return withOption(option, value, false);
+    }
+
+    private TerrainSettings withOption(WorldOption option, double value, boolean explicit) {
         if (!option.accepts(value)) throw new IllegalArgumentException(option.key());
         var updated = new java.util.HashMap<>(options);
-        if (value == option.defaultValue()) updated.remove(option.key());
+        if (!explicit && value == option.defaultValue()) updated.remove(option.key());
         else updated.put(option.key(), value);
         Optional<WaterfallSettings> syncedWaterfalls = waterfalls.map(w -> w.withWorldOption(option, value));
         return new TerrainSettings(temperature, humidity, erosion, scale, mountains, biomeRules,

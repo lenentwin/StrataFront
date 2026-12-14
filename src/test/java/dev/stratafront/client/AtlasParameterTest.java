@@ -376,7 +376,8 @@ final class AtlasParameterTest {
             for (boolean active : new boolean[]{true, false}) {
                 var living = new AtlasLivingEffects(base, active);
                 assertFalse(living.locks(flag));
-                assertEquals(0, flag.read(living.effective(), null));
+                assertTrue(living.automaticBoulders());
+                assertEquals(active ? 1 : 0, flag.read(living.effective(), null));
                 assertEquals(1, flag.read(living.withBase(on).effective(), null));
             }
             assertEquals(List.of(new AtlasCompare.Difference(flag, null, 0, 1)), AtlasCompare.diff(base, on));

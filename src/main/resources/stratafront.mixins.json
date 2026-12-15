@@ -24,6 +24,9 @@
     "WoodPickingMixin"
   ],
   "client": [
+    "CreateWorldGameTabMixin",
+    "CreateWorldScreenMixin",
+    "CreateWorldWorldTabMixin",
     "TitleScreenMixin",
     "WorldCreationUiMixin"
   ],

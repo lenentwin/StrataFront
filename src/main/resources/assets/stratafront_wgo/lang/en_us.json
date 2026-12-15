@@ -840,5 +840,13 @@
   "stratafront_wgo.editor.dry_streams_frequency.help": "Frequency of dry stream channels and arid washes (0 to 4, 1 = balanced).",
   "stratafront_wgo.editor.dry_streams_scale": "Dry stream scale",
   "stratafront_wgo.editor.dry_streams_scale.search_alias": "Microgeomorphology, wadi size, dry bed width",
-  "stratafront_wgo.editor.dry_streams_scale.help": "Width, depth and length multiplier for dry stream channels (0.35 to 2.5)."
+  "stratafront_wgo.editor.dry_streams_scale.help": "Width, depth and length multiplier for dry stream channels (0.35 to 2.5).",
+  "stratafront_wgo.create_world.preset_button": "World Preset: %s",
+  "stratafront_wgo.create_world.preset_default": "StrataFront",
+  "stratafront_wgo.create_world.preset_custom": "Custom",
+  "stratafront_wgo.create_world.preset_custom.desc": "Custom StrataFront settings configured in the Atlas editor.",
+  "stratafront_wgo.create_world.preset_off": "Off",
+  "stratafront_wgo.create_world.preset_only_stratafront": "Ready-made presets only apply when World Type is set to StrataFront.",
+  "stratafront_wgo.create_world.preset_cycle_hint": "Click for next preset · Shift+click for previous · All 6 preset buttons are on the World tab.",
+  "stratafront_wgo.create_world.preset_click_reset": "Selected · Click again to return to base StrataFront."
 }

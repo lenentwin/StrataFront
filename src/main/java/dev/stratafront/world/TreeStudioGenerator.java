@@ -55,17 +55,17 @@ public final class TreeStudioGenerator extends FlatLevelSource {
     private static final int REFERENCE_Z = 24;
     private static final List<String> AGES_RU = List.of("Малыш", "Молодое", "Среднее", "Взрослое", "Старое");
     private static final List<Species> SPECIES = List.of(
-        new Species("oak", "Дуб", TreeFeatures.OAK, Blocks.CONCRETE.pick(DyeColor.LIME)),
-        new Species("birch", "Берёза", TreeFeatures.BIRCH, Blocks.CONCRETE.pick(DyeColor.WHITE)),
-        new Species("spruce", "Ель", TreeFeatures.SPRUCE, Blocks.CONCRETE.pick(DyeColor.GREEN)),
-        new Species("jungle", "Джунглевое", TreeFeatures.JUNGLE_TREE, Blocks.CONCRETE.pick(DyeColor.BROWN)),
-        new Species("acacia", "Акация", TreeFeatures.ACACIA, Blocks.CONCRETE.pick(DyeColor.ORANGE)),
-        new Species("dark_oak", "Тёмный дуб", TreeFeatures.DARK_OAK, Blocks.CONCRETE.pick(DyeColor.BLACK)),
-        new Species("mangrove", "Мангр", TreeFeatures.MANGROVE, Blocks.CONCRETE.pick(DyeColor.CYAN)),
-        new Species("cherry", "Вишня", TreeFeatures.CHERRY, Blocks.CONCRETE.pick(DyeColor.PINK)),
-        new Species("pale_oak", "Бледный дуб", TreeFeatures.PALE_OAK, Blocks.CONCRETE.pick(DyeColor.LIGHT_GRAY)),
-        new Species("azalea", "Азалия", TreeFeatures.AZALEA_TREE, Blocks.CONCRETE.pick(DyeColor.MAGENTA)),
-        new Species("willow", "Ива", TreeFeatures.SWAMP_OAK, Blocks.CONCRETE.pick(DyeColor.BLUE))
+        new Species("oak", "Дуб", TreeFeatures.OAK, Blocks.LIME_CONCRETE),
+        new Species("birch", "Берёза", TreeFeatures.BIRCH, Blocks.WHITE_CONCRETE),
+        new Species("spruce", "Ель", TreeFeatures.SPRUCE, Blocks.GREEN_CONCRETE),
+        new Species("jungle", "Джунглевое", TreeFeatures.JUNGLE_TREE, Blocks.BROWN_CONCRETE),
+        new Species("acacia", "Акация", TreeFeatures.ACACIA, Blocks.ORANGE_CONCRETE),
+        new Species("dark_oak", "Тёмный дуб", TreeFeatures.DARK_OAK, Blocks.BLACK_CONCRETE),
+        new Species("mangrove", "Мангр", TreeFeatures.MANGROVE, Blocks.CYAN_CONCRETE),
+        new Species("cherry", "Вишня", TreeFeatures.CHERRY, Blocks.PINK_CONCRETE),
+        new Species("pale_oak", "Бледный дуб", TreeFeatures.PALE_OAK, Blocks.LIGHT_GRAY_CONCRETE),
+        new Species("azalea", "Азалия", TreeFeatures.AZALEA_TREE, Blocks.MAGENTA_CONCRETE),
+        new Species("willow", "Ива", TreeFeatures.SWAMP_OAK, Blocks.BLUE_CONCRETE)
     );
 
     private final boolean compact;
@@ -145,7 +145,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
 
     private Block ground(int x, int z, Section section) {
         if (x >= hubX - 16 && x < hubX + 19 && z >= -12 && z < 44) {
-            return x == hubX || z == 8 ? Blocks.CONCRETE.white() : Blocks.POLISHED_ANDESITE;
+            return x == hubX || z == 8 ? Blocks.WHITE_CONCRETE : Blocks.POLISHED_ANDESITE;
         }
         int referenceX = west - 24;
         if (section == null || x < referenceX - 10 || x >= section.east()) return null;

@@ -39,8 +39,8 @@ final class VerticalBiomeResourcesTest {
             features.get(6).getAsJsonArray().forEach(x -> actual.add(x.getAsString()));
             assertEquals(expected, actual, name);
 
-            var spawns = data.getAsJsonObject("attributes").getAsJsonObject("minecraft:gameplay/natural_mob_spawns")
-                .getAsJsonObject("argument").getAsJsonObject("spawns_by_category");
+            var spawns = data.getAsJsonObject("spawners");
+            assertNotNull(spawns, name + " missing spawners");
             assertTrue(spawns.getAsJsonArray("ambient").size() > 0);
             assertTrue(spawns.getAsJsonArray("monster").size() > 0);
             assertEquals(zone.equals("wet"), spawns.has("underground_water_creature"));

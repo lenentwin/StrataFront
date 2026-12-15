@@ -426,7 +426,7 @@ public final class AmbientClutterDecorator {
                 // Worldgen may only inspect this chunk. Vanilla recomputes all faces once
                 // the surrounding 3x3 is FULL, before this chunk starts ticking.
                 if (chunk instanceof ProtoChunk proto && SandDriftBlock.Links.atRim(bx, bz)) {
-                    proto.markPosForPostProcessing(anchor);
+                    proto.markPosForPostprocessing(anchor);
                 }
             }
         }

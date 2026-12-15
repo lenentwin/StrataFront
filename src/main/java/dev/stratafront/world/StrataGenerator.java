@@ -618,15 +618,15 @@ public final class StrataGenerator extends ChunkGenerator {
                 int water = riverSurface(here);
                 if (here.lake() || water <= TerrainEngine.SEA_LEVEL) continue;
                 if (here.waterfall()) {
-                    chunk.markPosForPostProcessing(new BlockPos(x0 + x, here.waterLevel(), z0 + z));
+                    chunk.markPosForPostprocessing(new BlockPos(x0 + x, here.waterLevel(), z0 + z));
                     if (blocks.waterfallFoot() < here.waterLevel()) {
-                        chunk.markPosForPostProcessing(new BlockPos(x0 + x, blocks.waterfallFoot(), z0 + z));
+                        chunk.markPosForPostprocessing(new BlockPos(x0 + x, blocks.waterfallFoot(), z0 + z));
                     }
                     continue;
                 }
                 if (!here.underground().present()) continue;
                 if (here.underground().waterfallDrop() > 0) {
-                    chunk.markPosForPostProcessing(new BlockPos(x0 + x, water, z0 + z));
+                    chunk.markPosForPostprocessing(new BlockPos(x0 + x, water, z0 + z));
                     continue;
                 }
                 TerrainEngine.Column east = x < 15 ? columns[z * 16 + x + 1].terrainColumn() : terrain.sample(x0 + x + 1, z0 + z);
@@ -634,7 +634,7 @@ public final class StrataGenerator extends ChunkGenerator {
                 TerrainEngine.Column west = x > 0 ? columns[z * 16 + x - 1].terrainColumn() : terrain.sample(x0 + x - 1, z0 + z);
                 TerrainEngine.Column north = z > 0 ? columns[(z - 1) * 16 + x].terrainColumn() : terrain.sample(x0 + x, z0 + z - 1);
                 if (lowerWater(water, east) || lowerWater(water, south) || lowerWater(water, west) || lowerWater(water, north)) {
-                    chunk.markPosForPostProcessing(new BlockPos(x0 + x, water, z0 + z));
+                    chunk.markPosForPostprocessing(new BlockPos(x0 + x, water, z0 + z));
                 }
             }
         }

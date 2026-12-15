@@ -1049,7 +1049,7 @@ public final class AtlasScreen extends Screen {
         int footerY = height - 31;
         int sideBtnW = Math.min(86, (gridWidth - 16) / 4);
         int customBtnW = gridWidth - sideBtnW * 2 - 12;
-        button(x0, footerY, sideBtnW, label("cancel"), () -> minecraft.gui.setScreen(parent));
+        button(x0, footerY, sideBtnW, label("cancel"), () -> minecraft.setScreen(parent));
         if (invalid.isEmpty()) {
             button(x0 + sideBtnW + 6, footerY, customBtnW, label("open_atlas_custom"), () -> {
                 presetChooser = false;
@@ -1456,7 +1456,7 @@ public final class AtlasScreen extends Screen {
             APPLIED_EFFECTS.put(next, effects);
             return new WorldDimensions(WorldDimensions.withOverworld(dimensions.dimensions(), type, next));
         });
-        minecraft.gui.setScreen(parent);
+        minecraft.setScreen(parent);
     }
 
     private Button button(int x, int y, int w, Component title, Runnable action) {
@@ -2379,7 +2379,7 @@ public final class AtlasScreen extends Screen {
             rebuildWidgets();
             return;
         }
-        minecraft.gui.setScreen(parent);
+        minecraft.setScreen(parent);
     }
 
     private List<String> wrapLines(String text, int maxWidth) {

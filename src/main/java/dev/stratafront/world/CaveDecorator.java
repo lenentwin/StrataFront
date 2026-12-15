@@ -17,9 +17,9 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CaveVines;
 import net.minecraft.world.level.block.GlowLichenBlock;
-import net.minecraft.world.level.block.SpeleothemBlock;
+import net.minecraft.world.level.block.PointedDripstoneBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.SpeleothemThickness;
+import net.minecraft.world.level.block.state.properties.DripstoneThickness;
 import net.minecraft.world.level.chunk.ChunkAccess;
 
 final class CaveDecorator {
@@ -293,19 +293,19 @@ final class CaveDecorator {
         if (actual == 0) return;
         for (int i = 0; i < actual; i++) {
             BlockPos p = origin.offset(0, i * step, 0);
-            SpeleothemThickness thickness;
+            DripstoneThickness thickness;
             if (i == actual - 1) {
-                thickness = SpeleothemThickness.TIP;
+                thickness = DripstoneThickness.TIP;
             } else if (i == actual - 2) {
-                thickness = SpeleothemThickness.FRUSTUM;
+                thickness = DripstoneThickness.FRUSTUM;
             } else if (i == 0) {
-                thickness = SpeleothemThickness.BASE;
+                thickness = DripstoneThickness.BASE;
             } else {
-                thickness = SpeleothemThickness.MIDDLE;
+                thickness = DripstoneThickness.MIDDLE;
             }
             BlockState state = Blocks.POINTED_DRIPSTONE.defaultBlockState()
-                .setValue(SpeleothemBlock.TIP_DIRECTION, tipDirection)
-                .setValue(SpeleothemBlock.THICKNESS, thickness);
+                .setValue(PointedDripstoneBlock.TIP_DIRECTION, tipDirection)
+                .setValue(PointedDripstoneBlock.THICKNESS, thickness);
             chunk.setBlockState(p, state, 0);
         }
     }
@@ -362,7 +362,7 @@ final class CaveDecorator {
                 || surfaceBiome == BiomeKind.BRYCE_HOODOOS;
             if (red) {
                 int band = Math.floorMod(y, 9);
-                if (band <= 1) return Blocks.DYED_TERRACOTTA.orange().defaultBlockState();
+                if (band <= 1) return Blocks.ORANGE_TERRACOTTA.defaultBlockState();
                 if (band == 2) return Blocks.TERRACOTTA.defaultBlockState();
                 return pick < 0.72 ? Blocks.RED_SANDSTONE.defaultBlockState() : Blocks.PACKED_MUD.defaultBlockState();
             }

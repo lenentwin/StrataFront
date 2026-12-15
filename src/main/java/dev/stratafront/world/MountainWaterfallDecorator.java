@@ -12,7 +12,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.GlowLichenBlock;
 import net.minecraft.world.level.block.PointedDripstoneBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.SpeleothemThickness;
+import net.minecraft.world.level.block.state.properties.DripstoneThickness;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.material.Fluids;
 
@@ -47,10 +47,10 @@ public final class MountainWaterfallDecorator {
         .setValue(CaveLiquids.STATIC, true);
     private static final BlockState DRIPSTONE_TIP = Blocks.POINTED_DRIPSTONE.defaultBlockState()
         .setValue(PointedDripstoneBlock.TIP_DIRECTION, Direction.DOWN)
-        .setValue(PointedDripstoneBlock.THICKNESS, SpeleothemThickness.TIP);
+        .setValue(PointedDripstoneBlock.THICKNESS, DripstoneThickness.TIP);
     private static final BlockState DRIPSTONE_FRUSTUM = Blocks.POINTED_DRIPSTONE.defaultBlockState()
         .setValue(PointedDripstoneBlock.TIP_DIRECTION, Direction.DOWN)
-        .setValue(PointedDripstoneBlock.THICKNESS, SpeleothemThickness.FRUSTUM);
+        .setValue(PointedDripstoneBlock.THICKNESS, DripstoneThickness.FRUSTUM);
     private static final BlockState GLOW_LICHEN_CEIL = Blocks.GLOW_LICHEN.defaultBlockState()
         .setValue(GlowLichenBlock.getFaceProperty(Direction.UP), true);
     private static final BlockState GLOW_LICHEN_FLOOR = Blocks.GLOW_LICHEN.defaultBlockState()

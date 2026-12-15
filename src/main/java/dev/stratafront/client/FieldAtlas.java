@@ -27,12 +27,12 @@ final class FieldAtlas {
             new KeyMapping("key.stratafront_wgo.field_atlas", InputConstants.KEY_M, KeyMapping.Category.GAMEPLAY));
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             Minecraft mc = Minecraft.getInstance();
-            if (mc.level == level && mc.gui.screen() instanceof FieldAtlasScreen atlas)
+            if (mc.level == level && mc.screen instanceof FieldAtlasScreen atlas)
                 atlas.loaded(chunk.getPos().x(), chunk.getPos().z());
         });
         ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             Minecraft mc = Minecraft.getInstance();
-            if (mc.level == level && mc.gui.screen() instanceof FieldAtlasScreen atlas)
+            if (mc.level == level && mc.screen instanceof FieldAtlasScreen atlas)
                 atlas.unloaded(chunk.getPos().x(), chunk.getPos().z());
         });
     }
@@ -40,8 +40,8 @@ final class FieldAtlas {
     static void tick(Minecraft mc, boolean captureActive) {
         boolean pressed = false;
         while (open.consumeClick()) pressed = true;
-        if (opening != null && (captureActive || mc.gui.screen() != null || !opening.valid(mc))) opening = null;
-        if (!pressed || captureActive || mc.gui.screen() != null || mc.player == null || mc.level == null
+        if (opening != null && (captureActive || mc.screen != null || !opening.valid(mc))) opening = null;
+        if (!pressed || captureActive || mc.screen != null || mc.player == null || mc.level == null
                 || opening != null || open.isUnbound()) return;
         // Yield rather than stealing another map's binding. Users can rebind either in Controls.
         for (KeyMapping other : mc.options.keyMappings) {
@@ -65,9 +65,9 @@ final class FieldAtlas {
             mc.execute(() -> {
                 if (opening != session) return;
                 opening = null;
-                if (mc.gui.screen() != null || !session.valid(mc)) return;
+                if (mc.screen != null || !session.valid(mc)) return;
                 if (result == null) mc.player.sendOverlayMessage(label("local_only"));
-                else mc.gui.setScreen(new FieldAtlasScreen(session, result));
+                else mc.setScreen(new FieldAtlasScreen(session, result));
             });
         });
     }

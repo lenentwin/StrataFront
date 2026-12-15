@@ -130,8 +130,8 @@ public final class StratafrontClient implements ClientModInitializer {
     private static void captureFace(Minecraft mc, int face) {
         Window window = mc.getWindow();
         GameRenderer gameRenderer = mc.gameRenderer;
-        RenderTarget target = gameRenderer.mainRenderTarget();
-        Camera camera = gameRenderer.mainCamera();
+        RenderTarget target = mc.getMainRenderTarget();
+        Camera camera = gameRenderer.getMainCamera();
         int origW = window.getWidth();
         int origH = window.getHeight();
 
@@ -144,7 +144,7 @@ public final class StratafrontClient implements ClientModInitializer {
 
             // Render two passes at the square capture resolution so Iris shader FBOs resize & settle cleanly
             for (int pass = 0; pass < 2; pass++) {
-                gameRenderer.update(DeltaTracker.ONE);
+                gameRenderer.update(DeltaTracker.ONE, true);
                 gameRenderer.extract(DeltaTracker.ONE, true);
                 gameRenderer.renderLevel(DeltaTracker.ONE);
             }

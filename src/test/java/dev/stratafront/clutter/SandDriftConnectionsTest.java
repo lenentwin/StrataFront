@@ -2,8 +2,6 @@ package dev.stratafront.clutter;
 
 import dev.stratafront.clutter.SandDriftBlock.Links;
 import java.util.function.BooleanSupplier;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -11,15 +9,15 @@ import static org.junit.jupiter.api.Assertions.*;
 final class SandDriftConnectionsTest {
     @Test
     void onlyPositionsMissingAtLeastOneCardinalNeighborAreDeferred() {
-        for (ChunkPos chunk : new ChunkPos[]{new ChunkPos(-438, -540), new ChunkPos(-1, -1),
-            new ChunkPos(0, 0), new ChunkPos(18, -71)}) {
+        for (int[] chunk : new int[][]{{-438, -540}, {-1, -1}, {0, 0}, {18, -71}}) {
+            int minX = chunk[0] << 4, maxX = minX + 15;
+            int minZ = chunk[1] << 4, maxZ = minZ + 15;
             int marked = 0, corners = 0;
-            for (int x = chunk.getMinBlockX(); x <= chunk.getMaxBlockX(); x++) {
-                for (int z = chunk.getMinBlockZ(); z <= chunk.getMaxBlockZ(); z++) {
-                    BlockPos p = new BlockPos(x, 66, z);
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
                     int missing = 0;
-                    for (var n : new BlockPos[]{p.north(), p.east(), p.south(), p.west()}) {
-                        if (!chunk.contains(n)) missing++;
+                    for (int[] n : new int[][]{{x, z - 1}, {x + 1, z}, {x, z + 1}, {x - 1, z}}) {
+                        if (n[0] < minX || n[0] > maxX || n[1] < minZ || n[1] > maxZ) missing++;
                     }
                     assertEquals(missing != 0, Links.atRim(x, z));
                     if (Links.atRim(x, z)) marked++;

@@ -61,8 +61,9 @@ final class BiomeAndOresOverhaulTest {
             assertTrue(biome.has("temperature"), id + " missing temperature");
             assertTrue(biome.has("downfall"), id + " missing downfall");
             JsonObject attrs = biome.getAsJsonObject("attributes");
-            assertNotNull(attrs, id + " missing 26.3 attributes block");
-            assertTrue(attrs.has("minecraft:gameplay/natural_mob_spawns"), id + " missing 26.3 natural_mob_spawns");
+            assertNotNull(attrs, id + " missing attributes block");
+            assertTrue(biome.has("spawners"), id + " missing spawners");
+            assertTrue(biome.has("spawn_costs"), id + " missing spawn_costs");
             assertTrue(attrs.get("minecraft:visual/sky_color").getAsString().startsWith("#"), id + " sky_color must be #hex");
             JsonObject effects = biome.getAsJsonObject("effects");
             assertTrue(effects.get("water_color").getAsString().startsWith("#"), id + " water_color must be #hex");

@@ -58,7 +58,7 @@ final class TuffOreModel implements BlockStateModel {
     }
 
     private static boolean supported(TextureAtlasSprite sprite, Identifier id) {
-        return sprite != null && id.equals(sprite.contents().name()) && !sprite.isAnimated()
+        return sprite != null && id.equals(sprite.contents().name()) && !sprite.contents().isAnimated()
                 && sprite.contents().width() == 16 && sprite.contents().height() == 16
                 && sprite.getU1() > sprite.getU0() && sprite.getV1() > sprite.getV0();
     }

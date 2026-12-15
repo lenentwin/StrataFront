@@ -20,7 +20,7 @@ public abstract class TitleScreenMixin {
         StrataWelcomeScreen welcome = StrataWelcomeScreen.onTitleScreen(self);
         if (welcome != null) {
             Minecraft mc = Minecraft.getInstance();
-            mc.execute(() -> mc.gui.setScreen(welcome));
+            mc.execute(() -> mc.setScreen(welcome));
         }
     }
 }

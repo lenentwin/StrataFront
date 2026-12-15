@@ -213,8 +213,8 @@ public final class BiomeShowcaseArena {
         // 3. Bryce Hoodoos
         int bx = x0 + 22;
         placeSign(level, bx + 4, baseY, z0 - 2, "Bryce Hoodoos", "Терракота-шпили");
-        Block[] strata = { Blocks.RED_SANDSTONE, Blocks.DYED_TERRACOTTA.orange(), Blocks.TERRACOTTA,
-            Blocks.DYED_TERRACOTTA.white(), Blocks.PACKED_MUD, Blocks.DYED_TERRACOTTA.yellow() };
+        Block[] strata = { Blocks.RED_SANDSTONE, Blocks.ORANGE_TERRACOTTA, Blocks.TERRACOTTA,
+            Blocks.WHITE_TERRACOTTA, Blocks.PACKED_MUD, Blocks.YELLOW_TERRACOTTA };
         for (int dz = 0; dz < 8; dz++) {
             for (int dx = 0; dx < 8; dx++) {
                 level.setBlock(pos.set(bx + dx, baseY - 1, z0 + dz), Blocks.RED_SAND.defaultBlockState(), FLAGS);

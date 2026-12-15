@@ -460,11 +460,11 @@ public final class ColumnBlocks {
             if (kind == BiomeKind.BRYCE_HOODOOS && depth <= 56) {
                 int band = Math.floorMod(y + (int) Math.round(column.strataOffset() * 0.18), 15);
                 return switch (band) {
-                    case 0, 1 -> Blocks.DYED_TERRACOTTA.red().defaultBlockState();
-                    case 2, 3, 4 -> Blocks.DYED_TERRACOTTA.orange().defaultBlockState();
-                    case 5 -> Blocks.DYED_TERRACOTTA.white().defaultBlockState();
+                    case 0, 1 -> Blocks.RED_TERRACOTTA.defaultBlockState();
+                    case 2, 3, 4 -> Blocks.ORANGE_TERRACOTTA.defaultBlockState();
+                    case 5 -> Blocks.WHITE_TERRACOTTA.defaultBlockState();
                     case 6, 7 -> Blocks.PACKED_MUD.defaultBlockState();
-                    case 8, 9 -> Blocks.DYED_TERRACOTTA.yellow().defaultBlockState();
+                    case 8, 9 -> Blocks.YELLOW_TERRACOTTA.defaultBlockState();
                     case 10, 11 -> Blocks.TERRACOTTA.defaultBlockState();
                     default -> Blocks.RED_SANDSTONE.defaultBlockState();
                 };

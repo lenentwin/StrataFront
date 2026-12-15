@@ -2,6 +2,7 @@ package dev.stratafront.trees;
 
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.CaveEntrances;
+import dev.stratafront.terrain.Microgeomorphology;
 import dev.stratafront.terrain.MountainWaterfalls;
 import dev.stratafront.clutter.GroundClutterBlock;
 import dev.stratafront.clutter.SandDriftBlock;
@@ -316,6 +317,7 @@ public final class ForestDecorator {
             int scale = TreeShapes.willowScale(landscape.willowSize());
             placeGrid(chunk, terrain, seed ^ WILLOW_SALT, WILLOW_GRID,
                 TreeShapes.willowReach(scale), landscape.willowDensity(), scale, structureBoxes);
+            placeSpringPondWillows(chunk, terrain, scale, structureBoxes);
         }
         if (landscape.forestDensity() > 0) {
             placeGrid(chunk, terrain, seed, FOREST_GRID, TreeShapes.REACH, landscape.forestDensity(), 0, structureBoxes);
@@ -393,7 +395,8 @@ public final class ForestDecorator {
                     continue;
                 }
                 if (isCutByCaveEntrance(terrain, column, x, z)
-                    || MountainWaterfalls.carvesColumn(terrain, seed, x, z)) {
+                    || MountainWaterfalls.carvesColumn(terrain, seed, x, z)
+                    || terrain.microgeomorphology().blocksTreeAt(x, z)) {
                     continue;
                 }
                 // IMPORTANT: never abort a tree based on chunk-local getBlockState(x, y-1, z), because neighboring
@@ -460,6 +463,69 @@ public final class ForestDecorator {
                     && x >= minX - 2 && x <= maxX + 2 && z >= minZ - 2 && z <= maxZ + 2) {
                     placeWorldSlopeRoots(chunk, terrain, plant.wood(), x, y, z, minX, maxX, minZ, maxZ, structureBoxes);
                 }
+            }
+        }
+    }
+
+    /** Places weeping willows beside larger natural spring ponds seamlessly across chunk borders. */
+    private static void placeSpringPondWillows(ChunkAccess chunk, TerrainEngine terrain, int willowScale,
+                                               List<BoundingBox> structureBoxes) {
+        Microgeomorphology micro = terrain.microgeomorphology();
+        if (!micro.springsEnabled()) return;
+        int reach = TreeShapes.willowReach(willowScale);
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        int maxX = minX + 15;
+        int maxZ = minZ + 15;
+        List<Microgeomorphology.SpringSite> springs = micro.springsForRegion(
+            minX - reach, minZ - reach, maxX + reach, maxZ + reach);
+        if (springs.isEmpty()) return;
+
+        BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
+        for (int i = 0; i < springs.size(); i++) {
+            Microgeomorphology.SpringSite site = springs.get(i);
+            if (!site.hasWillow()) continue;
+            int x = site.willowX();
+            int y = site.willowY();
+            int z = site.willowZ();
+            if (x + reach < minX || x - reach > maxX || z + reach < minZ || z - reach > maxZ) continue;
+            if (blockedByStructure(structureBoxes, x, y, z)) continue;
+
+            long salt = site.willowSalt();
+            TreeShapes.Size age = site.pondRadius() >= 4.9
+                ? (index(salt >>> 20, 2) == 0 ? TreeShapes.Size.MEDIUM : TreeShapes.Size.MEDIUM_LARGE)
+                : (index(salt >>> 20, 3) == 0 ? TreeShapes.Size.SMALL : TreeShapes.Size.MEDIUM_SMALL);
+            WillowTemplate template = new WillowTemplate(
+                age, site.biome().key().hashCode(), index(salt >>> 33, TreeShapes.VARIANTS), willowScale);
+            TreeShapes.Voxel[] shape = willowShape(template);
+            int rotation = (int) (salt >>> 62);
+
+            if (x >= minX && x <= maxX && z >= minZ && z <= maxZ && !chunk.isOutsideBuildHeight(y - 1)) {
+                BlockState ground = chunk.getBlockState(position.set(x, y - 1, z));
+                if (ground.is(Blocks.SAND) || ground.is(Blocks.GRAVEL) || ground.is(Blocks.CLAY)) {
+                    chunk.setBlockState(position, Blocks.DIRT.defaultBlockState());
+                }
+            }
+            for (TreeShapes.Voxel voxel : shape) {
+                int blockX = x + rotateX(voxel.x(), voxel.z(), rotation);
+                int blockZ = z + rotateZ(voxel.x(), voxel.z(), rotation);
+                int blockY = y + voxel.y();
+                if (blockX < minX || blockX > maxX || blockZ < minZ || blockZ > maxZ
+                    || chunk.isOutsideBuildHeight(blockY)) {
+                    continue;
+                }
+                if (insideStructureVoxel(structureBoxes, blockX, blockY, blockZ)) continue;
+                boolean leaves = voxel.material() == TreeShapes.Material.LEAVES;
+                if (voxel.isRoot()) {
+                    placeGroundedRootVoxel(chunk, terrain, OAK, rotation, 0, voxel,
+                        x, y, z, blockX, blockY, blockZ, structureBoxes, position);
+                    continue;
+                }
+                position.set(blockX, blockY, blockZ);
+                BlockState previous = chunk.getBlockState(position);
+                boolean replaceable = isReplaceableSurface(previous);
+                if (!replaceable && (leaves || !previous.is(BlockTags.LEAVES))) continue;
+                chunk.setBlockState(position, state(OAK, rotation, 0, voxel, previous));
             }
         }
     }

@@ -41,6 +41,15 @@ enum AtlasParameter {
     PLAINS_MICRORELIEF(Tab.DETAILS, Sign.NON_NEGATIVE),
     SHORELINE_BLEND(Tab.DETAILS, Sign.NON_NEGATIVE),
     STRATA_THICKNESS(Tab.DETAILS, Sign.POSITIVE, WorldOption.STRATA_THICKNESS),
+    SPRINGS_ENABLED(Tab.DETAILS, WorldOption.SPRINGS_ENABLED),
+    SPRINGS_FREQUENCY(Tab.DETAILS, Sign.NON_NEGATIVE, WorldOption.SPRINGS_FREQUENCY),
+    SPRINGS_SCALE(Tab.DETAILS, Sign.POSITIVE, WorldOption.SPRINGS_SCALE),
+    GULLIES_ENABLED(Tab.DETAILS, WorldOption.GULLIES_ENABLED),
+    GULLIES_FREQUENCY(Tab.DETAILS, Sign.NON_NEGATIVE, WorldOption.GULLIES_FREQUENCY),
+    GULLIES_SCALE(Tab.DETAILS, Sign.POSITIVE, WorldOption.GULLIES_SCALE),
+    DRY_STREAMS_ENABLED(Tab.DETAILS, WorldOption.DRY_STREAMS_ENABLED),
+    DRY_STREAMS_FREQUENCY(Tab.DETAILS, Sign.NON_NEGATIVE, WorldOption.DRY_STREAMS_FREQUENCY),
+    DRY_STREAMS_SCALE(Tab.DETAILS, Sign.POSITIVE, WorldOption.DRY_STREAMS_SCALE),
     ALPINE_SHALLOWS(Tab.RIVERS, WorldOption.ALPINE_SHALLOWS),
     WATERFALL_STRATA(Tab.RIVERS, WorldOption.WATERFALL_STRATA),
     RIVER_WIDTH(Tab.RIVERS, Sign.NON_NEGATIVE),
@@ -345,6 +354,10 @@ enum AtlasParameter {
         if (waterfallControl != null) return waterfallControl.accepts(value);
         if (isToggle()) return option.accepts(value);
         if (option == WorldOption.OROGRAPHIC_MOISTURE || option == WorldOption.FJORD_FREQUENCY) return value >= 0 && value <= 1;
+        if (option == WorldOption.SPRINGS_FREQUENCY || option == WorldOption.GULLIES_FREQUENCY
+            || option == WorldOption.DRY_STREAMS_FREQUENCY) return Double.isFinite(value) && value >= 0 && value <= 4;
+        if (option == WorldOption.SPRINGS_SCALE || option == WorldOption.GULLIES_SCALE
+            || option == WorldOption.DRY_STREAMS_SCALE) return Double.isFinite(value) && value >= 0.35 && value <= 2.5;
         if (option == WorldOption.RIDGE_SECTIONS) return value >= 1 && value <= 24 && value == Math.rint(value);
         return Double.isFinite(value) && switch (sign) {
             case ANY -> true;

@@ -23,8 +23,9 @@ final class AtlasWoodlandTest {
         for (String query : new String[]{"Лесные биомы Щита", "Ольшаники и лиственничные леса", "Alder carrs and larch woods", "Shield woodland biomes", "woodland_biomes"}) {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
+        assertEquals(0, toggle.read(TerrainSettings.defaults(), null));
         for (var preset : AtlasPreset.values()) {
-            assertEquals(0, toggle.read(preset.settings(), null));
+            assertEquals(1, toggle.read(preset.settings(), null), preset.name());
             assertEquals(1, toggle.read(new AtlasLivingEffects(preset.settings(), true).effective(), null));
         }
         var waiting = toggle.write(TerrainSettings.defaults(), null, 1);

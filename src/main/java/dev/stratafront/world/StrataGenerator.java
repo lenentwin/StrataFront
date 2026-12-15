@@ -215,6 +215,7 @@ public final class StrataGenerator extends ChunkGenerator {
             CaveArchitecturePass.apply(chunk, terrain, columns, chunkCaves, seed, x0, z0);
             CaveDecorator.place(chunk, terrain, columns, passages, chunkCaves, seed, x0, z0);
             MountainWaterfallDecorator.place(chunk, terrain, columns, seed, x0, z0);
+            MicrogeomorphologyDecorator.applyTerrain(chunk, terrain, columns, structures, seed, x0, z0);
             StructureTerrainIntegration.apply(chunk, terrain, columns, structures, region, seed, x0, z0);
             LakePlantDecorator.place(chunk, terrain, columns, seed);
             MeadowFlowers.place(chunk, terrain, columns, seed, terrain.settings().naturalMeadowsEnabled());
@@ -268,6 +269,7 @@ public final class StrataGenerator extends ChunkGenerator {
         ForestDecorator.place(chunk, terrain, seed, structureBoxes);
         AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);
         HighlandTerraceDecorator.place(chunk, terrain, seed, structureBoxes);
+        MicrogeomorphologyDecorator.decorateSurface(chunk, terrain, seed, structureBoxes);
         remapVanillaOresToStrata(chunk);
     }
 

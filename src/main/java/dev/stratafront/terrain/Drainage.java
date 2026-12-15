@@ -23,6 +23,8 @@ final class Drainage {
     private static final double DIVIDE_ELEVATION_LIMIT = 28.0;
     private static final double OROG_FACTOR_MIN = 0.8;
     private static final double OROG_FACTOR_MAX = 1.2;
+    private static final int CHUTE_GRID_SIDE = 64;
+    private static final double CHUTE_CELL_SIZE = (double) Island.SIZE / CHUTE_GRID_SIDE;
 
     static final Channel NO_CHANNEL = new Channel(0, OUTER_BANK, SEA, 0, 0, 0, 0, 0, 0, 0, false, false);
     private static final ThreadLocal<Match> MATCH = ThreadLocal.withInitial(Match::new);
@@ -34,6 +36,7 @@ final class Drainage {
     private final Node index;
     private final List<RiverOxbow> oxbows;
     private final List<RiverChute> chutes;
+    private final RiverChute[][] chuteBuckets;
     private final RiverChute.SurveyStats chuteStats;
     private final HydroFields hydroFields;
     private final OreProspecting.RockMix[] reachRockMix;
@@ -56,15 +59,50 @@ final class Drainage {
     }
 
     double terraceGravelAt(double worldX, double worldZ) {
-        if (chutes == null || chutes.isEmpty()) return 0.0;
+        RiverChute[] bucket = chuteBucketAt(worldX, worldZ);
+        if (bucket == null) return 0.0;
         double best = 0.0;
-        for (int i = 0; i < chutes.size(); i++) {
-            RiverChute chute = chutes.get(i);
+        for (int i = 0; i < bucket.length; i++) {
+            RiverChute chute = bucket[i];
             if (!chute.containsBounds(worldX, worldZ)) continue;
             double pocket = chute.gravelPocket(worldX, worldZ);
             if (pocket > best) best = pocket;
         }
         return best;
+    }
+
+    private RiverChute[] chuteBucketAt(double worldX, double worldZ) {
+        if (chuteBuckets == null) return null;
+        int gx = (int) Math.floor((worldX - island.originX) / CHUTE_CELL_SIZE);
+        int gz = (int) Math.floor((worldZ - island.originZ) / CHUTE_CELL_SIZE);
+        if (gx < 0 || gx >= CHUTE_GRID_SIDE || gz < 0 || gz >= CHUTE_GRID_SIDE) return null;
+        return chuteBuckets[(gz << 6) | gx];
+    }
+
+    private RiverChute[][] buildChuteBuckets(List<RiverChute> list) {
+        if (list == null || list.isEmpty()) return null;
+        RiverChute[][] grid = new RiverChute[CHUTE_GRID_SIDE * CHUTE_GRID_SIDE][];
+        for (int c = 0; c < list.size(); c++) {
+            RiverChute chute = list.get(c);
+            int gx0 = Math.clamp((int) Math.floor((chute.minX() - island.originX) / CHUTE_CELL_SIZE), 0, CHUTE_GRID_SIDE - 1);
+            int gx1 = Math.clamp((int) Math.floor((chute.maxX() - island.originX) / CHUTE_CELL_SIZE), 0, CHUTE_GRID_SIDE - 1);
+            int gz0 = Math.clamp((int) Math.floor((chute.minZ() - island.originZ) / CHUTE_CELL_SIZE), 0, CHUTE_GRID_SIDE - 1);
+            int gz1 = Math.clamp((int) Math.floor((chute.maxZ() - island.originZ) / CHUTE_CELL_SIZE), 0, CHUTE_GRID_SIDE - 1);
+            for (int gz = gz0; gz <= gz1; gz++) {
+                for (int gx = gx0; gx <= gx1; gx++) {
+                    int idx = (gz << 6) | gx;
+                    RiverChute[] prev = grid[idx];
+                    if (prev == null) {
+                        grid[idx] = new RiverChute[]{chute};
+                    } else {
+                        RiverChute[] next = Arrays.copyOf(prev, prev.length + 1);
+                        next[prev.length] = chute;
+                        grid[idx] = next;
+                    }
+                }
+            }
+        }
+        return grid;
     }
 
     RiverOxbow oxbowAt(double x, double z) {
@@ -137,6 +175,7 @@ final class Drainage {
         if (!(maximumWidth > 0) || !(maximumDepth > 0) || landscape.riverDensity() == 0) {
             oxbows = List.of();
             chutes = List.of();
+            chuteBuckets = null;
             chuteStats = RiverChute.SurveyStats.EMPTY;
             indexedSegments = new RiverReach[0];
             index = null;
@@ -351,6 +390,7 @@ final class Drainage {
         if (hydroEnabled) {
             var chuteSurvey = RiverChute.survey(island, indexedSegments, this, scale, oxbows);
             chutes = chuteSurvey.chutes();
+            chuteBuckets = buildChuteBuckets(chutes);
             chuteStats = chuteSurvey.stats();
             hydroFields = buildHydroFields(spacing, gridX, gridZ, raw, downstream, order, visited,
                 segments, basePrecip, flow, settings, orographicMoisture);
@@ -360,6 +400,7 @@ final class Drainage {
             confluences = buildConfluences(segments, downstream, mainInlet, flow, rockMixGrid);
         } else {
             chutes = List.of();
+            chuteBuckets = null;
             chuteStats = RiverChute.SurveyStats.EMPTY;
             hydroFields = null;
             reachRockMix = null;
@@ -629,23 +670,29 @@ final class Drainage {
         match.surface = surface;
         find(index, match, x, z);
         if (match.reach == null) {
-            if (!Double.isNaN(surface) && chutes != null && !chutes.isEmpty()) {
-                double[] waterOut = TERRACE_WATER.get();
-                double terraced = shapeTerraces(worldX, worldZ, surface, surface, Double.NaN, 1.0, waterOut);
-                if (!Double.isNaN(terraced) && terraced < surface) {
-                    return new Channel(0, OUTER_BANK, waterOut[0], 0, 0, 0, 0, 0, 0, surface - terraced, false, false);
+            if (!Double.isNaN(surface) && chuteBuckets != null) {
+                RiverChute[] bucket = chuteBucketAt(worldX, worldZ);
+                if (bucket != null) {
+                    double[] waterOut = TERRACE_WATER.get();
+                    double terraced = shapeTerraces(bucket, worldX, worldZ, surface, surface, Double.NaN, 1.0, waterOut);
+                    if (!Double.isNaN(terraced) && terraced < surface) {
+                        return new Channel(0, OUTER_BANK, waterOut[0], 0, 0, 0, 0, 0, 0, surface - terraced, false, false);
+                    }
                 }
             }
             return NO_CHANNEL;
         }
         double carve = (!Double.isNaN(surface) && surface - match.water >= 48.0) ? 0.0 : match.carve;
         if (!Double.isNaN(surface) && !match.wet && match.caveCeiling <= 0 && match.distance > 1.05
-                && surface - match.water < 48.0 && chutes != null && !chutes.isEmpty()) {
-            double bankFade = smoother(1.05, 1.20, match.distance);
-            double shaped = surface - carve;
-            double terraced = shapeTerraces(worldX, worldZ, surface, shaped, match.water, bankFade, null);
-            if (!Double.isNaN(terraced) && terraced >= match.water + 1.5) {
-                carve = Math.max(0.0, surface - terraced);
+                && surface - match.water < 48.0 && chuteBuckets != null) {
+            RiverChute[] bucket = chuteBucketAt(worldX, worldZ);
+            if (bucket != null) {
+                double bankFade = smoother(1.05, 1.20, match.distance);
+                double shaped = surface - carve;
+                double terraced = shapeTerraces(bucket, worldX, worldZ, surface, shaped, match.water, bankFade, null);
+                if (!Double.isNaN(terraced) && terraced >= match.water + 1.5) {
+                    carve = Math.max(0.0, surface - terraced);
+                }
             }
         }
         return new Channel(match.influence, match.distance, match.water, match.bedOffset, match.drop,
@@ -653,10 +700,10 @@ final class Drainage {
             carve, match.passageCore, match.wet);
     }
 
-    private double shapeTerraces(double worldX, double worldZ, double rawSurface, double shaped,
-                                 double channelWater, double bankFade, double[] waterOut) {
-        for (int i = 0; i < chutes.size(); i++) {
-            RiverChute chute = chutes.get(i);
+    private static double shapeTerraces(RiverChute[] bucket, double worldX, double worldZ, double rawSurface, double shaped,
+                                        double channelWater, double bankFade, double[] waterOut) {
+        for (int i = 0; i < bucket.length; i++) {
+            RiverChute chute = bucket[i];
             if (!chute.containsBounds(worldX, worldZ)) continue;
             double terraced = chute.shapeChannelColumn(worldX, worldZ, rawSurface, shaped, channelWater, bankFade, waterOut);
             if (!Double.isNaN(terraced)) {

@@ -157,6 +157,10 @@ public final class TerrainEngine {
         stream = candidates(STREAM);
     }
 
+    public long seed() {
+        return seed;
+    }
+
     public CaveEntrances entrances() {
         return entrances;
     }

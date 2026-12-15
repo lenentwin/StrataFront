@@ -29,6 +29,7 @@
     "CreateWorldScreenMixin",
     "CreateWorldWorldTabMixin",
     "TitleScreenMixin",
+    "VoxySeedTerrainMixin",
     "WorldCreationUiMixin"
   ],
   "injectors": {

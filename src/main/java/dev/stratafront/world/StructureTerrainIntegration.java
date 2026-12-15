@@ -98,8 +98,8 @@ final class StructureTerrainIntegration {
         }
 
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        int minY = chunk.getMinY() + 6;
-        int maxY = chunk.getMaxY() - 6;
+        int minY = chunk.getMinBuildHeight() + 6;
+        int maxY = (chunk.getMaxBuildHeight() - 1) - 6;
 
         if (beardPieces != null || junctions != null) {
             applySurfaceGrading(chunk, columns, beardPieces, junctions, seed, x0, z0, minY, maxY, pos);

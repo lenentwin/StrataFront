@@ -6,6 +6,7 @@ import dev.stratafront.terrain.TerrainEngine;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
@@ -25,9 +26,9 @@ final class JungleFernSurvey {
         int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
         var grass = Blocks.SHORT_GRASS.defaultBlockState();
         var fern = Blocks.FERN.defaultBlockState();
-        if (grass.getLightBlock() != fern.getLightBlock()
+        if (grass.getLightBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) != fern.getLightBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)
             || grass.getLightEmission() != fern.getLightEmission()
-            || grass.propagatesSkylightDown() != fern.propagatesSkylightDown()) return;
+            || grass.propagatesSkylightDown(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) != fern.propagatesSkylightDown(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) return;
 
         // Both forms count identically, even when the neighbour was generated first.
         // Biome sampling and the two-block halo use only the ring checked by the caller.
@@ -39,7 +40,7 @@ final class JungleFernSurvey {
                 ChunkAccess source = ring[((dz >> 4) + 1) * 3 + (dx >> 4) + 1];
                 var column = terrain.sample(x, z);
                 int y = column.height();
-                if (column.biome() != BiomeKind.JUNGLE || y <= source.getMinY() || y + 2 >= source.getMaxY()) continue;
+                if (column.biome() != BiomeKind.JUNGLE || y <= source.getMinBuildHeight() || y + 2 >= (source.getMaxBuildHeight() - 1)) continue;
                 var floor = new BlockPos(x, y, z);
                 var plant = floor.above();
                 var current = source.getBlockState(plant);

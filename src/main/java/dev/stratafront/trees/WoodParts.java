@@ -41,7 +41,7 @@ public final class WoodParts {
         register(DARK_OAK, "dark_oak", Blocks.STRIPPED_DARK_OAK_LOG, Blocks.DARK_OAK_WOOD, Blocks.DARK_OAK_SLAB, Blocks.DARK_OAK_STAIRS);
         register(MANGROVE, "mangrove", Blocks.STRIPPED_MANGROVE_LOG, Blocks.MANGROVE_WOOD, Blocks.MANGROVE_SLAB, Blocks.MANGROVE_STAIRS);
         register(CHERRY, "cherry", Blocks.STRIPPED_CHERRY_LOG, Blocks.CHERRY_WOOD, Blocks.CHERRY_SLAB, Blocks.CHERRY_STAIRS);
-        register(PALE_OAK, "pale_oak", Blocks.STRIPPED_PALE_OAK_LOG, Blocks.PALE_OAK_WOOD, Blocks.PALE_OAK_SLAB, Blocks.PALE_OAK_STAIRS);
+        alias(PALE_OAK, BIRCH);
         alias(POPLAR, BIRCH);
         alias(AZALEA, OAK);
         alias(ALDER, DARK_OAK);
@@ -80,7 +80,7 @@ public final class WoodParts {
         BlockState[][] covered = registerParts("bark_" + name, bark, vanillaSlab, vanillaStairs);
         ResourceKey<Block> verticalKey = ResourceKey.create(Registries.BLOCK, Stratafront.id("bark_" + name + "_vertical_slab"));
         VERTICAL_SLABS[wood.ordinal()] = register(verticalKey, new VerticalBarkSlab(
-            BlockBehaviour.Properties.ofFullCopy(vanillaSlab).setId(verticalKey)));
+            BlockBehaviour.Properties.ofFullCopy(vanillaSlab)));
         PARTS[wood.ordinal()] = covered;
         SizedWoodParts.registerSpecies(wood, name, log, bark, vanillaSlab, vanillaStairs, smooth[0], covered[0]);
         for (Direction.Axis axis : Direction.Axis.values()) {
@@ -91,9 +91,9 @@ public final class WoodParts {
     private static BlockState[][] registerParts(String name, Block full, Block vanillaSlab, Block vanillaStairs) {
         ResourceKey<Block> slabKey = ResourceKey.create(Registries.BLOCK, Stratafront.id(name + "_slab"));
         ResourceKey<Block> stairsKey = ResourceKey.create(Registries.BLOCK, Stratafront.id(name + "_stairs"));
-        Block slab = register(slabKey, new SlabBlock(BlockBehaviour.Properties.ofFullCopy(vanillaSlab).setId(slabKey)));
+        Block slab = register(slabKey, new SlabBlock(BlockBehaviour.Properties.ofFullCopy(vanillaSlab)));
         Block stairs = register(stairsKey, new StairBlock(full.defaultBlockState(),
-            BlockBehaviour.Properties.ofFullCopy(vanillaStairs).setId(stairsKey)));
+            BlockBehaviour.Properties.ofFullCopy(vanillaStairs)));
         TreeShapes.Part[] parts = TreeShapes.Part.values();
         BlockState[][] states = new BlockState[4][parts.length];
         for (int rotation = 0; rotation < states.length; rotation++) {
@@ -114,7 +114,7 @@ public final class WoodParts {
         Registry.register(BuiltInRegistries.BLOCK, key, block);
         FlammableBlockRegistry.getDefaultInstance().add(block, 5, 20);
         ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, key.location());
-        Item.Properties properties = new Item.Properties().setId(itemKey).useBlockDescriptionPrefix();
+        Item.Properties properties = new Item.Properties();
         items.add(Registry.register(BuiltInRegistries.ITEM, itemKey, new BlockItem(block, properties)));
         return block;
     }

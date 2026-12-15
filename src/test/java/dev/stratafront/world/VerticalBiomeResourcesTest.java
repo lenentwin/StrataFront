@@ -31,7 +31,8 @@ final class VerticalBiomeResourcesTest {
         for (String zone : ZONES) {
             String name = zone + "_caves";
             JsonObject data = json(BIOMES + name + ".json");
-            assertEquals(0, data.getAsJsonArray("carvers").size());
+            assertTrue(data.getAsJsonObject("carvers").size() == 0
+                || data.getAsJsonObject("carvers").getAsJsonArray("air").size() == 0);
             var features = data.getAsJsonArray("features");
             assertEquals(7, features.size());
             for (int step = 0; step < 6; step++) assertEquals(0, features.get(step).getAsJsonArray().size());

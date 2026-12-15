@@ -140,7 +140,7 @@ public final class StratafrontClient implements ClientModInitializer {
             gameRenderer.setPanoramicMode(true);
             window.setWidth(CAPTURE_RENDER_SIZE);
             window.setHeight(CAPTURE_RENDER_SIZE);
-            target.resize(CAPTURE_RENDER_SIZE, CAPTURE_RENDER_SIZE);
+            target.resize(CAPTURE_RENDER_SIZE, CAPTURE_RENDER_SIZE, Minecraft.ON_OSX);
 
             // Render two passes at the square capture resolution so Iris shader FBOs resize & settle cleanly
             for (int pass = 0; pass < 2; pass++) {
@@ -153,7 +153,7 @@ public final class StratafrontClient implements ClientModInitializer {
             gameRenderer.setRenderBlockOutline(true);
             window.setWidth(origW);
             window.setHeight(origH);
-            target.resize(origW, origH);
+            target.resize(origW, origH, Minecraft.ON_OSX);
         }
     }
 

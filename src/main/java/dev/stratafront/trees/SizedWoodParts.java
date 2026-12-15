@@ -44,7 +44,7 @@ public final class SizedWoodParts {
 
     static void registerSpecies(TreeShapes.Wood wood, String species, Block strippedLog, Block bark, Block vanillaSlab,
                                 Block vanillaStairs, BlockState[] smoothParts, BlockState[] barkParts) {
-        Block log = BuiltInRegistries.BLOCK.getValue(ResourceLocation.withDefaultNamespace(species + "_log"));
+        Block log = BuiltInRegistries.BLOCK.get(ResourceLocation.withDefaultNamespace(species + "_log"));
         for (Width width : Width.values()) {
             if (width == Width.SMALL) {
                 ITEMS.add(log.asItem());
@@ -126,7 +126,7 @@ public final class SizedWoodParts {
     }
 
     private static Properties properties(Block source, ResourceKey<Block> key) {
-        return Properties.ofFullCopy(source).setId(key);
+        return Properties.ofFullCopy(source);
     }
 
     public static boolean extendsPastCell(BlockState state) {

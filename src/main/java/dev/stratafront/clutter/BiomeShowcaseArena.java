@@ -65,7 +65,7 @@ public final class BiomeShowcaseArena {
         HighlandTerraceDecorator.buildCampShowcase(level, x0 + 74, baseY + 2, z0 + 91, 20260110L);
 
         source.getPlayerOrException().teleportTo(level, x0 + 36.5, baseY + 6.0, z0 - 4.5,
-            Set.of(), 0.0f, 16.0f, false);
+            Set.of(), 0.0f, 16.0f);
         source.sendSystemMessage(Component.literal(
             "Полигон 0.11.0 готов! Спереди 14 видов 3D-декора + камыш/рогоз, далее 6 базовых сред, а в 3-м ряду: новые 3D-грибы/звёзды/кораллы/коряги/ягоды, стена из 32 геологических руд, 7 новых биомов (вкл. мини-Этрету и Парус) и горный карман с озером и палаткой!")
             .withStyle(ChatFormatting.GREEN));
@@ -77,7 +77,7 @@ public final class BiomeShowcaseArena {
         BlockState air = Blocks.AIR.defaultBlockState();
         BlockState floor = Blocks.POLISHED_ANDESITE.defaultBlockState();
         BlockState sub = Blocks.STONE.defaultBlockState();
-        int maxY = Math.min(level.getMaxY() - 1, baseY + 26);
+        int maxY = Math.min((level.getMaxBuildHeight() - 1) - 1, baseY + 26);
         for (int z = z0 - 4; z <= z0 + 114; z++) {
             for (int x = x0 - 2; x <= x0 + 92; x++) {
                 for (int y = baseY - 4; y < baseY - 1; y++) {

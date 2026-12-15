@@ -60,8 +60,8 @@ final class CaveArchitecturePass {
         }
         if (!anyPillar) return;
 
-        int minY = chunk.getMinY();
-        int maxY = chunk.getMaxY();
+        int minY = chunk.getMinBuildHeight();
+        int maxY = (chunk.getMaxBuildHeight() - 1);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         // Cache 1-block border cave columns lazily only if queried
@@ -297,8 +297,8 @@ final class CaveArchitecturePass {
         }
         if (!hasFluidInChunk && !hasTallVoidInChunk) return;
 
-        int minY = chunk.getMinY();
-        int maxY = chunk.getMaxY();
+        int minY = chunk.getMinBuildHeight();
+        int maxY = (chunk.getMaxBuildHeight() - 1);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         // 2A. Seal exposed lateral fluid edges only when fluid is inside or directly bordering this chunk
@@ -802,8 +802,8 @@ final class CaveArchitecturePass {
         }
         if (!nearCaveRiver) return;
 
-        int minY = chunk.getMinY() + 2;
-        int maxY = chunk.getMaxY() - 2;
+        int minY = chunk.getMinBuildHeight() + 2;
+        int maxY = (chunk.getMaxBuildHeight() - 1) - 2;
         int gx0 = Math.floorDiv(x0 - RIVER_PILLAR_MARGIN, RIVER_PILLAR_CELL);
         int gx1 = Math.floorDiv(x0 + 15 + RIVER_PILLAR_MARGIN, RIVER_PILLAR_CELL);
         int gz0 = Math.floorDiv(z0 - RIVER_PILLAR_MARGIN, RIVER_PILLAR_CELL);

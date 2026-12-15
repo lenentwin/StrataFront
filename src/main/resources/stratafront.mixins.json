@@ -6,7 +6,6 @@
   "mixins": [
     "AbstractBoatMixin",
     "BlockPosHeightMixin",
-    "BlockPropertiesAccessor",
     "ClimateSamplerMixin",
     "FlowingFluidMixin",
     "LevelHorizontalBoundsMixin",

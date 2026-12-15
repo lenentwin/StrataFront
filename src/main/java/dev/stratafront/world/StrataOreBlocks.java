@@ -87,7 +87,6 @@ public final class StrataOreBlocks {
                 ResourceLocation name = Stratafront.id(id);
                 ResourceKey<Block> blockKey = ResourceKey.create(Registries.BLOCK, name);
                 BlockBehaviour.Properties props = BlockBehaviour.Properties.of()
-                    .setId(blockKey)
                     .mapColor(host.color)
                     .requiresCorrectToolForDrops()
                     .strength(host.destroyTime, host.explosionResistance)
@@ -104,7 +103,7 @@ public final class StrataOreBlocks {
                 ALL_BLOCKS.add(registered);
 
                 ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, name);
-                Item item = new BlockItem(registered, new Item.Properties().setId(itemKey).useBlockDescriptionPrefix());
+                Item item = new BlockItem(registered, new Item.Properties());
                 ITEMS.add(Registry.register(BuiltInRegistries.ITEM, itemKey, item));
             }
             TABLE.put(host, byOre);

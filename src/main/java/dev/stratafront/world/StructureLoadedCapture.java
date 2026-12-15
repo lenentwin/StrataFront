@@ -244,8 +244,7 @@ final class StructureLoadedCapture {
 
         @Override
         public boolean pendingLocalWork() {
-            var ticks = loaded.getTicksForSerialization(level.getGameTime());
-            if (!ticks.blocks().isEmpty() || !ticks.fluids().isEmpty() || !loaded.getBlockEntitiesPos().isEmpty()) {
+            if (loaded.getBlockTicks().count() > 0 || loaded.getFluidTicks().count() > 0 || !loaded.getBlockEntitiesPos().isEmpty()) {
                 return true;
             }
             for (var entry : loaded.getPostProcessing()) {

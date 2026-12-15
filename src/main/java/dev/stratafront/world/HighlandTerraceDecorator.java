@@ -73,8 +73,8 @@ public final class HighlandTerraceDecorator {
     private static void placeSlopeSlabs(ChunkAccess chunk, TerrainEngine terrain, long seed,
                                         int x0, int z0, List<BoundingBox> structureBoxes,
                                         BlockPos.MutableBlockPos pos) {
-        int minY = chunk.getMinY() + 2;
-        int maxY = chunk.getMaxY() - 3;
+        int minY = chunk.getMinBuildHeight() + 2;
+        int maxY = (chunk.getMaxBuildHeight() - 1) - 3;
 
         for (int lz = 0; lz < 16; lz++) {
             int wz = z0 + lz;
@@ -236,7 +236,7 @@ public final class HighlandTerraceDecorator {
         int gx1 = Math.floorDiv(x0 + 15 + CAMP_REACH, CAMP_GRID);
         int gz0 = Math.floorDiv(z0 - CAMP_REACH, CAMP_GRID);
         int gz1 = Math.floorDiv(z0 + 15 + CAMP_REACH, CAMP_GRID);
-        int maxCampY = chunk.getMaxY() - 28;
+        int maxCampY = (chunk.getMaxBuildHeight() - 1) - 28;
 
         for (int gz = gz0; gz <= gz1; gz++) {
             for (int gx = gx0; gx <= gx1; gx++) {
@@ -305,7 +305,7 @@ public final class HighlandTerraceDecorator {
                                          BiomeKind biome, long bits, int x0, int z0, BlockPos.MutableBlockPos pos) {
         CampWriter writer = (x, y, z, state) -> chunk.setBlockState(pos.set(x, y, z), state, false);
         renderAlpineMeadow(writer, chunk, terrain, ax, terraceY, az, biome, bits,
-            x0, z0, x0 + 15, z0 + 15, chunk.getMinY() + 2, chunk.getMaxY() - 3);
+            x0, z0, x0 + 15, z0 + 15, chunk.getMinBuildHeight() + 2, (chunk.getMaxBuildHeight() - 1) - 3);
     }
 
     private static void renderAlpineMeadow(CampWriter w, ChunkAccess chunk, TerrainEngine terrain,
@@ -491,7 +491,7 @@ public final class HighlandTerraceDecorator {
             }
         };
         renderCamp(writer, level, null, null, ax, terraceY, az, BiomeKind.TAIGA, false, bits,
-            ax - 26, az - 26, ax + 26, az + 26, level.getMinY() + 2, level.getMaxY() - 3);
+            ax - 26, az - 26, ax + 26, az + 26, level.getMinBuildHeight() + 2, (level.getMaxBuildHeight() - 1) - 3);
     }
 
     private static void buildCampSlice(ChunkAccess chunk, TerrainEngine terrain, int ax, int terraceY, int az,
@@ -517,7 +517,7 @@ public final class HighlandTerraceDecorator {
             }
         };
         renderCamp(writer, null, chunk, terrain, ax, terraceY, az, biome, snowySite, bits,
-            x0, z0, x0 + 15, z0 + 15, chunk.getMinY() + 2, chunk.getMaxY() - 3);
+            x0, z0, x0 + 15, z0 + 15, chunk.getMinBuildHeight() + 2, (chunk.getMaxBuildHeight() - 1) - 3);
     }
 
     private interface CampWriter {
@@ -745,7 +745,7 @@ public final class HighlandTerraceDecorator {
             ListTag paletteTag = root.getList("palette", net.minecraft.nbt.Tag.TAG_COMPOUND);
             BlockState[] palette = new BlockState[paletteTag.size()];
             for (int i = 0; i < paletteTag.size(); i++) {
-                BlockState state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK, paletteTag.getCompound(i));
+                BlockState state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), paletteTag.getCompound(i));
                 if (state.hasProperty(BlockStateProperties.PERSISTENT)) {
                     state = state.setValue(BlockStateProperties.PERSISTENT, true);
                 }

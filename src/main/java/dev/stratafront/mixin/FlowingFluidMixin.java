@@ -7,7 +7,7 @@ import dev.stratafront.world.RiverWater;
 import dev.stratafront.world.CaveLiquids;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -20,15 +20,15 @@ import org.spongepowered.asm.mixin.injection.At;
 @Mixin(FlowingFluid.class)
 abstract class FlowingFluidMixin {
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
-    private void stratafront$tickStillWater(ServerLevel level, BlockPos pos, BlockState block,
-                                           FluidState fluid, CallbackInfo callback) {
-        if (block.getValueOrElse(CaveLiquids.STATIC, false)) callback.cancel();
+    private void stratafront$tickStillWater(Level level, BlockPos pos, FluidState fluid, CallbackInfo callback) {
+        BlockState block = level.getBlockState(pos);
+        if (block.hasProperty(CaveLiquids.STATIC) && block.getValue(CaveLiquids.STATIC)) callback.cancel();
     }
 
     @Inject(method = "spreadTo", at = @At("HEAD"), cancellable = true)
     private void stratafront$preserveStaticSlopeWater(LevelAccessor level, BlockPos pos, BlockState targetState,
                                                       Direction direction, FluidState incoming, CallbackInfo callback) {
-        if (targetState.getValueOrElse(CaveLiquids.STATIC, false)) callback.cancel();
+        if (targetState.hasProperty(CaveLiquids.STATIC) && targetState.getValue(CaveLiquids.STATIC)) callback.cancel();
     }
 
     // The neighbor still contributes its normal fluid amount and can flow downhill.

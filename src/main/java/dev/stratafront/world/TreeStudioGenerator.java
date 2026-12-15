@@ -63,7 +63,6 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         new Species("dark_oak", "Тёмный дуб", TreeFeatures.DARK_OAK, Blocks.BLACK_CONCRETE),
         new Species("mangrove", "Мангр", TreeFeatures.MANGROVE, Blocks.CYAN_CONCRETE),
         new Species("cherry", "Вишня", TreeFeatures.CHERRY, Blocks.PINK_CONCRETE),
-        new Species("pale_oak", "Бледный дуб", TreeFeatures.PALE_OAK, Blocks.LIGHT_GRAY_CONCRETE),
         new Species("azalea", "Азалия", TreeFeatures.AZALEA_TREE, Blocks.MAGENTA_CONCRETE),
         new Species("willow", "Ива", TreeFeatures.SWAMP_OAK, Blocks.BLUE_CONCRETE)
     );
@@ -123,7 +122,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         return super.fillFromNoise(blender, random, structures, chunk).thenApply(flat -> {
             var pos = flat.getPos();
             var marker = new BlockPos.MutableBlockPos();
-            int y = groundY(flat.getMinY());
+            int y = groundY(flat.getMinBuildHeight());
             for (int z = pos.getMinBlockZ(); z <= pos.getMaxBlockZ(); z++) {
                 Section section = sectionAt(z);
                 for (int x = pos.getMinBlockX(); x <= pos.getMaxBlockX(); x++) {
@@ -170,7 +169,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
 
     @Override
     public void applyBiomeDecoration(WorldGenLevel level, ChunkAccess chunk, StructureManager structures) {
-        int y = groundY(level.getMinY()) + 1;
+        int y = groundY(level.getMinBuildHeight()) + 1;
         var area = chunk.getPos();
         if (area.getMaxBlockX() >= west - 24 && area.getMinBlockX() < east) {
             for (Section section : sections) {
@@ -335,8 +334,8 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         var level = source.getLevel();
         var generator = (TreeStudioGenerator) level.getChunkSource().getGenerator();
-        source.getPlayerOrException().teleportTo(level, x + 0.5, generator.groundY(level.getMinY()) + 1, z + 0.5,
-            Set.of(), 0, 0, false);
+        source.getPlayerOrException().teleportTo(level, x + 0.5, generator.groundY(level.getMinBuildHeight()) + 1, z + 0.5,
+            Set.of(), 0, 0);
         source.sendSystemMessage(Component.literal(label));
         return 1;
     }
@@ -352,7 +351,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         var generator = studio(source);
         if (generator == null) return 0;
         var level = source.getLevel();
-        int y = generator.groundY(level.getMinY()) + 1;
+        int y = generator.groundY(level.getMinBuildHeight()) + 1;
         int placed = 0;
         for (Section section : generator.sections) {
             Species species = section.species();
@@ -378,7 +377,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
 
     private static void clearPlot(net.minecraft.server.level.ServerLevel level, Plot plot, int baseY, int minZ) {
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        int maxY = Math.min(level.getMaxY(), baseY + 48);
+        int maxY = Math.min((level.getMaxBuildHeight() - 1), baseY + 48);
         int airFlags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
         var air = Blocks.AIR.defaultBlockState();
         for (int y = baseY; y <= maxY; y++) {
@@ -398,7 +397,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         var generator = studio(source);
         if (generator == null) return 0;
         var level = source.getLevel();
-        int baseY = generator.groundY(level.getMinY()) + 1;
+        int baseY = generator.groundY(level.getMinBuildHeight()) + 1;
         int x0 = generator.hubX - 48;
         int z0 = -72;
         int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
@@ -410,7 +409,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 
         // Clear arena volume first.
-        for (int y = baseY; y <= Math.min(level.getMaxY(), baseY + 42); y++) {
+        for (int y = baseY; y <= Math.min((level.getMaxBuildHeight() - 1), baseY + 42); y++) {
             for (int dz = -6; dz <= 42; dz++) {
                 for (int dx = -6; dx <= 86; dx++) {
                     cursor.set(x0 + dx, y, z0 + dz);
@@ -460,7 +459,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         ForestDecorator.placeStudioTree(level, null, new BlockPos(x0 + 77, baseY + 7, z0 + 11), "oak", 2, 1);
 
         source.getPlayerOrException().teleportTo(level, x0 + 37.5, baseY + 6.0, z0 + 29.5,
-            Set.of(), 180, 12, false);
+            Set.of(), 180, 12);
         source.sendSystemMessage(Component.literal("Полигон склонов и обрывов построен! Осмотри корни по стенам.")
             .withStyle(ChatFormatting.YELLOW));
         return 1;
@@ -471,7 +470,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         var generator = studio(source);
         if (generator == null) return 0;
         var level = source.getLevel();
-        int baseY = generator.groundY(level.getMinY()) + 1;
+        int baseY = generator.groundY(level.getMinBuildHeight()) + 1;
         return BiomeShowcaseArena.buildAt(source, new BlockPos(generator.hubX - 48, baseY, -162));
     }
 
@@ -480,7 +479,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         var generator = studio(source);
         if (generator == null) return 0;
         var level = source.getLevel();
-        int baseY = generator.groundY(level.getMinY()) + 1;
+        int baseY = generator.groundY(level.getMinBuildHeight()) + 1;
         int x0 = generator.hubX - 48;
         int z0 = 56;
         int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
@@ -517,7 +516,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
             }
         }
         source.getPlayerOrException().teleportTo(level, x0 + 24.5, baseY + 5.0, z0 - 8.0,
-            Set.of(), 0, 20, false);
+            Set.of(), 0, 20);
         source.sendSystemMessage(Component.literal("Выставка всех " + palettes.length + " биомных типов кустарников построена!")
             .withStyle(ChatFormatting.LIGHT_PURPLE));
         return palettes.length;

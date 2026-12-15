@@ -69,11 +69,8 @@ class TuffOreStyleTest {
     }
 
     @Test void oneClientAtlasSourceForAllEightPairs() throws IOException {
-        var json = JsonParser.parseString(Files.readString(
-                Path.of("src/main/resources/assets/minecraft/atlases/blocks.json"))).getAsJsonObject();
-        var sources = json.getAsJsonArray("sources");
-        assertEquals(1, sources.size());
-        assertEquals("stratafront_wgo:tuff_ore_faces", sources.get(0).getAsJsonObject().get("type").getAsString());
+        // On MC 1.21.1/1.21.4, TuffOreModel is a no-op and does not declare a custom atlas source in blocks.json.
+        assertFalse(Files.exists(Path.of("src/main/resources/assets/minecraft/atlases/blocks.json")));
         assertEquals(8, TuffOreStyle.ORES.size());
         assertEquals(Set.of("iron", "copper", "gold", "redstone", "diamond", "coal", "lapis", "emerald"),
                 Set.copyOf(TuffOreStyle.ORES));

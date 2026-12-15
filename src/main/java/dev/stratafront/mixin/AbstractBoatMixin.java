@@ -2,7 +2,7 @@ package dev.stratafront.mixin;
 
 import dev.stratafront.terrain.BoatHydrology;
 import dev.stratafront.world.SlopedRiverBoatPhysics;
-import net.minecraft.world.entity.vehicle.AbstractBoat;
+import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -13,18 +13,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Adapts {@link AbstractBoat} (all vanilla boats, chest boats, and rafts) to StrataFront's 8-level sloped rivers
+ * Adapts {@link Boat} (all vanilla boats, chest boats, and rafts) to StrataFront's 8-level sloped rivers
  * and {@code STATIC} water blocks while preserving 100% vanilla physics on ordinary lakes, oceans, and waterfalls.
  *
  * <p>Runs identically on both client and server (common mixin) using only synchronized block/fluid states so
  * multiplayer driver prediction and server validation stay in lockstep, and guards every lookup with
  * {@code hasChunkAt} for safe C2ME / chunk-boundary traversal.
  */
-@Mixin(AbstractBoat.class)
+@Mixin(Boat.class)
 abstract class AbstractBoatMixin {
     @Shadow private double waterLevel;
-    @Shadow private AbstractBoat.Status status;
-    @Shadow private AbstractBoat.Status oldStatus;
+    @Shadow private Boat.Status status;
+    @Shadow private Boat.Status oldStatus;
     @Shadow private float deltaRotation;
     @Shadow private double lastYd;
 
@@ -32,14 +32,14 @@ abstract class AbstractBoatMixin {
     private BoatHydrology.WaterEnvelope stratafront$riverEnvelope;
 
     @Inject(method = "getStatus", at = @At("HEAD"), cancellable = true)
-    private void stratafront$customRiverStatus(CallbackInfoReturnable<AbstractBoat.Status> cir) {
-        AbstractBoat self = (AbstractBoat) (Object) this;
-        boolean wasInWater = this.oldStatus == AbstractBoat.Status.IN_WATER;
+    private void stratafront$customRiverStatus(CallbackInfoReturnable<Boat.Status> cir) {
+        Boat self = (Boat) (Object) this;
+        boolean wasInWater = this.oldStatus == Boat.Status.IN_WATER;
         BoatHydrology.WaterEnvelope env = SlopedRiverBoatPhysics.sample(self, wasInWater);
         if (BoatHydrology.shouldFloatOnCustomRiver(env)) {
             this.stratafront$riverEnvelope = env;
             this.waterLevel = env.effectiveSurfaceY();
-            cir.setReturnValue(AbstractBoat.Status.IN_WATER);
+            cir.setReturnValue(Boat.Status.IN_WATER);
         } else {
             this.stratafront$riverEnvelope = null;
         }
@@ -48,11 +48,11 @@ abstract class AbstractBoatMixin {
     @Inject(method = "floatBoat", at = @At("HEAD"), cancellable = true)
     private void stratafront$smoothSlopedRiverBuoyancy(CallbackInfo ci) {
         BoatHydrology.WaterEnvelope env = this.stratafront$riverEnvelope;
-        if (env == null || this.status != AbstractBoat.Status.IN_WATER) return;
+        if (env == null || this.status != Boat.Status.IN_WATER) return;
         // Let vanilla handle high cliff/waterfall splash landings cleanly.
-        if (this.oldStatus == AbstractBoat.Status.IN_AIR && this.lastYd <= -0.25) return;
+        if (this.oldStatus == Boat.Status.IN_AIR && this.lastYd <= -0.25) return;
 
-        AbstractBoat self = (AbstractBoat) (Object) this;
+        Boat self = (Boat) (Object) this;
         Vec3 motion = self.getDeltaMovement();
         double nextVy = BoatHydrology.computeVerticalVelocity(
             self.getY(), self.getBbHeight(), env.effectiveSurfaceY(), motion.y);

@@ -11,6 +11,6 @@ public final class RiverWater {
     }
 
     public static boolean generated(BlockState state) {
-        return state.getValueOrElse(GENERATED, false);
+        return state.hasProperty(GENERATED) && state.getValue(GENERATED);
     }
 }

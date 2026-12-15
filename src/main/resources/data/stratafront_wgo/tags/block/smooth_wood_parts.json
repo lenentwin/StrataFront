@@ -16,8 +16,6 @@
     "stratafront_wgo:smooth_mangrove_stairs",
     "stratafront_wgo:smooth_cherry_slab",
     "stratafront_wgo:smooth_cherry_stairs",
-    "stratafront_wgo:smooth_pale_oak_slab",
-    "stratafront_wgo:smooth_pale_oak_stairs",
     "stratafront_wgo:bark_oak_slab",
     "stratafront_wgo:bark_oak_stairs",
     "stratafront_wgo:bark_birch_slab",
@@ -33,8 +31,6 @@
     "stratafront_wgo:bark_mangrove_slab",
     "stratafront_wgo:bark_mangrove_stairs",
     "stratafront_wgo:bark_cherry_slab",
-    "stratafront_wgo:bark_cherry_stairs",
-    "stratafront_wgo:bark_pale_oak_slab",
-    "stratafront_wgo:bark_pale_oak_stairs"
+    "stratafront_wgo:bark_cherry_stairs"
   ]
 }

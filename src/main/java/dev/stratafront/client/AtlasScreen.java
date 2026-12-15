@@ -30,7 +30,6 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
@@ -1646,7 +1645,8 @@ public final class AtlasScreen extends Screen {
         NativeImage pixels = new NativeImage(view.width(), view.height(), false);
         for (int y = 0; y < view.height(); y++) {
             for (int x = 0; x < view.width(); x++) {
-                pixels.setPixel(x, y, raster.pixels()[y * view.width() + x]);
+                int c = raster.pixels()[y * view.width() + x];
+                pixels.setPixelRGBA(x, y, (c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >> 16) & 0xFF));
             }
         }
         minecraft.getTextureManager().register(id, new DynamicTexture(pixels));
@@ -1786,7 +1786,7 @@ public final class AtlasScreen extends Screen {
             if (compareMode && compareTexturePresent && compareRendered != null) {
                 int splitX = MARGIN + AtlasCompare.splitPixel(mapWidth, compareSplit);
                 graphics.enableScissor(MARGIN, MAP_TOP, splitX, MAP_TOP + mapHeight);
-                graphics.blit(RenderType::guiTextured, MAP_TEXTURE, mapX, mapY, 0, 0, drawnWidth, drawnHeight,
+                graphics.blit(MAP_TEXTURE, mapX, mapY, drawnWidth, drawnHeight, 0f, 0f,
                     view.width(), view.height(), view.width(), view.height());
                 graphics.disableScissor();
                 AtlasRaster.View rightView = compareRendered.view();
@@ -1796,13 +1796,13 @@ public final class AtlasScreen extends Screen {
                 int rMapX = MARGIN + (mapWidth - rDrawnW) / 2 + (int) Math.round((rightView.x() - centerX) * mapWidth / span);
                 int rMapY = MAP_TOP + (mapHeight - rDrawnH) / 2 + (int) Math.round((rightView.z() - centerZ) * mapWidth / span);
                 graphics.enableScissor(splitX, MAP_TOP, MARGIN + mapWidth, MAP_TOP + mapHeight);
-                graphics.blit(RenderType::guiTextured, COMPARE_TEXTURE, rMapX, rMapY, 0, 0, rDrawnW, rDrawnH,
+                graphics.blit(COMPARE_TEXTURE, rMapX, rMapY, rDrawnW, rDrawnH, 0f, 0f,
                     rightView.width(), rightView.height(), rightView.width(), rightView.height());
                 graphics.disableScissor();
                 drawCompareDivider(graphics, splitX, mouseX, mouseY);
             } else {
                 graphics.enableScissor(MARGIN, MAP_TOP, MARGIN + mapWidth, MAP_TOP + mapHeight);
-                graphics.blit(RenderType::guiTextured, MAP_TEXTURE, mapX, mapY, 0, 0, drawnWidth, drawnHeight,
+                graphics.blit(MAP_TEXTURE, mapX, mapY, drawnWidth, drawnHeight, 0f, 0f,
                     view.width(), view.height(), view.width(), view.height());
                 graphics.disableScissor();
             }

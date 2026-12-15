@@ -97,8 +97,8 @@ public final class MicrogeomorphologyDecorator {
         boolean[] springMask = springs.isEmpty() ? null : new boolean[256];
         boolean[] dryMask = dryStreams.isEmpty() ? null : new boolean[256];
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        int minY = chunk.getMinY() + 4;
-        int maxY = chunk.getMaxY() - 4;
+        int minY = chunk.getMinBuildHeight() + 4;
+        int maxY = (chunk.getMaxBuildHeight() - 1) - 4;
 
         // Priority 1: Natural Springs (watertight head basin + outflow rill + terminal pond + banks)
         for (int i = 0; i < springs.size(); i++) {
@@ -477,8 +477,8 @@ public final class MicrogeomorphologyDecorator {
         if (springs.isEmpty() && dryStreams.isEmpty() && gullies.isEmpty()) return;
 
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        int minY = chunk.getMinY() + 3;
-        int maxY = chunk.getMaxY() - 4;
+        int minY = chunk.getMinBuildHeight() + 3;
+        int maxY = (chunk.getMaxBuildHeight() - 1) - 4;
 
         for (int i = 0; i < springs.size(); i++) {
             decorateSpringSurface(chunk, terrain, springs.get(i), structureBoxes, seed, x0, z0, minY, maxY, pos);

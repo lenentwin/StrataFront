@@ -50,7 +50,7 @@ public final class LocalBoulders {
                 var col = terrain.sample(u, v);
                 if (!dry(col) || (!outsideFootprint(dx, dz) && !eligible(col))) return fallback;
                 int y = col.height();
-                if (y <= chunk.getMinY() || y >= chunk.getMaxY() - 2) return fallback;
+                if (y <= chunk.getMinBuildHeight() || y >= (chunk.getMaxBuildHeight() - 1) - 2) return fallback;
                 var top = chunk.getBlockState(pos.set(u, y, v));
                 var above = chunk.getBlockState(pos.set(u, y + 1, v));
                 if (!top.getFluidState().isEmpty() || !above.getFluidState().isEmpty()) return fallback;

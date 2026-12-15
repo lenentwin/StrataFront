@@ -14,9 +14,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.PlaceOnWaterBlockItem;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.ClipContext;
@@ -75,14 +77,11 @@ public final class WetlandBlocks {
     private static Block register(String id, Function<BlockBehaviour.Properties, Block> factory, ItemKind kind) {
         ResourceLocation name = Stratafront.id(id);
         ResourceKey<Block> blockKey = ResourceKey.create(Registries.BLOCK, name);
-        BlockBehaviour.Properties properties = BlockBehaviour.Properties.of().setId(blockKey)
+        BlockBehaviour.Properties properties = BlockBehaviour.Properties.of()
             .noCollission().noOcclusion().instabreak().sound(SoundType.GRASS);
         Block block = Registry.register(BuiltInRegistries.BLOCK, blockKey, factory.apply(properties));
         ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, name);
-        Item.Properties itemProperties = new Item.Properties().setId(itemKey);
-        if (kind == ItemKind.FLOATING) {
-            itemProperties.useBlockDescriptionPrefix();
-        }
+        Item.Properties itemProperties = new Item.Properties();
         Item item = kind == ItemKind.FLOATING
             ? new PlaceOnWaterBlockItem(block, itemProperties)
             : new ReedBlockItem(block, itemProperties);
@@ -96,7 +95,7 @@ public final class WetlandBlocks {
         }
 
         @Override
-        public InteractionResult use(Level level, Player player, InteractionHand hand) {
+        public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
             BlockHitResult waterHit = getPlayerPOVHitResult(level, player, ClipContext.Fluid.SOURCE_ONLY);
             if (waterHit.getType() == HitResult.Type.BLOCK) {
                 BlockPos hitPos = waterHit.getBlockPos();
@@ -105,7 +104,7 @@ public final class WetlandBlocks {
                     BlockHitResult bedHit = new BlockHitResult(waterHit.getLocation(), Direction.UP, hitPos.below(), false);
                     InteractionResult result = super.useOn(new UseOnContext(player, hand, bedHit));
                     if (result.consumesAction()) {
-                        return result;
+                        return new InteractionResultHolder<>(result, player.getItemInHand(hand));
                     }
                 }
             }

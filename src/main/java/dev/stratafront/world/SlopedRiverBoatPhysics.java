@@ -5,7 +5,7 @@ import dev.stratafront.terrain.BoatHydrology.WaterEnvelope;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.vehicle.AbstractBoat;
+import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FlowingFluid;
@@ -20,7 +20,7 @@ import net.minecraft.world.phys.AABB;
 public final class SlopedRiverBoatPhysics {
     private SlopedRiverBoatPhysics() {}
 
-    public static WaterEnvelope sample(AbstractBoat boat, boolean wasInWater) {
+    public static WaterEnvelope sample(Boat boat, boolean wasInWater) {
         Level level = boat.level();
         AABB bb = boat.getBoundingBox();
         int minX = Mth.floor(bb.minX);
@@ -85,7 +85,7 @@ public final class SlopedRiverBoatPhysics {
     }
 
     public static boolean isCustomRiverWater(BlockState state) {
-        return RiverWater.generated(state) || state.getValueOrElse(CaveLiquids.STATIC, false);
+        return RiverWater.generated(state) || (state.hasProperty(CaveLiquids.STATIC) && state.getValue(CaveLiquids.STATIC));
     }
 
     private static boolean isFallingWater(FluidState fluid) {

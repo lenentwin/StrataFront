@@ -70,7 +70,7 @@ public final class AmbientClutterDecorator {
                 int bx = x0 + lx;
                 TerrainEngine.Column col = terrain.sample(bx, bz);
                 int surfaceY = col.height();
-                if (surfaceY < chunk.getMinY() + 2 || surfaceY >= chunk.getMaxY() - 2) continue;
+                if (surfaceY < chunk.getMinBuildHeight() + 2 || surfaceY >= (chunk.getMaxBuildHeight() - 1) - 2) continue;
                 int y = surfaceY + 1;
                 if (inStructure(structureBoxes, bx, y, bz)) continue;
 
@@ -220,7 +220,7 @@ public final class AmbientClutterDecorator {
                         chunk.setBlockState(pos.set(bx, y, bz),
                             (roll < 0.132 ? Blocks.DEAD_BUSH : Blocks.DEAD_BUSH).defaultBlockState(), false);
                     } else if (biome == BiomeKind.DESERT && below.is(Blocks.SAND) && cluster > 0.72 && roll < 0.153
-                        && y + 4 < chunk.getMaxY() && hasOpenCactusSpace(chunk, bx, y, bz, x0, z0, pos)) {
+                        && y + 4 < (chunk.getMaxBuildHeight() - 1) && hasOpenCactusSpace(chunk, bx, y, bz, x0, z0, pos)) {
                         int ch = 2 + (int) Math.floorMod(mix(h + 31), 3);
                         for (int cy = 0; cy < ch; cy++) {
                             chunk.setBlockState(pos.set(bx, y + cy, bz), Blocks.CACTUS.defaultBlockState(), false);
@@ -238,7 +238,7 @@ public final class AmbientClutterDecorator {
                             chunk.setBlockState(pos.set(bx, y, bz),
                                 (roll < 0.14 ? Blocks.DEAD_BUSH : Blocks.DEAD_BUSH).defaultBlockState(), false);
                         } else if (sandSoil && cluster > 0.70 && roll < 0.205
-                            && y + 4 < chunk.getMaxY() && hasOpenCactusSpace(chunk, bx, y, bz, x0, z0, pos)) {
+                            && y + 4 < (chunk.getMaxBuildHeight() - 1) && hasOpenCactusSpace(chunk, bx, y, bz, x0, z0, pos)) {
                             int ch = 2 + (int) Math.floorMod(mix(h + 31), 3);
                             for (int cy = 0; cy < ch; cy++) {
                                 chunk.setBlockState(pos.set(bx, y + cy, bz), Blocks.CACTUS.defaultBlockState(), false);
@@ -417,7 +417,7 @@ public final class AmbientClutterDecorator {
             for (int lx = 0; lx < 16; lx++) {
                 int bx = x0 + lx;
                 int y = terrain.sample(bx, bz).height() + 1;
-                if (y > sea + 12 || y < chunk.getMinY() + 2 || y >= chunk.getMaxY() - 2) continue;
+                if (y > sea + 12 || y < chunk.getMinBuildHeight() + 2 || y >= (chunk.getMaxBuildHeight() - 1) - 2) continue;
                 BlockState state = chunk.getBlockState(pos.set(bx, y, bz));
                 if (!state.is(ClutterBlocks.SAND_DRIFT)) continue;
                 BlockPos anchor = pos.immutable();
@@ -443,7 +443,7 @@ public final class AmbientClutterDecorator {
         int bz = z0 + lz;
         TerrainEngine.Column col = terrain.sample(bx, bz);
         int surfaceY = col.height();
-        if (col.waterLevel() > surfaceY || surfaceY < chunk.getMinY() + 4 || surfaceY >= chunk.getMaxY() - 8) return;
+        if (col.waterLevel() > surfaceY || surfaceY < chunk.getMinBuildHeight() + 4 || surfaceY >= (chunk.getMaxBuildHeight() - 1) - 8) return;
         if (inStructure(structureBoxes, bx, surfaceY + 1, bz)) return;
 
         BiomeKind biome = col.biome();
@@ -977,7 +977,7 @@ public final class AmbientClutterDecorator {
     private static void placeSavannaBaobab(ChunkAccess chunk, TerrainEngine terrain, int cx, int baseY, int cz,
                                            int x0, int z0, long bits, BlockPos.MutableBlockPos pos) {
         if (cx < x0 + 4 || cx > x0 + 11 || cz < z0 + 4 || cz > z0 + 11) return;
-        if (baseY + 16 >= chunk.getMaxY()) return;
+        if (baseY + 16 >= (chunk.getMaxBuildHeight() - 1)) return;
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
                 BlockState g = chunk.getBlockState(pos.set(cx + dx, baseY, cz + dz));
@@ -1025,7 +1025,7 @@ public final class AmbientClutterDecorator {
     /** Dark Forest weathered leafless dead snag with 3D mushrooms & moss at its root. */
     private static void placeDeadSnag(ChunkAccess chunk, int cx, int baseY, int cz,
                                       int x0, int z0, long bits, BlockPos.MutableBlockPos pos) {
-        if (cx < x0 + 2 || cx > x0 + 13 || cz < z0 + 2 || cz > z0 + 13 || baseY + 10 >= chunk.getMaxY()) return;
+        if (cx < x0 + 2 || cx > x0 + 13 || cz < z0 + 2 || cz > z0 + 13 || baseY + 10 >= (chunk.getMaxBuildHeight() - 1)) return;
         if (!isSoil(chunk.getBlockState(pos.set(cx, baseY, cz)))) return;
         for (int y = 1; y <= 6; y++) {
             if (!chunk.getBlockState(pos.set(cx, baseY + y, cz)).isAir()) return;
@@ -1074,7 +1074,7 @@ public final class AmbientClutterDecorator {
     private static boolean isUnderCanopyOrNearTrunk(ChunkAccess chunk, int lx, int y, int lz,
                                                     int x0, int z0, BlockPos.MutableBlockPos pos) {
         // Check directly above for leaves/logs (fast 4-probe vertical check)
-        int maxY = chunk.getMaxY() - 1;
+        int maxY = (chunk.getMaxBuildHeight() - 1) - 1;
         for (int dy = 2; dy <= 11; dy += 3) {
             if (y + dy > maxY) break;
             BlockState up = chunk.getBlockState(pos.set(x0 + lx, y + dy, z0 + lz));

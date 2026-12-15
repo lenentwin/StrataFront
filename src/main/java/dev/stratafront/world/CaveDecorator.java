@@ -36,7 +36,7 @@ final class CaveDecorator {
         double dripFactor = Math.clamp(terrain.settings().option(WorldOption.CAVE_DRIPSTONE) / WorldOption.CAVE_DRIPSTONE.defaultValue(), 0, 4);
         double vineFactor = Math.clamp(terrain.settings().option(WorldOption.CAVE_VINES), 0, 4);
         double icicleFactor = Math.clamp(terrain.settings().option(WorldOption.CAVE_ICICLES), 0, 4);
-        int min = chunk.getMinY();
+        int min = chunk.getMinBuildHeight();
         BitSet[] air = new BitSet[GRID * GRID];
         boolean any = false;
         for (int z = 0; z < 16; z++) {

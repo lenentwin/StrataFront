@@ -14,7 +14,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -292,7 +291,10 @@ public final class FieldAtlasScreen extends Screen {
         int w = grid.width(), h = grid.height();
         NativeImage pixels = new NativeImage(w, h, false);
         for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) pixels.setPixel(x, y, colors[y * w + x]);
+            for (int x = 0; x < w; x++) {
+                int c = colors[y * w + x];
+                pixels.setPixelRGBA(x, y, (c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >> 16) & 0xFF));
+            }
         }
         minecraft.getTextureManager().register(MAP, new DynamicTexture(pixels));
     }
@@ -506,7 +508,7 @@ public final class FieldAtlasScreen extends Screen {
             if (showingBlocks) {
                 if (snapshot != null) {
                     var grid = view.sampleView();
-                    g.blit(RenderType::guiTextured, MAP, LEFT, TOP, 0, 0, view.width(), view.height(),
+                    g.blit(MAP, LEFT, TOP, view.width(), view.height(), 0f, 0f,
                         grid.width(), grid.height(), grid.width(), grid.height());
                     drawObservedLandmarks(g, snapshot);
                 }
@@ -816,7 +818,7 @@ public final class FieldAtlasScreen extends Screen {
             w = view.width();
             h = view.height();
         }
-        g.blit(RenderType::guiTextured, MAP, x, y, 0, 0, w, h, old.width(), old.height(), old.width(), old.height());
+        g.blit(MAP, x, y, w, h, 0f, 0f, old.width(), old.height(), old.width(), old.height());
     }
 
     private void drawPlayer(GuiGraphics g, int x, int z) {

@@ -63,6 +63,62 @@ processResources {
     filesMatching(['**/*.json', '**/*.mcmeta']) {
         filter(FixCrLfFilter, eol: FixCrLfFilter.CrLf.newInstance('lf'), fixlast: false)
     }
+    doLast {
+        def slurper = new groovy.json.JsonSlurper()
+        def toIngredient = { Object node ->
+            if (node instanceof String) {
+                return node.startsWith('#') ? [tag: node.substring(1)] : [item: node]
+            }
+            return node
+        }
+        // 1.21.1 recipe codec requires ingredient objects ({item:...} / {tag:...}) instead of bare strings.
+        def recipeDir = new File(destinationDir, 'data/stratafront_wgo/recipe')
+        if (recipeDir.isDirectory()) {
+            recipeDir.listFiles()?.findAll { it.isFile() && it.name.endsWith('.json') }?.each { File f ->
+                def json = slurper.parse(f)
+                if (!(json instanceof Map)) return
+                boolean changed = false
+                if (json.key instanceof Map) {
+                    def newKey = [:]
+                    (json.key as Map).each { k, v ->
+                        def conv = toIngredient(v)
+                        if (conv !== v) changed = true
+                        newKey[k] = conv
+                    }
+                    json.key = newKey
+                }
+                if (json.ingredients instanceof List) {
+                    def newIng = (json.ingredients as List).collect { v ->
+                        def conv = toIngredient(v)
+                        if (conv !== v) changed = true
+                        conv
+                    }
+                    json.ingredients = newIng
+                }
+                if (json.ingredient instanceof String) {
+                    json.ingredient = toIngredient(json.ingredient)
+                    changed = true
+                }
+                if (changed) {
+                    f.setText(groovy.json.JsonOutput.toJson(json) + '\n', 'UTF-8')
+                }
+            }
+        }
+        // 1.21.1 uses models/item/<id>.json instead of 1.21.4+ items/<id>.json client item definitions.
+        def itemsDefDir = new File(destinationDir, 'assets/stratafront_wgo/items')
+        def itemModelsDir = new File(destinationDir, 'assets/stratafront_wgo/models/item')
+        if (itemsDefDir.isDirectory()) {
+            itemModelsDir.mkdirs()
+            itemsDefDir.listFiles()?.findAll { it.isFile() && it.name.endsWith('.json') }?.each { File f ->
+                def out = new File(itemModelsDir, f.name)
+                if (out.exists()) return
+                def json = slurper.parse(f)
+                if (json instanceof Map && json.model instanceof Map && json.model.model instanceof String) {
+                    out.setText(groovy.json.JsonOutput.toJson([parent: json.model.model]) + '\n', 'UTF-8')
+                }
+            }
+        }
+    }
 }
 
 jar {

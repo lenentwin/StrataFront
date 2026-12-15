@@ -52,8 +52,8 @@ public final class DrySurfaceSurvey {
                 // A reference can point to an unavailable start. Protect the entire referenced
                 // chunk plus the buffer, rather than assuming a road or a piece is absent.
                 if (containsStructure(other)) {
-                    protectedAreas.add(new BoundingBox(nx * 16, level.getMinY(), nz * 16,
-                        nx * 16 + 15, level.getMaxY(), nz * 16 + 15));
+                    protectedAreas.add(new BoundingBox(nx * 16, level.getMinBuildHeight(), nz * 16,
+                        nx * 16 + 15, (level.getMaxBuildHeight() - 1), nz * 16 + 15));
                 }
             }
         }
@@ -108,7 +108,7 @@ public final class DrySurfaceSurvey {
     private static Proposal inspectJungle(ChunkAccess chunk, List<BoundingBox> boxes, JungleSoil field,
                                           int x, int z, TerrainEngine.Column column) {
         int y = column.height();
-        if (column.biome() != BiomeKind.JUNGLE || y <= chunk.getMinY() || y + 2 >= chunk.getMaxY()
+        if (column.biome() != BiomeKind.JUNGLE || y <= chunk.getMinBuildHeight() || y + 2 >= (chunk.getMaxBuildHeight() - 1)
             || !chunk.getNoiseBiome(x >> 2, y >> 2, z >> 2).is(Biomes.JUNGLE)) return null;
 
         int clearance = clearance(boxes, x, z);
@@ -135,7 +135,7 @@ public final class DrySurfaceSurvey {
     static int canopy(ChunkAccess chunk, BlockPos top) {
         int leaves = 0;
         var pos = top.mutable();
-        for (int dy = 3; dy <= 42 && top.getY() + dy <= chunk.getMaxY(); dy++) {
+        for (int dy = 3; dy <= 42 && top.getY() + dy <= (chunk.getMaxBuildHeight() - 1); dy++) {
             if (chunk.getBlockState(pos.set(top.getX(), top.getY() + dy, top.getZ())).is(BlockTags.LEAVES) && ++leaves == 4) break;
         }
         return leaves;
@@ -157,7 +157,7 @@ public final class DrySurfaceSurvey {
                             int x, int z, TerrainEngine.Column column) {
         int y = column.height();
         if ((x >> 4) != chunk.getPos().x || (z >> 4) != chunk.getPos().z
-            || y <= chunk.getMinY() || y + 2 >= chunk.getMaxY()) return null;
+            || y <= chunk.getMinBuildHeight() || y + 2 >= (chunk.getMaxBuildHeight() - 1)) return null;
         DryHollows.Mark mark = field.weathered(x, z, field.sample(x, z, column));
         if (mark == DryHollows.Mark.KEEP || protectedFootprint(boxes, x, z)
             || !chunk.getNoiseBiome(x >> 2, y >> 2, z >> 2).is(Biomes.DESERT)) return null;

@@ -15,6 +15,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeGenerationSettings;
+import net.minecraft.world.level.levelgen.GenerationStep;
 
 /**
  * An immutable view of the two biome tags for this registry lifetime. Tags are
@@ -49,7 +50,7 @@ final class CaveBiomePalette {
         var fallback = registry.getOrThrow(key(zone));
         var tag = TagKey.create(Registries.BIOME, ResourceLocation.fromNamespaceAndPath(NS, "vertical/" + zone));
         var members = registry.get(tag);
-        if (members.isEmpty() || !members.get().isBound()) return List.of(fallback);
+        if (members.isEmpty()) return List.of(fallback);
         // Keep this deterministic across pack order, common tags and duplicate entries.
         var sorted = new TreeMap<String, Holder<Biome>>();
         var other = key(opposite);
@@ -76,14 +77,14 @@ final class CaveBiomePalette {
      * copy the bundled placement steps exactly (trailing empty steps ignored).
      */
     private static boolean compatible(BiomeGenerationSettings candidate, BiomeGenerationSettings source) {
-        if (candidate.getCarvers().iterator().hasNext()) return false;
+        if (candidate.getCarvers(GenerationStep.Carving.AIR).iterator().hasNext()
+            || candidate.getCarvers(GenerationStep.Carving.LIQUID).iterator().hasNext()) return false;
         var actual = candidate.features();
         var expected = source.features();
-        if (actual.stream().allMatch(step -> step.isBound() && step.size() == 0)) return true;
+        if (actual.stream().allMatch(step -> step.size() == 0)) return true;
         for (int step = 0; step < Math.max(actual.size(), expected.size()); step++) {
             var a = step < actual.size() ? actual.get(step) : null;
             var b = step < expected.size() ? expected.get(step) : null;
-            if ((a != null && !a.isBound()) || (b != null && !b.isBound())) return false;
             int size = a == null ? 0 : a.size();
             if (size != (b == null ? 0 : b.size())) return false;
             for (int i = 0; i < size; i++) {

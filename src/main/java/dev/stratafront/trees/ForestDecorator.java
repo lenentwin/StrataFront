@@ -290,7 +290,7 @@ public final class ForestDecorator {
         states(DARK_OAK, Blocks.DARK_OAK_LOG.defaultBlockState(), Blocks.DARK_OAK_LEAVES.defaultBlockState());
         states(MANGROVE, Blocks.MANGROVE_LOG.defaultBlockState(), Blocks.MANGROVE_LEAVES.defaultBlockState());
         states(CHERRY, Blocks.CHERRY_LOG.defaultBlockState(), Blocks.CHERRY_LEAVES.defaultBlockState());
-        states(PALE_OAK, Blocks.PALE_OAK_LOG.defaultBlockState(), Blocks.PALE_OAK_LEAVES.defaultBlockState());
+        states(PALE_OAK, Blocks.BIRCH_LOG.defaultBlockState(), Blocks.BIRCH_LEAVES.defaultBlockState());
         states(POPLAR, Blocks.BIRCH_LOG.defaultBlockState(), Blocks.BIRCH_LEAVES.defaultBlockState());
         leafStates(POPLAR, 1, Blocks.OAK_LEAVES.defaultBlockState());
         leafStates(POPLAR, 2, Blocks.ACACIA_LEAVES.defaultBlockState());
@@ -681,11 +681,7 @@ public final class ForestDecorator {
             || state.is(Blocks.SHORT_GRASS)
             || state.is(Blocks.FERN)
             || state.is(Blocks.PINK_PETALS)
-            || state.is(Blocks.PINK_PETALS)
             || state.is(Blocks.MOSS_CARPET)
-            || state.is(Blocks.AIR)
-            || state.is(Blocks.MOSS_CARPET)
-            || state.is(Blocks.PALE_MOSS_CARPET)
             || state.is(Blocks.GLOW_LICHEN)
             || state.is(Blocks.VINE)
             || state.is(Blocks.HANGING_ROOTS)
@@ -1080,8 +1076,8 @@ public final class ForestDecorator {
         int maxX = chunk != null ? minX + 15 : Integer.MAX_VALUE;
         int minZ = chunk != null ? chunk.getPos().getMinBlockZ() : Integer.MIN_VALUE;
         int maxZ = chunk != null ? minZ + 15 : Integer.MAX_VALUE;
-        int minY = chunk != null ? chunk.getMinY() + 1 : level.getMinY() + 1;
-        int maxY = chunk != null ? chunk.getMaxY() - 2 : level.getMaxY() - 2;
+        int minY = chunk != null ? chunk.getMinBuildHeight() + 1 : level.getMinBuildHeight() + 1;
+        int maxY = chunk != null ? (chunk.getMaxBuildHeight() - 1) - 2 : (level.getMaxBuildHeight() - 1) - 2;
         int foliage = wood == POPLAR ? Math.floorMod(clampedVariant, 3) : 0;
         long floweringSeed = TreeShapes.mix(speciesId.hashCode() ^ clampedVariant * 0x9E3779B97F4A7C15L);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();

@@ -55,13 +55,13 @@ public final class StratafrontMixinPlugin implements IMixinConfigPlugin {
         String getByte = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_10571", "(Ljava/lang/String;)B");
         String getInt = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_10550", "(Ljava/lang/String;)I");
         String putByte = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_10567", "(Ljava/lang/String;B)V");
-        String writeDesc = "()L" + compoundTag + ";";
+        String writeReturn = ")L" + compoundTag + ";";
         String bypassDesc = "(L" + compoundTag + ";Ljava/lang/String;I)V";
 
         // Widen section "Y" NBT reads (getByte -> getInt) and writes (i2b + putByte -> StrataHeightBypass.putSectionY)
         // so chunks above Y=2032 or below Y=-2048 save and reload losslessly without signed-byte wraparound.
         for (MethodNode method : targetClass.methods) {
-            if ("parse".equals(method.name) || "method_61794".equals(method.name)) {
+            if ("read".equals(method.name) || "method_12395".equals(method.name)) {
                 for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                     if (insn instanceof MethodInsnNode call
                         && compoundTag.equals(call.owner)
@@ -71,7 +71,7 @@ public final class StratafrontMixinPlugin implements IMixinConfigPlugin {
                         call.desc = "(Ljava/lang/String;)I";
                     }
                 }
-            } else if (("write".equals(method.name) || "method_12410".equals(method.name)) && writeDesc.equals(method.desc)) {
+            } else if (("write".equals(method.name) || "method_12410".equals(method.name)) && method.desc.endsWith(writeReturn)) {
                 for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                     if (insn instanceof MethodInsnNode call
                         && compoundTag.equals(call.owner)

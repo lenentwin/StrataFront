@@ -43,8 +43,8 @@ final class CoastalCliffDecorator {
         int gz0 = Math.floorDiv(z0 - REACH, grid);
         int gz1 = Math.floorDiv(z0 + 15 + REACH, grid);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        int minY = chunk.getMinY() + 2;
-        int maxY = chunk.getMaxY() - 4;
+        int minY = chunk.getMinBuildHeight() + 2;
+        int maxY = (chunk.getMaxBuildHeight() - 1) - 4;
 
         for (int gz = gz0; gz <= gz1; gz++) {
             for (int gx = gx0; gx <= gx1; gx++) {

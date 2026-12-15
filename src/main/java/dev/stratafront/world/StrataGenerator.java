@@ -164,7 +164,7 @@ public final class StrataGenerator extends ChunkGenerator {
             var passages = terrain.entrances().aroundRegion(x0 - 1, z0 - 1, x0 + 16, z0 + 16);
             var chunkCaves = terrain.caves().prepareChunk(x0 - 1, z0 - 1, x0 + 16, z0 + 16);
             ColumnBlocks[] columns = new ColumnBlocks[256];
-            int top = chunk.getMinY();
+            int top = chunk.getMinBuildHeight();
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
                     ColumnBlocks blocks = new ColumnBlocks(terrain, seed, x0 + x, z0 + z, passages, chunkCaves);
@@ -172,12 +172,12 @@ public final class StrataGenerator extends ChunkGenerator {
                     top = Math.max(top, blocks.top());
                 }
             }
-            int lastSection = chunk.getSectionIndex(Math.min(top, chunk.getMaxY()));
+            int lastSection = chunk.getSectionIndex(Math.min(top, (chunk.getMaxBuildHeight() - 1)));
             SectionFillScratch scratch = SECTION_SCRATCH.get();
             LevelChunkSection[] chunkSections = chunk.getSections();
             for (int index = 0; index <= lastSection; index++) {
                 LevelChunkSection section = chunkSections[index];
-                int startY = chunk.getMinY() + index * 16;
+                int startY = chunk.getMinBuildHeight() + index * 16;
                 if (section.hasOnlyAir()) {
                     if (uniformDeepslate(columns, startY)) {
                         chunkSections[index] = new LevelChunkSection(
@@ -224,7 +224,7 @@ public final class StrataGenerator extends ChunkGenerator {
                 markFallingWater(proto, terrain, columns, x0, z0);
             }
             return chunk;
-        }, Util.backgroundExecutor().forName("stratafront terrain"));
+        }, Util.backgroundExecutor());
     }
 
     @Override
@@ -233,18 +233,18 @@ public final class StrataGenerator extends ChunkGenerator {
 
     @Override
     public void applyCarvers(WorldGenRegion region, long seed, RandomState state, BiomeManager biomes,
-                             StructureManager structures, ChunkAccess chunk) {
+                             StructureManager structures, ChunkAccess chunk, GenerationStep.Carving step) {
     }
 
     @Override
     public void createStructures(RegistryAccess registries, ChunkGeneratorStructureState structureState,
                                  StructureManager structures, ChunkAccess chunk,
-                                 StructureTemplateManager templates, ResourceKey<Level> levelKey) {
-        super.createStructures(registries, structureState, structures, chunk, templates, levelKey);
+                                 StructureTemplateManager templates) {
+        super.createStructures(registries, structureState, structures, chunk, templates);
         Map<Structure, StructureStart> starts = chunk.getAllStarts();
         if (starts.isEmpty()) return;
         TerrainEngine terrain = source.terrain(structureState.getLevelSeed());
-        var structureRegistry = registries.lookupOrThrow(Registries.STRUCTURE);
+        var structureRegistry = registries.registryOrThrow(Registries.STRUCTURE);
         List<Structure> rejected = null;
         for (Map.Entry<Structure, StructureStart> entry : starts.entrySet()) {
             Structure structure = entry.getKey();
@@ -665,7 +665,7 @@ public final class StrataGenerator extends ChunkGenerator {
         TerrainEngine.Column c = source.terrain(seedOf(state)).sample(x, z);
         int y = type == Heightmap.Types.OCEAN_FLOOR || type == Heightmap.Types.OCEAN_FLOOR_WG ? c.height() :
             Math.max(c.height(), c.waterLevel());
-        return Math.clamp(y + 1, bounds.getMinY(), bounds.getMaxY() + 1);
+        return Math.clamp(y + 1, bounds.getMinBuildHeight(), (bounds.getMaxBuildHeight() - 1) + 1);
     }
 
     @Override
@@ -676,9 +676,9 @@ public final class StrataGenerator extends ChunkGenerator {
             terrain.entrances().aroundChunk(x & -16, z & -16));
         BlockState[] blocks = new BlockState[bounds.getHeight()];
         for (int i = 0; i < blocks.length; i++) {
-            blocks[i] = column.at(bounds.getMinY() + i);
+            blocks[i] = column.at(bounds.getMinBuildHeight() + i);
         }
-        return new NoiseColumn(bounds.getMinY(), blocks);
+        return new NoiseColumn(bounds.getMinBuildHeight(), blocks);
     }
 
     @Override
@@ -695,7 +695,7 @@ public final class StrataGenerator extends ChunkGenerator {
     @Override
     public void spawnOriginalMobs(WorldGenRegion region) {
         ChunkPos center = region.getCenter();
-        BlockPos at = center.getWorldPosition().atY(region.getMaxY());
+        BlockPos at = center.getWorldPosition().atY((region.getMaxBuildHeight() - 1));
         WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(region.getSeed()));
         random.setDecorationSeed(region.getSeed(), center.getMinBlockX(), center.getMinBlockZ());
         NaturalSpawner.spawnMobsForChunkGeneration(region, region.getBiome(at), center, random);

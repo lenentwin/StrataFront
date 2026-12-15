@@ -61,7 +61,6 @@ public final class ClutterBlocks {
         ResourceLocation name = Stratafront.id(id);
         ResourceKey<net.minecraft.world.level.block.Block> blockKey = ResourceKey.create(Registries.BLOCK, name);
         BlockBehaviour.Properties properties = BlockBehaviour.Properties.of()
-            .setId(blockKey)
             .mapColor(MapColor.SAND)
             .strength(0.25f)
             .noOcclusion()
@@ -69,7 +68,7 @@ public final class ClutterBlocks {
             .sound(SoundType.SAND);
         SandDriftBlock block = Registry.register(BuiltInRegistries.BLOCK, blockKey, new SandDriftBlock(properties));
         ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, name);
-        Item.Properties itemProperties = new Item.Properties().setId(itemKey).useBlockDescriptionPrefix();
+        Item.Properties itemProperties = new Item.Properties();
         ITEMS.add(Registry.register(BuiltInRegistries.ITEM, itemKey, new BlockItem(block, itemProperties)));
         return block;
     }
@@ -94,7 +93,6 @@ public final class ClutterBlocks {
         ResourceLocation name = Stratafront.id(id);
         ResourceKey<net.minecraft.world.level.block.Block> blockKey = ResourceKey.create(Registries.BLOCK, name);
         BlockBehaviour.Properties properties = BlockBehaviour.Properties.of()
-            .setId(blockKey)
             .mapColor(color)
             .noCollission()
             .noOcclusion()
@@ -103,7 +101,7 @@ public final class ClutterBlocks {
             .sound(sound);
         T block = Registry.register(BuiltInRegistries.BLOCK, blockKey, factory.apply(properties));
         ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, name);
-        Item.Properties itemProperties = new Item.Properties().setId(itemKey).useBlockDescriptionPrefix();
+        Item.Properties itemProperties = new Item.Properties();
         ITEMS.add(Registry.register(BuiltInRegistries.ITEM, itemKey, new BlockItem(block, itemProperties)));
         return block;
     }

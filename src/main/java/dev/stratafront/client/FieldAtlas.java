@@ -82,7 +82,7 @@ final class FieldAtlas {
         if (player.level() != level || !(level.getChunkSource().getGenerator() instanceof StrataGenerator gen)) return null;
         TerrainSettings settings = gen.settings();
         if (settings.algorithmVersion() > TerrainSettings.CURRENT_ALGORITHM_VERSION) return null;
-        int bottom = level.getMinY();
+        int bottom = level.getMinBuildHeight();
         int top = bottom + level.getHeight();
         if (gen.getMinY() != bottom || gen.getGenDepth() != top - bottom) return null;
         return new FieldAtlasView.Source(level.getSeed(), settings, new WorldBounds(bottom, top, gen.getSeaLevel()));

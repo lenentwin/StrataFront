@@ -7,7 +7,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.network.chat.Component;
@@ -63,7 +62,10 @@ final class AtlasSectionPanel {
             var pixels = new NativeImage(next.width(), next.rows(), false);
             try {
                 for (int row = 0; row < next.rows(); row++) {
-                    for (int i = 0; i < next.width(); i++) pixels.setPixel(i, row, color(next.mask(i, row)));
+                    for (int i = 0; i < next.width(); i++) {
+                        int c = color(next.mask(i, row));
+                        pixels.setPixelRGBA(i, row, (c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >> 16) & 0xFF));
+                    }
                 }
                 textures.register(texture, new DynamicTexture(pixels));
             } catch (RuntimeException error) {
@@ -134,7 +136,7 @@ final class AtlasSectionPanel {
             g.drawString(font, label(failed ? "error" : "loading"), x + 8, y + 8, PAPER, false);
             return;
         }
-        g.blit(RenderType::guiTextured, texture, x, y, 0, 0, b.plotWidth(), b.plotHeight(),
+        g.blit(texture, x, y, b.plotWidth(), b.plotHeight(), 0f, 0f,
             data.width(), data.rows(), data.width(), data.rows());
         g.drawString(font, "Y", b.left(), y, ACCENT, false);
         axis(g, font, b, y, y, data.maxY());

@@ -79,8 +79,8 @@ public final class MountainWaterfallDecorator {
     private static void carveSiteInChunk(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns,
                                          MountainWaterfalls.Site s, long seed, int x0, int z0,
                                          BlockPos.MutableBlockPos pos) {
-        int minY = chunk.getMinY() + 4;
-        int maxY = chunk.getMaxY() - 2;
+        int minY = chunk.getMinBuildHeight() + 4;
+        int maxY = (chunk.getMaxBuildHeight() - 1) - 2;
         double dx = s.dirX();
         double dz = s.dirZ();
         double px = -dz;

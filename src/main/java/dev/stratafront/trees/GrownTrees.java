@@ -28,7 +28,6 @@ public final class GrownTrees {
         Map.entry(TreeGrower.SPRUCE, TreeShapes.Wood.SPRUCE), Map.entry(TreeGrower.JUNGLE, TreeShapes.Wood.JUNGLE),
         Map.entry(TreeGrower.ACACIA, TreeShapes.Wood.ACACIA), Map.entry(TreeGrower.DARK_OAK, TreeShapes.Wood.DARK_OAK),
         Map.entry(TreeGrower.MANGROVE, TreeShapes.Wood.MANGROVE), Map.entry(TreeGrower.CHERRY, TreeShapes.Wood.CHERRY),
-        Map.entry(TreeGrower.PALE_OAK, TreeShapes.Wood.PALE_OAK),
         Map.entry(TreeGrower.AZALEA, TreeShapes.Wood.AZALEA));
 
     private record Placement(BlockPos position, BlockState before, BlockState after, TreeShapes.Material material) { }
@@ -137,7 +136,6 @@ public final class GrownTrees {
         if (trunk.is(Blocks.JUNGLE_LOG) || foliage.is(Blocks.JUNGLE_LEAVES)) return TreeShapes.Wood.JUNGLE;
         if (trunk.is(Blocks.CHERRY_LOG) || foliage.is(Blocks.CHERRY_LEAVES)) return TreeShapes.Wood.CHERRY;
         if (trunk.is(Blocks.MANGROVE_LOG) || foliage.is(Blocks.MANGROVE_LEAVES)) return TreeShapes.Wood.MANGROVE;
-        if (trunk.is(Blocks.PALE_OAK_LOG) || foliage.is(Blocks.PALE_OAK_LEAVES)) return TreeShapes.Wood.PALE_OAK;
         return null;
     }
 

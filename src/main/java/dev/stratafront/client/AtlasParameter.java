@@ -41,9 +41,6 @@ enum AtlasParameter {
     PLAINS_MICRORELIEF(Tab.DETAILS, Sign.NON_NEGATIVE),
     SHORELINE_BLEND(Tab.DETAILS, Sign.NON_NEGATIVE),
     STRATA_THICKNESS(Tab.DETAILS, Sign.POSITIVE, WorldOption.STRATA_THICKNESS),
-    VILLAGE_FREQUENCY(Tab.DETAILS, WorldOption.VILLAGE_FREQUENCY),
-    OUTPOST_FREQUENCY(Tab.DETAILS, WorldOption.OUTPOST_FREQUENCY),
-    LANDMARK_FREQUENCY(Tab.DETAILS, WorldOption.LANDMARK_FREQUENCY),
     ALPINE_SHALLOWS(Tab.RIVERS, WorldOption.ALPINE_SHALLOWS),
     WATERFALL_STRATA(Tab.RIVERS, WorldOption.WATERFALL_STRATA),
     RIVER_WIDTH(Tab.RIVERS, Sign.NON_NEGATIVE),
@@ -347,9 +344,7 @@ enum AtlasParameter {
         if (zoneControl != null) return zoneControl.accepts(value);
         if (waterfallControl != null) return waterfallControl.accepts(value);
         if (isToggle()) return option.accepts(value);
-        if (option == WorldOption.OROGRAPHIC_MOISTURE || option == WorldOption.FJORD_FREQUENCY
-            || option == WorldOption.VILLAGE_FREQUENCY || option == WorldOption.OUTPOST_FREQUENCY
-            || option == WorldOption.LANDMARK_FREQUENCY) return value >= 0 && value <= 1;
+        if (option == WorldOption.OROGRAPHIC_MOISTURE || option == WorldOption.FJORD_FREQUENCY) return value >= 0 && value <= 1;
         if (option == WorldOption.RIDGE_SECTIONS) return value >= 1 && value <= 24 && value == Math.rint(value);
         return Double.isFinite(value) && switch (sign) {
             case ANY -> true;

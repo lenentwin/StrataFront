@@ -1,6 +1,5 @@
 package dev.stratafront.world;
 
-import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.stratafront.clutter.AmbientClutterDecorator;
@@ -24,12 +23,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.LongStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
-import net.minecraft.core.HolderSet;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.ChunkPos;
@@ -71,19 +68,13 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 
 public final class StrataGenerator extends ChunkGenerator {
     public static final MapCodec<StrataGenerator> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
-        StrataBiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.source),
-        com.mojang.serialization.Codec.BOOL.optionalFieldOf("meadow_mills", false).forGetter(g -> g.meadowMills),
-        com.mojang.serialization.Codec.BOOL.optionalFieldOf("stone_mills", false).forGetter(g -> g.stoneMills),
-        com.mojang.serialization.Codec.BOOL.optionalFieldOf("settlement_layouts", false).forGetter(g -> g.settlementLayouts)
+        StrataBiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.source)
     ).apply(instance, StrataGenerator::new));
 
     private static final Strategy<BlockState> BLOCK_PALETTE = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
     private static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
     private static final ThreadLocal<SectionFillScratch> SECTION_SCRATCH = ThreadLocal.withInitial(SectionFillScratch::new);
     private final StrataBiomeSource source;
-    private final boolean meadowMills;
-    private final boolean stoneMills;
-    private final boolean settlementLayouts;
 
     private static final class SectionFillScratch {
         final BlockState[] palette = new BlockState[16];
@@ -91,14 +82,7 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     public StrataGenerator(StrataBiomeSource source) {
-        this(source, false, false, false);
-    }
-
-    private StrataGenerator(StrataBiomeSource source, boolean meadowMills, boolean stoneMills, boolean settlementLayouts) {
         super(source, new VanillaDecoration()::get);
-        this.meadowMills = meadowMills;
-        this.stoneMills = stoneMills;
-        this.settlementLayouts = settlementLayouts;
         this.source = source;
     }
 
@@ -111,7 +95,7 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     public StrataGenerator withSettings(TerrainSettings updated) {
-        return new StrataGenerator(source.withSettings(updated), meadowMills, stoneMills, settlementLayouts);
+        return new StrataGenerator(source.withSettings(updated));
     }
 
     @Override
@@ -252,7 +236,6 @@ public final class StrataGenerator extends ChunkGenerator {
         TerrainEngine terrain = source.terrain(structureState.getLevelSeed());
         var structureRegistry = registries.lookupOrThrow(Registries.STRUCTURE);
         List<Structure> rejected = null;
-        StructureStart replacement = null;
         for (Map.Entry<Structure, StructureStart> entry : starts.entrySet()) {
             Structure structure = entry.getKey();
             StructureStart start = entry.getValue();
@@ -267,13 +250,7 @@ public final class StrataGenerator extends ChunkGenerator {
             if (!fitsSurfaceTerrain(terrain, start, path)) {
                 if (rejected == null) rejected = new ArrayList<>(2);
                 rejected.add(structure);
-            } else if (settlementLayouts && replacement == null) {
-                var layout = SettlementLayouts.select(start, id, structureState.getLevelSeed(), terrain, templates);
-                if (layout != start && layout.getBoundingBox().maxY() < chunk.getMaxY()) replacement = layout;
             }
-        }
-        if (replacement != null) {
-            structures.setStartForStructure(replacement.getStructure(), replacement, chunk);
         }
         if (rejected != null) {
             for (Structure structure : rejected) {
@@ -283,116 +260,15 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     @Override
-    public Pair<BlockPos, Holder<Structure>> findNearestMapStructure(
-        ServerLevel level,
-        HolderSet<Structure> structureSet,
-        BlockPos pos,
-        int radius,
-        boolean skipKnownStructures
-    ) {
-        boolean hasCustom = false;
-        boolean hasVanilla = false;
-        for (Holder<Structure> holder : structureSet) {
-            var key = holder.unwrapKey();
-            if (key.isPresent() && "stratafront_wgo".equals(key.get().identifier().getNamespace())) {
-                hasCustom = true;
-            } else {
-                hasVanilla = true;
-            }
-        }
-        if (!hasCustom) {
-            return super.findNearestMapStructure(level, structureSet, pos, radius, skipKnownStructures);
-        }
-        TerrainEngine terrain = source.terrain(level.getSeed());
-        Pair<BlockPos, Holder<Structure>> customHit = CustomStructureLocator.findNearest(
-            level, source, terrain, meadowMills, stoneMills, settlementLayouts, structureSet, pos, radius);
-        if (!hasVanilla) {
-            return customHit;
-        }
-        Pair<BlockPos, Holder<Structure>> vanillaHit = super.findNearestMapStructure(
-            level, structureSet, pos, radius, skipKnownStructures);
-        if (customHit == null) return vanillaHit;
-        if (vanillaHit == null) return customHit;
-        return customHit.getFirst().distSqr(pos) <= vanillaHit.getFirst().distSqr(pos) ? customHit : vanillaHit;
-    }
-
-    @Override
     public void applyBiomeDecoration(WorldGenLevel level, ChunkAccess chunk, StructureManager structures) {
         super.applyBiomeDecoration(level, chunk, structures);
         long seed = level.getSeed();
         TerrainEngine terrain = source.terrain(seed);
         List<BoundingBox> structureBoxes = collectSurfaceStructureBoxes(level, chunk, structures);
-        MeadowMill.Site mill = meadowMills && structures.shouldGenerateStructures() && level instanceof WorldGenRegion
-            ? MeadowMill.nearby(seed, chunk.getPos(), terrain, structureBoxes, stoneMills) : null;
-        if (mill != null) {
-            structureBoxes = new ArrayList<>(structureBoxes);
-            structureBoxes.add(mill.bounds());
-        }
-        if (settlementLayouts && structures.shouldGenerateStructures() && level instanceof WorldGenRegion region) {
-            HillSite hill = HillSite.nearby(seed, chunk.getPos(), terrain);
-            if (hill != null && !HillHome.conflicts(hill, structureBoxes)) {
-                if (hill.chunkX() == chunk.getPos().x() && hill.chunkZ() == chunk.getPos().z()) {
-                    BoundingBox home = HillHome.place(region, hill, structureBoxes);
-                    if (home != null) {
-                        structureBoxes = new ArrayList<>(structureBoxes);
-                        structureBoxes.add(home);
-                    }
-                } else {
-                    structureBoxes = new ArrayList<>(structureBoxes);
-                    structureBoxes.add(hill.bounds());
-                    HillHome.protectClearance(region, chunk.getPos(), hill);
-                }
-            }
-            LandmarkSite ferry = LandmarkSite.nearbyFerry(seed, chunk.getPos(), terrain);
-            if (ferry != null && !LandmarkPlacer.conflicts(ferry, structureBoxes)) {
-                if (ferry.ownerCx() == chunk.getPos().x() && ferry.ownerCz() == chunk.getPos().z()) {
-                    BoundingBox placed = LandmarkPlacer.place(region, chunk.getPos(), ferry, structureBoxes);
-                    if (placed != null) {
-                        structureBoxes = new ArrayList<>(structureBoxes);
-                        structureBoxes.add(placed);
-                    }
-                } else {
-                    structureBoxes = new ArrayList<>(structureBoxes);
-                    structureBoxes.add(ferry.bounds());
-                    LandmarkPlacer.protectClearance(region, chunk.getPos(), ferry);
-                }
-            }
-            LandmarkSite caravanserai = LandmarkSite.nearbyCaravanserai(seed, chunk.getPos(), terrain);
-            if (caravanserai != null && !LandmarkPlacer.conflicts(caravanserai, structureBoxes)) {
-                if (caravanserai.ownerCx() == chunk.getPos().x() && caravanserai.ownerCz() == chunk.getPos().z()) {
-                    BoundingBox placed = LandmarkPlacer.place(region, chunk.getPos(), caravanserai, structureBoxes);
-                    if (placed != null) {
-                        structureBoxes = new ArrayList<>(structureBoxes);
-                        structureBoxes.add(placed);
-                    }
-                } else {
-                    structureBoxes = new ArrayList<>(structureBoxes);
-                    structureBoxes.add(caravanserai.bounds());
-                    LandmarkPlacer.protectClearance(region, chunk.getPos(), caravanserai);
-                }
-            }
-            JungleSettlement.Site jungle = JungleSettlement.nearby(seed, chunk.getPos(), terrain);
-            if (jungle != null && !JungleSettlement.conflicts(jungle, structureBoxes)) {
-                if (jungle.ownerCx() == chunk.getPos().x() && jungle.ownerCz() == chunk.getPos().z()) {
-                    BoundingBox placed = JungleSettlement.place(region, chunk.getPos(), jungle, structureBoxes);
-                    if (placed != null) {
-                        structureBoxes = new ArrayList<>(structureBoxes);
-                        structureBoxes.add(placed);
-                    }
-                } else {
-                    structureBoxes = new ArrayList<>(structureBoxes);
-                    structureBoxes.add(jungle.bounds());
-                    JungleSettlement.protectClearance(region, chunk.getPos(), jungle);
-                }
-            }
-        }
         ForestDecorator.place(chunk, terrain, seed, structureBoxes);
         AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);
         HighlandTerraceDecorator.place(chunk, terrain, seed, structureBoxes);
         remapVanillaOresToStrata(chunk);
-        if (mill != null && level instanceof WorldGenRegion region) {
-            MeadowMill.decorate(region, chunk.getPos(), mill);
-        }
     }
 
     private static final java.util.function.Predicate<BlockState> IS_VANILLA_STONE_ORE = state -> {

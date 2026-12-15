@@ -4,6 +4,7 @@ import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.CaveEntrances;
 import dev.stratafront.terrain.Microgeomorphology;
 import dev.stratafront.terrain.MountainWaterfalls;
+import dev.stratafront.terrain.RegionalClimate;
 import dev.stratafront.clutter.GroundClutterBlock;
 import dev.stratafront.clutter.SandDriftBlock;
 import dev.stratafront.terrain.TerrainEngine;
@@ -146,9 +147,14 @@ public final class ForestDecorator {
     private record CachedWillow(WillowTemplate template, TreeShapes.Voxel[] shape) { }
 
     // Willow, snow-special and ordinary non-edge trees keep the original random turn.
-    record Plant(TreeShapes.Wood wood, int foliage, TreeShapes.Voxel[] shape, double edge, double dx, double dz) {
+    record Plant(TreeShapes.Wood wood, int foliage, TreeShapes.Voxel[] shape, double edge, double dx, double dz,
+                 double headland, double windX, double windZ) {
         Plant(TreeShapes.Wood wood, int foliage, TreeShapes.Voxel[] shape) {
-            this(wood, foliage, shape, 0, 0, 0);
+            this(wood, foliage, shape, 0, 0, 0, 0, 0, 0);
+        }
+
+        Plant(TreeShapes.Wood wood, int foliage, TreeShapes.Voxel[] shape, double edge, double dx, double dz) {
+            this(wood, foliage, shape, edge, dx, dz, 0, 0, 0);
         }
 
         static boolean eligible(TreeShapes.Wood wood, TreeShapes.Site site, TerrainEngine.Column column,
@@ -158,8 +164,18 @@ public final class ForestDecorator {
                 && column.waterLevel() <= column.height();
         }
 
+        static boolean windEligible(TreeShapes.Wood wood, TreeShapes.Site site, TerrainEngine.Column column,
+                                    boolean woodland, double headland) {
+            return woodland && headland >= 0.25 && site != TROPICAL && site != FLOODPLAIN
+                && wood != MANGROVE && wood != JUNGLE && !column.river() && !column.lake()
+                && column.waterLevel() <= column.height();
+        }
+
         int rotation(long random) {
             int original = (int) (random >>> 62);
+            if (headland >= 0.25) {
+                return EdgeCrown.rotation(shape, original, random, edge, dx, dz, headland, windX, windZ);
+            }
             return edge > 0 ? EdgeCrown.rotation(shape, original, random, edge, dx, dz) : original;
         }
     }
@@ -167,7 +183,7 @@ public final class ForestDecorator {
     private static final class ForestGrowth {
         private final TerrainEngine terrain;
         private final double width;
-        private final boolean edgeCrowns, silhouettes, woodlandMix;
+        private final boolean edgeCrowns, silhouettes, woodlandMix, waterWindTraces;
         private final int patchScale;
         private final double edge, gaps, gapsOption, edgeWidthOption, agePower, oldShare;
 
@@ -178,6 +194,7 @@ public final class ForestDecorator {
             edgeCrowns = settings.edgeCrownsEnabled();
             silhouettes = settings.treeSilhouettesEnabled();
             woodlandMix = settings.woodlandMixEnabled();
+            waterWindTraces = settings.waterWindTracesEnabled();
             patchScale = NaturalTransitions.forestPatchScale(terrain);
             edgeWidthOption = Math.clamp(settings.option(FOREST_EDGE_WIDTH), 0, 4);
             edge = NaturalTransitions.forestEdgeThreshold(terrain);
@@ -813,6 +830,14 @@ public final class ForestDecorator {
         }
         if (woodland) localDensity *= 1 - 0.12 * ecotone;
         if (sparse) localDensity += 0.022 * ecotone * (1.0 - 0.70 * glade) * (1.0 - 0.70 * headland);
+        if (growth.waterWindTraces) {
+            if (woodland && glade >= 0.50 && column.slope() <= 0.22) {
+                localDensity *= 1.0 - 0.85 * smoother(0.50, 0.70, glade);
+            }
+            if (column.biome() == BiomeKind.BIRCH_FOREST && glade < 0.35) {
+                localDensity *= NaturalTransitions.birchIslandDensityFactor(seed, x, z, column);
+            }
+        }
         double canopy = sparse ? 0.15 + 1.65 * cover : 0.40 + 4.95 * cover * cover;
         double ageBoost = woodland ? 2.15 * (1.0 - 0.65 * headland) * (1.0 - 0.40 * edge) : 0;
         double odds = unit(TreeShapes.mix(random));
@@ -832,6 +857,15 @@ public final class ForestDecorator {
         int foliage = wood == POPLAR ? index(random >>> 42, 3) : 0;
         double microclimate = (noise(seed ^ FOREST_SALT, x, z, 41) - 0.5) * 0.1;
         double maturity = age + microclimate + NaturalTransitions.maturityShift(column, edge, headland, woodland);
+        if (growth.waterWindTraces) {
+            double gladeRim = NaturalTransitions.gladeRim(glade);
+            if (woodland && gladeRim >= 0.35) {
+                maturity -= 0.14 * gladeRim;
+            }
+            if (column.biome() == BiomeKind.BIRCH_FOREST) {
+                maturity += NaturalTransitions.birchIslandMaturityShift(seed, x, z, column);
+            }
+        }
         if (pioneerFringe > 0.0) {
             maturity = Math.min(maturity, 0.24);
         }
@@ -852,13 +886,24 @@ public final class ForestDecorator {
         } else {
             shape = template.wild(column.biome(), growth.silhouettes, column.height() + 1, terrain.bounds().maxY());
         }
-        if (!growth.edgeCrowns || !Plant.eligible(wood, profile.site(), column, woodland, edge)) {
+        if (!growth.edgeCrowns) {
+            return new Plant(wood, foliage, shape);
+        }
+        boolean edgeEligible = Plant.eligible(wood, profile.site(), column, woodland, edge);
+        boolean windEligible = growth.waterWindTraces
+            && Plant.windEligible(wood, profile.site(), column, woodland, headland);
+        if (!edgeEligible && !windEligible) {
             return new Plant(wood, foliage, shape);
         }
         // Only accepted fringe trees need extra cover samples. No neighbor chunk access.
-        if (pioneer) {
+        if (pioneer && edgeEligible) {
             dx = growth.gradientX(seed, x, z);
             dz = growth.gradientZ(seed, x, z);
+        }
+        if (windEligible) {
+            double wx = RegionalClimate.windDirX(seed, x, z);
+            double wz = RegionalClimate.windDirZ(seed, x, z);
+            return new Plant(wood, foliage, shape, edgeEligible ? edge : 0.0, dx, dz, headland, wx, wz);
         }
         return new Plant(wood, foliage, shape, edge, dx, dz);
     }
@@ -1277,6 +1322,11 @@ public final class ForestDecorator {
         double near = mix(unit(coordinateHash(seed, gridX, gridZ)), unit(coordinateHash(seed, gridX + 1, gridZ)), u);
         double far = mix(unit(coordinateHash(seed, gridX, gridZ + 1)), unit(coordinateHash(seed, gridX + 1, gridZ + 1)), u);
         return mix(near, far, v);
+    }
+
+    private static double smoother(double edge0, double edge1, double value) {
+        double t = Math.clamp((value - edge0) / (edge1 - edge0), 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
     }
 
     private static double fade(double value) {

@@ -78,4 +78,61 @@ record EdgeCrown(double x, double z) {
         }
         return best;
     }
+
+    /**
+     * Combines forest-edge light-seeking orientation with leeward prevailing-wind alignment
+     * on exposed coastal headlands (V03), while keeping at least 25% of candidate trees wild
+     * and leaving symmetric or sheltered templates untouched.
+     */
+    static int rotation(TreeShapes.Voxel[] shape, int original, long random, double edge, double dx, double dz,
+                        double headland, double windX, double windZ) {
+        double windLenSq = windX * windX + windZ * windZ;
+        if (headland < 0.25 || windLenSq < 1e-6) {
+            return rotation(shape, original, random, edge, dx, dz);
+        }
+        // Keep a quarter of candidate trees wild, without drawing from the placement RNG.
+        if ((TreeShapes.mix(random ^ TURN_SALT) & 3L) == 0) return original;
+        var crown = of(shape);
+        if (crown.x * crown.x + crown.z * crown.z < MIN_LEAN * MIN_LEAN) return original;
+
+        double targetX = 0.0;
+        double targetZ = 0.0;
+        double gradSq = dx * dx + dz * dz;
+        if (edge >= MIN_EDGE && gradSq >= MIN_GRADIENT * MIN_GRADIENT) {
+            double invGrad = 1.0 / Math.sqrt(gradSq);
+            double edgeWeight = Math.clamp(edge, 0.0, 1.0);
+            targetX += (-dx * invGrad) * edgeWeight;
+            targetZ += (-dz * invGrad) * edgeWeight;
+        }
+        double windWeight = 1.45 * smoother(0.25, 0.72, headland);
+        if (windWeight > 0.0) {
+            double invWind = 1.0 / Math.sqrt(windLenSq);
+            targetX += (windX * invWind) * windWeight;
+            targetZ += (windZ * invWind) * windWeight;
+        }
+        if (targetX * targetX + targetZ * targetZ < 1e-9) return original;
+
+        // Start from the old quarter turn so exact ties don't cause gratuitous rotations.
+        int best = original;
+        double score = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < 4; i++) {
+            int turn = (original + i) & 3;
+            double dot = switch (turn) {
+                case 0 ->  crown.x * targetX + crown.z * targetZ;
+                case 1 -> -crown.z * targetX + crown.x * targetZ;
+                case 2 -> -crown.x * targetX - crown.z * targetZ;
+                default -> crown.z * targetX - crown.x * targetZ;
+            };
+            if (dot > score) {
+                best = turn;
+                score = dot;
+            }
+        }
+        return best;
+    }
+
+    private static double smoother(double edge0, double edge1, double value) {
+        double t = Math.clamp((value - edge0) / (edge1 - edge0), 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    }
 }

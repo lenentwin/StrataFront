@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 import static dev.stratafront.terrain.TerrainNoise.*;
 
 /** Estimates moisture transport over uncut terrain in island coordinates. No biome or drainage queries. */
-final class RegionalClimate {
+public final class RegionalClimate {
     @FunctionalInterface
     interface Surface {
         double height(double x, double z);
@@ -40,6 +40,18 @@ final class RegionalClimate {
         return (a * v * v * v + b * (4 - 6*u*u + 3*u*u*u) + c * (4 - 6*v*v + 3*v*v*v) + d * u * u * u) / 6;
     }
 
+    public static double windAngle(long seed, double x, double z) {
+        return 0.62 * simplex(seed + 2721, x, z, 9600);
+    }
+
+    public static double windDirX(long seed, double x, double z) {
+        return Math.cos(windAngle(seed, x, z));
+    }
+
+    public static double windDirZ(long seed, double x, double z) {
+        return Math.sin(windAngle(seed, x, z));
+    }
+
     private double node(int gx, int gz) {
         int slot = (gx * 73856093 ^ gz * 19349663) & (cache.length() - 1);
         Node cached = cache.get(slot);
@@ -48,7 +60,7 @@ final class RegionalClimate {
         double elevation = surface.height(x, z);
         double value = 0;
         if (elevation > TerrainEngine.SEA_LEVEL) {
-            double angle = 0.62 * simplex(seed + 2721, x, z, 9600);
+            double angle = windAngle(seed, x, z);
             double dx = GRID * Math.cos(angle), dz = GRID * Math.sin(angle);
             value = transport(surface, x, z, dx, dz, elevation);
         }

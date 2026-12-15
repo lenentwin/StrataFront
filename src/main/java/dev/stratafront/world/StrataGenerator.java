@@ -129,6 +129,11 @@ public final class StrataGenerator extends ChunkGenerator {
             }
             return new ChunkPos(Math.floorDiv(px, 16), Math.floorDiv(pz, 16));
         }
+        if (dev.stratafront.terrain.ExplorationSpawnRanker.shouldRank(source.settings())) {
+            dev.stratafront.terrain.ExplorationSpawnRanker.Result ranked =
+                dev.stratafront.terrain.ExplorationSpawnRanker.rank(terrain, getSeaLevel());
+            return new ChunkPos(Math.floorDiv(ranked.blockX(), 16), Math.floorDiv(ranked.blockZ(), 16));
+        }
         int bestX = 0;
         int bestZ = 0;
         double bestScore = Double.NEGATIVE_INFINITY;

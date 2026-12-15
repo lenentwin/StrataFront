@@ -228,10 +228,35 @@ public final class AmbientClutterDecorator {
                         if ((h & 3L) != 0L) {
                             chunk.setBlockState(pos.set(bx, y + ch, bz), Blocks.CACTUS_FLOWER.defaultBlockState());
                         }
+                    } else if (biome == BiomeKind.WOODED_BADLANDS) {
+                        boolean sandSoil = below.is(Blocks.RED_SAND) || below.is(Blocks.SAND);
+                        boolean mesaEarth = below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.COARSE_DIRT) || below.is(Blocks.ROOTED_DIRT);
+                        if (mesaEarth && cluster > 0.30 && roll < 0.28) {
+                            chunk.setBlockState(pos.set(bx, y, bz),
+                                (roll < 0.21 ? Blocks.SHORT_DRY_GRASS : Blocks.TALL_DRY_GRASS).defaultBlockState());
+                        } else if (sandSoil && cluster > 0.44 && roll < 0.19) {
+                            chunk.setBlockState(pos.set(bx, y, bz),
+                                (roll < 0.14 ? Blocks.SHORT_DRY_GRASS : Blocks.DEAD_BUSH).defaultBlockState());
+                        } else if (sandSoil && cluster > 0.70 && roll < 0.205
+                            && y + 4 < chunk.getMaxY() && hasOpenCactusSpace(chunk, bx, y, bz, x0, z0, pos)) {
+                            int ch = 2 + (int) Math.floorMod(mix(h + 31), 3);
+                            for (int cy = 0; cy < ch; cy++) {
+                                chunk.setBlockState(pos.set(bx, y + cy, bz), Blocks.CACTUS.defaultBlockState());
+                            }
+                            if ((h & 3L) != 0L) {
+                                chunk.setBlockState(pos.set(bx, y + ch, bz), Blocks.CACTUS_FLOWER.defaultBlockState());
+                            }
+                        } else if (mesaEarth && cluster > 0.50 && roll < 0.34) {
+                            int cnt = 1 + (int) (unit(mix(h + 10)) * 3.0);
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false));
+                        } else if (cluster > 0.54 && roll < 0.38) {
+                            int cnt = 1 + (int) (unit(mix(h + 19)) * 4.5);
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SANDSTONE_PEBBLES.withCount(cnt, false));
+                        }
                     } else if (biome != BiomeKind.DESERT && below.is(Blocks.GRASS_BLOCK) && cluster > 0.42 && roll < 0.18) {
                         chunk.setBlockState(pos.set(bx, y, bz),
                             (roll < 0.15 ? Blocks.SHORT_DRY_GRASS : Blocks.TALL_DRY_GRASS).defaultBlockState());
-                    } else if ((biome == BiomeKind.SAVANNA || biome == BiomeKind.WOODED_BADLANDS || biome == BiomeKind.BRYCE_HOODOOS)
+                    } else if ((biome == BiomeKind.SAVANNA || biome == BiomeKind.BRYCE_HOODOOS)
                         && cluster > 0.58 && roll < 0.21) {
                         int cnt = 1 + (int) (unit(mix(h + 10)) * 2.8);
                         chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false));

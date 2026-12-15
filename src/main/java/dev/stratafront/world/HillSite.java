@@ -36,6 +36,16 @@ record HillSite(int x, int y, int z, int turn) {
         return findAt(cx, cz, terrain);
     }
 
+    static HillSite findAtCell(long seed, int gi, int gj, TerrainEngine terrain) {
+        Random random = new Random(seed + gi * 341873128712L + gj * 132897987541L + 1643089);
+        int cx = gi * GRID + 1 + random.nextInt(GRID - 2);
+        int cz = gj * GRID + 1 + random.nextInt(GRID - 2);
+        if (!SettlementLayouts.passesFrequency(terrain.settings().landmarkFrequency(), seed, cx, cz, SettlementLayouts.HILL_SALT)) {
+            return null;
+        }
+        return findAt(cx, cz, terrain);
+    }
+
     private static HillSite findAt(int cx, int cz, TerrainEngine terrain) {
         int x = cx * 16 + 8, z = cz * 16 + 8;
         BiomeKind biome = terrain.surfaceBiome(x, z);

@@ -12,8 +12,8 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
  * Old Ferry (№14, dry riverbank landing facing open river water) and Caravanserai (№15, arid terrace).
  */
 record LandmarkSite(Kind kind, int ownerCx, int ownerCz, int x, int y, int z, int turn) {
-    static final int FERRY_GRID = 5;
-    static final int CARAVANSERAI_GRID = 8;
+    static final int FERRY_GRID = 10;
+    static final int CARAVANSERAI_GRID = 20;
 
     private static final int[] FERRY_OFFSETS = { 0, -4, 4, -6, 6 };
 
@@ -44,6 +44,17 @@ record LandmarkSite(Kind kind, int ownerCx, int ownerCz, int x, int y, int z, in
         int cx = gi * FERRY_GRID + 1 + random.nextInt(FERRY_GRID - 2);
         int cz = gj * FERRY_GRID + 1 + random.nextInt(FERRY_GRID - 2);
         if (Math.abs(cx - chunk.x()) > 1 || Math.abs(cz - chunk.z()) > 1) return null;
+        if (!SettlementLayouts.passesFrequency(terrain.settings().landmarkFrequency(), seed, cx, cz,
+                SettlementLayouts.FERRY_SALT)) {
+            return null;
+        }
+        return findFerryAt(cx, cz, terrain);
+    }
+
+    static LandmarkSite findFerryAtCell(long seed, int gi, int gj, TerrainEngine terrain) {
+        Random random = new Random(seed + gi * 341873128712L + gj * 132897987541L + 3184921L);
+        int cx = gi * FERRY_GRID + 1 + random.nextInt(FERRY_GRID - 2);
+        int cz = gj * FERRY_GRID + 1 + random.nextInt(FERRY_GRID - 2);
         if (!SettlementLayouts.passesFrequency(terrain.settings().landmarkFrequency(), seed, cx, cz,
                 SettlementLayouts.FERRY_SALT)) {
             return null;
@@ -131,6 +142,18 @@ record LandmarkSite(Kind kind, int ownerCx, int ownerCz, int x, int y, int z, in
         int cz = gj * CARAVANSERAI_GRID + 1 + random.nextInt(CARAVANSERAI_GRID - 2);
         int turn = random.nextInt(4);
         if (Math.abs(cx - chunk.x()) > 1 || Math.abs(cz - chunk.z()) > 1) return null;
+        if (!SettlementLayouts.passesFrequency(terrain.settings().landmarkFrequency(), seed, cx, cz,
+                SettlementLayouts.CARAVANSERAI_SALT)) {
+            return null;
+        }
+        return findCaravanseraiAt(cx, cz, turn, terrain);
+    }
+
+    static LandmarkSite findCaravanseraiAtCell(long seed, int gi, int gj, TerrainEngine terrain) {
+        Random random = new Random(seed + gi * 341873128712L + gj * 132897987541L + 6291463L);
+        int cx = gi * CARAVANSERAI_GRID + 1 + random.nextInt(CARAVANSERAI_GRID - 2);
+        int cz = gj * CARAVANSERAI_GRID + 1 + random.nextInt(CARAVANSERAI_GRID - 2);
+        int turn = random.nextInt(4);
         if (!SettlementLayouts.passesFrequency(terrain.settings().landmarkFrequency(), seed, cx, cz,
                 SettlementLayouts.CARAVANSERAI_SALT)) {
             return null;

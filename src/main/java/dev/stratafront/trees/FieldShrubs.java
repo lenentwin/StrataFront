@@ -117,6 +117,8 @@ public final class FieldShrubs {
     private static final BiomeSpec SAVANNA_SPEC = new BiomeSpec(0.16, true, false, Palette.SAVANNA_SCRUB, Palette.BADLANDS_CREOSOTE);
     private static final BiomeSpec DESERT_SPEC = new BiomeSpec(0.06, true, false, Palette.DESERT_SAGE);
     private static final BiomeSpec BADLANDS_SPEC = new BiomeSpec(0.10, true, false, Palette.BADLANDS_CREOSOTE, Palette.SAVANNA_SCRUB);
+    private static final BiomeSpec WOODED_BADLANDS_SPEC = new BiomeSpec(0.24, true, true,
+        Palette.BADLANDS_CREOSOTE, Palette.SAVANNA_SCRUB, Palette.MEADOW_OAK);
     private static final BiomeSpec JUNGLE_SPEC = new BiomeSpec(0.26, false, true, Palette.JUNGLE_UNDERGROWTH, Palette.JUNGLE_UNDERGROWTH, Palette.BLOSSOM_AZALEA);
     private static final BiomeSpec TSINGY_SPEC = new BiomeSpec(0.09, true, false, Palette.JUNGLE_UNDERGROWTH, Palette.BLOSSOM_AZALEA);
     private static final BiomeSpec SWAMP_SPEC = new BiomeSpec(0.18, false, true, Palette.SWAMP_WILLOW_BUSH, Palette.MEADOW_OAK);
@@ -278,7 +280,8 @@ public final class FieldShrubs {
             case "snowy_taiga", "snowy_plains", "frozen_river" -> SNOWY_SPEC;
             case "savanna", "savanna_plateau", "windswept_savanna" -> SAVANNA_SPEC;
             case "desert" -> DESERT_SPEC;
-            case "badlands", "wooded_badlands", "bryce_hoodoos" -> BADLANDS_SPEC;
+            case "badlands", "bryce_hoodoos" -> BADLANDS_SPEC;
+            case "wooded_badlands" -> WOODED_BADLANDS_SPEC;
             case "jungle", "bamboo_jungle", "sparse_jungle", "desert_oasis" -> JUNGLE_SPEC;
             case "tsingy_spires" -> TSINGY_SPEC;
             case "swamp", "mangrove_swamp" -> SWAMP_SPEC;

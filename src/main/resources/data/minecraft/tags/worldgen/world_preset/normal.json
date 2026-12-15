@@ -2,6 +2,7 @@
   "replace": false,
   "values": [
     "stratafront_wgo:overworld",
-    "stratafront_wgo:tree_studio"
+    "stratafront_wgo:tree_studio",
+    "stratafront_wgo:structure_studio"
   ]
 }

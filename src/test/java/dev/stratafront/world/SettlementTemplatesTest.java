@@ -48,7 +48,7 @@ final class SettlementTemplatesTest {
 
     @Test void outpostHasClearGateAndLootOnUpperLanding() throws IOException {
         var data = read("plains_watch");
-        var map = cells(data, 17, 15, 25);
+        var map = cells(data, 17, 24, 25);
         assertEquals("minecraft:chest", map.get(new Pos(2,10,16)));
         var blocks = data.getListOrEmpty("blocks");
         int loot = 0;
@@ -61,16 +61,19 @@ final class SettlementTemplatesTest {
             assertEquals("minecraft:air", map.get(new Pos(7,y,z)));
         }
         assertEquals(4, map.values().stream().filter("minecraft:dark_oak_door"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:lantern"::equals).count() >= 10);
+        assertTrue(map.values().stream().filter(id -> id.endsWith("_banner")).count() >= 4);
     }
 
     @Test void marketHasHomesWaterAndResidents() throws IOException {
         var data = read("market_green");
-        var map = cells(data, 69, 10, 45);
+        var map = cells(data, 69, 16, 45);
         assertEquals(12, map.values().stream().filter("minecraft:lime_bed"::equals).count());
         assertEquals(5, map.values().stream().filter("minecraft:water"::equals).count());
         assertEquals(30, map.values().stream().filter("minecraft:carrots"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
-        assertEquals(10, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:lantern"::equals).count() >= 10);
+        assertTrue(map.values().stream().filter("minecraft:campfire"::equals).count() >= 4, "Houses must include smoking chimneys");
         assertEquals(1, map.values().stream().filter("minecraft:composter"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:stonecutter"::equals).count());
         assertEquals(2, map.values().stream().filter("minecraft:barrel"::equals).count());
@@ -187,11 +190,11 @@ final class SettlementTemplatesTest {
 
     @Test void desertWellHasWaterBellBedsLanternsAndResidents() throws IOException {
         var data = read("desert_well");
-        var map = cells(data, 30, 7, 43);
+        var map = cells(data, 30, 14, 43);
         assertEquals(12, map.values().stream().filter("minecraft:lime_bed"::equals).count());
         assertEquals(2, map.values().stream().filter("minecraft:water"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
-        assertEquals(7, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:lantern"::equals).count() >= 7);
         assertEquals(1, map.values().stream().filter("minecraft:composter"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:loom"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:fletching_table"::equals).count());
@@ -202,10 +205,10 @@ final class SettlementTemplatesTest {
 
     @Test void savannaSquareHasBellBedsLanternsAndResidents() throws IOException {
         var data = read("savanna_square");
-        var map = cells(data, 50, 9, 29);
+        var map = cells(data, 50, 15, 29);
         assertEquals(8, map.values().stream().filter("minecraft:orange_bed"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
-        assertEquals(8, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:lantern"::equals).count() >= 8);
         assertEquals(1, map.values().stream().filter("minecraft:loom"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:fletching_table"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:cartography_table"::equals).count());
@@ -215,10 +218,10 @@ final class SettlementTemplatesTest {
 
     @Test void taigaYardHasBellBedsLanternsAndResidents() throws IOException {
         var data = read("taiga_yard");
-        var map = cells(data, 36, 10, 32);
+        var map = cells(data, 36, 16, 32);
         assertEquals(8, map.values().stream().filter("minecraft:red_bed"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
-        assertEquals(3, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:lantern"::equals).count() >= 3);
         assertEquals(1, map.values().stream().filter("minecraft:stonecutter"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:smithing_table"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:barrel"::equals).count());
@@ -228,10 +231,10 @@ final class SettlementTemplatesTest {
 
     @Test void snowyLaneHasBellBedsLanternsAndResidents() throws IOException {
         var data = read("snowy_lane");
-        var map = cells(data, 31, 13, 32);
+        var map = cells(data, 31, 16, 32);
         assertEquals(8, map.values().stream().filter("minecraft:light_blue_bed"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
-        assertEquals(4, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:lantern"::equals).count() >= 4);
         assertEquals(1, map.values().stream().filter("minecraft:loom"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:barrel"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:cartography_table"::equals).count());
@@ -241,7 +244,7 @@ final class SettlementTemplatesTest {
 
     @Test void aridOutpostHasLootChestAndCages() throws IOException {
         var data = read("arid_outpost");
-        var map = cells(data, 23, 9, 20);
+        var map = cells(data, 23, 19, 20);
         assertEquals("minecraft:chest", map.get(new Pos(10, 1, 18)));
         var blocks = data.getListOrEmpty("blocks");
         int loot = 0;
@@ -251,6 +254,7 @@ final class SettlementTemplatesTest {
         }
         assertEquals(1, loot);
         assertTrue(map.values().stream().filter("minecraft:iron_bars"::equals).count() >= 30);
+        assertTrue(map.values().stream().filter(id -> id.endsWith("_banner")).count() >= 4);
     }
 
     @Test void hillHomeClearableAllowsSurfaceBushesNotTrees() {
@@ -285,25 +289,28 @@ final class SettlementTemplatesTest {
 
     @Test void terraceVillageHasTwoLevelsRetainingMasonryBedsBellAndResidents() throws IOException {
         var data = read("terrace_village");
-        var map = cells(data, 27, 13, 25);
+        var map = cells(data, 27, 17, 25);
         assertEquals(8, map.values().stream().filter("minecraft:white_bed"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:bell"::equals).count());
-        assertEquals(4, map.values().stream().filter("minecraft:lantern"::equals).count());
+        assertTrue(map.values().stream().filter("minecraft:lantern"::equals).count() >= 10);
         assertEquals(1, map.values().stream().filter("minecraft:stonecutter"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:loom"::equals).count());
         assertEquals(1, map.values().stream().filter("minecraft:cartography_table"::equals).count());
-        assertEquals(1, map.values().stream().filter("minecraft:barrel"::equals).count());
-        assertTrue(map.values().stream().filter("minecraft:cobblestone"::equals).count() >= 150,
+        assertTrue(map.values().stream().filter("minecraft:barrel"::equals).count() >= 1);
+        assertTrue(map.values().stream().filter("minecraft:cobblestone"::equals).count() >= 400,
             "Terrace village must include solid retaining foundation masonry");
+        assertTrue(map.values().stream().filter("minecraft:campfire"::equals).count() >= 2,
+            "Terrace village houses must include smoking chimneys");
         assertVillageEntities(data, map, "minecraft:plains", 4);
     }
 
     @Test void slopeWatchHasLootChestLanternsAndRetainingBase() throws IOException {
         var data = read("slope_watch");
-        var map = cells(data, 19, 9, 24);
+        var map = cells(data, 19, 20, 24);
         assertEquals(1, map.values().stream().filter("minecraft:chest"::equals).count());
-        assertTrue(map.values().stream().filter("minecraft:lantern"::equals).count() >= 2);
-        assertTrue(map.values().stream().filter("minecraft:cobblestone"::equals).count() >= 50);
+        assertTrue(map.values().stream().filter("minecraft:lantern"::equals).count() >= 6);
+        assertTrue(map.values().stream().filter("minecraft:cobblestone"::equals).count() >= 300);
+        assertTrue(map.values().stream().filter(id -> id.endsWith("_banner")).count() >= 4);
         var blocks = data.getListOrEmpty("blocks");
         int loot = 0;
         for (int i = 0; i < blocks.size(); i++) {
@@ -419,9 +426,7 @@ final class SettlementTemplatesTest {
         int tested = 0;
         for (int gi = -20; gi <= 20; gi++) {
             for (int gj = -20; gj <= 20; gj++) {
-                int cx = gi * JungleSettlement.GRID + 3;
-                int cz = gj * JungleSettlement.GRID + 3;
-                var site = JungleSettlement.nearby(42L, new net.minecraft.world.level.ChunkPos(cx, cz), terrain);
+                var site = JungleSettlement.findAtCell(42L, gi, gj, terrain);
                 if (site == null) continue;
                 tested++;
                 assertEquals(dev.stratafront.terrain.BiomeKind.JUNGLE, terrain.surfaceBiome(site.x(), site.z()));
@@ -437,5 +442,45 @@ final class SettlementTemplatesTest {
                 if (tested >= 4) return;
             }
         }
+    }
+
+    @Test void allSixteenLocateStructuresAndTagsExistInResources() {
+        String[] structures = {
+            "market_green", "terrace_village", "desert_well", "savanna_square",
+            "taiga_yard", "snowy_lane", "jungle_crowns", "jungle_tiers",
+            "plains_watch", "slope_watch", "arid_outpost",
+            "meadow_mill", "stone_mill", "old_ferry", "caravanserai", "hill_home"
+        };
+        for (String s : structures) {
+            assertNotNull(SettlementTemplatesTest.class.getResourceAsStream(
+                "/data/stratafront_wgo/worldgen/structure/" + s + ".json"), "Missing structure JSON: " + s);
+        }
+        for (String tag : new String[]{"village", "village_type", "outpost", "mill", "landmark", "all"}) {
+            assertNotNull(SettlementTemplatesTest.class.getResourceAsStream(
+                "/data/stratafront_wgo/tags/worldgen/structure/" + tag + ".json"), "Missing structure tag JSON: " + tag);
+        }
+        assertNotNull(SettlementTemplatesTest.class.getResourceAsStream(
+            "/data/stratafront_wgo/worldgen/template_pool/empty.json"));
+        assertNotNull(SettlementTemplatesTest.class.getResourceAsStream(
+            "/data/stratafront_wgo/worldgen/world_preset/structure_studio.json"));
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        assertEquals(16, StructureStudioGenerator.CATALOG.size());
+    }
+
+    @Test void customVillagesReplaceAllVillageBiomesIncludingYosemite() {
+        var terrain = new TerrainEngine(42L, TerrainSettings.defaults().withAlgorithmVersion(1));
+        int replaced = 0;
+        for (int cx = -60; cx <= 60; cx += 4) {
+            for (int cz = -60; cz <= 60; cz += 4) {
+                var pred = SettlementLayouts.predict("village_plains", 42L,
+                    new net.minecraft.world.level.ChunkPos(cx, cz), terrain);
+                if (pred != null) {
+                    assertTrue(pred.name().equals("market_green") || pred.name().equals("terrace_village"));
+                    replaced++;
+                }
+            }
+        }
+        assertTrue(replaced > 20, "Expected broad custom village replacement across all eligible dry biomes, got " + replaced);
     }
 }

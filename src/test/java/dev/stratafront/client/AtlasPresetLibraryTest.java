@@ -134,7 +134,7 @@ final class AtlasPresetLibraryTest {
 
     @Test
     void waterfallStrataSurviveSharingAndDiskWithoutEnablingShallows() throws IOException {
-        var settings = AtlasParameter.WATERFALL_STRATA.write(AtlasPreset.EXTREME_HILLS.settings(), null, 1);
+        var settings = AtlasParameter.WATERFALL_STRATA.write(TerrainSettings.defaults(), null, 1);
         var code = AtlasPresetLibrary.encodeShareCode(settings, AtlasHeightTier.TALL);
         var entry = AtlasPresetLibrary.decodeShareCode(code);
         assertTrue(entry.settings().waterfallStrataEnabled());
@@ -147,7 +147,7 @@ final class AtlasPresetLibraryTest {
 
     @Test
     void edgeCrownsSurviveSf2AndDiskWithoutOptingIntoOtherFeatures() throws IOException {
-        var settings = AtlasParameter.EDGE_CROWNS.write(AtlasPreset.CHILL.settings(), null, 1);
+        var settings = AtlasParameter.EDGE_CROWNS.write(TerrainSettings.defaults(), null, 1);
         var code = AtlasPresetLibrary.encodeShareCode(settings, AtlasHeightTier.STANDARD);
         var entry = AtlasPresetLibrary.decodeShareCode(code);
         assertTrue(entry.settings().edgeCrownsEnabled());
@@ -161,7 +161,7 @@ final class AtlasPresetLibraryTest {
 
     @Test
     void alpineShallowsSurviveSf2AndDiskIndependently() throws IOException {
-        var settings = AtlasParameter.ALPINE_SHALLOWS.write(AtlasPreset.EXTREME_HILLS.settings(), null, 1);
+        var settings = AtlasParameter.ALPINE_SHALLOWS.write(TerrainSettings.defaults(), null, 1);
         var code = AtlasPresetLibrary.encodeShareCode(settings, AtlasHeightTier.TALL);
         var entry = AtlasPresetLibrary.decodeShareCode(code);
         assertTrue(entry.settings().alpineShallowsEnabled());
@@ -238,7 +238,7 @@ final class AtlasPresetLibraryTest {
 
     @Test
     void legacyCodeAndMigratedLibraryKeepCurrentHeight() throws IOException {
-        var settings = AtlasPreset.CHILL.settings();
+        var settings = TerrainSettings.defaults();
         var raw = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, settings).getOrThrow().toString();
         var legacy = AtlasPresetLibrary.decodeShareCode("SF1:" + compressed(raw));
         assertFalse(legacy.settings().verticalBiomesEnabled());

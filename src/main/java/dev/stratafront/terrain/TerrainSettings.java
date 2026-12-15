@@ -157,6 +157,49 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         return option(WorldOption.NATURAL_MEADOWS) == 1;
     }
 
+    /** Natural hillside and hollow springs with outflow rills, ponds and shore flora. */
+    public boolean springsEnabled() {
+        return option(WorldOption.SPRINGS_ENABLED) == 1 && springsFrequency() > 0;
+    }
+
+    public double springsFrequency() {
+        return Math.clamp(option(WorldOption.SPRINGS_FREQUENCY), 0.0, 4.0);
+    }
+
+    public double springsScale() {
+        return Math.clamp(option(WorldOption.SPRINGS_SCALE), 0.35, 2.5);
+    }
+
+    /** Slope-guided branching erosion gullies and runoff rills. */
+    public boolean gulliesEnabled() {
+        return option(WorldOption.GULLIES_ENABLED) == 1 && gulliesFrequency() > 0;
+    }
+
+    public double gulliesFrequency() {
+        return Math.clamp(option(WorldOption.GULLIES_FREQUENCY), 0.0, 4.0);
+    }
+
+    public double gulliesScale() {
+        return Math.clamp(option(WorldOption.GULLIES_SCALE), 0.35, 2.5);
+    }
+
+    /** Meandering ephemeral dry stream beds and arid wadi channels. */
+    public boolean dryStreamsEnabled() {
+        return option(WorldOption.DRY_STREAMS_ENABLED) == 1 && dryStreamsFrequency() > 0;
+    }
+
+    public double dryStreamsFrequency() {
+        return Math.clamp(option(WorldOption.DRY_STREAMS_FREQUENCY), 0.0, 4.0);
+    }
+
+    public double dryStreamsScale() {
+        return Math.clamp(option(WorldOption.DRY_STREAMS_SCALE), 0.35, 2.5);
+    }
+
+    public boolean microgeomorphologyEnabled() {
+        return springsEnabled() || gulliesEnabled() || dryStreamsEnabled();
+    }
+
     /** Preserve a manual OFF in a preset/world even when the ordinary sparse default is zero. */
     public TerrainSettings withExplicitToggle(WorldOption option, boolean enabled) {
         if (!option.isToggle()) throw new IllegalArgumentException(option.key());

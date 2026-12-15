@@ -99,6 +99,7 @@ public final class TerrainEngine {
     private final double patchScale, patchWeight, habitatWeight, heatWeight, wetWeight, peakThreshold, rockExposure;
     private final double deepslateY, strataThickness;
     private final LakeBasins lakes;
+    private final Microgeomorphology microgeomorphology;
     private final List<Candidate> land;
     private final List<Candidate> peaks;
     private final List<Candidate> coast;
@@ -147,6 +148,7 @@ public final class TerrainEngine {
         deepslateY = clamp(settings.option(DEEPSLATE_Y), -2000, 2000);
         strataThickness = clamp(settings.option(STRATA_THICKNESS), 8, 200);
         lakes = new LakeBasins(seed, settings);
+        microgeomorphology = new Microgeomorphology(this, seed, settings);
         land = candidates(LAND);
         peaks = candidates(PEAKS);
         coast = candidates(COAST);
@@ -160,6 +162,10 @@ public final class TerrainEngine {
 
     public TectonicCaveGenerator caves() {
         return caves;
+    }
+
+    public Microgeomorphology microgeomorphology() {
+        return microgeomorphology;
     }
 
     public int ridgeCountAt(int x, int z) {

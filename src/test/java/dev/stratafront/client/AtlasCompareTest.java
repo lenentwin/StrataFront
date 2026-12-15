@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 final class AtlasCompareTest {
     @Test
     void livingWorldComparisonAddsSevenLockedEffectsAndOneAutomaticValue() {
-        var a = AtlasPreset.STRATAFRONT.settings();
+        var a = TerrainSettings.defaults();
         var overlay = new AtlasLivingEffects(a, true);
         var b = overlay.effective();
         var differences = AtlasCompare.diff(a, b);
@@ -31,7 +31,7 @@ final class AtlasCompareTest {
             assertEquals(1, difference.rightValue());
         }
         assertEquals(8, AtlasCompare.diff(b, a).size());
-        assertEquals(AtlasPreset.STRATAFRONT.settings(), a);
+        assertEquals(TerrainSettings.defaults(), a);
         assertEquals(overlay.effective(), b);
         assertEquals(a, overlay.toggle().effective());
     }
@@ -42,13 +42,13 @@ final class AtlasCompareTest {
         assertTrue(AtlasCompare.diff(base, base).isEmpty());
         assertTrue(AtlasCompare.diff(base, base.withAlgorithmVersion(0)).isEmpty());
 
-        TerrainSettings tweaked = AtlasParameter.MOUNTAINS.write(base, BiomeKind.PLAINS, 2200);
+        TerrainSettings tweaked = AtlasParameter.MOUNTAINS.write(base, BiomeKind.PLAINS, 2600);
         List<AtlasCompare.Difference> single = AtlasCompare.diff(base, tweaked);
         assertEquals(1, single.size());
         assertEquals(AtlasParameter.MOUNTAINS, single.getFirst().parameter());
         assertNull(single.getFirst().biome());
-        assertEquals(1700.0, single.getFirst().leftValue(), 1e-6);
-        assertEquals(2200.0, single.getFirst().rightValue(), 1e-6);
+        assertEquals(2160.0, single.getFirst().leftValue(), 1e-6);
+        assertEquals(2600.0, single.getFirst().rightValue(), 1e-6);
 
         TerrainSettings biomeTweaked = AtlasParameter.WEIGHT.write(base, BiomeKind.DESERT, 3.5);
         List<AtlasCompare.Difference> biomeDiff = AtlasCompare.diff(base, biomeTweaked);

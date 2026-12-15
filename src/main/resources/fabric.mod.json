@@ -13,6 +13,7 @@
     "issues": "https://github.com/lenentwin/StrataFront/issues"
   },
   "license": "MPL-2.0",
+  "icon": "assets/stratafront_wgo/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": [

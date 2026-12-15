@@ -18,11 +18,18 @@ public final class StrataHeightBypass {
     public static final int PACKED_HORIZONTAL_BOUND = 7_500_000;
     /** Safe world horizontal boundary inside 24-bit signed X/Z ({@code ±8,388,607}). */
     public static final int SAFE_HORIZONTAL_LIMIT = 8_000_000;
+    /** Safe world border diameter matching {@code ±SAFE_HORIZONTAL_LIMIT}. */
+    public static final double SAFE_BORDER_DIAMETER = SAFE_HORIZONTAL_LIMIT * 2.0;
 
     private StrataHeightBypass() {}
 
     // Leave room for StrataGenerator's 12 steps of 32 blocks and the containing chunk.
     public static final int SPAWN_LIMIT = SAFE_HORIZONTAL_LIMIT - 400;
+
+    public static boolean withinHorizontalBounds(int x, int z) {
+        return x >= -SAFE_HORIZONTAL_LIMIT && x < SAFE_HORIZONTAL_LIMIT
+            && z >= -SAFE_HORIZONTAL_LIMIT && z < SAFE_HORIZONTAL_LIMIT;
+    }
 
     public static int spawnCoordinate(double position) {
         return Math.clamp(Math.round(position), -SPAWN_LIMIT, SPAWN_LIMIT);

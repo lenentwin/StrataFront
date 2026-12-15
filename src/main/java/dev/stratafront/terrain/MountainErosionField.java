@@ -55,6 +55,12 @@ final class MountainErosionField {
 
     MountainErosionField(long seed, double originX, double originZ, double erosionStrength,
                          double peakSharpness, double scale, UpliftSampler sampler) {
+        this(seed, originX, originZ, erosionStrength, peakSharpness, scale, sampler, false);
+    }
+
+    MountainErosionField(long seed, double originX, double originZ, double erosionStrength,
+                         double peakSharpness, double scale, UpliftSampler sampler,
+                         boolean topologicalDrainage) {
         this.originX = originX;
         this.originZ = originZ;
 
@@ -138,11 +144,15 @@ final class MountainErosionField {
         float[] area = new float[TOTAL];
         float[] delta = new float[TOTAL];
 
-        // Bucket-sort scratch for O(N) descending height order (no boxed Integer allocations!)
+        // Bucket-sort scratch for legacy v0/v1 descending height order (no boxed Integer allocations!)
         final int BUCKETS = 1024;
-        int[] bucketCount = new int[BUCKETS];
-        int[] bucketOffset = new int[BUCKETS];
-        int[] sorted = new int[regionCount];
+        int[] bucketCount = topologicalDrainage ? null : new int[BUCKETS];
+        int[] bucketOffset = topologicalDrainage ? null : new int[BUCKETS];
+        int[] sorted = topologicalDrainage ? null : new int[regionCount];
+
+        // Kahn topological-queue scratch for v2+ exact D8 drainage accumulation (preallocated once outside the loop)
+        int[] indegree = topologicalDrainage ? new int[TOTAL] : null;
+        int[] topo = topologicalDrainage ? new int[regionCount] : null;
 
         double cellBlocks = CELL * Math.max(0.75, scale);
         double erosionScale = lerp(0.72, 1.38, clamp(erosionStrength, 0.0, 1.0));
@@ -155,81 +165,68 @@ final class MountainErosionField {
         for (int iter = 0; iter < FLUVIAL_PASSES; iter++) {
             double progress = (double) iter / FLUVIAL_PASSES;
 
-            // Find max height for bucket sort normalization
-            float curMax = 1.0f;
-            for (int k = 0; k < regionCount; k++) {
-                float v = h[active[k]];
-                if (v > curMax) curMax = v;
-            }
-            float invMax = (BUCKETS - 1) / curMax;
-
-            // O(N) counting sort descending (highest peaks first -> valleys last)
-            Arrays.fill(bucketCount, 0);
-            for (int k = 0; k < regionCount; k++) {
-                int idx = active[k];
-                int b = (BUCKETS - 1) - Math.min(BUCKETS - 1, Math.max(0, (int) (h[idx] * invMax)));
-                bucketCount[b]++;
-            }
-            int acc = 0;
-            for (int b = 0; b < BUCKETS; b++) {
-                bucketOffset[b] = acc;
-                acc += bucketCount[b];
-            }
-            for (int k = 0; k < regionCount; k++) {
-                int idx = active[k];
-                int b = (BUCKETS - 1) - Math.min(BUCKETS - 1, Math.max(0, (int) (h[idx] * invMax)));
-                sorted[bucketOffset[b]++] = idx;
-            }
-
-            // Compute D8 steepest-descent receiver with deterministic jitter to prevent axis locking
-            for (int k = 0; k < regionCount; k++) {
-                int idx = sorted[k];
-                float hi = h[idx];
-                area[idx] = 1.0f;
-                if (hi <= 0.1f) {
-                    receiver[idx] = -1;
-                    recvSlope[idx] = 0.0f;
-                    continue;
+            final int[] order;
+            final int orderCount;
+            if (topologicalDrainage) {
+                // Step 1: Compute D8 steepest-descent receivers across active cells
+                for (int k = 0; k < regionCount; k++) {
+                    computeReceiver(active[k], h, flowJitter, receiver, recvSlope);
                 }
-                int gx = idx % GRID;
-                int gz = idx / GRID;
-                int bestRec = -1;
-                double bestScore = 0.0;
-                double bestRawSlope = 0.0;
-                for (int d = 0; d < 8; d++) {
-                    int nIdx = (gz + DZ[d]) * GRID + (gx + DX[d]);
-                    double drop = hi - h[nIdx];
-                    if (drop > 0.0) {
-                        double rawSlope = drop * INV_DIST[d];
-                        // Slight deterministic jitter along diagonal vs cardinal produces curved dendritic valleys
-                        double jitter = ((d & 1) == 0 ? 1.0 : flowJitter[nIdx]);
-                        double score = rawSlope * jitter;
-                        if (score > bestScore) {
-                            bestScore = score;
-                            bestRawSlope = rawSlope;
-                            bestRec = nIdx;
-                        }
+                // Steps 2 & 3: Reset area/indegree, build in-region indegrees, drain Kahn queue in stable active[] order
+                orderCount = accumulateTopological(active, regionCount, inRegion, receiver, area, indegree, topo);
+                order = topo;
+            } else {
+                // Legacy v0/v1 O(N) bucket sort + top-down accumulation (preserved bit-identically)
+                float curMax = 1.0f;
+                for (int k = 0; k < regionCount; k++) {
+                    float v = h[active[k]];
+                    if (v > curMax) curMax = v;
+                }
+                float invMax = (BUCKETS - 1) / curMax;
+
+                // O(N) counting sort descending (highest peaks first -> valleys last)
+                Arrays.fill(bucketCount, 0);
+                for (int k = 0; k < regionCount; k++) {
+                    int idx = active[k];
+                    int b = (BUCKETS - 1) - Math.min(BUCKETS - 1, Math.max(0, (int) (h[idx] * invMax)));
+                    bucketCount[b]++;
+                }
+                int acc = 0;
+                for (int b = 0; b < BUCKETS; b++) {
+                    bucketOffset[b] = acc;
+                    acc += bucketCount[b];
+                }
+                for (int k = 0; k < regionCount; k++) {
+                    int idx = active[k];
+                    int b = (BUCKETS - 1) - Math.min(BUCKETS - 1, Math.max(0, (int) (h[idx] * invMax)));
+                    sorted[bucketOffset[b]++] = idx;
+                }
+
+                // Compute D8 steepest-descent receiver with deterministic jitter to prevent axis locking
+                for (int k = 0; k < regionCount; k++) {
+                    int idx = sorted[k];
+                    area[idx] = 1.0f;
+                    computeReceiver(idx, h, flowJitter, receiver, recvSlope);
+                }
+
+                // Top-down drainage area accumulation (high -> low)
+                for (int k = 0; k < regionCount; k++) {
+                    int idx = sorted[k];
+                    int rec = receiver[idx];
+                    if (rec >= 0) {
+                        area[rec] += area[idx];
                     }
                 }
-                receiver[idx] = bestRec;
-                recvSlope[idx] = (float) bestRawSlope;
+                order = sorted;
+                orderCount = regionCount;
             }
 
-            // Top-down drainage area accumulation (high -> low)
-            for (int k = 0; k < regionCount; k++) {
-                int idx = sorted[k];
-                int rec = receiver[idx];
-                if (rec >= 0) {
-                    area[rec] += area[idx];
-                }
-            }
-
-            // Bottom-up Stream-Power incision + dynamic uplift + glacial cirques
+            // Step 4: Bottom-up Stream-Power incision + dynamic uplift + glacial cirques
             double streamK = 0.042 * erosionScale * (1.0 - 0.30 * progress);
             double upliftFrac = iter < 18 ? (0.038 * (1.0 - iter / 19.0)) : 0.0;
 
-            for (int k = regionCount - 1; k >= 0; k--) {
-                int idx = sorted[k];
+            for (int k = orderCount - 1; k >= 0; k--) {
+                int idx = order[k];
                 float hi = h[idx];
                 if (hi <= 0.25f) continue;
 
@@ -346,6 +343,81 @@ final class MountainErosionField {
 
         this.height = h;
         this.incision = inc;
+    }
+
+    private static void computeReceiver(int idx, float[] h, float[] flowJitter,
+                                        int[] receiver, float[] recvSlope) {
+        float hi = h[idx];
+        if (hi <= 0.1f) {
+            receiver[idx] = -1;
+            recvSlope[idx] = 0.0f;
+            return;
+        }
+        int gx = idx % GRID;
+        int gz = idx / GRID;
+        int bestRec = -1;
+        double bestScore = 0.0;
+        double bestRawSlope = 0.0;
+        for (int d = 0; d < 8; d++) {
+            int nIdx = (gz + DZ[d]) * GRID + (gx + DX[d]);
+            double drop = hi - h[nIdx];
+            if (drop > 0.0) {
+                double rawSlope = drop * INV_DIST[d];
+                // Slight deterministic jitter along diagonal vs cardinal produces curved dendritic valleys
+                double jitter = ((d & 1) == 0 ? 1.0 : flowJitter[nIdx]);
+                double score = rawSlope * jitter;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestRawSlope = rawSlope;
+                    bestRec = nIdx;
+                }
+            }
+        }
+        receiver[idx] = bestRec;
+        recvSlope[idx] = (float) bestRawSlope;
+    }
+
+    /**
+     * Exact Kahn topological-queue D8 drainage area accumulation over the active region.
+     *
+     * <p>Resets {@code area[idx] = 1.0f} and {@code indegree[idx] = 0} for all active cells,
+     * computes in-region indegrees (guarding {@code rec >= 0 && inRegion[rec]}), enqueues
+     * sources ({@code indegree == 0}) in stable {@code active[]} order, accumulates
+     * {@code area[rec] += area[idx]} along each in-region edge, and writes the upstream-to-downstream
+     * topological ordering into {@code topo[0..return-1]}.
+     */
+    static int accumulateTopological(int[] active, int regionCount, boolean[] inRegion,
+                                     int[] receiver, float[] area, int[] indegree, int[] topo) {
+        for (int k = 0; k < regionCount; k++) {
+            int idx = active[k];
+            area[idx] = 1.0f;
+            indegree[idx] = 0;
+        }
+        for (int k = 0; k < regionCount; k++) {
+            int rec = receiver[active[k]];
+            if (rec >= 0 && rec < inRegion.length && inRegion[rec]) {
+                indegree[rec]++;
+            }
+        }
+        int head = 0;
+        int tail = 0;
+        for (int k = 0; k < regionCount; k++) {
+            int idx = active[k];
+            if (indegree[idx] == 0) {
+                topo[tail++] = idx;
+            }
+        }
+        while (head < tail) {
+            int idx = topo[head++];
+            int rec = receiver[idx];
+            if (rec >= 0 && rec < inRegion.length && inRegion[rec]) {
+                area[rec] += area[idx];
+                if (--indegree[rec] == 0) {
+                    topo[tail++] = rec;
+                }
+            }
+        }
+        return tail;
     }
 
     private static void relaxThermalTalus(int[] active, int count, float[] h, float[] hardness,

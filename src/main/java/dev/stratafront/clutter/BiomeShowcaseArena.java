@@ -4,14 +4,17 @@ import dev.stratafront.trees.ForestDecorator;
 import dev.stratafront.wetland.WetlandBlocks;
 import dev.stratafront.world.HighlandTerraceDecorator;
 import dev.stratafront.world.StrataOreBlocks;
+import dev.stratafront.world.TreeStudioGenerator;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -29,6 +32,18 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
  * Taiga & Snow, Desert & Savanna) so every ambient feature can be inspected side by side.
  */
 public final class BiomeShowcaseArena {
+    public static final int CLEAR_MIN_DX = -2;
+    public static final int CLEAR_MAX_DX = 100;
+    public static final int CLEAR_MIN_DZ = -4;
+    public static final int CLEAR_MAX_DZ = 117;
+    public static final int CLEAR_TOP_DY = 34;
+    public static final int FLOOR_SUB_DEPTH = 4;
+    public static final int MIN_BASE_Y_ABOVE_MIN = 19;
+    public static final int CAMP_OFFSET_X = 74;
+    public static final int CAMP_OFFSET_Y = 2;
+    public static final int CAMP_OFFSET_Z = 91;
+    public static final int CAMP_RADIUS = 26;
+
     private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
     private static final Direction[] HORIZONTAL = {
         Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST
@@ -36,14 +51,40 @@ public final class BiomeShowcaseArena {
 
     private BiomeShowcaseArena() {}
 
+    public static boolean hasValidVerticalBounds(int baseY, int minY, int maxY) {
+        return (long) baseY >= (long) minY + MIN_BASE_Y_ABOVE_MIN
+            && (long) baseY + CLEAR_TOP_DY <= (long) maxY;
+    }
+
     public static int buildAt(CommandSourceStack source, BlockPos origin)
         throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if (source == null || !Commands.LEVEL_GAMEMASTERS.check(source.permissions())) {
+            if (source != null) {
+                source.sendFailure(Component.literal("Недостаточно прав (требуется уровень оператора)."));
+            }
+            return 0;
+        }
         ServerLevel level = source.getLevel();
+        if (level == null || !(level.getChunkSource().getGenerator() instanceof TreeStudioGenerator)) {
+            source.sendFailure(Component.literal("Эта команда доступна только в мире «Питомник деревьев»."));
+            return 0;
+        }
+        if (origin == null) {
+            source.sendFailure(Component.literal("Некорректные координаты полигона."));
+            return 0;
+        }
         int x0 = origin.getX();
         int baseY = origin.getY();
         int z0 = origin.getZ();
+        if (!hasValidVerticalBounds(baseY, level.getMinY(), level.getMaxY())) {
+            source.sendFailure(Component.literal(
+                "Недостаточно вертикального запаса для полигона (нужно baseY >= minY + "
+                    + MIN_BASE_Y_ABOVE_MIN + " и baseY + " + CLEAR_TOP_DY + " <= maxY)."));
+            return 0;
+        }
+        ServerPlayer player = source.getPlayerOrException();
 
-        // Clear footprint (width 94, depth 76, height 28) and build clean stone boardwalk
+        // Clear footprint (width 103, depth 122, height 35) and build clean stone boardwalk
         clearAndPrepareBase(level, x0, baseY, z0);
 
         // 0. Front gallery: all 8 new 3D ground clutter blocks across every count (1..8 and 1..4) + waterlogged tank
@@ -63,9 +104,9 @@ public final class BiomeShowcaseArena {
         buildNewClutterAndOreWall(level, x0 + 4, baseY, z0 + 78);
         buildCustomBiomesStrip(level, x0 + 4, baseY, z0 + 96);
         placeSign(level, x0 + 72, baseY + 1, z0 + 76, "Горный карман", "Плиты + озеро + палатка");
-        HighlandTerraceDecorator.buildCampShowcase(level, x0 + 74, baseY + 2, z0 + 91, 20260110L);
+        HighlandTerraceDecorator.buildCampShowcase(level, x0 + CAMP_OFFSET_X, baseY + CAMP_OFFSET_Y, z0 + CAMP_OFFSET_Z, 20260110L);
 
-        source.getPlayerOrException().teleportTo(level, x0 + 36.5, baseY + 6.0, z0 - 4.5,
+        player.teleportTo(level, x0 + 36.5, baseY + 6.0, z0 - 4.5,
             Set.of(), 0.0f, 16.0f, false);
         source.sendSystemMessage(Component.literal(
             "Полигон 0.11.0 готов! Спереди 14 видов 3D-декора + камыш/рогоз, далее 6 базовых сред, а в 3-м ряду: новые 3D-грибы/звёзды/кораллы/коряги/ягоды, стена из 32 геологических руд, 7 новых биомов (вкл. мини-Этрету и Парус) и горный карман с озером и палаткой!")
@@ -78,13 +119,16 @@ public final class BiomeShowcaseArena {
         BlockState air = Blocks.AIR.defaultBlockState();
         BlockState floor = Blocks.POLISHED_ANDESITE.defaultBlockState();
         BlockState sub = Blocks.STONE.defaultBlockState();
-        int maxY = Math.min(level.getMaxY() - 1, baseY + 26);
-        for (int z = z0 - 4; z <= z0 + 114; z++) {
-            for (int x = x0 - 2; x <= x0 + 92; x++) {
-                for (int y = baseY - 4; y < baseY - 1; y++) {
+        int minFillY = Math.max(level.getMinY(), baseY - FLOOR_SUB_DEPTH);
+        int maxY = Math.min(level.getMaxY(), baseY + CLEAR_TOP_DY);
+        for (int z = z0 + CLEAR_MIN_DZ; z <= z0 + CLEAR_MAX_DZ; z++) {
+            for (int x = x0 + CLEAR_MIN_DX; x <= x0 + CLEAR_MAX_DX; x++) {
+                for (int y = minFillY; y < baseY - 1; y++) {
                     level.setBlock(pos.set(x, y, z), sub, FLAGS);
                 }
-                level.setBlock(pos.set(x, baseY - 1, z), floor, FLAGS);
+                if (baseY - 1 >= level.getMinY()) {
+                    level.setBlock(pos.set(x, baseY - 1, z), floor, FLAGS);
+                }
                 for (int y = baseY; y <= maxY; y++) {
                     if (!level.getBlockState(pos.set(x, y, z)).isAir()) {
                         level.setBlock(pos, air, FLAGS);

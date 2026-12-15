@@ -6,7 +6,11 @@ import dev.stratafront.terrain.JungleSoil;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.WorldOption;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
@@ -17,25 +21,99 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 
 /** One local pass on first generation only, after decoration of the surrounding ring. */
 public final class DrySurfaceSurvey {
     private static final int BUFFER = 5;
 
+    public enum SkipReason {
+        NOT_STRATA,
+        DISABLED,
+        WRONG_THREAD,
+        CHUNK_NOT_READY,
+        SURFACE_STRUCTURE,
+        NO_TARGET_BIOME,
+        MISSING_NEIGHBOR,
+        NEIGHBOR_NOT_READY
+    }
+
+    public record Stats(long applied, Map<SkipReason, Long> skipped) {
+        public long skipped(SkipReason reason) {
+            return skipped.getOrDefault(reason, 0L);
+        }
+    }
+
+    private static final LongAdder APPLIED_COUNT = new LongAdder();
+    private static final EnumMap<SkipReason, AtomicLong> SKIP_COUNTS = new EnumMap<>(SkipReason.class);
+    static {
+        for (SkipReason r : SkipReason.values()) {
+            SKIP_COUNTS.put(r, new AtomicLong());
+        }
+    }
+
     private DrySurfaceSurvey() {}
 
+    public static Stats stats() {
+        EnumMap<SkipReason, Long> copy = new EnumMap<>(SkipReason.class);
+        for (SkipReason r : SkipReason.values()) {
+            copy.put(r, SKIP_COUNTS.get(r).get());
+        }
+        return new Stats(APPLIED_COUNT.sum(), Map.copyOf(copy));
+    }
+
+    public static void resetStats() {
+        APPLIED_COUNT.reset();
+        for (AtomicLong counter : SKIP_COUNTS.values()) {
+            counter.set(0L);
+        }
+    }
+
+    private static void recordSkip(SkipReason reason) {
+        SKIP_COUNTS.get(reason).incrementAndGet();
+    }
+
+    /** Clamps a quart coordinate to the local 3x3 chunk ring index [0..8] so Voronoi jitter never overflows. */
+    static int ringIndex(int qx, int qz, int cx, int cz) {
+        int rx = Math.clamp((qx >> 2) - cx + 1, 0, 2);
+        int rz = Math.clamp((qz >> 2) - cz + 1, 0, 2);
+        return rz * 3 + rx;
+    }
+
     public static void place(ServerLevel level, LevelChunk chunk) {
-        if (!(level.getChunkSource().getGenerator() instanceof StrataGenerator generator)) return;
+        if (!(level.getChunkSource().getGenerator() instanceof StrataGenerator generator)) {
+            recordSkip(SkipReason.NOT_STRATA);
+            return;
+        }
         boolean desert = generator.settings().option(WorldOption.DRY_HOLLOWS) == 1
             && generator.settings().landscape().duneHeight() > 0;
         boolean jungle = generator.settings().option(WorldOption.JUNGLE_SOIL) == 1;
         boolean ferns = generator.settings().option(WorldOption.JUNGLE_FERNS) == 1;
-        if ((!desert && !jungle && !ferns) || !level.getServer().isSameThread()
-            || chunk.getPersistedStatus() != ChunkStatus.FULL
-            || chunk.isUpgrading() || chunk.isOldNoiseGeneration() || !chunk.isLightCorrect()
-            || containsStructure(chunk) || !containsTarget(chunk, desert, jungle || ferns)) return;
+        if (!desert && !jungle && !ferns) {
+            recordSkip(SkipReason.DISABLED);
+            return;
+        }
+        if (!level.getServer().isSameThread()) {
+            recordSkip(SkipReason.WRONG_THREAD);
+            return;
+        }
+        if (chunk.getPersistedStatus() != ChunkStatus.FULL
+            || chunk.isUpgrading() || chunk.isOldNoiseGeneration() || !chunk.isLightCorrect()) {
+            recordSkip(SkipReason.CHUNK_NOT_READY);
+            return;
+        }
+        if (containsSurfaceStructure(chunk)) {
+            recordSkip(SkipReason.SURFACE_STRUCTURE);
+            return;
+        }
+        if (!containsTarget(chunk, desert, jungle || ferns)) {
+            recordSkip(SkipReason.NO_TARGET_BIOME);
+            return;
+        }
 
         int cx = chunk.getPos().x(), cz = chunk.getPos().z();
         var around = new ChunkAccess[9];
@@ -44,14 +122,26 @@ public final class DrySurfaceSurvey {
             for (int dx = -1; dx <= 1; dx++) {
                 // Peek only. Incomplete neighbours are not permission to load or decorate later.
                 int nx = cx + dx, nz = cz + dz;
-                ChunkAccess other = dx == 0 && dz == 0 ? chunk
-                    : level.getChunkSource().getChunkForLighting(nx, nz) instanceof ChunkAccess a ? a : null;
-                if (other == null || !other.getPersistedStatus().isOrAfter(ChunkStatus.FEATURES)
-                    || other.isUpgrading() || other.isOldNoiseGeneration()) return;
+                ChunkAccess other;
+                if (dx == 0 && dz == 0) {
+                    other = chunk;
+                } else {
+                    other = level.getChunkSource().getChunkForLighting(nx, nz) instanceof ChunkAccess a
+                        ? a : level.getChunkSource().getChunkNow(nx, nz);
+                }
+                if (other == null) {
+                    recordSkip(SkipReason.MISSING_NEIGHBOR);
+                    return;
+                }
+                if (!other.getPersistedStatus().isOrAfter(ChunkStatus.FEATURES)
+                    || other.isUpgrading() || other.isOldNoiseGeneration()) {
+                    recordSkip(SkipReason.NEIGHBOR_NOT_READY);
+                    return;
+                }
                 around[(dz + 1) * 3 + dx + 1] = other;
                 // A reference can point to an unavailable start. Protect the entire referenced
-                // chunk plus the buffer, rather than assuming a road or a piece is absent.
-                if (containsStructure(other)) {
+                // surface-structure chunk plus the buffer, rather than assuming a road or piece is absent.
+                if (containsSurfaceStructure(other)) {
                     protectedAreas.add(new BoundingBox(nx * 16, level.getMinY(), nz * 16,
                         nx * 16 + 15, level.getMaxY(), nz * 16 + 15));
                 }
@@ -60,8 +150,9 @@ public final class DrySurfaceSurvey {
 
         // Match the world's interpolated biome without asking the server for any chunks.
         var biomes = level.getBiomeManager().withDifferentSource((qx, qy, qz) ->
-            around[((qz >> 2) - cz + 1) * 3 + (qx >> 2) - cx + 1].getNoiseBiome(qx, qy, qz));
+            around[ringIndex(qx, qz, cx, cz)].getNoiseBiome(qx, qy, qz));
         var terrain = generator.terrain(level.getSeed());
+        APPLIED_COUNT.increment();
         if (ferns) JungleFernSurvey.place(chunk, around, protectedAreas, biomes, terrain, level.getSeed());
         if (!desert && !jungle) return;
         var field = desert ? new DryHollows(level.getSeed(), terrain.settings(), terrain.bounds().seaLevel()) : null;
@@ -93,9 +184,20 @@ public final class DrySurfaceSurvey {
         return false;
     }
 
-    private static boolean containsStructure(ChunkAccess c) {
-        return c.getAllReferences().values().stream().anyMatch(refs -> !refs.isEmpty())
-            || c.getAllStarts().values().stream().anyMatch(start -> start != null && start.isValid());
+    static boolean isSurfaceStructure(Structure structure) {
+        return structure != null
+            && structure.step() == GenerationStep.Decoration.SURFACE_STRUCTURES
+            && structure.terrainAdaptation() != TerrainAdjustment.BURY;
+    }
+
+    private static boolean containsSurfaceStructure(ChunkAccess c) {
+        for (var entry : c.getAllReferences().entrySet()) {
+            if (!entry.getValue().isEmpty() && isSurfaceStructure(entry.getKey())) return true;
+        }
+        for (var entry : c.getAllStarts().entrySet()) {
+            if (entry.getValue() != null && entry.getValue().isValid() && isSurfaceStructure(entry.getKey())) return true;
+        }
+        return false;
     }
 
     record Proposal(BlockPos target, BlockState after) {}

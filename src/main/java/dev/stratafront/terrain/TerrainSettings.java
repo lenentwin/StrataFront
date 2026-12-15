@@ -20,15 +20,28 @@ public record TerrainSettings(double temperature, double humidity, double erosio
                               Optional<WaterfallSettings> waterfalls, CaveSettings caves, int algorithmVersion) {
     /** Sentinel for legacy worlds/presets created before algorithm_version was recorded. */
     public static final int LEGACY_ALGORITHM_VERSION = 0;
+    /** StrataFront v1 terrain algorithm schema version (1.0.0-pre.5 baseline). */
+    public static final int V1_ALGORITHM_VERSION = 1;
+    /** StrataFront v2 terrain algorithm schema version (topological D8 mountain drainage + v2 features). */
+    public static final int V2_ALGORITHM_VERSION = 2;
     /** Current StrataFront terrain algorithm schema version stamped onto newly created worlds. */
-    public static final int CURRENT_ALGORITHM_VERSION = 1;
+    public static final int CURRENT_ALGORITHM_VERSION = V2_ALGORITHM_VERSION;
 
     private static final Map<String, BiomeKind> BIOMES_BY_KEY = Arrays.stream(BiomeKind.values())
         .collect(Collectors.toUnmodifiableMap(BiomeKind::key, Function.identity()));
     private static final BiomeRule STANDARD = new BiomeRule(1, 1, 1, 0, 0);
     private static final TerrainSettings DEFAULTS = new TerrainSettings(0, 0, 0.55, 2.0, 1700.0 / 1500.0, Map.of(), Landscape.defaults(), 0.85);
-    private static final Codec<Integer> VERSION_CODEC = Codec.INT.validate(value -> value >= 0
-        ? DataResult.success(value) : DataResult.error(() -> "Expected a non-negative algorithm version"));
+    private static final Codec<Integer> VERSION_CODEC = Codec.INT.validate(value -> {
+        if (value < 0) {
+            return DataResult.error(() -> "Expected a non-negative algorithm version, got " + value);
+        }
+        if (value > CURRENT_ALGORITHM_VERSION) {
+            return DataResult.error(() -> "Unsupported StrataFront algorithm_version " + value
+                + " (max supported: v" + CURRENT_ALGORITHM_VERSION
+                + "). Please upgrade StrataFront to load this world.");
+        }
+        return DataResult.success(value);
+    });
     private static final WorldOption[] TOGGLES = Arrays.stream(WorldOption.values())
         .filter(WorldOption::isToggle).toArray(WorldOption[]::new);
     private static final Codec<Map<String, Double>> WORLD_OPTIONS = Codec.unboundedMap(Codec.STRING, FINITE)
@@ -200,6 +213,11 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         return springsEnabled() || gulliesEnabled() || dryStreamsEnabled();
     }
 
+    /** Opt-in water and wind geomorphological traces (fluvial bars, aeolian ripples, coastal notches). */
+    public boolean waterWindTracesEnabled() {
+        return option(WorldOption.WATER_WIND_TRACES) == 1;
+    }
+
     /** Preserve a manual OFF in a preset/world even when the ordinary sparse default is zero. */
     public TerrainSettings withExplicitToggle(WorldOption option, boolean enabled) {
         if (!option.isToggle()) throw new IllegalArgumentException(option.key());
@@ -226,6 +244,14 @@ public record TerrainSettings(double temperature, double humidity, double erosio
 
     public boolean isLegacyAlgorithmVersion() {
         return algorithmVersion == LEGACY_ALGORITHM_VERSION;
+    }
+
+    public boolean isV2OrLater() {
+        return algorithmVersion >= V2_ALGORITHM_VERSION;
+    }
+
+    public boolean isFutureAlgorithmVersion() {
+        return algorithmVersion > CURRENT_ALGORITHM_VERSION;
     }
 
     public TerrainSettings withAlgorithmVersion(int updated) {

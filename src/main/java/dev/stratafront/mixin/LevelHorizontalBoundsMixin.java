@@ -9,12 +9,12 @@ import org.spongepowered.asm.mixin.injection.ModifyConstant;
 /** Keeps horizontal world bounds cleanly within 24-bit packed {@link net.minecraft.core.BlockPos} X/Z range (±8M). */
 @Mixin(Level.class)
 abstract class LevelHorizontalBoundsMixin {
-    @ModifyConstant(method = "isInWorldBoundsHorizontal", constant = @Constant(intValue = 30000000), require = 0)
+    @ModifyConstant(method = "isInWorldBoundsHorizontal", constant = @Constant(intValue = 30000000), require = 2)
     private static int stratafront$clampPositiveBound(int original) {
         return StrataHeightBypass.SAFE_HORIZONTAL_LIMIT;
     }
 
-    @ModifyConstant(method = "isInWorldBoundsHorizontal", constant = @Constant(intValue = -30000000), require = 0)
+    @ModifyConstant(method = "isInWorldBoundsHorizontal", constant = @Constant(intValue = -30000000), require = 2)
     private static int stratafront$clampNegativeBound(int original) {
         return -StrataHeightBypass.SAFE_HORIZONTAL_LIMIT;
     }

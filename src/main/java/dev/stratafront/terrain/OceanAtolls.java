@@ -1,6 +1,8 @@
 package dev.stratafront.terrain;
 
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 
 import static dev.stratafront.terrain.TerrainNoise.*;
 
@@ -8,6 +10,8 @@ import static dev.stratafront.terrain.TerrainNoise.*;
 public final class OceanAtolls {
     private static final int CELL = Island.SIZE / 6;
     private static final int SEA = TerrainEngine.SEA_LEVEL;
+    /** Matches {@code StrataHeightBypass.SAFE_HORIZONTAL_LIMIT} without coupling terrain to Minecraft classes. */
+    private static final long SAFE_HORIZONTAL_LIMIT = 8_000_000L;
 
     private OceanAtolls() {}
 
@@ -39,8 +43,17 @@ public final class OceanAtolls {
     }
 
     static Optional<Hit> locate(TerrainEngine terrain, long seed, int x, int z, int radius) {
+        return locate(terrain, seed, x, z, radius, () -> false);
+    }
+
+    public static Optional<Hit> locate(TerrainEngine terrain, long seed, int x, int z, int radius,
+                                       BooleanSupplier cancelled) {
+        Objects.requireNonNull(cancelled, "cancelled");
         double scale = terrain.settings().effectiveScale();
-        if (radius < 0 || terrain.settings().option(WorldOption.OCEAN_RELIEF) <= 0.001)
+        if (radius < 0 || terrain.settings().option(WorldOption.OCEAN_RELIEF) <= 0.001
+                || terrain.settings().landscape().landFill() >= 0.999)
+            return Optional.empty();
+        if (!boxIntersectsHorizontalLimit(x, z, radius))
             return Optional.empty();
         int gx = (int) Math.floor((x / scale + TerrainEngine.ORIGIN_X) / CELL);
         int gz = (int) Math.floor((z / scale + TerrainEngine.ORIGIN_Z) / CELL);
@@ -51,19 +64,29 @@ public final class OceanAtolls {
             for (int j = gz - ring; j <= gz + ring; j++) {
                 int step = Math.abs(j - gz) == ring ? 1 : 2 * ring;
                 for (int i = gx - ring; i <= gx + ring; i += step) {
+                    if (cancelled.getAsBoolean()) return Optional.empty();
                     Reef r = reef(seed, i, j);
                     if (r == null) continue;
-                    int cx = (int) Math.round((r.x - TerrainEngine.ORIGIN_X) * scale);
-                    int cz = (int) Math.round((r.z - TerrainEngine.ORIGIN_Z) * scale);
-                    double dx = cx - x, dz = cz - z, d2 = dx * dx + dz * dz;
+                    long cxLong = Math.round((r.x - TerrainEngine.ORIGIN_X) * scale);
+                    long czLong = Math.round((r.z - TerrainEngine.ORIGIN_Z) * scale);
+                    if (!withinHorizontalLimit(cxLong, czLong)) continue;
+                    int cx = (int) cxLong;
+                    int cz = (int) czLong;
+                    double dx = (double) cx - x, dz = (double) cz - z, d2 = dx * dx + dz * dz;
                     if (d2 > limit || terrain.inlandAt(cx, cz) > -0.20) continue;
                     var lagoon = terrain.sample(cx, cz);
                     if (!lagoon.seaWater() || lagoon.height() > SEA - 10) continue;
                     int shallow = 0, highest = Integer.MIN_VALUE;
                     for (int k = 0; k < 12; k++) {
                         double a = k * Math.PI / 6;
-                        int px = cx + (int) Math.round(Math.cos(a) * r.radius * scale);
-                        int pz = cz + (int) Math.round(Math.sin(a) * r.radius * scale);
+                        long pxLong = (long) cx + Math.round(Math.cos(a) * r.radius * scale);
+                        long pzLong = (long) cz + Math.round(Math.sin(a) * r.radius * scale);
+                        if (!withinHorizontalLimit(pxLong, pzLong)) {
+                            shallow = 0;
+                            break;
+                        }
+                        int px = (int) pxLong;
+                        int pz = (int) pzLong;
                         var rim = terrain.sample(px, pz);
                         if (rim.height() >= SEA - 8 && rim.height() <= SEA + 3
                                 && rim.height() >= lagoon.height() + 8 && !rim.river() && !rim.lake()) {
@@ -79,5 +102,15 @@ public final class OceanAtolls {
             }
         }
         return Optional.ofNullable(best);
+    }
+
+    private static boolean withinHorizontalLimit(long x, long z) {
+        return x > -SAFE_HORIZONTAL_LIMIT && x < SAFE_HORIZONTAL_LIMIT
+            && z > -SAFE_HORIZONTAL_LIMIT && z < SAFE_HORIZONTAL_LIMIT;
+    }
+
+    private static boolean boxIntersectsHorizontalLimit(int ox, int oz, long reach) {
+        return (long) ox - reach < SAFE_HORIZONTAL_LIMIT && (long) ox + reach > -SAFE_HORIZONTAL_LIMIT
+            && (long) oz - reach < SAFE_HORIZONTAL_LIMIT && (long) oz + reach > -SAFE_HORIZONTAL_LIMIT;
     }
 }

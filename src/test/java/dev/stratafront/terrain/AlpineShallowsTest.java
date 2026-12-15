@@ -14,7 +14,8 @@ final class AlpineShallowsTest {
     private static final List<Site> SITES = sites();
 
     private static List<Site> sites() {
-        var terrain = new TerrainEngine(42L, TerrainSettings.defaults());
+        var terrain = new TerrainEngine(42L, TerrainSettings.defaults()
+            .withAlgorithmVersion(TerrainSettings.V1_ALGORITHM_VERSION));
         return List.of(MountainWaterfalls.siteAtCell(terrain, 42L, 4, 1),
             MountainWaterfalls.siteAtCell(terrain, 42L, 6, -8),
             MountainWaterfalls.siteAtCell(terrain, 42L, 2, 8));

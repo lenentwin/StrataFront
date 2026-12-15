@@ -166,7 +166,8 @@ public enum WorldOption {
     GULLIES_SCALE(1),
     DRY_STREAMS_ENABLED(0),
     DRY_STREAMS_FREQUENCY(1),
-    DRY_STREAMS_SCALE(1);
+    DRY_STREAMS_SCALE(1),
+    WATER_WIND_TRACES(0);
 
     private final String key = name().toLowerCase(Locale.ROOT);
     private final double defaultValue;
@@ -199,7 +200,7 @@ public enum WorldOption {
             || this == WOODLAND_MIX || this == WOODLAND_BIOMES || this == NATURAL_MEADOWS
             || this == DRY_HOLLOWS || this == JUNGLE_SOIL || this == JUNGLE_FERNS
             || this == LOCAL_BOULDERS || this == SPRINGS_ENABLED || this == GULLIES_ENABLED
-            || this == DRY_STREAMS_ENABLED;
+            || this == DRY_STREAMS_ENABLED || this == WATER_WIND_TRACES;
     }
 
     public boolean accepts(double value) {

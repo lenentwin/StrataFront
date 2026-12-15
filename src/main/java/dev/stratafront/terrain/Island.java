@@ -204,7 +204,8 @@ final class Island {
         // Precompute continent-scale eroded mountain geomorphology (Stream-Power + Thermal + Glacial Cirques)
         if (mountains > 0.001) {
             this.mountainField = new MountainErosionField(
-                seed, originX, originZ, erosion, peakShape, scale, this::sampleTectonicUplift);
+                seed, originX, originZ, erosion, peakShape, scale, this::sampleTectonicUplift,
+                settings.isV2OrLater());
         } else {
             this.mountainField = null;
         }

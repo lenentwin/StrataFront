@@ -242,13 +242,13 @@ public final class StrataGenerator extends ChunkGenerator {
             StructureStart start = entry.getValue();
             if (!start.isValid() || structure.step() != GenerationStep.Decoration.SURFACE_STRUCTURES) continue;
             Identifier id = structureRegistry.getKey(structure);
-            String path = id == null ? "" : id.getPath();
-            if (path.equals("monument")) {
+            if (StructurePlacementRules.isVanillaOceanMonument(id)) {
                 groundOceanMonument(terrain, start);
                 continue;
             }
-            if (StructurePlacementRules.isExemptSurfaceStructure(path)) continue;
-            if (!fitsSurfaceTerrain(terrain, start, path)) {
+            if (!StructurePlacementRules.shouldFilterSurfaceTerrain(id)) continue;
+            if (StructurePlacementRules.isExemptSurfaceStructure(id)) continue;
+            if (!fitsSurfaceTerrain(terrain, start, id)) {
                 if (rejected == null) rejected = new ArrayList<>(2);
                 rejected.add(structure);
             }
@@ -367,17 +367,19 @@ public final class StrataGenerator extends ChunkGenerator {
      * Rejects surface structures (mansions, pillager outposts/tents, abandoned camps, villages, temples, ruined portals)
      * that would spawn on open water (rivers/lakes/oceans), buried inside a mountain/hillside, or hanging off a steep cliff.
      */
-    static boolean fitsSurfaceTerrain(TerrainEngine terrain, StructureStart start, String path) {
+    static boolean fitsSurfaceTerrain(TerrainEngine terrain, StructureStart start, Identifier id) {
         BoundingBox box = start.getBoundingBox();
         int cx = (box.minX() + box.maxX()) / 2;
         int cz = (box.minZ() + box.maxZ()) / 2;
         TerrainEngine.Column centerCol = terrain.sample(cx, cz);
 
-        boolean isVillage = path.startsWith("village");
-        boolean isIgloo = path.equals("igloo");
-        boolean isSwampHut = path.equals("swamp_hut");
-        boolean isPortal = path.startsWith("ruined_portal");
-        boolean isTrailRuins = path.equals("trail_ruins");
+        boolean vanilla = StructurePlacementRules.isVanillaStructure(id);
+        String path = id == null ? "" : id.getPath();
+        boolean isVillage = vanilla && path.startsWith("village");
+        boolean isIgloo = vanilla && path.equals("igloo");
+        boolean isSwampHut = vanilla && path.equals("swamp_hut");
+        boolean isPortal = vanilla && path.startsWith("ruined_portal");
+        boolean isTrailRuins = vanilla && path.equals("trail_ruins");
         List<StructurePiece> pieces = start.getPieces();
         if (pieces.isEmpty()) return true;
 
@@ -429,7 +431,7 @@ public final class StrataGenerator extends ChunkGenerator {
             return buildings == 0 || badBuildings * 4 <= buildings;
         }
 
-        StructurePlacementRules.SurfaceLimits limits = StructurePlacementRules.surfaceLimits(path);
+        StructurePlacementRules.SurfaceLimits limits = StructurePlacementRules.surfaceLimits(id);
         int maxAllowedBury = limits.maxBury();
         int maxAllowedDrop = limits.maxDrop();
         int maxAllowedRelief = limits.maxRelief();
@@ -700,11 +702,36 @@ public final class StrataGenerator extends ChunkGenerator {
         NaturalSpawner.spawnMobsForChunkGeneration(region, at, center, random);
     }
 
-    private static final class VanillaDecoration {
+    static final class VanillaDecoration {
         private final ConcurrentHashMap<Holder<Biome>, BiomeGenerationSettings> cache = new ConcurrentHashMap<>();
 
         BiomeGenerationSettings get(Holder<Biome> biome) {
             return cache.computeIfAbsent(biome, VanillaDecoration::filter);
+        }
+
+        /**
+         * Matches only full vanilla {@code minecraft:*} placed-feature identifiers replaced by
+         * StrataFront's own river/lake/meadow/spring passes; third-party namespaces with the
+         * same path (e.g. {@code othermod:spring_water}) are preserved.
+         */
+        static boolean isExcludedVanillaPlacedFeature(Identifier id) {
+            if (id == null || !Identifier.DEFAULT_NAMESPACE.equals(id.getNamespace())) return false;
+            return switch (id.getPath()) {
+                case "patch_waterlily", "lake_lava_surface", "lake_lava_underground",
+                     "spring_lava", "spring_lava_frozen", "spring_water",
+                     "flower_plain", "flower_meadow", "patch_sunflower" -> true;
+                default -> false;
+            };
+        }
+
+        /**
+         * Explicit tree-filtering policy: replace inline/anonymous and vanilla ({@code minecraft:*})
+         * tree features with {@link ForestDecorator}, while preserving explicitly namespaced
+         * third-party mod features so foreign biomes keep their modded trees.
+         */
+        static boolean shouldStripTreeFeature(Optional<Identifier> placedId, boolean containsVanillaTree) {
+            if (!containsVanillaTree) return false;
+            return placedId.isEmpty() || Identifier.DEFAULT_NAMESPACE.equals(placedId.get().getNamespace());
         }
 
         private static BiomeGenerationSettings filter(Holder<Biome> biome) {
@@ -712,13 +739,11 @@ public final class StrataGenerator extends ChunkGenerator {
             var steps = biome.value().getGenerationSettings().features();
             for (int i = 0; i < steps.size(); i++) {
                 for (var placed : steps.get(i)) {
-                    if (placed.unwrapKey().map(key -> switch (key.identifier().getPath()) {
-                        case "patch_waterlily", "lake_lava_surface", "lake_lava_underground", "spring_lava", "spring_lava_frozen", "spring_water", "flower_plain", "flower_meadow", "patch_sunflower" -> true;
-                        default -> false;
-                    }).orElse(false)) continue;
+                    Optional<Identifier> placedId = placed.unwrapKey().map(ResourceKey::identifier);
+                    if (placedId.filter(VanillaDecoration::isExcludedVanillaPlacedFeature).isPresent()) continue;
                     boolean hasTree = placed.value().getFeatures().anyMatch(feature ->
                         feature.value() instanceof TreeFeature || feature.value() instanceof FallenTreeFeature);
-                    if (!hasTree) builder.addFeature(i, placed);
+                    if (!shouldStripTreeFeature(placedId, hasTree)) builder.addFeature(i, placed);
                 }
             }
             return builder.build();

@@ -13,13 +13,13 @@
 ## Highlights
 
 - **Continental Geology & Mountain Relief** — Macro-continent islands with folded geological rock strata, hardness-aware erosion, strata-matched ore variants, craggy domain-warped ridges, glacial cirques, and **2–3 tectonic mountain rifts** per range.
-- **Custom Geo-Biomes & Coastlines** — Eight datapack biomes (`Bryce Hoodoos`, `Desert Oasis`, `Sea Cliffs`, `Canadian Shield`, `Tsingy Spires`, `Volcanic Caldera`, `White Cliffs`, `Yosemite Valley`) alongside vanilla Overworld biomes, plus coastal sea arches, caves, and sea stacks.
-- **Watershed Hydrology & Alpine Waterfalls** — Monotonic drainage networks with configurable river width (up to 1500 blocks) and length, headwater source lakes, smooth 8-level sloped rivers with adapted boat physics, underground cave rivers with karst columns, and self-contained **100–650 block** alpine lake-to-lake waterfalls.
+- **Custom Geo-Biomes & Coastlines** — Twelve custom biomes: 8 surface geo-biomes (`Bryce Hoodoos`, `Desert Oasis`, `Sea Cliffs`, `Canadian Shield`, `Tsingy Spires`, `Volcanic Caldera`, `White Cliffs`, `Yosemite Valley`), 2 Shield woodland overlays (`Alder Carr`, `Larch Woodland`), and 2 deep cave biomes (`Wet Caves`, `Dry Caves`), alongside vanilla Overworld biomes, coastal sea arches, caves, and sea stacks.
+- **Watershed Hydrology, Microgeomorphology & Alpine Waterfalls** — Monotonic drainage networks with configurable river width (up to 1500 blocks) and length, headwater source lakes, smooth 8-level sloped rivers with adapted boat physics, underground cave rivers with karst columns, self-contained **100–650 block** alpine lake-to-lake waterfalls, and eye-level **Microgeomorphology** (natural hillside springs with rills and willow ponds, slope-guided branching erosion gullies, and meandering ephemeral dry streams).
 - **Analytical Tectonic Caves** — Column-analytical `O(1)` underground geology featuring karst galleries, mountain rifts, high-altitude glacial caverns, breakdown chambers with underground lakes, vadose shafts, lava tubes, sea caves, deep mantle caverns, and multi-block speleothems.
 - **Procedural Forests & Sized Wood** — 12 tree species × 30 procedural forms × 5 maturity tiers with terrain-hugging roots, sparse snow-only alpine spruces, sapling & village integration, fallen trunks with tapered multi-size stumps, and **`1.5×` / `1.25×` / `0.75×` / `0.5×`** wood blocks (logs, auto-connecting branches, slabs, stairs, vertical bark slabs) with custom selection/collision support.
 - **Alpine Meadows, Camps & Ambient Clutter** — Grassy alpine pocket meadows on rocky mountains, Highland Pocket Camps with alpine ponds and vanilla biome tents, stepped rock-slab terraces, mossy boulders, mushrooms, pebbles, reeds, and granular sand drifts.
-- **Live World Atlas Editor** — Configure ~200 terrain, climate, river, cave, ore, and biome parameters live on a pan/zoom map during world creation, search settings in English or Russian, choose from 8 built-in presets, or save/rename/duplicate/delete your own in `config/stratafront_wgo-presets.json` (with automatic `.bak` recovery).
-- **Quality of Life & Performance** — Terrain-graded vanilla structures, grounded Ocean Monuments, and instant recipe-book unlocks on ingredient pickup (all 874 recipes).
+- **Live World Atlas & Quick Presets** — **StrataFront** is preselected on Create New World alongside 6 ready-made presets directly on the Game and World tabs (7 built-in presets total), or click **Customize** to open the live pan/zoom **Atlas** (~200 parameters, EN/RU search, A/B split compare, subsurface section preview, and custom preset library in `config/stratafront_wgo-presets.json` with automatic `.bak` recovery).
+- **Quality of Life, Versioning & Safety** — Terrain-graded vanilla structures, grounded Ocean Monuments, instant recipe-book unlocks on ingredient pickup (all 874 recipes), versioned world generation (`v1` preserved bit-exact, `v2` current, unknown future versions rejected before modifying chunks), and operator-gated async `/strata locate` commands.
 
 ---
 
@@ -35,16 +35,16 @@
 ## Installation & Usage
 
 1. Place `stratafront_wgo-<version>.jar` (from `build/libs` or Releases) and **Fabric API** into the `mods/` folder of your Fabric `26.3` profile.
-2. Open **Create New World → World**, set your seed, and select the **Stratafront** world type.
+2. Open **Create New World** — **StrataFront** is already selected by default, with a preset cycler on the **Game** tab and all 6 ready-made presets on the **World** tab (`Chill`, `Small World`, `Extended 2K`, `Gigaphilia 4K`, `Extreme Hills`, `Infinite Plains`).
 3. Create the world directly, or click **Customize** to open the **Atlas**:
    - Drag with the left mouse button to pan and scroll to zoom.
    - Click on any biome to inspect or tune its parameters.
-   - Pick a built-in preset (`StrataFront`, `Chill`, `Small World`, `Extended 2K`, `Gigaphilia 4K`, `Extreme Hills`, `Infinite Plains`) or enter custom values and click **Apply**.
+   - Pick any of the 7 built-in presets (`StrataFront`, `Chill`, `Small World`, `Extended 2K`, `Gigaphilia 4K`, `Extreme Hills`, `Infinite Plains`) or enter custom values and click **Apply**.
 4. Save custom presets via **World Presets → My Presets → Save** (`config/stratafront_wgo-presets.json`). Saved presets and SF2 codes include world height. Older presets and SF1 codes keep your current height. Set the seed separately.
 
-### Living World effects
+### Living World effects & Active Preset Defaults
 
-When you select the **StrataFront** world type, **Living World effects** is already checked. New worlds use the full base StrataFront settings (1792 blocks high) with exactly seven options enabled: scenic detail, alpine shallows, edge crowns, waterfall strata, natural tree silhouettes, alder and larch, and their Canadian Shield biomes. This works without opening the Atlas, including new server worlds with `level-type=stratafront_wgo:overworld`. Vanilla worlds, Tree Studio and existing saves are unchanged.
+The default `overworld.json` preset starts at 1792 blocks tall (`Y -64..1727`) with **Living World effects** enabled (all 7 toggles: scenic detail, alpine shallows, edge crowns, waterfall strata, natural tree silhouettes, alder & larch, and Canadian Shield woodland biomes) plus taller mountains, cave biomes, microgeomorphology (springs, erosion gullies, dry streams), dry hollows, jungle floor/ferns, local boulders, natural meadows, wind & rainfall (`0.75`), and fjords (`0.65`). Minimal/legacy fallback configs (`TerrainSettings.defaults()`) keep conservative defaults (`0` for fjords, wind & rainfall, and optional microgeomorphology) so old worlds are unaffected. This works without opening the Atlas, including new dedicated server worlds with `level-type=stratafront_wgo:overworld`. Vanilla worlds, Tree Studio, and existing saves are unchanged.
 
 The checkbox at the top of **World presets** stays as set when you pick a built-in or custom preset. Uncheck it to restore that preset’s original seven values and edit them individually. Other edits stay intact. The checkbox never changes height, seed, spawn settings or biome weights. For example, a zero Canadian Shield weight still prevents its woodlands.
 
@@ -77,10 +77,14 @@ In the Atlas, open **Climate → Wind and rainfall**. The default `0` keeps the 
 
 Use **Fjord frequency** to control the chance of surveying each island for a mountainous coastal outlet. Try `1` at scale 0.25 or higher with land fill set to zero. On seed `42`, look near X=364, Z=3451. The default is `0`.
 
-## Compatibility
+## Compatibility & Companion Mods
 
 - **Incompatible with other global Overworld terrain/biome overhauls:** Tectonic, Terralith, JJThunder To The Max, Biomes O' Plenty, TerraBlender, TerraForged / ReTerraForged, William Wythers' Overhauled Overworld (WWOO), and similar Overworld generators.
-- **Third-party optimization/visual mods:** Tested independently by pack/profile maintainers; verify combinations on a backup copy of your world.
+- **Recommended companion mods** (listed link-free in the in-game welcome screen):
+  - *Performance & LODs:* Voxy, Distant Horizons, SeedGen Vulkanite, Chunky, C2ME, ScalableLux, Lithium.
+  - *Immersion & Audio:* Do a Barrel Roll, Dynamic Surroundings, AmbientSounds, Presence Footsteps, Sound Physics Remastered.
+- **World bounds & coexistence:** StrataFront extends packed `BlockPos` Y to 16 bits (`±8,000,000` X/Z) to support tall world tiers (up to 6144 blocks). Always back up worlds before adding or removing world-height/optimization mods.
+- **Commands:** `/strata info` is read-only; `/strata locate ...` runs asynchronously off the server tick and requires operator permissions (`LEVEL_GAMEMASTERS`). `/treestudio` is restricted to operators inside dedicated `Tree Studio` worlds.
 
 ---
 
@@ -89,7 +93,9 @@ Use **Fjord frequency** to control the chance of surveying each island for a mou
 - [Project Overview & Architecture (RU)](docs/PROJECT_OVERVIEW.md)
 - [Geomorphology, Settings & Coordinates (RU)](docs/geomorphology-0.5.md)
 - [Tectonic Caves, Waterfalls & World Bounds (RU)](docs/tectonic-0.6.md)
-- [Updating Existing Worlds (RU)](docs/UPDATING.ru.md)
+- [Vertical Cave Biomes (RU)](docs/VERTICAL_BIOMES.md)
+- [Updating Existing Worlds & Algorithm Versions (RU)](docs/UPDATING.ru.md)
+- [Resource Provenance Registry (RU)](docs/RESOURCE_PROVENANCE.md)
 - [Bug Report Template (RU)](docs/BUG_REPORT.ru.md)
 
 ---

@@ -3,13 +3,16 @@ package dev.stratafront.client;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.stratafront.Stratafront;
 import dev.stratafront.terrain.TerrainSettings;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -45,6 +48,19 @@ final class CreateWorldPresetsTest {
         // Customized terrain parameters return null (displayed as Custom)
         TerrainSettings modified = AtlasParameter.MOUNTAINS.write(AtlasPreset.STRATAFRONT.settings(), null, 999);
         assertNull(CreateWorldPresets.detectPreset(modified, AtlasPreset.STRATAFRONT.heightTier()));
+    }
+
+    @Test
+    void heightTierDimensionLookupRequiresStratafrontNamespace() {
+        assertEquals(Optional.of(AtlasHeightTier.STANDARD),
+            AtlasHeightTier.fromDimensionId(Stratafront.id("overworld")));
+        assertEquals(Optional.of(AtlasHeightTier.OLYMPUS_6K),
+            AtlasHeightTier.fromDimensionId(Stratafront.id("overworld_olympus")));
+        assertTrue(AtlasHeightTier.fromDimensionId(Identifier.withDefaultNamespace("overworld")).isEmpty(),
+            "minecraft:overworld must not match StrataFront preset tier");
+        assertTrue(AtlasHeightTier.fromDimensionId(Identifier.fromNamespaceAndPath("othermod", "overworld_olympus")).isEmpty(),
+            "Third-party namespace with colliding path must not match StrataFront preset tier");
+        assertTrue(AtlasHeightTier.fromDimensionId(null).isEmpty());
     }
 
     @Test

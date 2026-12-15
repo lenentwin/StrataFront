@@ -146,7 +146,7 @@ public final class StratafrontClient implements ClientModInitializer {
             for (int pass = 0; pass < 2; pass++) {
                 gameRenderer.update(DeltaTracker.ONE);
                 gameRenderer.extract(DeltaTracker.ONE, true);
-                gameRenderer.renderLevel();
+                gameRenderer.renderLevel(DeltaTracker.ONE);
             }
 
             Screenshot.grab(mc.gameDirectory, "panorama_" + face + ".png", target, CAPTURE_DOWNSCALE, msg -> {});

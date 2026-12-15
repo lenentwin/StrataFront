@@ -42,7 +42,7 @@ public final class WoodParts {
         register(MANGROVE, "mangrove", Blocks.STRIPPED_MANGROVE_LOG, Blocks.MANGROVE_WOOD, Blocks.MANGROVE_SLAB, Blocks.MANGROVE_STAIRS);
         register(CHERRY, "cherry", Blocks.STRIPPED_CHERRY_LOG, Blocks.CHERRY_WOOD, Blocks.CHERRY_SLAB, Blocks.CHERRY_STAIRS);
         register(PALE_OAK, "pale_oak", Blocks.STRIPPED_PALE_OAK_LOG, Blocks.PALE_OAK_WOOD, Blocks.PALE_OAK_SLAB, Blocks.PALE_OAK_STAIRS);
-        register(POPLAR, "poplar", Blocks.STRIPPED_POPLAR_LOG, Blocks.POPLAR_WOOD, Blocks.POPLAR_SLAB, Blocks.POPLAR_STAIRS);
+        alias(POPLAR, BIRCH);
         alias(AZALEA, OAK);
         alias(ALDER, DARK_OAK);
         alias(LARCH, SPRUCE);

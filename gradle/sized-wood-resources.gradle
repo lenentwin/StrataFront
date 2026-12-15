@@ -18,7 +18,7 @@ tasks.register('generateSizedWoodResources') {
         def species = [
             oak: 'дуба', birch: 'берёзы', spruce: 'ели', jungle: 'тропического дерева',
             acacia: 'акации', dark_oak: 'тёмного дуба', mangrove: 'мангрового дерева',
-            cherry: 'вишни', pale_oak: 'бледного дуба', poplar: 'тополя'
+            cherry: 'вишни', pale_oak: 'бледного дуба'
         ]
         def widths = [
             '15':  [1.50, 6, ['PBP'], 1],  '125': [1.25, 5, ['BP'],      1],

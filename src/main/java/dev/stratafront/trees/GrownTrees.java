@@ -16,8 +16,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.grower.TreeGrower;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
-import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
 import net.minecraft.world.level.levelgen.feature.TreeFeature;
+import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
 import net.minecraft.world.level.levelgen.feature.treedecorators.TreeDecorator;
 
 public final class GrownTrees {
@@ -27,14 +28,14 @@ public final class GrownTrees {
         Map.entry(TreeGrower.SPRUCE, TreeShapes.Wood.SPRUCE), Map.entry(TreeGrower.JUNGLE, TreeShapes.Wood.JUNGLE),
         Map.entry(TreeGrower.ACACIA, TreeShapes.Wood.ACACIA), Map.entry(TreeGrower.DARK_OAK, TreeShapes.Wood.DARK_OAK),
         Map.entry(TreeGrower.MANGROVE, TreeShapes.Wood.MANGROVE), Map.entry(TreeGrower.CHERRY, TreeShapes.Wood.CHERRY),
-        Map.entry(TreeGrower.PALE_OAK, TreeShapes.Wood.PALE_OAK), Map.entry(TreeGrower.POPLAR, TreeShapes.Wood.POPLAR),
+        Map.entry(TreeGrower.PALE_OAK, TreeShapes.Wood.PALE_OAK),
         Map.entry(TreeGrower.AZALEA, TreeShapes.Wood.AZALEA));
 
     private record Placement(BlockPos position, BlockState before, BlockState after, TreeShapes.Material material) { }
 
     private GrownTrees() { }
 
-    public static Boolean place(TreeGrower grower, boolean mega, Feature vanillaFeature, ServerLevel level,
+    public static Boolean place(TreeGrower grower, boolean mega, ConfiguredFeature<?, ?> vanillaFeature, ServerLevel level,
                                 ChunkGenerator generator, RandomSource random, BlockPos origin) {
         TreeShapes.Wood wood = WOODS.get(grower);
         if (wood == null || !(generator instanceof StrataGenerator)) {
@@ -44,7 +45,7 @@ public final class GrownTrees {
         TreeShapes.Site site = ForestDecorator.site(biome);
         int variant = random.nextInt(TreeShapes.VARIANTS);
         int rotation = random.nextInt(4);
-        int foliage = foliage(wood, vanillaFeature, level, origin, random);
+        int foliage = wood == TreeShapes.Wood.POPLAR ? random.nextInt(3) : 0;
         long floweringSeed = wood == TreeShapes.Wood.AZALEA ? random.nextLong() : 0;
         TreeShapes.Size[] sizes = TreeShapes.Size.values();
         int preferred = mega ? sizes.length - 1 : Math.min(sizes.length - 1, (random.nextInt(5) + random.nextInt(5) + 1) / 2);
@@ -64,8 +65,8 @@ public final class GrownTrees {
                     level.setBlock(below, Blocks.ROOTED_DIRT.defaultBlockState(), PLACEMENT_FLAGS);
                 }
             }
-            if (vanillaFeature instanceof TreeFeature tree) {
-                decorate(level, origin, tree.decorators(), random, placed);
+            if (vanillaFeature != null && vanillaFeature.config() instanceof TreeConfiguration tree) {
+                decorate(level, origin, tree.decorators, random, placed);
             }
             return true;
         }
@@ -77,7 +78,7 @@ public final class GrownTrees {
      * and abandoned camp trees) inside StrataFront worlds with custom procedural StrataFront trees.
      * Returns null when the wood species is unrecognized so non-vanilla/modded trees fall through untouched.
      */
-    public static Boolean placeWorldGen(TreeFeature feature, WorldGenLevel level, ChunkGenerator generator,
+    public static Boolean placeWorldGen(TreeConfiguration config, WorldGenLevel level, ChunkGenerator generator,
                                         RandomSource random, BlockPos origin) {
         if (!(generator instanceof StrataGenerator)) return null;
         if (level.isOutsideBuildHeight(origin.getY()) || !level.ensureCanWrite(origin)) return false;
@@ -87,8 +88,8 @@ public final class GrownTrees {
             return false;
         }
 
-        BlockState trunkState = feature.trunkProvider().value().getState(level, random, origin);
-        BlockState foliageState = feature.foliageProvider().value().getState(level, random, origin);
+        BlockState trunkState = config.trunkProvider.getState(level, random, origin);
+        BlockState foliageState = config.foliageProvider.getState(level, random, origin);
         TreeShapes.Wood wood = detectWood(trunkState, foliageState);
         if (wood == null) return null;
 
@@ -96,7 +97,7 @@ public final class GrownTrees {
         TreeShapes.Site site = ForestDecorator.site(biome);
         int variant = random.nextInt(TreeShapes.VARIANTS);
         int rotation = random.nextInt(4);
-        int foliage = foliage(wood, feature, level, origin, random);
+        int foliage = wood == TreeShapes.Wood.POPLAR ? random.nextInt(3) : 0;
         long floweringSeed = wood == TreeShapes.Wood.AZALEA ? random.nextLong() : 0L;
 
         // Compact-to-medium sizes look natural in villages & camps without clipping nearby roofs.
@@ -120,7 +121,7 @@ public final class GrownTrees {
                     level.setBlock(origin.below(), Blocks.ROOTED_DIRT.defaultBlockState(), PLACEMENT_FLAGS);
                 }
             }
-            decorateWorldGen(level, feature.decorators(), random, placed);
+            decorateWorldGen(level, config.decorators, random, placed);
             return true;
         }
         return false;
@@ -128,8 +129,6 @@ public final class GrownTrees {
 
     private static TreeShapes.Wood detectWood(BlockState trunk, BlockState foliage) {
         if (foliage.is(Blocks.AZALEA_LEAVES) || foliage.is(Blocks.FLOWERING_AZALEA_LEAVES)) return TreeShapes.Wood.AZALEA;
-        if (foliage.is(Blocks.ORANGE_POPLAR_LEAVES) || foliage.is(Blocks.RED_POPLAR_LEAVES)
-            || foliage.is(Blocks.YELLOW_POPLAR_LEAVES) || trunk.is(Blocks.POPLAR_LOG)) return TreeShapes.Wood.POPLAR;
         if (trunk.is(Blocks.OAK_LOG) || foliage.is(Blocks.OAK_LEAVES)) return TreeShapes.Wood.OAK;
         if (trunk.is(Blocks.BIRCH_LOG) || foliage.is(Blocks.BIRCH_LEAVES)) return TreeShapes.Wood.BIRCH;
         if (trunk.is(Blocks.SPRUCE_LOG) || foliage.is(Blocks.SPRUCE_LEAVES)) return TreeShapes.Wood.SPRUCE;
@@ -299,18 +298,6 @@ public final class GrownTrees {
             }
         }
         return true;
-    }
-
-    private static int foliage(TreeShapes.Wood wood, Feature feature, WorldGenLevel level, BlockPos origin,
-                               RandomSource random) {
-        if (wood != TreeShapes.Wood.POPLAR) return 0;
-        if (feature instanceof TreeFeature tree) {
-            BlockState leaves = tree.foliageProvider().value().getState(level, random, origin);
-            if (leaves.is(Blocks.RED_POPLAR_LEAVES)) return 1;
-            if (leaves.is(Blocks.YELLOW_POPLAR_LEAVES)) return 2;
-            if (leaves.is(Blocks.ORANGE_POPLAR_LEAVES)) return 0;
-        }
-        return random.nextInt(3);
     }
 
     private static void decorate(ServerLevel level, BlockPos origin, List<TreeDecorator> decorators, RandomSource random,

@@ -19,7 +19,6 @@ import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.StandingSignBlock;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.entity.SignText;
-import net.minecraft.world.level.block.entity.SignTextSlot;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
@@ -635,9 +634,9 @@ public final class BiomeShowcaseArena {
         BlockPos pos = new BlockPos(x, y, z);
         level.setBlock(pos, Blocks.OAK_SIGN.defaultBlockState().setValue(StandingSignBlock.ROTATION, 8), FLAGS);
         if (level.getBlockEntity(pos) instanceof SignBlockEntity sign) {
-            List<Component> lines = List.of(
-                Component.literal(line1), Component.literal(line2), Component.empty(), Component.empty());
-            sign.setText(new SignText(lines, lines, DyeColor.BLACK, true), SignTextSlot.FRONT);
+            Component[] lines = new Component[] {
+                Component.literal(line1), Component.literal(line2), Component.empty(), Component.empty() };
+            sign.setText(new SignText(lines, lines, DyeColor.BLACK, true), true);
             sign.setChanged();
         }
     }

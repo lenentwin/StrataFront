@@ -3,36 +3,19 @@
   "downfall": 0.95,
   "has_precipitation": false,
   "attributes": {
-    "minecraft:visual/sky_color": "#78a7ff",
-    "minecraft:gameplay/natural_mob_spawns": {
-      "modifier": "overlay",
-      "argument": {
-        "spawn_costs": {},
-        "spawns_by_category": {
-          "ambient": [
-            { "type": "minecraft:bat", "count": 5, "weight": 10 }
-          ],
-          "underground_water_creature": [
-            { "type": "minecraft:glow_squid", "count": 3, "weight": 10 }
-          ],
-          "monster": [
-            { "type": "minecraft:zombie", "count": 3, "weight": 75 },
-            { "type": "minecraft:skeleton", "count": 3, "weight": 45 },
-            { "type": "minecraft:spider", "count": 2, "weight": 45 },
-            { "type": "minecraft:creeper", "count": 2, "weight": 35 },
-            { "type": "minecraft:enderman", "count": 1, "weight": 5 },
-            { "type": "minecraft:witch", "count": 1, "weight": 2 }
-          ]
-        }
-      }
-    }
+    "minecraft:visual/sky_color": "#78a7ff"
   },
   "effects": {
     "water_color": "#287f83"
   },
   "carvers": [],
   "features": [
-    [], [], [], [], [], [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
     [
       "minecraft:ore_coal_upper",
       "minecraft:ore_coal_lower",
@@ -51,5 +34,62 @@
       "minecraft:ore_lapis_buried",
       "minecraft:ore_copper"
     ]
-  ]
+  ],
+  "spawn_costs": {},
+  "spawners": {
+    "ambient": [
+      {
+        "type": "minecraft:bat",
+        "weight": 10,
+        "minCount": 2,
+        "maxCount": 5
+      }
+    ],
+    "underground_water_creature": [
+      {
+        "type": "minecraft:glow_squid",
+        "weight": 10,
+        "minCount": 1,
+        "maxCount": 3
+      }
+    ],
+    "monster": [
+      {
+        "type": "minecraft:zombie",
+        "weight": 75,
+        "minCount": 1,
+        "maxCount": 3
+      },
+      {
+        "type": "minecraft:skeleton",
+        "weight": 45,
+        "minCount": 1,
+        "maxCount": 3
+      },
+      {
+        "type": "minecraft:spider",
+        "weight": 45,
+        "minCount": 2,
+        "maxCount": 2
+      },
+      {
+        "type": "minecraft:creeper",
+        "weight": 35,
+        "minCount": 2,
+        "maxCount": 2
+      },
+      {
+        "type": "minecraft:enderman",
+        "weight": 5,
+        "minCount": 1,
+        "maxCount": 1
+      },
+      {
+        "type": "minecraft:witch",
+        "weight": 2,
+        "minCount": 1,
+        "maxCount": 1
+      }
+    ]
+  }
 }

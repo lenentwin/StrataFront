@@ -1,5 +1,6 @@
 package dev.stratafront.wetland;
 
+import com.mojang.serialization.MapCodec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -14,7 +15,6 @@ import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.ScheduledTickAccess;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.BonemealSource;
 import net.minecraft.world.level.block.BonemealableBlock;
 import net.minecraft.world.level.block.SimpleWaterloggedBlock;
 import net.minecraft.world.level.block.VegetationBlock;
@@ -28,6 +28,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 final class ReedBlock extends VegetationBlock implements SimpleWaterloggedBlock, BonemealableBlock {
+    static final MapCodec<ReedBlock> CODEC = simpleCodec(ReedBlock::new);
     static final int MAX_COUNT = 4;
     static final int STYLE_COUNT = 12; // 3 layout variants * 4 Y rotations (0, 90, 180, 270)
     static final IntegerProperty PART = IntegerProperty.create("part", 0, 2);
@@ -44,6 +45,11 @@ final class ReedBlock extends VegetationBlock implements SimpleWaterloggedBlock,
             .setValue(PART, 0)
             .setValue(COUNT, 1)
             .setValue(STYLE, 0));
+    }
+
+    @Override
+    protected MapCodec<? extends VegetationBlock> codec() {
+        return CODEC;
     }
 
     @Override
@@ -172,19 +178,19 @@ final class ReedBlock extends VegetationBlock implements SimpleWaterloggedBlock,
     }
 
     @Override
-    public boolean isValidBonemealTarget(LevelReader level, BlockPos pos, BlockState state, BonemealSource source) {
+    public boolean isValidBonemealTarget(LevelReader level, BlockPos pos, BlockState state) {
         BlockState root = level.getBlockState(pos.below(state.getValue(PART)));
         return root.is(this) && root.getValue(PART) == 0
             && (root.getValue(BlockStateProperties.AGE_2) < 2 || root.getValue(COUNT) < MAX_COUNT);
     }
 
     @Override
-    public boolean isBonemealSuccess(Level level, RandomSource random, BlockPos pos, BlockState state, BonemealSource source) {
+    public boolean isBonemealSuccess(Level level, RandomSource random, BlockPos pos, BlockState state) {
         return true;
     }
 
     @Override
-    public void performBonemeal(ServerLevel level, RandomSource random, BlockPos pos, BlockState state, BonemealSource source) {
+    public void performBonemeal(ServerLevel level, RandomSource random, BlockPos pos, BlockState state) {
         BlockPos root = pos.below(state.getValue(PART));
         BlockState rootState = level.getBlockState(root);
         if (!rootState.is(this)) return;

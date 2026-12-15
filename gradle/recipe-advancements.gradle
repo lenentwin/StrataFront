@@ -89,7 +89,7 @@ tasks.register('generateRecipeAdvancements') {
                 criteria.put('has_the_recipe', [
                     trigger: 'minecraft:recipe_unlocked',
                     conditions: [
-                        recipes: recipeId
+                        recipe: recipeId
                     ]
                 ])
                 reqRow.add('has_the_recipe')

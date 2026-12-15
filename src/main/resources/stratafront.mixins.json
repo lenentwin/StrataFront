@@ -14,6 +14,7 @@
     "LevelStemMixin",
     "LithiumWoodCollisionsMixin",
     "LithiumWoodVoxelSweeperMixin",
+    "MinecraftServerSpawnMixin",
     "OceanMonumentBuildingMixin",
     "OceanMonumentStructureMixin",
     "RandomStateMixin",

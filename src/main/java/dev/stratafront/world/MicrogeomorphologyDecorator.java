@@ -811,7 +811,7 @@ public final class MicrogeomorphologyDecorator {
         if (structures == null) return List.of();
         ChunkPos pos = chunk.getPos();
         List<StructureStart> starts = structures.startsForStructure(
-            pos.x(), pos.z(), s -> s.step() == GenerationStep.Decoration.SURFACE_STRUCTURES);
+            pos, s -> s.step() == GenerationStep.Decoration.SURFACE_STRUCTURES);
         if (starts.isEmpty()) return List.of();
         Set<StructureStart> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         List<BoundingBox> boxes = List.of();

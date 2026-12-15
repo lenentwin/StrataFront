@@ -291,9 +291,9 @@ public final class ForestDecorator {
         states(MANGROVE, Blocks.MANGROVE_LOG.defaultBlockState(), Blocks.MANGROVE_LEAVES.defaultBlockState());
         states(CHERRY, Blocks.CHERRY_LOG.defaultBlockState(), Blocks.CHERRY_LEAVES.defaultBlockState());
         states(PALE_OAK, Blocks.PALE_OAK_LOG.defaultBlockState(), Blocks.PALE_OAK_LEAVES.defaultBlockState());
-        states(POPLAR, Blocks.POPLAR_LOG.defaultBlockState(), Blocks.ORANGE_POPLAR_LEAVES.defaultBlockState());
-        leafStates(POPLAR, 1, Blocks.RED_POPLAR_LEAVES.defaultBlockState());
-        leafStates(POPLAR, 2, Blocks.YELLOW_POPLAR_LEAVES.defaultBlockState());
+        states(POPLAR, Blocks.BIRCH_LOG.defaultBlockState(), Blocks.BIRCH_LEAVES.defaultBlockState());
+        leafStates(POPLAR, 1, Blocks.OAK_LEAVES.defaultBlockState());
+        leafStates(POPLAR, 2, Blocks.ACACIA_LEAVES.defaultBlockState());
         states(ALDER, Blocks.DARK_OAK_LOG.defaultBlockState(), Blocks.DARK_OAK_LEAVES.defaultBlockState());
         states(LARCH, Blocks.SPRUCE_LOG.defaultBlockState(), Blocks.SPRUCE_LEAVES.defaultBlockState());
         states(AZALEA, Blocks.OAK_LOG.defaultBlockState(), Blocks.AZALEA_LEAVES.defaultBlockState());
@@ -651,7 +651,7 @@ public final class ForestDecorator {
             || state.is(BlockTags.REPLACEABLE_BY_TREES)
             || state.is(BlockTags.SMALL_FLOWERS)
             || state.is(BlockTags.FLOWERS)
-            || state.is(BlockTags.SAPLINGS)
+            || state.getBlock() instanceof net.minecraft.world.level.block.SaplingBlock
             || state.is(BlockTags.CROPS)
             || state.is(BlockTags.CAVE_VINES)) {
             return true;

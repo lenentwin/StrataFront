@@ -608,18 +608,18 @@ public final class MountainWaterfallDecorator {
     private static boolean vanillaOrePalette() {
         return stoneHost(STONE) && stoneHost(ANDESITE) && stoneHost(Blocks.DIORITE.defaultBlockState())
             && stoneHost(Blocks.GRANITE.defaultBlockState()) && rubble(COBBLESTONE) && rubble(MOSSY_COBBLE)
-            && TUFF.is(BlockTags.BASE_STONE_OVERWORLD) && TUFF.is(BlockTags.HEIGHT_SPECIFIC_ORE_REPLACEABLES)
-            && !TUFF.is(BlockTags.STONE_ORE_REPLACEABLES) && !TUFF.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
+            && TUFF.is(BlockTags.BASE_STONE_OVERWORLD)
+            && !TUFF.is(BlockTags.STONE_ORE_REPLACEABLES) && TUFF.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
     }
 
     private static boolean stoneHost(BlockState state) {
         return state.is(BlockTags.BASE_STONE_OVERWORLD) && state.is(BlockTags.STONE_ORE_REPLACEABLES)
-            && !state.is(BlockTags.HEIGHT_SPECIFIC_ORE_REPLACEABLES) && !state.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
+            && !state.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
     }
 
     private static boolean rubble(BlockState state) {
         return !state.is(BlockTags.BASE_STONE_OVERWORLD) && !state.is(BlockTags.STONE_ORE_REPLACEABLES)
-            && !state.is(BlockTags.HEIGHT_SPECIFIC_ORE_REPLACEABLES) && !state.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
+            && !state.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
     }
 
     private static BlockState stratum(WaterfallStrata.Column column, int y, BlockState original) {

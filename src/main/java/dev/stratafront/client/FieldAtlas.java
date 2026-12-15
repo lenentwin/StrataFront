@@ -6,7 +6,6 @@ import dev.stratafront.terrain.WorldBounds;
 import dev.stratafront.world.StrataGenerator;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingContext;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -25,8 +24,7 @@ final class FieldAtlas {
 
     static void register() {
         open = KeyMappingHelper.registerKeyMapping(
-            new KeyMapping("key.stratafront_wgo.field_atlas", InputConstants.KEY_M, KeyMapping.Category.GAMEPLAY),
-            KeyMappingContext.IN_GAME);
+            new KeyMapping("key.stratafront_wgo.field_atlas", InputConstants.KEY_M, KeyMapping.Category.GAMEPLAY));
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level == level && mc.gui.screen() instanceof FieldAtlasScreen atlas)
@@ -47,8 +45,7 @@ final class FieldAtlas {
                 || opening != null || open.isUnbound()) return;
         // Yield rather than stealing another map's binding. Users can rebind either in Controls.
         for (KeyMapping other : mc.options.keyMappings) {
-            if (other != open && open.same(other)
-                    && KeyMappingContext.conflicts(KeyMappingContext.IN_GAME, KeyMappingContext.of(other))) {
+            if (other != open && open.same(other)) {
                 mc.player.sendOverlayMessage(label("conflict"));
                 return;
             }

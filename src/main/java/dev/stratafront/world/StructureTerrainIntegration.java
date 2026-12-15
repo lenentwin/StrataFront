@@ -46,7 +46,7 @@ final class StructureTerrainIntegration {
         // Query ONLY the current chunk (identical to vanilla Beardifier.forStructuresInChunk):
         // during ChunkStatus.NOISE, WorldGenRegion only guarantees STRUCTURE_REFERENCES at distance 0.
         List<StructureStart> found = structures.startsForStructure(
-            chunkPos.x(), chunkPos.z(), s -> s.terrainAdaptation() != TerrainAdjustment.NONE);
+            chunkPos, s -> s.terrainAdaptation() != TerrainAdjustment.NONE);
         if (found.isEmpty()) return;
 
         Set<StructureStart> starts = Collections.newSetFromMap(new IdentityHashMap<>());

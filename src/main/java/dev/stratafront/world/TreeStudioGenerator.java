@@ -42,7 +42,7 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.blending.Blender;
-import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
 import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
 
 /** Flat terrain, roads and building plots for the separate tree studio preset. */
@@ -64,7 +64,6 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         new Species("mangrove", "Мангр", TreeFeatures.MANGROVE, Blocks.CONCRETE.pick(DyeColor.CYAN)),
         new Species("cherry", "Вишня", TreeFeatures.CHERRY, Blocks.CONCRETE.pick(DyeColor.PINK)),
         new Species("pale_oak", "Бледный дуб", TreeFeatures.PALE_OAK, Blocks.CONCRETE.pick(DyeColor.LIGHT_GRAY)),
-        new Species("poplar", "Тополь", TreeFeatures.YELLOW_POPLAR, Blocks.CONCRETE.pick(DyeColor.YELLOW)),
         new Species("azalea", "Азалия", TreeFeatures.AZALEA_TREE, Blocks.CONCRETE.pick(DyeColor.MAGENTA)),
         new Species("willow", "Ива", TreeFeatures.SWAMP_OAK, Blocks.CONCRETE.pick(DyeColor.BLUE))
     );
@@ -119,10 +118,9 @@ public final class TreeStudioGenerator extends FlatLevelSource {
     }
 
     @Override
-    public CompletableFuture<ChunkAccess> buildTerrain(ChunkAccess chunk, Blender blender, RandomState random,
-                                                       StructureManager structures, BiomeManager biomes,
-                                                       WorldGenRegion region, Set<Holder<Biome>> possibleBiomes) {
-        return super.buildTerrain(chunk, blender, random, structures, biomes, region, possibleBiomes).thenApply(flat -> {
+    public CompletableFuture<ChunkAccess> fillFromNoise(Blender blender, RandomState random,
+                                                        StructureManager structures, ChunkAccess chunk) {
+        return super.fillFromNoise(blender, random, structures, chunk).thenApply(flat -> {
             var pos = flat.getPos();
             var marker = new BlockPos.MutableBlockPos();
             int y = groundY(flat.getMinY());
@@ -201,7 +199,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         Species species = section.species();
         BlockPos tree = new BlockPos(referenceX, y, z + REFERENCE_Z);
         if (chunk.getPos().equals(ChunkPos.containing(tree))) {
-            var feature = level.registryAccess().lookupOrThrow(Registries.FEATURE).getOrThrow(species.reference()).value();
+            var feature = level.registryAccess().lookupOrThrow(Registries.CONFIGURED_FEATURE).getOrThrow(species.reference()).value();
             if (!feature.place(level, this, RandomSource.create(1234L + (compact ? z : z / section.pitch())), tree)) {
                 Stratafront.LOGGER.warn("Could not place tree studio reference {} in row {}", species.id(), row + 1);
             }
@@ -225,15 +223,15 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         if (!chunk.getPos().equals(ChunkPos.containing(pos))) return;
         var state = Blocks.OAK_SIGN.defaultBlockState().setValue(StandingSignBlock.ROTATION, 8);
         level.setBlock(pos, state, Block.UPDATE_CLIENTS);
-        List<Component> lines = List.of(Component.literal(words[0]), Component.literal(words[1]),
-            Component.literal(words[2]), Component.literal(words[3]));
+        Component[] lines = new Component[] { Component.literal(words[0]), Component.literal(words[1]),
+            Component.literal(words[2]), Component.literal(words[3]) };
         var data = new CompoundTag();
         data.putString("id", "minecraft:sign");
         data.putInt("x", pos.getX());
         data.putInt("y", pos.getY());
         data.putInt("z", pos.getZ());
         data.putBoolean("is_waxed", true);
-        data.put("front_text", SignText.CODEC.encodeStart(NbtOps.INSTANCE,
+        data.put("front_text", SignText.DIRECT_CODEC.encodeStart(NbtOps.INSTANCE,
             new SignText(lines, lines, DyeColor.BLACK, true)).getOrThrow());
         chunk.setBlockEntityNbt(data);
     }
@@ -545,5 +543,5 @@ public final class TreeStudioGenerator extends FlatLevelSource {
     }
 
     private record Section(Species species, int startZ, int pitch, int east, List<Plot> plots) {}
-    private record Species(String id, String name, ResourceKey<Feature> reference, Block stripe) {}
+    private record Species(String id, String name, ResourceKey<ConfiguredFeature<?, ?>> reference, Block stripe) {}
 }

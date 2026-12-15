@@ -2,11 +2,9 @@ package dev.stratafront.mixin;
 
 import dev.stratafront.trees.GrownTrees;
 import dev.stratafront.world.StrataGenerator;
-import net.minecraft.core.BlockPos;
-import net.minecraft.util.RandomSource;
-import net.minecraft.world.level.WorldGenLevel;
-import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.TreeFeature;
+import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -19,11 +17,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(TreeFeature.class)
 abstract class TreeFeatureMixin {
     @Inject(method = "place", at = @At("HEAD"), cancellable = true)
-    private void stratafront$replaceWorldGenTree(WorldGenLevel level, ChunkGenerator generator,
-                                                 RandomSource random, BlockPos origin,
+    private void stratafront$replaceWorldGenTree(FeaturePlaceContext<TreeConfiguration> context,
                                                  CallbackInfoReturnable<Boolean> cir) {
-        if (!(generator instanceof StrataGenerator)) return;
-        Boolean placed = GrownTrees.placeWorldGen((TreeFeature) (Object) this, level, generator, random, origin);
+        if (!(context.chunkGenerator() instanceof StrataGenerator)) return;
+        Boolean placed = GrownTrees.placeWorldGen(
+            context.config(), context.level(), context.chunkGenerator(), context.random(), context.origin());
         if (placed != null) {
             cir.setReturnValue(placed);
         }

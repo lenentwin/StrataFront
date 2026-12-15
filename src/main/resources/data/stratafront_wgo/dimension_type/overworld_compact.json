@@ -7,10 +7,6 @@
     },
     "minecraft:gameplay/nether_portal_spawns_piglin": true,
     "minecraft:gameplay/respawn_anchor_works": false,
-    "minecraft:gameplay/straw_bed_rule": {
-      "can_set_spawn": "never",
-      "can_sleep": "when_dark"
-    },
     "minecraft:visual/ambient_light_color": "#0a0a0a",
     "minecraft:visual/cloud_color": "#ccffffff",
     "minecraft:visual/cloud_height": 340,

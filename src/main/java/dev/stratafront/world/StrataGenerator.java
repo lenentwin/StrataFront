@@ -24,6 +24,7 @@ import java.util.stream.LongStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -56,7 +57,6 @@ import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.blending.Blender;
-import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.feature.FallenTreeFeature;
 import net.minecraft.world.level.levelgen.feature.TreeFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -103,9 +103,12 @@ public final class StrataGenerator extends ChunkGenerator {
         return CODEC;
     }
 
-    @Override
+    private static long seedOf(RandomState state) {
+        return ((SeededSampler) (Object) state).stratafront$getSeed();
+    }
+
     public ChunkPos getOrigin(RandomState randomState) {
-        TerrainEngine terrain = source.terrain(randomState.seed());
+        TerrainEngine terrain = source.terrain(seedOf(randomState));
         if (source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_CUSTOM) >= 0.5) {
             int px = StrataHeightBypass.spawnCoordinate(source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_X));
             int pz = StrataHeightBypass.spawnCoordinate(source.settings().option(dev.stratafront.terrain.WorldOption.SPAWN_Z));
@@ -154,10 +157,10 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     @Override
-    public CompletableFuture<ChunkAccess> buildTerrain(ChunkAccess chunk, Blender blender, RandomState state,
-        StructureManager structures, BiomeManager biomes, WorldGenRegion region, Set<Holder<Biome>> possibleBiomes) {
+    public CompletableFuture<ChunkAccess> fillFromNoise(Blender blender, RandomState state,
+                                                        StructureManager structures, ChunkAccess chunk) {
         return CompletableFuture.supplyAsync(() -> {
-            long seed = state.seed();
+            long seed = seedOf(state);
             TerrainEngine terrain = source.terrain(seed);
             int x0 = chunk.getPos().getMinBlockX();
             int z0 = chunk.getPos().getMinBlockZ();
@@ -216,7 +219,7 @@ public final class StrataGenerator extends ChunkGenerator {
             CaveDecorator.place(chunk, terrain, columns, passages, chunkCaves, seed, x0, z0);
             MountainWaterfallDecorator.place(chunk, terrain, columns, seed, x0, z0);
             MicrogeomorphologyDecorator.applyTerrain(chunk, terrain, columns, structures, seed, x0, z0);
-            StructureTerrainIntegration.apply(chunk, terrain, columns, structures, region, seed, x0, z0);
+            StructureTerrainIntegration.apply(chunk, terrain, columns, structures, null, seed, x0, z0);
             LakePlantDecorator.place(chunk, terrain, columns, seed);
             MeadowFlowers.place(chunk, terrain, columns, seed, terrain.settings().naturalMeadowsEnabled());
             Heightmap.primeHeightmaps(chunk, EnumSet.of(Heightmap.Types.OCEAN_FLOOR_WG, Heightmap.Types.WORLD_SURFACE_WG));
@@ -225,6 +228,15 @@ public final class StrataGenerator extends ChunkGenerator {
             }
             return chunk;
         }, Util.backgroundExecutor().forName("stratafront terrain"));
+    }
+
+    @Override
+    public void buildSurface(WorldGenRegion region, StructureManager structures, RandomState state, ChunkAccess chunk) {
+    }
+
+    @Override
+    public void applyCarvers(WorldGenRegion region, long seed, RandomState state, BiomeManager biomes,
+                             StructureManager structures, ChunkAccess chunk) {
     }
 
     @Override
@@ -254,8 +266,9 @@ public final class StrataGenerator extends ChunkGenerator {
             }
         }
         if (rejected != null) {
+            SectionPos sectionPos = SectionPos.bottomOf(chunk);
             for (Structure structure : rejected) {
-                structures.setStartForStructure(structure, StructureStart.INVALID_START, chunk);
+                structures.setStartForStructure(sectionPos, structure, StructureStart.INVALID_START, chunk);
             }
         }
     }
@@ -492,7 +505,7 @@ public final class StrataGenerator extends ChunkGenerator {
                 int cz = pos.z() + dz;
                 if (!level.hasChunk(cx, cz)) continue;
                 List<StructureStart> starts = structures.startsForStructure(
-                    cx, cz, s -> s.step() == GenerationStep.Decoration.SURFACE_STRUCTURES
+                    new ChunkPos(cx, cz), s -> s.step() == GenerationStep.Decoration.SURFACE_STRUCTURES
                         && s.terrainAdaptation() != TerrainAdjustment.BURY);
                 for (StructureStart start : starts) {
                     if (!start.isValid() || !seen.add(start)) continue;
@@ -662,7 +675,7 @@ public final class StrataGenerator extends ChunkGenerator {
 
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor bounds, RandomState state) {
-        TerrainEngine.Column c = source.terrain(state.seed()).sample(x, z);
+        TerrainEngine.Column c = source.terrain(seedOf(state)).sample(x, z);
         int y = type == Heightmap.Types.OCEAN_FLOOR || type == Heightmap.Types.OCEAN_FLOOR_WG ? c.height() :
             Math.max(c.height(), c.waterLevel());
         return Math.clamp(y + 1, bounds.getMinY(), bounds.getMaxY() + 1);
@@ -670,8 +683,9 @@ public final class StrataGenerator extends ChunkGenerator {
 
     @Override
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor bounds, RandomState state) {
-        TerrainEngine terrain = source.terrain(state.seed());
-        ColumnBlocks column = new ColumnBlocks(terrain, state.seed(), x, z,
+        long seed = seedOf(state);
+        TerrainEngine terrain = source.terrain(seed);
+        ColumnBlocks column = new ColumnBlocks(terrain, seed, x, z,
             terrain.entrances().aroundChunk(x & -16, z & -16));
         BlockState[] blocks = new BlockState[bounds.getHeight()];
         for (int i = 0; i < blocks.length; i++) {
@@ -681,8 +695,8 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     @Override
-    public void addDebugScreenInfo(List<String> lines, RandomState state, BlockPos pos, SamplerContext context) {
-        TerrainEngine terrain = source.terrain(state.seed());
+    public void addDebugScreenInfo(List<String> lines, RandomState state, BlockPos pos) {
+        TerrainEngine terrain = source.terrain(seedOf(state));
         TerrainEngine.Column column = terrain.sample(pos.getX(), pos.getZ());
         lines.add(String.format(Locale.ROOT, "Stratafront | surface %d | %s | T %.2f / H %.2f",
             column.height(), terrain.surfaceBiome(pos.getX(), pos.getZ(), column).id(), column.temperature(), column.humidity()));
@@ -697,7 +711,7 @@ public final class StrataGenerator extends ChunkGenerator {
         BlockPos at = center.getWorldPosition().atY(region.getMaxY());
         WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(region.getSeed()));
         random.setDecorationSeed(region.getSeed(), center.getMinBlockX(), center.getMinBlockZ());
-        NaturalSpawner.spawnMobsForChunkGeneration(region, at, center, random);
+        NaturalSpawner.spawnMobsForChunkGeneration(region, region.getBiome(at), center, random);
     }
 
     private static final class VanillaDecoration {
@@ -716,8 +730,9 @@ public final class StrataGenerator extends ChunkGenerator {
                         case "patch_waterlily", "lake_lava_surface", "lake_lava_underground", "spring_lava", "spring_lava_frozen", "spring_water", "flower_plain", "flower_meadow", "patch_sunflower" -> true;
                         default -> false;
                     }).orElse(false)) continue;
-                    boolean hasTree = placed.value().getFeatures().anyMatch(feature ->
-                        feature.value() instanceof TreeFeature || feature.value() instanceof FallenTreeFeature);
+                    boolean hasTree = placed.value().getFeatures().anyMatch(configured ->
+                        configured.value().feature() instanceof TreeFeature
+                            || configured.value().feature() instanceof FallenTreeFeature);
                     if (!hasTree) builder.addFeature(i, placed);
                 }
             }

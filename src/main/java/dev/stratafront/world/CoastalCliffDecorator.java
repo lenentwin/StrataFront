@@ -1,6 +1,7 @@
 package dev.stratafront.world;
 
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.RockStrata;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.WorldOption;
@@ -119,14 +120,15 @@ final class CoastalCliffDecorator {
                     formation = 2;
                 }
 
+                boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
                 switch (formation) {
-                    case 0 -> buildEtretatArch(chunk, ax, az, archLength, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, x0, z0, minY, maxY, pos);
-                    case 1 -> buildSailRock(chunk, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, x0, z0, minY, maxY, pos);
-                    default -> buildTwelveApostles(chunk, terrain, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, x0, z0, minY, maxY, pos);
+                    case 0 -> buildEtretatArch(chunk, terrain, columns, ax, az, archLength, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, x0, z0, minY, maxY, pos, waterWindTraces);
+                    case 1 -> buildSailRock(chunk, terrain, columns, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, x0, z0, minY, maxY, pos, waterWindTraces);
+                    default -> buildTwelveApostles(chunk, terrain, columns, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, x0, z0, minY, maxY, pos, waterWindTraces);
                 }
                 // Localized rockfall boulder & scree collapses resting at the base of the cliff face
                 if (TerrainNoise.unit(TerrainNoise.mix(bits + 57)) < 0.85) {
-                    buildCliffFootTalus(chunk, terrain, ax, az, seaX, seaZ, tanX, tanZ, palette, bits, x0, z0, minY, maxY, pos);
+                    buildCliffFootTalus(chunk, terrain, columns, ax, az, seaX, seaZ, tanX, tanZ, palette, bits, x0, z0, minY, maxY, pos, waterWindTraces);
                 }
             }
         }
@@ -138,9 +140,11 @@ final class CoastalCliffDecorator {
     }
 
     /** Etretat ("Арка Этрета"): dramatic jutting sea arch with high hollow wave-cut vault & mossy cap. */
-    private static void buildEtretatArch(ChunkAccess chunk, int ax, int az, double length, double seaX, double seaZ,
+    private static void buildEtretatArch(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns,
+                                         int ax, int az, double length, double seaX, double seaZ,
                                          double tanX, double tanZ, int height, RockPalette palette, long bits,
-                                         int x0, int z0, int minY, int maxY, BlockPos.MutableBlockPos pos) {
+                                         int x0, int z0, int minY, int maxY, BlockPos.MutableBlockPos pos,
+                                         boolean waterWindTraces) {
         double halfThick = 5.2 + TerrainNoise.unit(TerrainNoise.mix(bits + 11)) * 2.4;
         double baseY = SEA - 12;
         double topY = Math.min(maxY, SEA + height);
@@ -172,6 +176,7 @@ final class CoastalCliffDecorator {
                 if (along > length) localHalfW *= Math.max(0.0, 1.0 - (along - length) / 5.5);
                 if (Math.abs(across) > localHalfW + 1.4) continue;
 
+                TerrainEngine.Column col = waterWindTraces ? columns[lz * 16 + lx].terrainColumn() : null;
                 int yHi = Math.min(maxY, (int) Math.floor(roofSlope));
                 int yLo = Math.max(minY, (int) Math.floor(baseY));
                 for (int y = yLo; y <= yHi; y++) {
@@ -179,6 +184,12 @@ final class CoastalCliffDecorator {
                     double waveUndercut = Math.abs(y - SEA) < 4 ? -0.9 * (1.0 - Math.abs(y - SEA) / 4.0) : 0.0;
                     double strata = Math.sin(y * 0.65 + (bits & 15)) * 0.45;
                     double taper = (1.0 - Math.max(0.0, yT) * 0.24) * localHalfW + waveUndercut + strata;
+                    if (waterWindTraces && y >= SEA + 4 && y <= yHi - 3 && taper > 2.4) {
+                        double recess = terrain.capLedgeRecessAt(wx, y, wz, col);
+                        if (recess > 0.0) {
+                            taper -= Math.min(recess, taper - 2.0);
+                        }
+                    }
                     if (Math.abs(across) > taper) continue;
 
                     // Carve the iconic tall parabolic Etretat wave arch through the offshore middle span only
@@ -193,16 +204,18 @@ final class CoastalCliffDecorator {
                     }
 
                     boolean cap = (y == yHi && y > SEA + 10);
-                    chunk.setBlockState(pos.set(wx, y, wz), rockAt(palette, wx, y, wz, cap, bits));
+                    chunk.setBlockState(pos.set(wx, y, wz), rockAt(terrain, col, palette, wx, y, wz, cap, bits, waterWindTraces));
                 }
             }
         }
     }
 
     /** Sail Rock ("Скала Парус"): tall, remarkably thin coastal fin standing upright in the surf with a hole near its base. */
-    private static void buildSailRock(ChunkAccess chunk, int ax, int az, double seaX, double seaZ,
+    private static void buildSailRock(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns,
+                                      int ax, int az, double seaX, double seaZ,
                                       double tanX, double tanZ, int height, RockPalette palette, long bits,
-                                      int x0, int z0, int minY, int maxY, BlockPos.MutableBlockPos pos) {
+                                      int x0, int z0, int minY, int maxY, BlockPos.MutableBlockPos pos,
+                                      boolean waterWindTraces) {
         double cx = ax + seaX * SAIL_DISTANCE;
         double cz = az + seaZ * SAIL_DISTANCE;
         double halfLen = 10.5 + TerrainNoise.unit(TerrainNoise.mix(bits + 21)) * 4.5;
@@ -224,6 +237,7 @@ final class CoastalCliffDecorator {
                 double across = dx * tanX + dz * tanZ;
                 if (Math.abs(along) > halfLen + 3.0 || Math.abs(across) > halfThick + 3.5) continue;
 
+                TerrainEngine.Column col = waterWindTraces ? columns[lz * 16 + lx].terrainColumn() : null;
                 double normA = along / halfLen;
                 // Slightly asymmetric sharp trapezoidal sail crest
                 double crestProfile = Math.pow(Math.max(0.0, 1.0 - normA * normA * 0.85), 0.35)
@@ -238,6 +252,12 @@ final class CoastalCliffDecorator {
                     double baseFlare = y < SEA + 3 ? (SEA + 3 - y) * 0.18 : 0.0;
                     double localThick = Math.max(0.95, halfThick * (1.0 - yT * 0.42) + baseFlare
                         + Math.sin(y * 0.85) * 0.25);
+                    if (waterWindTraces && y >= SEA + 4 && y <= yHi - 3 && localThick > 1.55) {
+                        double recess = terrain.capLedgeRecessAt(wx, y, wz, col) * 0.65;
+                        if (recess > 0.0) {
+                            localThick = Math.max(1.15, localThick - recess);
+                        }
+                    }
                     if (Math.abs(across - sway) > localThick) continue;
 
                     // Authentic wave-cut circular window near the lower sail center
@@ -246,16 +266,18 @@ final class CoastalCliffDecorator {
                     if (hx * hx + hy * hy < 1.0) continue;
 
                     boolean cap = (y == yHi && y > SEA + 12 && Math.abs(across) < 0.9);
-                    chunk.setBlockState(pos.set(wx, y, wz), rockAt(palette, wx, y, wz, cap, bits));
+                    chunk.setBlockState(pos.set(wx, y, wz), rockAt(terrain, col, palette, wx, y, wz, cap, bits, waterWindTraces));
                 }
             }
         }
     }
 
     /** Twelve Apostles ("Двенадцать Апостолов"): cluster of 3-5 layered vertical sea stacks standing offshore. */
-    private static void buildTwelveApostles(ChunkAccess chunk, TerrainEngine terrain, int ax, int az, double seaX, double seaZ,
+    private static void buildTwelveApostles(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns,
+                                            int ax, int az, double seaX, double seaZ,
                                             double tanX, double tanZ, int height, RockPalette palette, long bits,
-                                            int x0, int z0, int minY, int maxY, BlockPos.MutableBlockPos pos) {
+                                            int x0, int z0, int minY, int maxY, BlockPos.MutableBlockPos pos,
+                                            boolean waterWindTraces) {
         int stackCount = 3 + (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 30), 3L); // 3..5 stacks
         for (int s = 0; s < stackCount; s++) {
             long sb = TerrainNoise.mix(bits + 100L + s * 37L);
@@ -266,6 +288,16 @@ final class CoastalCliffDecorator {
             double rx = 3.2 + TerrainNoise.unit(TerrainNoise.mix(sb + 2)) * 3.6;
             double rz = 2.8 + TerrainNoise.unit(TerrainNoise.mix(sb + 3)) * 3.2;
             int maxR = (int) Math.ceil(Math.max(rx, rz) + 4.0);
+            if (waterWindTraces) {
+                if (sx + maxR + 9 < x0 || sx - maxR - 9 > x0 + 15 || sz + maxR + 9 < z0 || sz - maxR - 9 > z0 + 15) {
+                    continue;
+                }
+                double adjustedAlong = adjustApostleGap(terrain, ax, az, seaX, seaZ, tanX, tanZ,
+                    alongSea, alongCoast, Math.max(rx, rz));
+                if (Double.isNaN(adjustedAlong)) continue;
+                sx = ax + seaX * adjustedAlong + tanX * alongCoast;
+                sz = az + seaZ * adjustedAlong + tanZ * alongCoast;
+            }
             if (sx + maxR < x0 || sx - maxR > x0 + 15 || sz + maxR < z0 || sz - maxR > z0 + 15) continue;
 
             if (!rockFooting(terrain, sx, sz)) continue;
@@ -274,6 +306,7 @@ final class CoastalCliffDecorator {
             int maxLx = Math.min(15, (int) Math.ceil(sx + maxR) - x0);
             int minLz = Math.max(0, (int) Math.floor(sz - maxR) - z0);
             int maxLz = Math.min(15, (int) Math.ceil(sz + maxR) - z0);
+            double avgR = Math.max(2.8, (rx + rz) * 0.5);
 
             for (int lz = minLz; lz <= maxLz; lz++) {
                 int wz = z0 + lz;
@@ -285,6 +318,7 @@ final class CoastalCliffDecorator {
                     double d = Math.hypot(dx, dz) + rough;
                     if (d > 1.38) continue;
 
+                    TerrainEngine.Column col = waterWindTraces ? columns[lz * 16 + lx].terrainColumn() : null;
                     double flatCrown = d < 0.72 ? 1.0 : Math.max(0.0, 1.0 - (d - 0.72) / 0.55);
                     int yHi = Math.min(maxY, SEA + (int) Math.floor(stackH * (0.88 + 0.12 * flatCrown)
                         + TerrainNoise.simplex(sb + 6, wx, wz, 5.0) * 1.4));
@@ -297,14 +331,62 @@ final class CoastalCliffDecorator {
                         double baseShelf = y < SEA - 2 ? 0.26 * Math.min(1.0, (SEA - 2 - y) / 6.0) : 0.0;
                         double strata = Math.sin(y * 0.58 + (sb & 7)) * 0.09;
                         double lim = 1.0 - yT * 0.22 + notch + baseShelf + strata;
+                        if (waterWindTraces && y >= SEA + 4 && y <= yHi - 3) {
+                            double recess = terrain.capLedgeRecessAt(wx, y, wz, col);
+                            if (recess > 0.0) {
+                                lim = Math.max(0.48, lim - recess / avgR);
+                            }
+                        }
                         if (d <= lim) {
                             boolean cap = (y == yHi && y > SEA + 10);
-                            chunk.setBlockState(pos.set(wx, y, wz), rockAt(palette, wx, y, wz, cap, sb));
+                            chunk.setBlockState(pos.set(wx, y, wz), rockAt(terrain, col, palette, wx, y, wz, cap, sb, waterWindTraces));
                         }
                     }
                 }
             }
         }
+    }
+
+    private static double adjustApostleGap(TerrainEngine terrain, int ax, int az, double seaX, double seaZ,
+                                           double tanX, double tanZ, double alongSea, double alongCoast, double stackR) {
+        double sx = ax + seaX * alongSea + tanX * alongCoast;
+        double sz = az + seaZ * alongSea + tanZ * alongCoast;
+        int gap = openSeaGap(terrain, sx, sz, seaX, seaZ, stackR);
+        if (gap >= 4 && gap <= 12) {
+            return alongSea;
+        }
+        if (gap < 4) {
+            double shift = Math.min(4.0, 5.0 - gap);
+            double candidateAlong = alongSea + shift;
+            double nx = ax + seaX * candidateAlong + tanX * alongCoast;
+            double nz = az + seaZ * candidateAlong + tanZ * alongCoast;
+            if (rockFooting(terrain, nx, nz) && openSeaGap(terrain, nx, nz, seaX, seaZ, stackR) >= 4) {
+                return candidateAlong;
+            }
+            return gap >= 2 ? alongSea : Double.NaN;
+        }
+        double pull = Math.min(8.0, gap - 9.0);
+        double candidateAlong = alongSea - pull;
+        if (candidateAlong >= stackR + 5.0) {
+            double nx = ax + seaX * candidateAlong + tanX * alongCoast;
+            double nz = az + seaZ * candidateAlong + tanZ * alongCoast;
+            int newGap = openSeaGap(terrain, nx, nz, seaX, seaZ, stackR);
+            if (rockFooting(terrain, nx, nz) && newGap >= 4 && newGap <= 12) {
+                return candidateAlong;
+            }
+        }
+        return alongSea;
+    }
+
+    private static int openSeaGap(TerrainEngine terrain, double sx, double sz, double seaX, double seaZ, double stackR) {
+        int clear = 0;
+        for (int g = 1; g <= 14; g++) {
+            int px = (int) Math.round(sx - seaX * (stackR + g));
+            int pz = (int) Math.round(sz - seaZ * (stackR + g));
+            if (!terrain.sample(px, pz).seaWater()) break;
+            clear = g;
+        }
+        return clear;
     }
 
     private static RockPalette pickPalette(TerrainEngine.Column col) {
@@ -318,10 +400,10 @@ final class CoastalCliffDecorator {
     }
 
     /** Localized collapsed rockfall boulders & scree talus fans anchored into the foot of coastal cliffs. */
-    private static void buildCliffFootTalus(ChunkAccess chunk, TerrainEngine terrain, int ax, int az,
-                                            double seaX, double seaZ, double tanX, double tanZ,
+    private static void buildCliffFootTalus(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns,
+                                            int ax, int az, double seaX, double seaZ, double tanX, double tanZ,
                                             RockPalette palette, long bits, int x0, int z0, int minY, int maxY,
-                                            BlockPos.MutableBlockPos pos) {
+                                            BlockPos.MutableBlockPos pos, boolean waterWindTraces) {
         int boulders = 4 + (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 61), 5L); // 4..8 tumbled rockfall boulders
         for (int b = 0; b < boulders; b++) {
             long bb = TerrainNoise.mix(bits + 211L + b * 43L);
@@ -353,7 +435,8 @@ final class CoastalCliffDecorator {
                     int wx = x0 + lx;
                     double dx = (wx - bx) / rx;
                     if (dx * dx + dz * dz > 1.55) continue;
-                    int colTop = terrain.sample(wx, wz).height();
+                    TerrainEngine.Column col = columns[lz * 16 + lx].terrainColumn();
+                    int colTop = col.height();
                     double rough = TerrainNoise.simplex(bb + 7, wx, wz, 5.5) * 0.28;
                     for (int y = Math.max(yLo, colTop - 2); y <= yHi; y++) {
                         double dy = (y - cy) / ry;
@@ -361,7 +444,7 @@ final class CoastalCliffDecorator {
                             BlockState mat = (y >= cy + ry * 0.45 && (TerrainNoise.hash(bb + 9, wx, wz) & 3L) == 0L)
                                 ? (palette == RockPalette.SANDSTONE ? Blocks.PACKED_MUD.defaultBlockState()
                                     : Blocks.MOSSY_COBBLESTONE.defaultBlockState())
-                                : rockAt(palette, wx, y, wz, false, bb);
+                                : rockAt(terrain, col, palette, wx, y, wz, false, bb, waterWindTraces);
                             chunk.setBlockState(pos.set(wx, y, wz), mat);
                         }
                     }
@@ -370,7 +453,8 @@ final class CoastalCliffDecorator {
         }
     }
 
-    private static BlockState rockAt(RockPalette palette, int x, int y, int z, boolean topCap, long seed) {
+    private static BlockState rockAt(TerrainEngine terrain, TerrainEngine.Column col, RockPalette palette,
+                                     int x, int y, int z, boolean topCap, long seed, boolean waterWindTraces) {
         long h = TerrainNoise.mix(seed ^ x * 0x9e3779b97f4a7c15L ^ y * 0xbf58476d1ce4e5b9L ^ z * 0x94d049bb133111ebL);
         int pick = (int) (h & 7L);
         if (topCap) {
@@ -379,6 +463,21 @@ final class CoastalCliffDecorator {
                 case SANDSTONE -> pick < 4 ? Blocks.PACKED_MUD.defaultBlockState() : Blocks.SANDSTONE.defaultBlockState();
                 case COASTAL_STONE -> pick < 4 ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.MOSS_BLOCK.defaultBlockState();
             };
+        }
+        if (waterWindTraces && col != null) {
+            RockStrata.Contact contact = terrain.rockContactAt(x, y, z, col);
+            if (contact.inLens()) {
+                return switch (palette) {
+                    case CHALK -> contact.darkAccent()
+                        ? (contact.strength() > 0.55 ? Blocks.TUFF.defaultBlockState() : Blocks.ANDESITE.defaultBlockState())
+                        : (contact.strength() > 0.50 ? Blocks.ANDESITE.defaultBlockState() : Blocks.STONE.defaultBlockState());
+                    case SANDSTONE -> contact.darkAccent()
+                        ? Blocks.TERRACOTTA.defaultBlockState() : Blocks.PACKED_MUD.defaultBlockState();
+                    case COASTAL_STONE -> contact.darkAccent()
+                        ? (contact.strength() > 0.50 ? Blocks.DEEPSLATE.defaultBlockState() : Blocks.TUFF.defaultBlockState())
+                        : (contact.strength() > 0.45 ? Blocks.DIORITE.defaultBlockState() : Blocks.STONE.defaultBlockState());
+                };
+            }
         }
         // Organic 3D weathered coastal rock masses (replaces periodic y % 10 horizontal zebra stripes)
         double mass = TerrainNoise.simplex(seed + 401, x * 0.65 + y * 0.30, z * 0.65 - y * 0.25, 22.0);

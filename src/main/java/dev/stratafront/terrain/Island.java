@@ -50,6 +50,7 @@ final class Island {
     private final double dipCos;
     private final double dipSin;
     private final double oceanRelief;
+    private final double resistanceThickness;
     private final VolcanoSpec volcano;
     private static final ThreadLocal<double[]> SAMPLE_SCRATCH = ThreadLocal.withInitial(() -> new double[8]);
 
@@ -200,6 +201,9 @@ final class Island {
         this.dipCos = Math.cos(dipAngle);
         this.dipSin = Math.sin(dipAngle);
         this.oceanRelief = clamp(settings.option(OCEAN_RELIEF), 0.0, 2.0);
+        double configuredStrata = clamp(settings.option(STRATA_THICKNESS), 8, 200);
+        this.resistanceThickness = settings.isV2OrLater() && settings.waterWindTracesEnabled()
+            ? configuredStrata : RockStrata.LEGACY_THICKNESS;
 
         // Precompute continent-scale eroded mountain geomorphology (Stream-Power + Thermal + Glacial Cirques)
         if (mountains > 0.001) {
@@ -570,8 +574,8 @@ final class Island {
     }
 
     double resistance(double x, int y, double z, double scale) {
-        return TerrainEngine.bedrockResistance(worldSeed, (x - TerrainEngine.ORIGIN_X) * scale, y,
-            (z - TerrainEngine.ORIGIN_Z) * scale);
+        return RockStrata.bedrockResistance(worldSeed, (x - TerrainEngine.ORIGIN_X) * scale, y,
+            (z - TerrainEngine.ORIGIN_Z) * scale, resistanceThickness);
     }
 
     double height(double x, double z) {
@@ -841,7 +845,7 @@ final class Island {
         // Rock hardness field on the island grid (controls differential erosion & steep cliffs!)
         double worldX = (x - TerrainEngine.ORIGIN_X) * scale;
         double worldZ = (z - TerrainEngine.ORIGIN_Z) * scale;
-        double rock = TerrainEngine.bedrockResistance(worldSeed, worldX, TerrainEngine.SEA_LEVEL + range, worldZ);
+        double rock = RockStrata.bedrockResistance(worldSeed, worldX, TerrainEngine.SEA_LEVEL + range, worldZ, resistanceThickness);
         double provinceRock = clamp(rock * 0.72 + 0.28 * (0.5 + 0.5 * simplex(seed + 741, warpX, warpZ, 1600)), 0.15, 1.0);
 
         out[0] = Math.max(0.0, range * edge);
@@ -864,7 +868,7 @@ final class Island {
 
         double worldX = (x - TerrainEngine.ORIGIN_X) * scale;
         double worldZ = (z - TerrainEngine.ORIGIN_Z) * scale;
-        double rock = TerrainEngine.bedrockResistance(worldSeed, worldX, apron + base, worldZ);
+        double rock = RockStrata.bedrockResistance(worldSeed, worldX, apron + base, worldZ, resistanceThickness);
 
         // Smooth C1-bounded downhill vector (passes smoothly through 0 across every ridge crest & valley trough
         // — NEVER divides by tiny gradMag, completely eliminating 1-block razor fins & discontinuity walls!)

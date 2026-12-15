@@ -29,6 +29,28 @@ public final class WaterfallStrata {
         return new Column(seed, site.lowerWaterY(), rise, scale, broad, fine, longWave);
     }
 
+    /**
+     * Terrain-coupled overload used when {@code water_wind_traces} is enabled: softly anchors
+     * the local waterfall contact vertical phase and dip to the regional {@link RockStrata}
+     * contact height at {@code (x, z)} while preserving local tilted bedding and splash-zone moss.
+     */
+    public static Column sample(MountainWaterfalls.Site site, TerrainEngine terrain, int x, int z) {
+        Column base = sample(site, x, z);
+        if (terrain == null || !terrain.settings().waterWindTracesEnabled()) {
+            return base;
+        }
+        double poolY = site.lowerWaterY();
+        double period = RockStrata.contactPeriod(terrain.strataThickness());
+        double regionalHere = terrain.regionalStrataLevel(x, z, poolY);
+        double regionalLip = terrain.regionalStrataLevel(site.lipX(), site.lipZ(), poolY);
+        double regionalDip = TerrainNoise.clamp((regionalHere - regionalLip) * 0.45, -18.0, 18.0);
+        double bandHeight = 1.0 / base.scale();
+        double contactMod = regionalLip - Math.floor(regionalLip / period) * period;
+        double phaseAnchor = ((contactMod / period) - 0.5) * bandHeight * 0.65;
+        return new Column(base.seed(), base.poolY(), base.rise() + regionalDip + phaseAnchor,
+            base.scale(), base.broad(), base.fine(), base.longWave());
+    }
+
     /** Immutable; adjacent chunks evaluate the same column independently in any Y order. */
     public record Column(long seed, int poolY, double rise, double scale, double broad, double fine, double longWave) {
         public Rock at(int y) {

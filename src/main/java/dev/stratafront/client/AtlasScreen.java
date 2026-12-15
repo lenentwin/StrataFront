@@ -8,6 +8,7 @@ import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WorldBounds;
+import dev.stratafront.terrain.WorldOption;
 import dev.stratafront.world.StrataGenerator;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -77,6 +78,7 @@ public final class AtlasScreen extends Screen {
     private TerrainSettings settings;
     private AtlasLivingEffects effects;
     private Checkbox livingCheck;
+    private Checkbox waterWindCheck;
     private final AtlasPresetHistory presetHistory = new AtlasPresetHistory();
     private Button historyButton;
     private AtlasHeightTier heightTier;
@@ -195,6 +197,7 @@ public final class AtlasScreen extends Screen {
         fields.clear();
         sectionButton = null;
         livingCheck = null;
+        waterWindCheck = null;
         historyButton = null;
         validationButton = null;
         if (invalid.isEmpty()) lastInvalidTarget = null;
@@ -1052,6 +1055,19 @@ public final class AtlasScreen extends Screen {
         int columnWidth = (gridWidth - 8) / 2;
         button(x0, 29, columnWidth, label("preset_builtin"), () -> selectPresetTab(false)).active = customPresetTab;
         button(x0 + columnWidth + 8, 29, columnWidth, label("preset_custom"), () -> selectPresetTab(true)).active = !customPresetTab;
+        Component tracesTitle = label("water_wind_traces");
+        if (font.width(tracesTitle) + Checkbox.getBoxSize(font) + 8 > gridWidth) tracesTitle = label("water_wind_traces_short");
+        waterWindCheck = Checkbox.builder(tracesTitle, font)
+            .pos(x0, 53).selected(effects.base().waterWindTracesEnabled())
+            .tooltip(Tooltip.create(label("water_wind_traces.help")))
+            .onValueChange((box, enabled) -> {
+                if (enabled != effects.base().waterWindTracesEnabled()) {
+                    presetHistory.invalidate();
+                    replaceState(effects.withBase(effects.base().withOption(WorldOption.WATER_WIND_TRACES, enabled ? 1 : 0)));
+                    refreshHistoryButton();
+                }
+            }).build();
+        addRenderableWidget(waterWindCheck);
         int footerY = height - 31;
         int sideBtnW = Math.min(86, (gridWidth - 16) / 4);
         int customBtnW = gridWidth - sideBtnW * 2 - 12;
@@ -1070,10 +1086,10 @@ public final class AtlasScreen extends Screen {
         if (!customPresetTab) {
             AtlasPreset[] presets = AtlasPreset.values();
             int reservedBottom = height >= 265 ? 104 : 44;
-            int perPage = Math.max(2, (height - 57 - reservedBottom) / 23 * 2);
+            int perPage = Math.max(2, (height - 75 - reservedBottom) / 23 * 2);
             if (presets.length > perPage) {
                 reservedBottom = height >= 290 ? 128 : 66;
-                perPage = Math.max(2, (height - 57 - reservedBottom) / 23 * 2);
+                perPage = Math.max(2, (height - 75 - reservedBottom) / 23 * 2);
             }
             int lastPage = (presets.length - 1) / perPage;
             presetPage = Math.min(presetPage, lastPage);
@@ -1086,7 +1102,7 @@ public final class AtlasScreen extends Screen {
                     : preset.hasHeavyWarning()
                         ? Component.literal("⚠ ").append(presetTitle)
                         : presetTitle;
-                Button b = button(x0 + (i % 2) * (columnWidth + 8), 57 + (i / 2) * 23, columnWidth, title, () -> {
+                Button b = button(x0 + (i % 2) * (columnWidth + 8), 75 + (i / 2) * 23, columnWidth, title, () -> {
                     if (preset.hasHeavyWarning() && selectedPreset != preset) {
                         pendingWarningPreset = preset;
                         rebuildWidgets();
@@ -1107,14 +1123,14 @@ public final class AtlasScreen extends Screen {
         boolean renaming = renamingPreset != null;
         int cancelRenameW = renaming ? 22 : 0;
         int actionW = renaming ? Math.min(92, columnWidth - cancelRenameW - 2) : saveWidth;
-        EditBox name = new EditBox(font, x0, 57, gridWidth - actionW - cancelRenameW - (renaming ? 10 : 8), 20, label("preset_name"));
+        EditBox name = new EditBox(font, x0, 75, gridWidth - actionW - cancelRenameW - (renaming ? 10 : 8), 20, label("preset_name"));
         name.setMaxLength(AtlasPresetLibrary.MAX_NAME_LENGTH);
         name.setHint(label("preset_name"));
         name.setValue(presetName);
         addRenderableWidget(name);
         Button primary = button(
             x0 + gridWidth - actionW - (renaming ? cancelRenameW + 2 : 0),
-            57,
+            75,
             actionW,
             label(renaming ? "preset_rename_apply" : "preset_save"),
             renaming ? this::applyRenamePreset : this::savePreset
@@ -1122,7 +1138,7 @@ public final class AtlasScreen extends Screen {
         primary.active = !libraryReadFailed && (renaming || invalid.isEmpty()) && AtlasPresetLibrary.validName(presetName.strip());
         if (!renaming && !invalid.isEmpty()) primary.setTooltip(Tooltip.create(label("invalid_number")));
         if (renaming) {
-            button(x0 + gridWidth - cancelRenameW, 57, cancelRenameW, Component.literal("×"), () -> {
+            button(x0 + gridWidth - cancelRenameW, 75, cancelRenameW, Component.literal("×"), () -> {
                 renamingPreset = null;
                 presetName = "";
                 rebuildWidgets();
@@ -1135,12 +1151,12 @@ public final class AtlasScreen extends Screen {
         });
 
         int shareHalf = (gridWidth - 8) / 2;
-        button(x0, 81, shareHalf, label("preset_copy_code"), this::copyShareCode).active = invalid.isEmpty();
-        button(x0 + shareHalf + 8, 81, gridWidth - shareHalf - 8, label("preset_paste_code"), this::pasteShareCode)
+        button(x0, 99, shareHalf, label("preset_copy_code"), this::copyShareCode).active = invalid.isEmpty();
+        button(x0 + shareHalf + 8, 99, gridWidth - shareHalf - 8, label("preset_paste_code"), this::pasteShareCode)
             .active = invalid.isEmpty();
 
         if (libraryReadFailed && backupAvailable) {
-            button(x0, 107, gridWidth, label("preset_restore_backup"), this::restorePresetBackup);
+            button(x0, 125, gridWidth, label("preset_restore_backup"), this::restorePresetBackup);
             return;
         }
 
@@ -1154,7 +1170,7 @@ public final class AtlasScreen extends Screen {
         int loadBtnW = Math.max(60, gridWidth - renameBtnW - copyBtnW - delBtnW - controlsGap * 3);
         for (int row = 0; row < perPage && row + presetPage * perPage < customPresets.size(); row++) {
             var preset = customPresets.get(row + presetPage * perPage);
-            int ry = 107 + row * 22;
+            int ry = 125 + row * 22;
             Component title = Component.literal(font.plainSubstrByWidth(preset.name(), loadBtnW - 12));
             var load = button(x0, ry, loadBtnW, title, () -> loadPreset(preset.preset(), true));
             load.active = invalid.isEmpty();
@@ -1186,10 +1202,10 @@ public final class AtlasScreen extends Screen {
     private int builtinPresetLastPage() {
         AtlasPreset[] presets = AtlasPreset.values();
         int reservedBottom = height >= 265 ? 104 : 44;
-        int perPage = Math.max(2, (height - 57 - reservedBottom) / 23 * 2);
+        int perPage = Math.max(2, (height - 75 - reservedBottom) / 23 * 2);
         if (presets.length > perPage) {
             reservedBottom = height >= 290 ? 128 : 66;
-            perPage = Math.max(2, (height - 57 - reservedBottom) / 23 * 2);
+            perPage = Math.max(2, (height - 75 - reservedBottom) / 23 * 2);
         }
         return (presets.length - 1) / perPage;
     }
@@ -1205,7 +1221,7 @@ public final class AtlasScreen extends Screen {
     }
 
     private int presetPageSize() {
-        return Math.max(1, (height - 158) / 22);
+        return Math.max(1, (height - 176) / 22);
     }
 
     private int customPresetPageSize() {
@@ -1736,7 +1752,7 @@ public final class AtlasScreen extends Screen {
                 x + 12, 12, titleWidth, invalid.isEmpty() ? PAPER : 0xffffa2a3);
             if (customPresetTab) {
                 if (customPresets.isEmpty() && !libraryReadFailed) {
-                    graphics.text(font, label("preset_empty"), x + 12, 112, MUTE, false);
+                    graphics.text(font, label("preset_empty"), x + 12, 130, MUTE, false);
                 }
                 int lastCustomPage = Math.max(0, (customPresets.size() - 1) / customPresetPageSize());
                 if (lastCustomPage > 0) {

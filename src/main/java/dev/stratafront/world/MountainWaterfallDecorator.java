@@ -92,6 +92,7 @@ public final class MountainWaterfallDecorator {
         long bits = s.bits();
         boolean shallows = terrain.settings().alpineShallowsEnabled();
         boolean useStrata = terrain.settings().waterfallStrataEnabled() && vanillaOrePalette();
+        boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
 
         double lowerRimOuter = s.lowerRadius() + 20.0;
         double wallOuter = s.lowerRadius() + 30.0;
@@ -337,7 +338,7 @@ public final class MountainWaterfallDecorator {
                                         if (useStrata && y >= skinBottom && y <= skinTop && !protectLip
                                             && lDist <= smoothR + micro + 4 && along >= smoothBack + micro * 0.65 - 4
                                             && isStrataHost(cur)) {
-                                            if (strata == null) strata = WaterfallStrata.sample(s, wx, wz);
+                                            if (strata == null) strata = sampleStrata(s, terrain, wx, wz, waterWindTraces);
                                             BlockState layer = stratum(strata, y, original);
                                             if (layer != cur) chunk.setBlockState(pos.set(wx, y, wz), layer);
                                         } else if (repaint) {
@@ -362,7 +363,7 @@ public final class MountainWaterfallDecorator {
                     // The outlet footing covers the back wall. Match its exposed end
                     // to the same strata without touching the actual spillway bed.
                     int exposed = Math.max(skinBottom, s.lowerWaterY() + 13);
-                    if (useStrata && along >= -3 && strata == null) strata = WaterfallStrata.sample(s, wx, wz);
+                    if (useStrata && along >= -3 && strata == null) strata = sampleStrata(s, terrain, wx, wz, waterWindTraces);
                     for (int y = baseY; y <= bedY; y++) {
                         BlockState rock = rockBlock(h, y, y == bedY);
                         if (useStrata && along >= -3 && y >= exposed && y <= skinTop) {
@@ -388,7 +389,7 @@ public final class MountainWaterfallDecorator {
                         int topWall = uwY - 2;
                         int botWall = Math.max(minY, lwY + 10);
                         int exposed = Math.max(skinBottom, lwY + 13);
-                        if (useStrata && strata == null) strata = WaterfallStrata.sample(s, wx, wz);
+                        if (useStrata && strata == null) strata = sampleStrata(s, terrain, wx, wz, waterWindTraces);
                         for (int y = botWall; y <= topWall; y++) {
                             double bump = TerrainNoise.simplex(bits + 92L, wx + y * 0.25, wz - y * 0.25, 9.0);
                             if (along < 0.2 + bump * 0.55) {
@@ -620,6 +621,13 @@ public final class MountainWaterfallDecorator {
     private static boolean rubble(BlockState state) {
         return !state.is(BlockTags.BASE_STONE_OVERWORLD) && !state.is(BlockTags.STONE_ORE_REPLACEABLES)
             && !state.is(BlockTags.HEIGHT_SPECIFIC_ORE_REPLACEABLES) && !state.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
+    }
+
+    private static WaterfallStrata.Column sampleStrata(MountainWaterfalls.Site site, TerrainEngine terrain,
+                                                       int wx, int wz, boolean waterWindTraces) {
+        return waterWindTraces
+            ? WaterfallStrata.sample(site, terrain, wx, wz)
+            : WaterfallStrata.sample(site, wx, wz);
     }
 
     private static BlockState stratum(WaterfallStrata.Column column, int y, BlockState original) {

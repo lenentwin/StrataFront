@@ -316,6 +316,9 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.compare_delta",
             "stratafront_wgo.editor.compare_prev",
             "stratafront_wgo.editor.compare_next",
+            "stratafront_wgo.editor.water_wind_traces_short",
+            "stratafront_wgo.editor.water_wind_traces.help",
+            "stratafront_wgo.editor.water_wind_traces.search_alias",
             "stratafront_wgo.editor.springs_enabled.help",
             "stratafront_wgo.editor.springs_enabled.search_alias",
             "stratafront_wgo.editor.springs_frequency.help",
@@ -510,6 +513,30 @@ final class AtlasParameterTest {
             assertTrue(s.springsFrequency() > 0.0 && s.springsScale() > 0.0, preset.name());
             assertTrue(s.gulliesFrequency() > 0.0 && s.gulliesScale() > 0.0, preset.name());
             assertTrue(s.dryStreamsFrequency() > 0.0 && s.dryStreamsScale() > 0.0, preset.name());
+        }
+    }
+
+    @Test
+    void waterWindTracesIsSearchableIndependentOfLivingWorldAndDiffsCleanly() {
+        var flag = AtlasParameter.WATER_WIND_TRACES;
+        assertTrue(flag.isToggle());
+        assertTrue(AtlasParameter.Tab.DETAILS.parameters().contains(flag));
+        for (String query : List.of("Следы воды и ветра", "Water & wind traces", "water_wind_traces",
+                "старая терраса", "old river terrace")) {
+            assertEquals(flag, AtlasParameterSearch.search(query).getFirst(), "Query failed: " + query);
+        }
+        assertFalse(TerrainSettings.defaults().waterWindTracesEnabled());
+        for (var preset : AtlasPreset.values()) {
+            var base = preset.settings();
+            assertFalse(base.waterWindTracesEnabled(), preset.name());
+            var living = new AtlasLivingEffects(base, true);
+            assertFalse(living.locks(flag));
+            assertEquals(0, flag.read(living.effective(), null));
+            var on = flag.write(base, null, 1);
+            assertTrue(on.waterWindTracesEnabled());
+            assertEquals(1, flag.read(living.withBase(on).effective(), null));
+            assertEquals(List.of(new AtlasCompare.Difference(flag, null, 0, 1)), AtlasCompare.diff(base, on));
+            assertEquals(base, flag.write(on, null, 0));
         }
     }
 

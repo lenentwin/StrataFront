@@ -77,18 +77,13 @@ public final class TerrainEngine {
         SLATE_HIGHLANDS
     }
 
-    private static final Rock[] FOLD = {
-        Rock.STONE, Rock.ANDESITE, Rock.STONE, Rock.DIORITE, Rock.GRANITE, Rock.STONE,
-        Rock.TUFF, Rock.ANDESITE, Rock.STONE, Rock.DIORITE, Rock.STONE, Rock.COBBLESTONE,
-        Rock.STONE, Rock.GRANITE, Rock.ANDESITE, Rock.STONE
-    };
-
     private final long seed;
     private final WorldBounds bounds;
     private final TectonicCaveGenerator caves;
     private final CaveEntrances entrances;
     private final TerrainSettings settings;
     private final boolean scenicDetail;
+    private final boolean waterWindTraces;
     private final boolean alderCarr, larchWoodland;
     private final double scale;
     private final RegionalClimate regionalClimate;
@@ -97,7 +92,7 @@ public final class TerrainEngine {
     private final double boundaryWarp;
     private final double temperatureScale, humidityScale, cooling, altitudeRain, continentality;
     private final double patchScale, patchWeight, habitatWeight, heatWeight, wetWeight, peakThreshold, rockExposure;
-    private final double deepslateY, strataThickness;
+    private final double deepslateY, strataThickness, resistanceThickness;
     private final LakeBasins lakes;
     private final Microgeomorphology microgeomorphology;
     private final List<Candidate> land;
@@ -120,6 +115,7 @@ public final class TerrainEngine {
         this.bounds = bounds;
         this.settings = settings;
         scenicDetail = settings.scenicDetailEnabled();
+        waterWindTraces = settings.waterWindTracesEnabled();
         alderCarr = settings.woodlandBiomeEnabled(ALDER_CARR);
         larchWoodland = settings.woodlandBiomeEnabled(LARCH_WOODLAND);
         caves = new TectonicCaveGenerator(seed, bounds, settings, this::surfaceHeight, this);
@@ -147,6 +143,8 @@ public final class TerrainEngine {
         rockExposure = clamp(settings.option(ROCK_EXPOSURE), 0, 5);
         deepslateY = clamp(settings.option(DEEPSLATE_Y), -2000, 2000);
         strataThickness = clamp(settings.option(STRATA_THICKNESS), 8, 200);
+        resistanceThickness = settings.isV2OrLater() && waterWindTraces
+            ? strataThickness : RockStrata.LEGACY_THICKNESS;
         lakes = new LakeBasins(seed, settings);
         microgeomorphology = new Microgeomorphology(this, seed, settings);
         land = candidates(LAND);
@@ -191,6 +189,14 @@ public final class TerrainEngine {
         double sx = x / scale + ORIGIN_X;
         double sz = z / scale + ORIGIN_Z;
         return cell(sx, sz).island.inlandAt(sx, sz);
+    }
+
+    /** Rounded old-river terrace gravel pocket strength [0..1] for V01/P1.2 (0 when Water & Wind Traces is off). */
+    public double terraceGravelAt(int x, int z) {
+        if (!settings.waterWindTracesEnabled()) return 0.0;
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        return cell(sx, sz).drainage(settings, lakes).terraceGravelAt(sx, sz);
     }
 
     public double mountainUpliftAt(int x, int z) {
@@ -736,10 +742,10 @@ public final class TerrainEngine {
         }
 
         int height = (int) Math.floor(clamp(surface, bounds.minY() + 4, bounds.maxY() - 32));
-        double strataOffset = strataOffset(seed, x, z);
-        double mineral = mineral(seed, x, z);
-        double fold = fold(seed, x, z);
-        double hardness = bedrockResistance(seed, surface, strataOffset, mineral, fold);
+        double strataOffset = RockStrata.strataOffset(seed, x, z);
+        double mineral = RockStrata.mineral(seed, x, z);
+        double fold = RockStrata.fold(seed, x, z);
+        double hardness = RockStrata.bedrockResistance(seed, surface, strataOffset, mineral, fold, resistanceThickness);
         double exposure = slope + 0.29 * (hardness - 0.57) + 0.23 * fold;
         double weatheredSlope = rockExposure * smoother(0.35, 0.95, exposure) * smoother(SEA_LEVEL + 9, SEA_LEVEL + 39, surface);
         double deposition = Math.max(channelInfluence * 0.93, lakeShoreline)
@@ -757,56 +763,32 @@ public final class TerrainEngine {
     }
 
     static double bedrockResistance(long seed, double x, double y, double z) {
-        return bedrockResistance(seed, y, strataOffset(seed, x, z), mineral(seed, x, z), fold(seed, x, z));
+        return RockStrata.bedrockResistance(seed, x, y, z, RockStrata.LEGACY_THICKNESS);
     }
 
-    private static double bedrockResistance(long seed, double y, double offset, double mineral, double fold) {
-        // Blend the strength of the adjacent strata over part of their thickness. Exposed
-        // rock keeps its material boundary, but that boundary cannot tear the heightfield.
-        double level = foldedLevel(y, offset, mineral, fold) / 38 - 0.5;
-        int stratum = (int) Math.floor(level);
-        double blend = smoother(0.04, 0.96, level - stratum);
-        double primary = resistance(stratumRock(seed, stratum));
-        double secondary = resistance(stratumRock(seed, stratum + 1));
-        double before = resistance(stratumRock(seed, stratum - 1));
-        double after = resistance(stratumRock(seed, stratum + 2));
-        double emerging = before * 0.17 + primary * 0.66 + secondary * 0.17;
-        double eroding = primary * 0.17 + secondary * 0.66 + after * 0.17;
-        return lerp(emerging, eroding, blend);
+    public double bedrockResistanceAt(int x, int y, int z) {
+        return RockStrata.bedrockResistance(seed, x, y, z, resistanceThickness);
     }
 
-    private static double foldedLevel(double y, double offset, double mineral, double fold) {
-        double fault = y * 0.013 + fold * 1.25;
-        double phase = Math.abs(fault - Math.floor(fault) - 0.5);
-        return y + offset + 19 * phase + 7 * mineral;
+    public double strataThickness() {
+        return strataThickness;
     }
 
-    private static Rock stratumRock(long seed, int stratum) {
-        return FOLD[(stratum + (int) (seed >>> 49)) & (FOLD.length - 1)];
+    public RockStrata.Contact rockContactAt(int x, int y, int z, Column column) {
+        if (!waterWindTraces) return RockStrata.Contact.NONE;
+        return RockStrata.contactLens(seed, x, y, z,
+            column.strataOffset(), column.mineral(), column.fold(), strataThickness);
     }
 
-    private static double resistance(Rock rock) {
-        return switch (rock) {
-            case ANDESITE, GRANITE -> 0.94;
-            case DIORITE -> 0.81;
-            case STONE -> 0.61;
-            case COBBLESTONE -> 0.39;
-            default -> 0.24;
-        };
+    public double capLedgeRecessAt(int x, int y, int z, Column column) {
+        if (!waterWindTraces) return 0.0;
+        return RockStrata.capLedgeRecess(seed, x, y, z,
+            column.strataOffset(), column.mineral(), column.fold(), strataThickness);
     }
 
-    private static double strataOffset(long seed, double x, double z) {
-        double regionalFold = simplex(seed + 610, x * 0.64 - z * 0.19, z, 1560);
-        double buckle = simplex(seed + 611, x + regionalFold * 270, z * 0.68, 563);
-        return 138 * regionalFold + 49 * buckle + 13.5 * simplex(seed + 612, x, z + 44 * buckle, 181);
-    }
-
-    private static double mineral(long seed, double x, double z) {
-        return simplex(seed + 621, x, z, 520) * 0.79 + simplex(seed + 622, x, z, 118) * 0.21;
-    }
-
-    private static double fold(long seed, double x, double z) {
-        return simplex(seed + 631, x * 0.71 - z * 0.29, z, 281);
+    double regionalStrataLevel(double x, double z, double y) {
+        return RockStrata.foldedLevel(y, RockStrata.strataOffset(seed, x, z),
+            RockStrata.mineral(seed, x, z), RockStrata.fold(seed, x, z));
     }
 
     public static double deepslateBoundary(Column column) {
@@ -829,7 +811,7 @@ public final class TerrainEngine {
             }
         }
 
-        double folded = foldedLevel(y, column.strataOffset(), column.mineral(), column.fold());
+        double folded = RockStrata.foldedLevel(y, column.strataOffset(), column.mineral(), column.fold());
         int stratum = (int) Math.floor(folded / strataThickness);
         double position = folded - stratum * strataThickness;
         double transitionWidth = Math.min(strataThickness * 0.45, 2.5 + 7 * Math.abs(column.mineral()));
@@ -858,7 +840,7 @@ public final class TerrainEngine {
             }
         }
 
-        Rock matrix = stratumRock(seed, stratum);
+        Rock matrix = RockStrata.stratumRock(seed, stratum);
         if (matrix == Rock.COBBLESTONE && column.slope() < 0.45 && column.mineral() < 0.2) {
             matrix = Rock.STONE;
         }

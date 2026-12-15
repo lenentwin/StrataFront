@@ -6,9 +6,14 @@ import dev.stratafront.terrain.TerrainNoise;
 final class MeadowPatches {
     static final int SPECIES = 6; // In MeadowFlowers.MIX order.
     static final int NONE = -1;
+    private static final double HOLLOW_STRENGTH = 0.32; // Multiplier in [0.726, 1.377], normalized near 1.0.
+    private static final double HOLLOW_MAX_MULT = StrictMath.exp(HOLLOW_STRENGTH);
+    private static final double HOLLOW_HUE_SHIFT = 0.18; // Max +/-0.18 species unit toward cool tones in hollows.
+    private static final double COOL_TONE_CENTER = 3.75; // Cornflower(3) / Azure Bluet(4) / Allium(5).
     private final long seed;
     private final double density;
     private final double maxChance;
+    private final double maxHollowChance;
     private final boolean drifts;
     private final double cos, sin;
 
@@ -16,6 +21,7 @@ final class MeadowPatches {
         this.seed = seed;
         this.density = density;
         this.maxChance = -Math.expm1(-(0.006 + 0.11) * density);
+        this.maxHollowChance = density <= 0 ? 0 : -Math.expm1(-(0.006 + 0.11) * HOLLOW_MAX_MULT * density);
         this.drifts = drifts;
         // A common wind direction, not a local rotation reset at chunk boundaries.
         double angle = drifts ? TerrainNoise.unit(TerrainNoise.mix(seed ^ 0x7f52198bL)) * Math.PI : 0;
@@ -40,6 +46,28 @@ final class MeadowPatches {
         return -Math.expm1(-coverage * density);
     }
 
+    /** Hollow-modulated overload (V05): keeps exact 3-arg behavior when off or hollowCue is near zero. */
+    int flower(int x, int z, double slope, double hollowCue) {
+        if (density <= 0) return NONE;
+        if (!drifts || !Double.isFinite(hollowCue) || Math.abs(hollowCue) < 1e-6) return flower(x, z, slope);
+        double roll = TerrainNoise.unit(hash(seed + 83, x, z));
+        if ((slope >= 0 && roll >= maxHollowChance) || roll >= chance(x, z, slope, hollowCue)) return NONE;
+        double hue = hue(x, z, hollowCue);
+        int base = (int) hue;
+        if (TerrainNoise.unit(hash(seed ^ 0x5ba9167fL, x, z)) < hue - base) base++;
+        return base % SPECIES;
+    }
+
+    double chance(int x, int z, double slope, double hollowCue) {
+        if (density <= 0) return 0;
+        if (!drifts || !Double.isFinite(hollowCue) || Math.abs(hollowCue) < 1e-6) return chance(x, z, slope);
+        double cue = Math.clamp(hollowCue, -1.0, 1.0);
+        double value = abundance(x, z);
+        double mult = StrictMath.exp(HOLLOW_STRENGTH * cue);
+        double coverage = (0.006 + 0.11 * Math.pow(value, 4) * Math.max(0.25, 1 - slope)) * mult;
+        return -Math.expm1(-coverage * density);
+    }
+
     private long cell(int x, int z) {
         return hash(seed, Math.floorDiv(x, 18), Math.floorDiv(z, 18));
     }
@@ -60,6 +88,22 @@ final class MeadowPatches {
         double u = cos * x + sin * z;
         double v = cos * z - sin * x + 10 * TerrainNoise.simplex(seed ^ 0x4c0dbd83L, x, z, 124);
         return SPECIES * field(seed ^ 0x30aeb48cL, (u - 0.26 * v) / 112, (v + 0.17 * u) / 67);
+    }
+
+    /** Subtle downslope moisture hue shift (max +/-0.18 species unit), seamless across chunks and cyclic wrap. */
+    double hue(int x, int z, double hollowCue) {
+        double h = hue(x, z);
+        if (!drifts || !Double.isFinite(hollowCue) || Math.abs(hollowCue) < 1e-6) return h;
+        double cue = Math.clamp(hollowCue, -1.0, 1.0);
+        double shift = -HOLLOW_HUE_SHIFT * cue * StrictMath.sin((h - COOL_TONE_CENTER) * (2.0 * Math.PI / SPECIES));
+        double shifted = h + shift;
+        if (shifted < 0.0) {
+            shifted += SPECIES;
+            if (shifted >= SPECIES) shifted = 0.0;
+        } else if (shifted >= SPECIES) {
+            shifted -= SPECIES;
+        }
+        return shifted;
     }
 
     private static double field(long salt, double x, double z) {

@@ -32,6 +32,14 @@ public final class AmbientClutterDecorator {
     private static final Direction[] HORIZONTAL = {
         Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST
     };
+    private static final int[][] GLADE_RIM_CANDIDATES = {
+        { 2, 2 }, { 13, 2 }, { 2, 13 }, { 13, 13 }, { 7, 2 }, { 2, 8 }
+    };
+
+    @FunctionalInterface
+    public interface ColumnSampler {
+        TerrainEngine.Column sample(int x, int z);
+    }
 
     private AmbientClutterDecorator() {}
 
@@ -482,13 +490,35 @@ public final class AmbientClutterDecorator {
             placeSwampHummock(chunk, bx, surfaceY, bz, x0, z0, bits, pos);
             return;
         }
+        boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
+        double gapsOption = waterWindTraces ? terrain.settings().option(WorldOption.FOREST_GAPS) : 0.0;
+        double glade = waterWindTraces ? NaturalTransitions.meadowGlade(seed, bx, bz, col, gapsOption) : 0.0;
+
         // Fallen tapered mossy log in forests & taiga (~19% of chunks on flat soil)
         if ((isBroadleafForest(biome) || isConifer(biome) || isSwamp(biome)) && col.slope() <= 0.28 && pick < 0.19) {
+            if (waterWindTraces && glade >= 0.40) {
+                int[] rimSpot = findGladeRimSpot(terrain, seed, x0, z0, gapsOption, structureBoxes);
+                if (rimSpot != null) {
+                    TerrainEngine.Column rimCol = terrain.sample(rimSpot[0], rimSpot[1]);
+                    placeRimFallenLog(chunk, terrain, rimSpot[0], rimSpot[1], x0, z0, rimCol.biome(), bits, pos);
+                }
+                return;
+            }
+            placeFallenLog(chunk, terrain, bx, bz, x0, z0, biome, bits, pos);
+            return;
+        }
+        // V04: Framing fallen log along sunlit forest glade rims (never inside the open clearing)
+        if (waterWindTraces && (isBroadleafForest(biome) || isConifer(biome)) && !isSwamp(biome)
+            && col.slope() <= 0.24 && pick >= 0.19 && pick < 0.23
+            && glade < 0.38 && NaturalTransitions.gladeRim(glade) >= 0.42) {
             placeFallenLog(chunk, terrain, bx, bz, x0, z0, biome, bits, pos);
             return;
         }
         // Multi-size forest stump (~14% of forest/taiga chunks), often paired with a long fallen tapering trunk
         if ((isBroadleafForest(biome) || isConifer(biome)) && col.slope() <= 0.34 && pick >= 0.19 && pick < 0.33) {
+            if (waterWindTraces && glade >= 0.45) {
+                return;
+            }
             placeOldStump(chunk, terrain, bx, surfaceY, bz, x0, z0, biome, bits, pos);
             return;
         }
@@ -507,6 +537,75 @@ public final class AmbientClutterDecorator {
         int startTier = pickTrunkSizeTier(bits + 17L); // 0=0.75x, 1=1.0x, 2=1.25x, 3=1.5x
         int len = 4 + (int) (Math.floorMod(mix(bits + 4), 4)); // 4..7 blocks
         placeTaperedFallenTrunk(chunk, terrain, cx, cz, dir, len, startTier, x0, z0, biome, bits, pos);
+    }
+
+    private static void placeRimFallenLog(ChunkAccess chunk, TerrainEngine terrain, int cx, int cz,
+                                          int x0, int z0, BiomeKind biome, long bits, BlockPos.MutableBlockPos pos) {
+        Direction dir = HORIZONTAL[(int) Math.floorMod(mix(bits + 3), 4)];
+        int endX = cx + dir.getStepX() * 3;
+        int endZ = cz + dir.getStepZ() * 3;
+        if (endX < x0 + 1 || endX > x0 + 14 || endZ < z0 + 1 || endZ > z0 + 14) {
+            dir = dir.getOpposite();
+        }
+        int startTier = pickTrunkSizeTier(bits + 17L);
+        int len = 4 + (int) (Math.floorMod(mix(bits + 4), 4));
+        placeTaperedFallenTrunk(chunk, terrain, cx, cz, dir, len, startTier, x0, z0, biome, bits, pos);
+    }
+
+    /**
+     * Deterministically scans up to 6 fixed candidate offsets inside the chunk ({@code x0 + 2..x0 + 13},
+     * {@code z0 + 2..z0 + 13}) for a dry, low-slope glade-rim column outside structures.
+     */
+    public static int[] findGladeRimSpot(TerrainEngine terrain, long seed, int x0, int z0,
+                                         double gapsOption, List<BoundingBox> structureBoxes) {
+        int minY = terrain.bounds().minY() + 4;
+        int maxY = terrain.bounds().maxY() - 8;
+        for (int[] off : GLADE_RIM_CANDIDATES) {
+            int cx = x0 + off[0];
+            int cz = z0 + off[1];
+            TerrainEngine.Column c = terrain.sample(cx, cz);
+            int h = c.height();
+            if (c.waterLevel() > h || c.slope() > 0.24 || h < minY || h >= maxY) continue;
+            BiomeKind b = c.biome();
+            if (!isBroadleafForest(b) && !isConifer(b)) continue;
+            if (inStructure(structureBoxes, cx, h + 1, cz)) continue;
+            double g = NaturalTransitions.meadowGlade(seed, cx, cz, c, gapsOption);
+            if (g < 0.45 && NaturalTransitions.gladeRim(g) >= 0.30) {
+                return new int[] { cx, cz };
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns true when a fallen log starting at {@code (cx, cz)} along {@code dir} of length {@code len}
+     * would pinch a narrow corridor: on at least one segment along the log, BOTH perpendicular sides (±2 blocks)
+     * are steep ({@code slope > 0.38} or {@code |height - baseY| >= 3}) or submerged ({@code waterLevel > height}).
+     */
+    public static boolean blocksNarrowPass(TerrainEngine terrain, int cx, int cz, Direction dir, int len) {
+        return blocksNarrowPass(terrain::sample, cx, cz, dir.getStepX(), dir.getStepZ(), len);
+    }
+
+    public static boolean blocksNarrowPass(ColumnSampler sampler, int cx, int cz, int stepX, int stepZ, int len) {
+        if (len <= 0) return false;
+        int perpX = -stepZ;
+        int perpZ = stepX;
+        int baseY = sampler.sample(cx, cz).height();
+        for (int i = 0; i < len; i++) {
+            int x = cx + stepX * i;
+            int z = cz + stepZ * i;
+            if (isSideBlocked(sampler.sample(x + perpX * 2, z + perpZ * 2), baseY)
+                && isSideBlocked(sampler.sample(x - perpX * 2, z - perpZ * 2), baseY)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSideBlocked(TerrainEngine.Column side, int baseY) {
+        return side.waterLevel() > side.height()
+            || side.slope() > 0.38
+            || Math.abs(side.height() - baseY) >= 3;
     }
 
     private static void placeOldStump(ChunkAccess chunk, TerrainEngine terrain, int cx, int baseY, int cz,
@@ -611,6 +710,9 @@ public final class AmbientClutterDecorator {
             actualLen++;
         }
         if (actualLen < 4) return false;
+        if (terrain.settings().waterWindTracesEnabled() && blocksNarrowPass(terrain, startX, startZ, dir, actualLen)) {
+            return false;
+        }
 
         String species = speciesIdForBiome(biome);
         BlockState standardLog = logForBiome(biome);

@@ -2,6 +2,7 @@ package dev.stratafront.trees;
 
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.WorldOption;
 
 /**
@@ -18,6 +19,8 @@ import dev.stratafront.terrain.WorldOption;
 public final class NaturalTransitions {
     private static final long GLADE_SALT = 0x61A0DE71C3B5194DL;
     private static final long WARP_SALT = 0x29E1A75B8C4F3219L;
+    private static final long BIRCH_ISLAND_SALT = 0x4E81C3A795D20B63L;
+    private static final long BIRCH_WARP_SALT = 0x39B7E1D40A62C58FL;
     private static final int GLADE_SCALE = 216;
     private static final double HEADLAND_MAX_INLAND = 0.098;
 
@@ -281,6 +284,66 @@ public final class NaturalTransitions {
     /** Returns true when wind exposure on a coastal headland should force low sparse scrub shapes. */
     public static boolean preferWindSweptShrub(double headland) {
         return headland >= 0.34;
+    }
+
+    /**
+     * Returns whether this column is eligible for V11 valley birch islands:
+     * dry, gentle-slope birch forest outside rivers and lakes.
+     */
+    public static boolean isBirchValleyEligible(TerrainEngine.Column column) {
+        return column.biome() == BiomeKind.BIRCH_FOREST
+            && column.waterLevel() <= column.height()
+            && column.slope() <= 0.28
+            && !column.river()
+            && !column.lake();
+    }
+
+    /**
+     * Smooth domain-warped island field in {@code [-1, +1]} (half-wavelength ~54 blocks) separating
+     * mature tall birch islands ({@code > +0.18}) from young pioneer birch islands ({@code < -0.18})
+     * with ~8-20 block sunlit light gaps along the zero contour ({@code |signal| < 0.16}).
+     */
+    public static double birchIslandSignal(long seed, int x, int z) {
+        double angle = unit(TreeShapes.mix(seed ^ BIRCH_ISLAND_SALT)) * (2.0 * Math.PI);
+        double cos = Math.cos(angle);
+        double sin = Math.sin(angle);
+        double rx = x * cos - z * sin;
+        double rz = x * sin + z * cos;
+        double phaseX = unit(TreeShapes.mix(seed ^ BIRCH_WARP_SALT)) * (2.0 * Math.PI);
+        double phaseZ = unit(TreeShapes.mix(seed ^ (BIRCH_WARP_SALT + 19L))) * (2.0 * Math.PI);
+        double warpX = 14.0 * TerrainNoise.simplex(seed ^ BIRCH_WARP_SALT, x, z, 88.0);
+        double warpZ = 14.0 * TerrainNoise.simplex(seed ^ (BIRCH_WARP_SALT + 37L), x, z, 88.0);
+        double k = (2.0 * Math.PI) / 108.0;
+        double wave = 0.58 * Math.sin((rx + warpX) * k + phaseX)
+            + 0.42 * Math.cos((rz + warpZ) * k + phaseZ);
+        return Math.clamp(wave, -1.0, 1.0);
+    }
+
+    /**
+     * V11 birch-island density multiplier: thins the narrow central light gap ({@code ~0.24}) while
+     * slightly boosting mature ({@code ~1.18}) and young ({@code ~1.12}) island lobes so the
+     * area-averaged birch tree count stays close to baseline. Returns {@code 1.0} if ineligible.
+     */
+    public static double birchIslandDensityFactor(long seed, int x, int z, TerrainEngine.Column column) {
+        if (!isBirchValleyEligible(column)) return 1.0;
+        double signal = birchIslandSignal(seed, x, z);
+        double abs = Math.abs(signal);
+        double island = smoother(0.12, 0.22, abs);
+        double lobeBoost = signal >= 0.0 ? 1.18 : 1.12;
+        return 0.24 + (lobeBoost - 0.24) * island;
+    }
+
+    /**
+     * V11 birch-island maturity shift in {@code [-0.24, +0.22]}: positive island lobes favor taller
+     * mature birches and negative lobes favor young pioneer birches. Returns {@code 0.0} if ineligible.
+     */
+    public static double birchIslandMaturityShift(long seed, int x, int z, TerrainEngine.Column column) {
+        if (!isBirchValleyEligible(column)) return 0.0;
+        double signal = birchIslandSignal(seed, x, z);
+        if (signal > 0.0) {
+            return 0.22 * smoother(0.14, 0.52, signal);
+        }
+        return -0.24 * smoother(0.14, 0.52, -signal);
     }
 
     /**

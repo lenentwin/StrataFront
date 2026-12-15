@@ -65,6 +65,12 @@ public final class AtlasScreen extends Screen {
     // On the client thread only. Reopening Customize after Apply reuses this particular
     // generator. Keep its reversible base out of saved worlds, and never cache by value/seed.
     private static final Map<StrataGenerator, AtlasLivingEffects> APPLIED_EFFECTS = new WeakHashMap<>();
+
+    static void recordAppliedEffects(StrataGenerator generator, AtlasLivingEffects effects) {
+        if (generator != null && effects != null) {
+            APPLIED_EFFECTS.put(generator, effects);
+        }
+    }
     private final CreateWorldScreen parent;
     private final StrataGenerator generator;
     private final long seed;
@@ -1384,7 +1390,7 @@ public final class AtlasScreen extends Screen {
         replaceState(state.effects());
     }
 
-    private static AtlasPreset detectPreset(TerrainSettings current, AtlasHeightTier tier) {
+    static AtlasPreset detectPreset(TerrainSettings current, AtlasHeightTier tier) {
         // This preference follows the draft across base picks, like the Living checkbox.
         TerrainSettings normalized = current.options().containsKey(AtlasParameter.LOCAL_BOULDERS.key())
             ? current.withOption(dev.stratafront.terrain.WorldOption.LOCAL_BOULDERS, 0) : current;

@@ -840,5 +840,13 @@
   "stratafront_wgo.editor.dry_streams_frequency.help": "Частота пересохших ручьёв и временных засушливых водотоков (от 0 до 4; 1 — сбалансированно).",
   "stratafront_wgo.editor.dry_streams_scale": "Масштаб сухих русел",
   "stratafront_wgo.editor.dry_streams_scale.search_alias": "Микрорельеф, ширина сухих ручьёв и вади",
-  "stratafront_wgo.editor.dry_streams_scale.help": "Множитель ширины, глубины и длины высохших ручьёв (от 0,35 до 2,5)."
+  "stratafront_wgo.editor.dry_streams_scale.help": "Множитель ширины, глубины и длины высохших ручьёв (от 0,35 до 2,5).",
+  "stratafront_wgo.create_world.preset_button": "Пресет мира: %s",
+  "stratafront_wgo.create_world.preset_default": "StrataFront",
+  "stratafront_wgo.create_world.preset_custom": "Свой",
+  "stratafront_wgo.create_world.preset_custom.desc": "Пользовательские настройки StrataFront из расширенного редактора Атласа.",
+  "stratafront_wgo.create_world.preset_off": "Выкл.",
+  "stratafront_wgo.create_world.preset_only_stratafront": "Готовые пресеты работают только для типа мира StrataFront.",
+  "stratafront_wgo.create_world.preset_cycle_hint": "ЛКМ — следующий пресет · Shift+ЛКМ — назад · Все 6 кнопок пресетов — во вкладке «Мир».",
+  "stratafront_wgo.create_world.preset_click_reset": "Выбран · Нажмите снова, чтобы вернуть базовый StrataFront."
 }

@@ -17,10 +17,7 @@ final class AtlasEditorTools {
         int maxY,
         int peakBlocks,
         int modifiedParameters,
-        boolean livingWorld,
-        double villageFrequency,
-        double outpostFrequency,
-        double landmarkFrequency
+        boolean livingWorld
     ) {}
 
     /**
@@ -51,10 +48,7 @@ final class AtlasEditorTools {
             activeTier.maxY(),
             peaks,
             modified,
-            livingWorld,
-            settings.villageFrequency(),
-            settings.outpostFrequency(),
-            settings.landmarkFrequency()
+            livingWorld
         );
     }
 }

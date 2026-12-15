@@ -6,7 +6,6 @@ import dev.stratafront.world.StrataBiomeSource;
 import dev.stratafront.world.StrataGenerator;
 import dev.stratafront.world.StrataLocateCommand;
 import dev.stratafront.world.StrataOreBlocks;
-import dev.stratafront.world.StructureStudioGenerator;
 import dev.stratafront.world.TreeStudioGenerator;
 import dev.stratafront.wetland.WetlandBlocks;
 import dev.stratafront.trees.WoodParts;
@@ -28,8 +27,6 @@ public final class Stratafront implements ModInitializer {
         ResourceKey.create(Registries.WORLD_PRESET, id("overworld"));
     public static final ResourceKey<WorldPreset> TREE_STUDIO =
         ResourceKey.create(Registries.WORLD_PRESET, id("tree_studio"));
-    public static final ResourceKey<WorldPreset> STRUCTURE_STUDIO =
-        ResourceKey.create(Registries.WORLD_PRESET, id("structure_studio"));
 
     public static Identifier id(String path) {
         return Identifier.fromNamespaceAndPath(ID, path);
@@ -44,9 +41,7 @@ public final class Stratafront implements ModInitializer {
         Registry.register(BuiltInRegistries.BIOME_SOURCE, id("climate"), StrataBiomeSource.CODEC);
         Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("terrain"), StrataGenerator.CODEC);
         Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("tree_studio"), TreeStudioGenerator.CODEC);
-        Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("structure_studio"), StructureStudioGenerator.CODEC);
         TreeStudioGenerator.registerCommands();
-        StructureStudioGenerator.registerCommands();
         StrataLocateCommand.register();
         ServerChunkEvents.CHUNK_GENERATE.register(DrySurfaceSurvey::place);
         LOGGER.info("Registered StrataFront: WorldGen Overhaul generator");

@@ -157,21 +157,6 @@ public record TerrainSettings(double temperature, double humidity, double erosio
         return option(WorldOption.NATURAL_MEADOWS) == 1;
     }
 
-    /** Frequency multiplier (0..1) for custom villages; 0 disables custom village layouts and jungle villages. */
-    public double villageFrequency() {
-        return Math.clamp(option(WorldOption.VILLAGE_FREQUENCY), 0.0, 1.0);
-    }
-
-    /** Frequency multiplier (0..1) for custom pillager outposts; 0 disables custom outpost layouts. */
-    public double outpostFrequency() {
-        return Math.clamp(option(WorldOption.OUTPOST_FREQUENCY), 0.0, 1.0);
-    }
-
-    /** Frequency multiplier (0..1) for custom landmarks (mills, hill homes, ferry, caravanserai); 0 disables them. */
-    public double landmarkFrequency() {
-        return Math.clamp(option(WorldOption.LANDMARK_FREQUENCY), 0.0, 1.0);
-    }
-
     /** Preserve a manual OFF in a preset/world even when the ordinary sparse default is zero. */
     public TerrainSettings withExplicitToggle(WorldOption option, boolean enabled) {
         if (!option.isToggle()) throw new IllegalArgumentException(option.key());

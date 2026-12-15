@@ -4,8 +4,10 @@ import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.Rock;
 import dev.stratafront.terrain.RockStrata;
 import dev.stratafront.terrain.CaveEntrances;
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.BitSet;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.TectonicCaveGenerator;
@@ -20,10 +22,34 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
 
 public final class ColumnBlocks {
+    /** V10 cooled stone tongues, pale remnant outcrop, and calm pebble shore on volcanic calderas. */
+    public enum CalderaTongue { NONE, DARK_TONGUE, PALE_REMNANT, CALM_SHORE_BEACH }
+
     private static final double RIB_SECTOR_SIZE = 256.0;
     private static final double RIB_ALONG_WAVELENGTH = 52.0;
     private static final double RIB_ACROSS_WAVELENGTH = 18.0;
     private static final double RIB_ANISOTROPY = RIB_ALONG_WAVELENGTH / RIB_ACROSS_WAVELENGTH;
+
+    private static final int VOLCANO_CACHE_SIZE = 64;
+    private static final int VOLCANO_CACHE_MASK = VOLCANO_CACHE_SIZE - 1;
+    private static final AtomicReferenceArray<CachedVolcanoAnchor> VOLCANO_CACHE =
+        new AtomicReferenceArray<>(VOLCANO_CACHE_SIZE);
+    private static final long NO_LAKE_PROBE = Long.MIN_VALUE;
+    private static final int[][] CALDERA_LAKE_RING_1 = {
+        {2, 0}, {-2, 0}, {0, 2}, {0, -2},
+        {2, 2}, {2, -2}, {-2, 2}, {-2, -2}
+    };
+    private static final int[][] CALDERA_LAKE_RING_2 = {
+        {6, 0}, {-6, 0}, {0, 6}, {0, -6},
+        {4, 4}, {4, -4}, {-4, 4}, {-4, -4}
+    };
+    private static final int[][] CALDERA_LAKE_RING_3 = {
+        {12, 0}, {-12, 0}, {0, 12}, {0, -12},
+        {9, 9}, {9, -9}, {-9, 9}, {-9, -9}
+    };
+
+    private record CachedVolcanoAnchor(WeakReference<TerrainEngine> engineRef, int tx, int tz,
+                                       boolean found, int vx, int vz) {}
 
     /** Lazy block-state holder so pure terrain helpers run without initializing Minecraft Blocks. */
     private static final class Palette {
@@ -869,6 +895,16 @@ public final class ColumnBlocks {
         }
         if (kind == BiomeKind.BRYCE_HOODOOS) {
             BlockState strata = bedrockMaterial(terrain, x, height, z, column);
+            if (terrain.settings().waterWindTracesEnabled()
+                && column.slope() < 0.16 && height > TerrainEngine.SEA_LEVEL + 45) {
+                RockStrata.Contact contact = terrain.rockContactAt(x, height, z, column);
+                if (contact.inLens() && contact.nearCap()) {
+                    BlockState cap = contact.strength() > 0.62 && coherent > 0.56
+                        ? Blocks.CALCITE.defaultBlockState()
+                        : Blocks.SMOOTH_SANDSTONE.defaultBlockState();
+                    return new SurfaceLayer(cap, strata, 1);
+                }
+            }
             if (column.slope() < 0.24 && grains > 0.32) {
                 return new SurfaceLayer(Blocks.RED_SAND.defaultBlockState(), strata, 1);
             }
@@ -911,6 +947,37 @@ public final class ColumnBlocks {
             return new SurfaceLayer(mono, bedrockMaterial(terrain, x, height - 1, z, column), 0);
         }
         if (kind == BiomeKind.VOLCANIC_CALDERA) {
+            if (terrain.settings().waterWindTracesEnabled()) {
+                CalderaTongue tongue = sampleCalderaTongue(terrain, seed, column, x, z);
+                if (tongue != CalderaTongue.NONE) {
+                    BlockState below = bedrockMaterial(terrain, x, height - 1, z, column);
+                    return switch (tongue) {
+                        case DARK_TONGUE -> {
+                            BlockState dark = coherent > 0.54
+                                ? Blocks.SMOOTH_BASALT.defaultBlockState()
+                                : (grains < -0.28 ? Blocks.BLACKSTONE.defaultBlockState()
+                                    : (grains > 0.36 ? Blocks.DEEPSLATE.defaultBlockState()
+                                        : Blocks.BASALT.defaultBlockState()));
+                            yield new SurfaceLayer(dark, below, 0);
+                        }
+                        case PALE_REMNANT -> {
+                            BlockState pale = coherent > 0.52
+                                ? Blocks.DIORITE.defaultBlockState()
+                                : (grains > 0.18 ? Blocks.ANDESITE.defaultBlockState()
+                                    : Blocks.TUFF.defaultBlockState());
+                            yield new SurfaceLayer(pale, below, 0);
+                        }
+                        case CALM_SHORE_BEACH -> {
+                            BlockState beach = coherent > 0.50
+                                ? Blocks.GRAVEL.defaultBlockState()
+                                : (grains > 0.15 ? Blocks.TUFF.defaultBlockState()
+                                    : Blocks.COBBLESTONE.defaultBlockState());
+                            yield new SurfaceLayer(beach, Blocks.TUFF.defaultBlockState(), 1);
+                        }
+                        case NONE -> throw new AssertionError();
+                    };
+                }
+            }
             double vInf = terrain.volcanoInfluenceAt(x, z);
             double edgeMix = vInf + (blendPatch * 0.16);
             if (edgeMix > 0.42 || column.slope() > 0.26) {
@@ -1194,6 +1261,209 @@ public final class ColumnBlocks {
     private static double smoothRange(double min, double max, double value) {
         double t = Math.clamp((value - min) / (max - min), 0.0, 1.0);
         return t * t * (3.0 - 2.0 * t);
+    }
+
+    /**
+     * V10 cooled volcanic stone tongues, compact pale remnant outcrops, and calm lakeshore pebble
+     * strips on {@link BiomeKind#VOLCANIC_CALDERA} (pure deterministic world-space query; zero height
+     * changes, zero lava simulation, and zero Minecraft bootstrap required).
+     *
+     * <p>Immediately returns {@link CalderaTongue#NONE} when {@code water_wind_traces} is off, outside
+     * {@link BiomeKind#VOLCANIC_CALDERA}, submerged, inside an active lava bowl
+     * ({@code volcanoActiveLavaY != NO_WATER}), or on/near active flank lava channels
+     * ({@code volcanoLavaChannelAt > 0.22}).
+     */
+    public static CalderaTongue sampleCalderaTongue(TerrainEngine terrain, long seed,
+                                                    TerrainEngine.Column column, int x, int z) {
+        if (terrain == null || column == null || !terrain.settings().waterWindTracesEnabled()) {
+            return CalderaTongue.NONE;
+        }
+        if (column.biome() != BiomeKind.VOLCANIC_CALDERA) {
+            return CalderaTongue.NONE;
+        }
+        if (column.waterLevel() > column.height()) {
+            return CalderaTongue.NONE;
+        }
+        if (terrain.volcanoActiveLavaY(x, z) != TerrainEngine.NO_WATER) {
+            return CalderaTongue.NONE;
+        }
+        double lavaCh = terrain.volcanoLavaChannelAt(x, z);
+        if (lavaCh > 0.22) {
+            return CalderaTongue.NONE;
+        }
+        double vInf = terrain.volcanoInfluenceAt(x, z);
+        if (vInf < 0.18) {
+            return CalderaTongue.NONE;
+        }
+        boolean activeVolcano = terrain.isVolcanoActiveAt(x, z);
+        // Never paint anywhere near molten craters, rims, or active lava channel levees on active volcanoes.
+        if (activeVolcano && (lavaCh > 0.08 || vInf > 0.86)) {
+            return CalderaTongue.NONE;
+        }
+
+        CachedVolcanoAnchor anchor = cachedVolcanoCenter(terrain, x, z);
+        if (!anchor.found()) {
+            return CalderaTongue.NONE;
+        }
+        int vx = anchor.vx();
+        int vz = anchor.vz();
+        double dx = x - vx;
+        double dz = z - vz;
+        double dist = Math.hypot(dx, dz);
+        if (dist < 10.0) {
+            return CalderaTongue.NONE;
+        }
+
+        // 3 well-spaced, gently meandering radial cooled-flow corridors anchored to the caldera center.
+        long vSalt = TerrainNoise.hash(seed ^ 0xca1de4a1L, vx, vz);
+        double ang = Math.atan2(dz, dx);
+        double base0 = TerrainNoise.unit(TerrainNoise.mix(vSalt + 11L)) * (Math.PI * 2.0);
+        double bestAbsOffset = Double.POSITIVE_INFINITY;
+        long bestFlowSalt = 0L;
+        for (int k = 0; k < 3; k++) {
+            double jitter = k == 0 ? 0.0
+                : (TerrainNoise.unit(TerrainNoise.mix(vSalt + 17L + k * 6L)) - 0.5) * 0.42;
+            double sectorAng = base0 + k * (Math.PI * 2.0 / 3.0) + jitter;
+            long flowSalt = TerrainNoise.mix(vSalt + 31L * (k + 1));
+            double meander = 0.075 * TerrainNoise.simplex(flowSalt + 1L, dist, 19.0, 105.0)
+                + 0.028 * TerrainNoise.simplex(flowSalt + 2L, dist, 73.0, 42.0);
+            double dAng = Math.atan2(Math.sin(ang - (sectorAng + meander)),
+                Math.cos(ang - (sectorAng + meander)));
+            double absOff = Math.abs(dAng * dist);
+            if (absOff < bestAbsOffset) {
+                bestAbsOffset = absOff;
+                bestFlowSalt = flowSalt;
+            }
+        }
+        if (bestAbsOffset > 14.5) {
+            return CalderaTongue.NONE;
+        }
+
+        double wobble = 0.80 * TerrainNoise.simplex(bestFlowSalt + 53L, x, z, 13.0)
+            + 0.35 * TerrainNoise.simplex(bestFlowSalt + 59L, x, z, 5.5);
+
+        // Domain A: Inactive inner caldera lakeshore & lower inner rim slopes meeting the calm crater lake.
+        if (!activeVolcano && vInf > 0.94) {
+            long lakeProbe = nearbyCalmLakeProbe(terrain, x, z);
+            if (lakeProbe != NO_LAKE_PROBE) {
+                int lakeWaterY = (int) (lakeProbe >> 32);
+                int lakeDist = (int) lakeProbe;
+                int aboveWater = column.height() - lakeWaterY;
+                if (aboveWater >= 0 && aboveWater <= 24) {
+                    double splitEdge = 4.3 + wobble * 0.45;
+                    double outerEdge = 11.2 + wobble * 0.70;
+                    if (lakeDist <= 8 && aboveWater <= 5) {
+                        if (bestAbsOffset < splitEdge) {
+                            return CalderaTongue.CALM_SHORE_BEACH;
+                        }
+                        if (bestAbsOffset <= outerEdge) {
+                            return CalderaTongue.DARK_TONGUE;
+                        }
+                        return CalderaTongue.NONE;
+                    }
+                    if (bestAbsOffset < 3.8 + wobble * 0.40) {
+                        return CalderaTongue.PALE_REMNANT;
+                    }
+                    if (bestAbsOffset >= 4.2 + wobble * 0.40 && bestAbsOffset <= outerEdge) {
+                        return CalderaTongue.DARK_TONGUE;
+                    }
+                }
+            }
+            return CalderaTongue.NONE;
+        }
+
+        // Domain B: Dry caldera flanks (vInf in [0.18, 0.94], slope <= 0.55) widening smoothly downslope
+        // and forking into two dark stone tongues around a compact pale remnant rock outcrop.
+        double slope = column.slope();
+        if (slope > 0.55) {
+            return CalderaTongue.NONE;
+        }
+
+        double gentle = smoothRange(0.40, 0.14, slope);
+        double flankT = smoothRange(0.90, 0.36, vInf);
+
+        // Upper steeper slope: single narrow cooled basalt ribbon (~5..9 blocks wide).
+        if (flankT < 0.38) {
+            double halfW = 2.5 + 2.0 * (flankT / 0.38) + 1.2 * gentle;
+            return bestAbsOffset <= halfW + wobble * 0.70 ? CalderaTongue.DARK_TONGUE : CalderaTongue.NONE;
+        }
+
+        // Mid-lower slope: forks into two dark tongues (|offset| in [4.5, 11.5]) around pale remnant (|offset| < 4.0).
+        if (flankT <= 0.74) {
+            double fork = smoothRange(0.38, 0.58, flankT);
+            if (flankT >= 0.42 && flankT <= 0.68) {
+                double remT = Math.clamp((flankT - 0.42) / 0.26, 0.0, 1.0);
+                double remRadius = 3.7 * Math.sin(Math.PI * remT);
+                if (remRadius > 0.55 && bestAbsOffset < remRadius + wobble * 0.40) {
+                    return CalderaTongue.PALE_REMNANT;
+                }
+            }
+            double innerEdge = 4.5 * fork;
+            double outerEdge = 4.8 + 4.7 * fork + 2.0 * gentle;
+            if (bestAbsOffset >= innerEdge + wobble * 0.40 && bestAbsOffset <= outerEdge + wobble * 0.70) {
+                return CalderaTongue.DARK_TONGUE;
+            }
+            return CalderaTongue.NONE;
+        }
+
+        // Lower splayed tips & calm dry shoreline beach between the two forked tongue tips.
+        double tipFade = 1.0 - smoothRange(0.86, 1.0, flankT);
+        double innerEdge = 4.5;
+        double outerEdge = (9.5 + 2.0 * gentle) * (0.55 + 0.45 * tipFade);
+        if (tipFade > 0.08 && bestAbsOffset >= innerEdge + wobble * 0.40
+            && bestAbsOffset <= outerEdge + wobble * 0.70) {
+            return CalderaTongue.DARK_TONGUE;
+        }
+        if (!activeVolcano && bestAbsOffset < innerEdge + wobble * 0.40) {
+            boolean calmShore = column.lakeShoreline() > 0.04;
+            if (!calmShore && slope <= 0.18) {
+                long lakeProbe = nearbyCalmLakeProbe(terrain, x, z);
+                if (lakeProbe != NO_LAKE_PROBE) {
+                    int lakeWaterY = (int) (lakeProbe >> 32);
+                    calmShore = column.height() <= lakeWaterY + 5;
+                }
+            }
+            if (calmShore) {
+                return CalderaTongue.CALM_SHORE_BEACH;
+            }
+        }
+        return CalderaTongue.NONE;
+    }
+
+    private static CachedVolcanoAnchor cachedVolcanoCenter(TerrainEngine terrain, int x, int z) {
+        int tx = Math.floorDiv(x, 128);
+        int tz = Math.floorDiv(z, 128);
+        int slot = ((tx * 73856093) ^ (tz * 19349663) ^ System.identityHashCode(terrain)) & VOLCANO_CACHE_MASK;
+        CachedVolcanoAnchor cached = VOLCANO_CACHE.get(slot);
+        if (cached != null && cached.engineRef().get() == terrain && cached.tx() == tx && cached.tz() == tz) {
+            return cached;
+        }
+        int[] hit = terrain.nearestVolcano(tx * 128 + 64, tz * 128 + 64, 1);
+        CachedVolcanoAnchor built = hit != null
+            ? new CachedVolcanoAnchor(new WeakReference<>(terrain), tx, tz, true, hit[0], hit[2])
+            : new CachedVolcanoAnchor(new WeakReference<>(terrain), tx, tz, false, 0, 0);
+        VOLCANO_CACHE.set(slot, built);
+        return built;
+    }
+
+    private static long nearbyCalmLakeProbe(TerrainEngine terrain, int x, int z) {
+        int wy = probeCalmLakeRing(terrain, x, z, CALDERA_LAKE_RING_1);
+        if (wy != TerrainEngine.NO_WATER) return (((long) wy) << 32) | 2L;
+        wy = probeCalmLakeRing(terrain, x, z, CALDERA_LAKE_RING_2);
+        if (wy != TerrainEngine.NO_WATER) return (((long) wy) << 32) | 6L;
+        wy = probeCalmLakeRing(terrain, x, z, CALDERA_LAKE_RING_3);
+        if (wy != TerrainEngine.NO_WATER) return (((long) wy) << 32) | 12L;
+        return NO_LAKE_PROBE;
+    }
+
+    private static int probeCalmLakeRing(TerrainEngine terrain, int x, int z, int[][] offsets) {
+        for (int[] off : offsets) {
+            TerrainEngine.Column nc = terrain.sample(x + off[0], z + off[1]);
+            if (nc.lake() && nc.waterLevel() > nc.height()) {
+                return nc.waterLevel();
+            }
+        }
+        return TerrainEngine.NO_WATER;
     }
 
     /** True strictly when this column's natural top surface block is {@link Blocks#SNOW_BLOCK}. */

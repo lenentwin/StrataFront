@@ -4,6 +4,7 @@ import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.DryHollows;
 import dev.stratafront.terrain.JungleSoil;
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.WorldOption;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -12,8 +13,13 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -30,6 +36,12 @@ import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 /** One local pass on first generation only, after decoration of the surrounding ring. */
 public final class DrySurfaceSurvey {
     private static final int BUFFER = 5;
+
+    /** Lazy biome key holder so unit tests invoking pure helpers never initialize Minecraft registries. */
+    private static final class Keys {
+        static final ResourceKey<Biome> TSINGY_SPIRES = ResourceKey.create(
+            Registries.BIOME, Identifier.parse(BiomeKind.TSINGY_SPIRES.id()));
+    }
 
     public enum SkipReason {
         NOT_STRATA,
@@ -93,6 +105,8 @@ public final class DrySurfaceSurvey {
             && generator.settings().landscape().duneHeight() > 0;
         boolean jungle = generator.settings().option(WorldOption.JUNGLE_SOIL) == 1;
         boolean ferns = generator.settings().option(WorldOption.JUNGLE_FERNS) == 1;
+        boolean waterWindTraces = generator.settings().waterWindTracesEnabled();
+        boolean tsingy = waterWindTraces && (jungle || ferns);
         if (!desert && !jungle && !ferns) {
             recordSkip(SkipReason.DISABLED);
             return;
@@ -110,7 +124,7 @@ public final class DrySurfaceSurvey {
             recordSkip(SkipReason.SURFACE_STRUCTURE);
             return;
         }
-        if (!containsTarget(chunk, desert, jungle || ferns)) {
+        if (!containsTarget(chunk, desert, jungle || ferns, tsingy)) {
             recordSkip(SkipReason.NO_TARGET_BIOME);
             return;
         }
@@ -154,19 +168,24 @@ public final class DrySurfaceSurvey {
         var terrain = generator.terrain(level.getSeed());
         APPLIED_COUNT.increment();
         if (ferns) JungleFernSurvey.place(chunk, around, protectedAreas, biomes, terrain, level.getSeed());
-        if (!desert && !jungle) return;
+        if (!desert && !jungle && !tsingy) return;
         var field = desert ? new DryHollows(level.getSeed(), terrain.settings(), terrain.bounds().seaLevel()) : null;
         var soil = jungle ? new JungleSoil(level.getSeed(), terrain.settings()) : null;
         for (int z = cz * 16; z < cz * 16 + 16; z++) {
             for (int x = cx * 16; x < cx * 16 + 16; x++) {
                 var column = terrain.sample(x, z);
+                if (tsingy && column.biome() == BiomeKind.TSINGY_SPIRES) {
+                    applyTsingyFloor(chunk, protectedAreas, biomes, terrain, level.getSeed(),
+                        x, z, column, jungle, ferns);
+                    continue;
+                }
                 Proposal p;
                 if (soil != null && column.biome() == BiomeKind.JUNGLE) {
                     p = inspectJungle(chunk, protectedAreas, soil, x, z, column);
                     if (p == null || !biomes.getBiome(p.target()).is(Biomes.JUNGLE)) continue;
                 } else {
                     if (field == null) continue;
-                    p = inspect(chunk, protectedAreas, field, x, z, column);
+                    p = inspect(chunk, protectedAreas, field, x, z, column, waterWindTraces, level.getSeed());
                     if (p == null || !biomes.getBiome(p.target()).is(Biomes.DESERT)
                         || chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) != p.target().getY()) continue;
                 }
@@ -176,10 +195,11 @@ public final class DrySurfaceSurvey {
         }
     }
 
-    private static boolean containsTarget(ChunkAccess c, boolean desert, boolean jungle) {
+    private static boolean containsTarget(ChunkAccess c, boolean desert, boolean jungle, boolean tsingy) {
         for (var section : c.getSections()) {
             if (section.getBiomes().maybeHas(b -> (desert && b.is(Biomes.DESERT))
-                || (jungle && b.is(Biomes.JUNGLE)))) return true;
+                || (jungle && b.is(Biomes.JUNGLE))
+                || (tsingy && b.is(Keys.TSINGY_SPIRES)))) return true;
         }
         return false;
     }
@@ -255,23 +275,117 @@ public final class DrySurfaceSurvey {
         return remaining;
     }
 
+    /**
+     * V08 Tsingy canyon floor survey: damp moss/humus rock-base rims and sunlit fern swaps
+     * without ever placing solid obstacles above ground or narrowing any canyon exit.
+     */
+    private static void applyTsingyFloor(LevelChunk chunk, List<BoundingBox> boxes, BiomeManager biomes,
+                                         TerrainEngine terrain, long seed, int x, int z,
+                                         TerrainEngine.Column column, boolean jungle, boolean ferns) {
+        int y = column.height();
+        if (y <= chunk.getMinY() || y + 2 >= chunk.getMaxY()) return;
+        double tsingyLift = terrain.tsingyLiftAt(x, z, column);
+        if (tsingyLift >= 1.35) return;
+
+        int clearance = clearance(boxes, x, z);
+        if (clearance <= 0) return;
+
+        BlockPos top = new BlockPos(x, y, z);
+        if (!chunk.getNoiseBiome(x >> 2, y >> 2, z >> 2).is(Keys.TSINGY_SPIRES)
+            || !biomes.getBiome(top).is(Keys.TSINGY_SPIRES)) return;
+
+        BlockState ground = chunk.getBlockState(top);
+        if (!ground.is(Blocks.GRASS_BLOCK) && !ground.is(Blocks.MOSS_BLOCK)) return;
+
+        BlockPos belowPos = top.below();
+        BlockState below = chunk.getBlockState(belowPos);
+        if (!below.getFluidState().isEmpty() || !below.isCollisionShapeFullBlock(chunk, belowPos)) return;
+
+        BlockPos abovePos = top.above();
+        BlockState plant = chunk.getBlockState(abovePos);
+        boolean isAir = plant.is(Blocks.AIR);
+        boolean isShortGrass = plant.is(Blocks.SHORT_GRASS);
+        if (!isAir && !isShortGrass) return;
+        if (!chunk.getBlockState(abovePos.above()).is(Blocks.AIR)) return;
+
+        int leaves = canopy(chunk, top);
+        BlockState afterGround = ground;
+        if (jungle && ground.is(Blocks.GRASS_BLOCK)) {
+            JungleSoil.Finish finish = JungleSoil.sampleTsingyTransition(
+                seed, x, z, column, tsingyLift, leaves, clearance);
+            BlockState replacement = switch (finish) {
+                case MOSS -> Blocks.MOSS_BLOCK.defaultBlockState();
+                case HUMUS -> (TerrainNoise.hash(seed ^ 0x7a31bL, x, z) & 1L) == 0L
+                    ? Blocks.PODZOL.defaultBlockState()
+                    : Blocks.ROOTED_DIRT.defaultBlockState();
+                case OPEN, KEEP -> null;
+            };
+            if (replacement != null) {
+                chunk.setBlockState(top, replacement, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                afterGround = replacement;
+            }
+        }
+
+        // Sunlit light-window openings: swap existing non-blocking SHORT_GRASS to FERN.
+        if (ferns && isShortGrass && leaves == 0 && tsingyLift < 0.65
+            && afterGround.is(BlockTags.SUPPORTS_VEGETATION)
+            && biomes.getBiome(abovePos).is(Keys.TSINGY_SPIRES)
+            && TerrainNoise.simplex(seed + 2293L, x, z, 11.0) > -0.15) {
+            BlockState grass = Blocks.SHORT_GRASS.defaultBlockState();
+            BlockState fern = Blocks.FERN.defaultBlockState();
+            if (grass.getLightDampening() == fern.getLightDampening()
+                && grass.getLightEmission() == fern.getLightEmission()
+                && grass.propagatesSkylightDown() == fern.propagatesSkylightDown()
+                && grass.getCollisionShape(chunk, abovePos).isEmpty()
+                && fern.getCollisionShape(chunk, abovePos).isEmpty()) {
+                chunk.setBlockState(abovePos, fern, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+            }
+        }
+    }
+
     static Proposal inspect(ChunkAccess chunk, List<BoundingBox> boxes, DryHollows field,
                             int x, int z, TerrainEngine.Column column) {
+        return inspect(chunk, boxes, field, x, z, column, false, 0L);
+    }
+
+    static Proposal inspect(ChunkAccess chunk, List<BoundingBox> boxes, DryHollows field,
+                            int x, int z, TerrainEngine.Column column,
+                            boolean waterWindTraces, long seed) {
         int y = column.height();
         if ((x >> 4) != chunk.getPos().x() || (z >> 4) != chunk.getPos().z()
             || y <= chunk.getMinY() || y + 2 >= chunk.getMaxY()) return null;
-        DryHollows.Mark mark = field.weathered(x, z, field.sample(x, z, column));
-        if (mark == DryHollows.Mark.KEEP || protectedFootprint(boxes, x, z)
+        DryHollows.Mark raw = field.sample(x, z, column);
+        DryHollows.Mark mark = field.weathered(x, z, raw);
+        boolean shelter = waterWindTraces && raw == DryHollows.Mark.SHELTER
+            && column.biome() == BiomeKind.DESERT;
+        if ((mark == DryHollows.Mark.KEEP && !shelter) || protectedFootprint(boxes, x, z)
             || !chunk.getNoiseBiome(x >> 2, y >> 2, z >> 2).is(Biomes.DESERT)) return null;
 
         BlockPos top = new BlockPos(x, y, z);
         BlockState ground = chunk.getBlockState(top);
-        // Check the actual sand/sandstone stack and empty headroom, not the height prediction.
-        // In particular do not replace the support under a cactus, a plant or placed clutter.
-        if (!ground.is(Blocks.SAND) || !chunk.getBlockState(top.below()).is(Blocks.SANDSTONE)) return null;
+        BlockPos belowPos = top.below();
+        BlockState below = chunk.getBlockState(belowPos);
         BlockPos above = top.above();
         BlockState air = chunk.getBlockState(above);
         if (!air.is(Blocks.AIR) || !chunk.getBlockState(above.above()).is(Blocks.AIR)) return null;
+
+        if (shelter) {
+            // V09 Desert sheltered dune-trough pocket: strictly DESERT, solid non-falling support below.
+            boolean validFloor = ground.is(Blocks.SAND) || ground.is(Blocks.SANDSTONE);
+            boolean solidSupport = below.is(Blocks.SANDSTONE) || below.is(Blocks.SMOOTH_SANDSTONE)
+                || (below.getFluidState().isEmpty()
+                    && below.isCollisionShapeFullBlock(chunk, belowPos)
+                    && !below.is(Blocks.SAND) && !below.is(Blocks.RED_SAND) && !below.is(Blocks.GRAVEL));
+            if (!validFloor || !solidSupport) return null;
+            BlockState pocket = (TerrainNoise.hash(seed ^ 0x5be17eL, x, z) & 3L) == 0L
+                ? Blocks.PACKED_MUD.defaultBlockState()
+                : Blocks.SMOOTH_SANDSTONE.defaultBlockState();
+            return new Proposal(top, pocket);
+        }
+
+        // Check the actual sand/sandstone stack and empty headroom, not the height prediction.
+        // In particular do not replace the support under a cactus, a plant or placed clutter.
+        if (!ground.is(Blocks.SAND) || !below.is(Blocks.SANDSTONE)) return null;
 
         return switch (mark) {
             case CLAY_CORE -> new Proposal(top, Blocks.TERRACOTTA.defaultBlockState());

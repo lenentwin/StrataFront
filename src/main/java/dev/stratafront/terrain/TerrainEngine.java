@@ -245,6 +245,18 @@ public final class TerrainEngine {
     }
 
     /**
+     * Upstream rock composition carried down the nearest routed drainage reach at world column {@code (x, z)}.
+     * Returns {@link OreProspecting.RockMix#NONE} when {@link WorldOption#WATER_WIND_TRACES} is disabled
+     * or outside any routed river corridor.
+     */
+    public OreProspecting.RockMix upstreamRockMixAt(int x, int z) {
+        if (!waterWindTraces) return OreProspecting.RockMix.NONE;
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        return cell(sx, sz).drainage(settings, lakes, orographicMoisture).upstreamRockMixAt(sx, sz);
+    }
+
+    /**
      * Bounded {@code [0.0, 1.0]} soil/wetland tendency cue combining low HAND ({@code <= 10} blocks),
      * high convergent TWI ({@code >= 7.5}), and the accumulated orographic runoff factor.
      * Returns {@code 0.0} when {@link WorldOption#WATER_WIND_TRACES} is disabled, on sea/lakes,

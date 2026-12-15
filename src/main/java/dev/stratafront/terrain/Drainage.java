@@ -3,6 +3,7 @@ package dev.stratafront.terrain;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.PriorityQueue;
 import java.util.function.DoubleBinaryOperator;
@@ -26,6 +27,7 @@ final class Drainage {
     static final Channel NO_CHANNEL = new Channel(0, OUTER_BANK, SEA, 0, 0, 0, 0, 0, 0, 0, false, false);
     private static final ThreadLocal<Match> MATCH = ThreadLocal.withInitial(Match::new);
     private static final ThreadLocal<double[]> TERRACE_WATER = ThreadLocal.withInitial(() -> new double[1]);
+    private static final ThreadLocal<RockMixProbe> ROCK_MIX_PROBE = ThreadLocal.withInitial(RockMixProbe::new);
 
     private final Island island;
     private final RiverReach[] indexedSegments;
@@ -34,6 +36,8 @@ final class Drainage {
     private final List<RiverChute> chutes;
     private final RiverChute.SurveyStats chuteStats;
     private final HydroFields hydroFields;
+    private final OreProspecting.RockMix[] reachRockMix;
+    private final List<ConfluenceInfo> confluences;
 
     List<RiverOxbow> oxbows() {
         return oxbows;
@@ -82,6 +86,7 @@ final class Drainage {
     private final int cells;
     private final double outer;
     private final double searchLimit;
+    private final double mixSearchLimit;
     private final double minimumWidth;
     private final double minimumDepth;
     private final double meanWidth;
@@ -112,6 +117,8 @@ final class Drainage {
         cells = side * side;
         outer = clamp(settings.option(RIVER_FLOODPLAIN), 1.15, 3.8);
         searchLimit = outer * outer;
+        double mixBoundRatio = (1.15 * outer / WIDTH_MARGIN) + (18.0 / MIN_WATER_BLEND);
+        mixSearchLimit = Math.max(searchLimit, mixBoundRatio * mixBoundRatio);
         asymmetry = clamp(settings.option(RIVER_ASYMMETRY), 0, 1.5);
         terraces = clamp(settings.option(RIVER_TERRACES), 0, 2);
         incision = clamp(settings.option(RIVER_INCISION), 0, 170);
@@ -136,6 +143,8 @@ final class Drainage {
             lakes = lakeSurvey.index(island, lakeSurvey.survey(island));
             undergroundSources = List.of();
             hydroFields = null;
+            reachRockMix = null;
+            confluences = List.of();
             return;
         }
         double[] x = new double[cells];
@@ -345,10 +354,16 @@ final class Drainage {
             chuteStats = chuteSurvey.stats();
             hydroFields = buildHydroFields(spacing, gridX, gridZ, raw, downstream, order, visited,
                 segments, basePrecip, flow, settings, orographicMoisture);
+            OreProspecting.RockMix[] rockMixGrid = OreProspecting.propagate(
+                island, settings, scale, gridX, gridZ, raw, flow, downstream, order, visited, segments);
+            reachRockMix = mapReachRockMix(segments, rockMixGrid);
+            confluences = buildConfluences(segments, downstream, mainInlet, flow, rockMixGrid);
         } else {
             chutes = List.of();
             chuteStats = RiverChute.SurveyStats.EMPTY;
             hydroFields = null;
+            reachRockMix = null;
+            confluences = List.of();
         }
     }
 
@@ -975,6 +990,153 @@ final class Drainage {
 
     HydroFields hydroFields() {
         return hydroFields;
+    }
+
+    /**
+     * Upstream rock composition carried by the nearest routed {@link RiverReach} at island-world
+     * coordinates {@code (islandX, islandZ)}. Returns {@link OreProspecting.RockMix#NONE} when
+     * Water &amp; Wind Traces is disabled or outside any routed river corridor.
+     */
+    OreProspecting.RockMix upstreamRockMixAt(double islandX, double islandZ) {
+        if (reachRockMix == null || index == null) {
+            return OreProspecting.RockMix.NONE;
+        }
+        double x = islandX - island.originX;
+        double z = islandZ - island.originZ;
+        RockMixProbe probe = ROCK_MIX_PROBE.get();
+        probe.reset();
+        findRockMix(index, x, z, probe);
+        return probe.bestIndex >= 0 ? reachRockMix[probe.bestIndex] : OreProspecting.RockMix.NONE;
+    }
+
+    /** Package-private confluence survey for deterministic upstream-prospecting verification. */
+    List<ConfluenceInfo> surveyConfluences() {
+        return confluences;
+    }
+
+    private OreProspecting.RockMix[] mapReachRockMix(RiverReach[] segments, OreProspecting.RockMix[] rockMixGrid) {
+        if (indexedSegments.length == 0) {
+            return new OreProspecting.RockMix[0];
+        }
+        IdentityHashMap<RiverReach, Integer> cellByReach = new IdentityHashMap<>(indexedSegments.length * 2);
+        for (int c = 0; c < segments.length; c++) {
+            if (segments[c] != null) {
+                cellByReach.put(segments[c], c);
+            }
+        }
+        OreProspecting.RockMix[] mapped = new OreProspecting.RockMix[indexedSegments.length];
+        for (int i = 0; i < indexedSegments.length; i++) {
+            Integer cellIdx = cellByReach.get(indexedSegments[i]);
+            mapped[i] = cellIdx != null ? rockMixGrid[cellIdx] : OreProspecting.RockMix.NONE;
+        }
+        return mapped;
+    }
+
+    private List<ConfluenceInfo> buildConfluences(RiverReach[] segments, int[] downstream, int[] mainInlet,
+                                                  double[] flow, OreProspecting.RockMix[] rockMixGrid) {
+        int[] bestA = new int[cells];
+        int[] bestB = new int[cells];
+        Arrays.fill(bestA, -1);
+        Arrays.fill(bestB, -1);
+        for (int c = 0; c < cells; c++) {
+            if (segments[c] == null) continue;
+            int j = downstream[c];
+            if (j < 0 || segments[j] == null) continue;
+            if (bestA[j] < 0 || flow[c] > flow[bestA[j]]) {
+                bestB[j] = bestA[j];
+                bestA[j] = c;
+            } else if (bestB[j] < 0 || flow[c] > flow[bestB[j]]) {
+                bestB[j] = c;
+            }
+        }
+        List<ConfluenceInfo> found = new ArrayList<>();
+        for (int j = 0; j < cells; j++) {
+            int a = bestA[j];
+            int b = bestB[j];
+            if (a < 0 || b < 0) continue;
+            RiverReach reachA = segments[a];
+            RiverReach reachB = segments[b];
+            RiverReach reachMerged = segments[j];
+            RiverReach upstreamA = mainInlet[a] >= 0 ? segments[mainInlet[a]] : null;
+            RiverReach upstreamB = mainInlet[b] >= 0 ? segments[mainInlet[b]] : null;
+            double tJ = reachMerged.start();
+            double tA = lerp(reachA.start(), 1.0, 0.72);
+            double tB = lerp(reachB.start(), 1.0, 0.72);
+            double tM = lerp(reachMerged.start(), 1.0, 0.28);
+            found.add(new ConfluenceInfo(
+                j, a, b,
+                toWorldBlockX(reachMerged.x(tJ)), toWorldBlockZ(reachMerged.z(tJ)),
+                toWorldBlockX(reachA.x(tA)), toWorldBlockZ(reachA.z(tA)),
+                toWorldBlockX(reachB.x(tB)), toWorldBlockZ(reachB.z(tB)),
+                toWorldBlockX(reachMerged.x(tM)), toWorldBlockZ(reachMerged.z(tM)),
+                flow[a], flow[b], flow[j],
+                rockMixGrid[a], rockMixGrid[b], rockMixGrid[j],
+                reachA, upstreamA, reachB, upstreamB, reachMerged
+            ));
+        }
+        return List.copyOf(found);
+    }
+
+    private int toWorldBlockX(double localX) {
+        return (int) Math.round((island.originX + localX - TerrainEngine.ORIGIN_X) * scale);
+    }
+
+    private int toWorldBlockZ(double localZ) {
+        return (int) Math.round((island.originZ + localZ - TerrainEngine.ORIGIN_Z) * scale);
+    }
+
+    private void findRockMix(Node node, double x, double z, RockMixProbe probe) {
+        if (node.distanceSquared(x, z) >= mixSearchLimit) {
+            return;
+        }
+        if (node.left != null) {
+            findRockMix(node.left, x, z, probe);
+            findRockMix(node.right, x, z, probe);
+            return;
+        }
+        double pad = 18.0 / scale;
+        double minWidth = 4.0 / scale;
+        for (int i = node.start; i < node.end; i++) {
+            RiverReach segment = indexedSegments[i];
+            if (segment.lowerBound(x, z) >= mixSearchLimit) {
+                continue;
+            }
+            double t = segment.project(x, z);
+            double width = segment.width(t);
+            double dist = Math.hypot(x - segment.x(t), z - segment.z(t));
+            if (dist > outer * width + pad) {
+                continue;
+            }
+            boolean covers = segment.coversStation(t, x, z);
+            double metric = dist / Math.max(width, minWidth) + (covers ? 0.0 : 4.0);
+            if (metric < probe.bestScore) {
+                probe.bestScore = metric;
+                probe.bestIndex = i;
+            }
+        }
+    }
+
+    private static final class RockMixProbe {
+        private int bestIndex;
+        private double bestScore;
+
+        private void reset() {
+            bestIndex = -1;
+            bestScore = Double.POSITIVE_INFINITY;
+        }
+    }
+
+    record ConfluenceInfo(int junctionCell, int tributaryACell, int tributaryBCell,
+                          int junctionBlockX, int junctionBlockZ,
+                          int branchABlockX, int branchABlockZ,
+                          int branchBBlockX, int branchBBlockZ,
+                          int mergedBlockX, int mergedBlockZ,
+                          double flowA, double flowB, double flowMerged,
+                          OreProspecting.RockMix mixA, OreProspecting.RockMix mixB,
+                          OreProspecting.RockMix mixMerged,
+                          RiverReach reachA, RiverReach upstreamA,
+                          RiverReach reachB, RiverReach upstreamB,
+                          RiverReach reachMerged) {
     }
 
     /**

@@ -155,19 +155,19 @@ public final class MicrogeomorphologyDecorator {
                     for (int y = foundationFrom; y < bedY; y++) {
                         BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
                         if (cur.isAir() || !cur.getFluidState().isEmpty()) {
-                            chunk.setBlockState(pos, col.rockAt(y), 0);
+                            chunk.setBlockState(pos, col.rockAt(y), false);
                         }
                     }
 
                     // Natural geology-matched bed sediment
                     BlockState bedBlock = springBedBlock(terrain, tc, col, wx, bedY, wz, kind, wy - bedY, patch, h);
-                    chunk.setBlockState(pos.set(wx, bedY, wz), bedBlock, 0);
+                    chunk.setBlockState(pos.set(wx, bedY, wz), bedBlock, false);
 
                     // Fill water column (gentle sloped surface block where rill steps down by 1 block)
                     boolean stepDown = kind == SPRING_RILL_WATER && hasLowerSiteWaterNeighbor(site, wx, wz, wy);
                     for (int y = bedY + 1; y <= wy; y++) {
                         BlockState waterState = (y == wy && stepDown) ? SLOPED_RILL_WATER : STATIC_WATER;
-                        chunk.setBlockState(pos.set(wx, y, wz), waterState, 0);
+                        chunk.setBlockState(pos.set(wx, y, wz), waterState, false);
                     }
 
                     // Clear air cleanly above the water surface
@@ -175,7 +175,7 @@ public final class MicrogeomorphologyDecorator {
                     for (int y = wy + 1; y <= clearTop; y++) {
                         BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
                         if (!cur.isAir()) {
-                            chunk.setBlockState(pos, AIR, 0);
+                            chunk.setBlockState(pos, AIR, false);
                         }
                     }
                 } else if (kind == SPRING_ROCKY_NICHE) {
@@ -184,17 +184,17 @@ public final class MicrogeomorphologyDecorator {
                     ensureSealedBank(chunk, col, wx, wz, natH, targetY, minY, pos);
                     BlockState top = patch > 0.56 ? MOSSY_COBBLE
                         : (patch > 0.30 ? col.rockAt(targetY) : ((h & 1L) == 0L ? MOSS : ANDESITE));
-                    chunk.setBlockState(pos.set(wx, targetY, wz), top, 0);
+                    chunk.setBlockState(pos.set(wx, targetY, wz), top, false);
                 } else if (kind == SPRING_WET_BANK) {
                     int targetY = site.surfaceYAt(wx, wz) != NO_VALUE ? site.surfaceYAt(wx, wz) : natH;
                     targetY = Math.clamp(targetY, minY + 1, maxY);
                     ensureSealedBank(chunk, col, wx, wz, natH, targetY, minY, pos);
                     BlockState bankTop = springBankBlock(tc, patch, h);
-                    chunk.setBlockState(pos.set(wx, targetY, wz), bankTop, 0);
+                    chunk.setBlockState(pos.set(wx, targetY, wz), bankTop, false);
                     if (targetY > natH) {
                         // Demote old buried grass below newly raised bank edge
                         if (natH >= minY && chunk.getBlockState(pos.set(wx, natH, wz)).is(Blocks.GRASS_BLOCK)) {
-                            chunk.setBlockState(pos, DIRT, 0);
+                            chunk.setBlockState(pos, DIRT, false);
                         }
                     }
                 } else if (kind == SPRING_MOIST_MARGIN) {
@@ -202,9 +202,9 @@ public final class MicrogeomorphologyDecorator {
                     targetY = Math.clamp(targetY, minY + 1, maxY);
                     if (targetY > natH) {
                         ensureSealedBank(chunk, col, wx, wz, natH, targetY, minY, pos);
-                        chunk.setBlockState(pos.set(wx, targetY, wz), patch > 0.62 ? MOSS : GRASS, 0);
+                        chunk.setBlockState(pos.set(wx, targetY, wz), patch > 0.62 ? MOSS : GRASS, false);
                     } else if (patch > 0.68 && isReplaceableSoil(chunk.getBlockState(pos.set(wx, natH, wz)))) {
-                        chunk.setBlockState(pos, (h & 3L) == 0L ? ROOTED_DIRT : MOSS, 0);
+                        chunk.setBlockState(pos, (h & 3L) == 0L ? ROOTED_DIRT : MOSS, false);
                     }
                 }
             }
@@ -225,7 +225,7 @@ public final class MicrogeomorphologyDecorator {
         for (int y = fillFrom; y < targetY; y++) {
             BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
             if (cur.isAir() || !cur.getFluidState().isEmpty() || y > natH) {
-                chunk.setBlockState(pos, targetY - y <= 2 ? DIRT : col.rockAt(y), 0);
+                chunk.setBlockState(pos, targetY - y <= 2 ? DIRT : col.rockAt(y), false);
             }
         }
     }
@@ -297,46 +297,46 @@ public final class MicrogeomorphologyDecorator {
                     for (int y = Math.max(minY, bedY - 2); y < bedY; y++) {
                         BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
                         if (cur.isAir() || !cur.getFluidState().isEmpty()) {
-                            chunk.setBlockState(pos, col.rockAt(y), 0);
+                            chunk.setBlockState(pos, col.rockAt(y), false);
                         }
                     }
                     BlockState puddleBed = patch > 0.52 ? MUD : (patch > 0.25 ? CLAY : GRAVEL);
-                    chunk.setBlockState(pos.set(wx, bedY, wz), puddleBed, 0);
-                    chunk.setBlockState(pos.set(wx, wy, wz), STATIC_WATER, 0);
+                    chunk.setBlockState(pos.set(wx, bedY, wz), puddleBed, false);
+                    chunk.setBlockState(pos.set(wx, wy, wz), STATIC_WATER, false);
                     int clearTop = Math.min(maxY, Math.max(natH, wy) + 1);
                     for (int y = wy + 1; y <= clearTop; y++) {
                         BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
-                        if (!cur.isAir()) chunk.setBlockState(pos, AIR, 0);
+                        if (!cur.isAir()) chunk.setBlockState(pos, AIR, false);
                     }
                 } else if (kind == DRY_PUDDLE_RIM) {
                     int targetY = site.surfaceYAt(wx, wz) != NO_VALUE ? site.surfaceYAt(wx, wz) : natH;
                     targetY = Math.clamp(targetY, minY + 1, maxY);
                     if (targetY < natH) {
                         for (int y = targetY + 1; y <= natH; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), AIR, 0);
+                            chunk.setBlockState(pos.set(wx, y, wz), AIR, false);
                         }
                     } else if (targetY > natH) {
                         ensureSealedBank(chunk, col, wx, wz, natH, targetY, minY, pos);
                     }
-                    chunk.setBlockState(pos.set(wx, targetY, wz), patch > 0.45 ? MUD : PACKED_MUD, 0);
+                    chunk.setBlockState(pos.set(wx, targetY, wz), patch > 0.45 ? MUD : PACKED_MUD, false);
                 } else if (kind == DRY_BED_CENTER || kind == DRY_BED_EDGE) {
                     int cut = site.cutAt(wx, wz);
                     int newY = Math.max(minY + 2, natH - cut);
                     for (int y = newY + 1; y <= natH; y++) {
                         BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
                         if (!cur.isAir() && cur.getFluidState().isEmpty()) {
-                            chunk.setBlockState(pos, AIR, 0);
+                            chunk.setBlockState(pos, AIR, false);
                         }
                     }
                     BlockState bedMat = dryStreamBedBlock(terrain, tc, col, wx, newY, wz, site.arid(), kind == DRY_BED_CENTER, patch, h);
-                    chunk.setBlockState(pos.set(wx, newY, wz), bedMat, 0);
+                    chunk.setBlockState(pos.set(wx, newY, wz), bedMat, false);
                     if (newY - 1 >= minY) {
                         BlockState belowCur = chunk.getBlockState(pos.set(wx, newY - 1, wz));
                         if (!belowCur.isAir() && belowCur.getFluidState().isEmpty()) {
                             BlockState under = bedMat.is(Blocks.SAND) ? SANDSTONE
                                 : (bedMat.is(Blocks.RED_SAND) ? RED_SANDSTONE : col.subsoilBlock());
                             if (belowCur.is(Blocks.GRASS_BLOCK) || belowCur.is(Blocks.DIRT)) {
-                                chunk.setBlockState(pos, under, 0);
+                                chunk.setBlockState(pos, under, false);
                             }
                         }
                     }
@@ -345,7 +345,7 @@ public final class MicrogeomorphologyDecorator {
                         BlockState bankMat = site.arid()
                             ? (tc.redSediments() > 0.5 ? PACKED_MUD : ((h & 1L) == 0L ? COARSE_DIRT : SAND))
                             : ((h & 3L) == 0L ? GRAVEL : COARSE_DIRT);
-                        chunk.setBlockState(pos, bankMat, 0);
+                        chunk.setBlockState(pos, bankMat, false);
                     }
                 }
             }
@@ -420,7 +420,7 @@ public final class MicrogeomorphologyDecorator {
 
                 if (kind == GULLY_RIM) {
                     if (patch > 0.64 && isReplaceableSoil(chunk.getBlockState(pos.set(wx, natH, wz)))) {
-                        chunk.setBlockState(pos, (h & 1L) == 0L ? COARSE_DIRT : ROOTED_DIRT, 0);
+                        chunk.setBlockState(pos, (h & 1L) == 0L ? COARSE_DIRT : ROOTED_DIRT, false);
                     }
                     continue;
                 }
@@ -431,12 +431,12 @@ public final class MicrogeomorphologyDecorator {
                 for (int y = newY + 1; y <= natH; y++) {
                     BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
                     if (!cur.isAir() && cur.getFluidState().isEmpty()) {
-                        chunk.setBlockState(pos, AIR, 0);
+                        chunk.setBlockState(pos, AIR, false);
                     }
                 }
 
                 BlockState exposed = gullySurfaceBlock(tc, col, newY, cut, kind == GULLY_CORE, patch, h);
-                chunk.setBlockState(pos.set(wx, newY, wz), exposed, 0);
+                chunk.setBlockState(pos.set(wx, newY, wz), exposed, false);
             }
         }
     }
@@ -519,7 +519,7 @@ public final class MicrogeomorphologyDecorator {
 
                     if (acc == ACCENT_RIVER_PEBBLES_WET && wy - bedY == 1) {
                         int cnt = 1 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 1)) * 3.5);
-                        chunk.setBlockState(pos.set(wx, wy, wz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, true), 0);
+                        chunk.setBlockState(pos.set(wx, wy, wz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, true), false);
                     } else if (acc == ACCENT_REED && wy - bedY == 1 && waterAtTop == STATIC_WATER) {
                         int age = 1 + (int) ((h >>> 4) & 1L); // 2 or 3 blocks tall
                         if (canPlaceAirColumn(chunk, wx, wy + 1, wz, age, pos)) {
@@ -528,7 +528,7 @@ public final class MicrogeomorphologyDecorator {
                             int count = 1 + (int) ((h >>> 8) & 1L);
                             for (int dy = 0; dy <= age; dy++) {
                                 chunk.setBlockState(pos.set(wx, wy + dy, wz),
-                                    WetlandBlocks.reedSegment(plant, age, dy, count, style), 0);
+                                    WetlandBlocks.reedSegment(plant, age, dy, count, style), false);
                             }
                         }
                     } else if (acc == ACCENT_LILY_PAD && waterAtTop == STATIC_WATER) {
@@ -536,7 +536,7 @@ public final class MicrogeomorphologyDecorator {
                             BlockState lily = (h & 3L) == 0L
                                 ? WetlandBlocks.BLOOMING_LILY_PAD.defaultBlockState()
                                 : Blocks.LILY_PAD.defaultBlockState();
-                            chunk.setBlockState(pos, lily, 0);
+                            chunk.setBlockState(pos, lily, false);
                         }
                     }
                     continue;
@@ -557,20 +557,20 @@ public final class MicrogeomorphologyDecorator {
                         continue;
                     }
                     BlockState boulderMat = (h & 3L) == 0L ? ANDESITE : MOSSY_COBBLE;
-                    chunk.setBlockState(pos.set(wx, groundY + 1, wz), boulderMat, 0);
+                    chunk.setBlockState(pos.set(wx, groundY + 1, wz), boulderMat, false);
                     if (acc == ACCENT_MOSSY_BOULDER_TALL && groundY + 2 < maxY
                         && chunk.getBlockState(pos.set(wx, groundY + 2, wz)).isAir()) {
-                        chunk.setBlockState(pos, (h & 1L) == 0L ? MOSSY_COBBLE_SLAB : MOSS_CARPET, 0);
+                        chunk.setBlockState(pos, (h & 1L) == 0L ? MOSSY_COBBLE_SLAB : MOSS_CARPET, false);
                     } else if ((h & 1L) == 0L && groundY + 2 < maxY
                         && chunk.getBlockState(pos.set(wx, groundY + 2, wz)).isAir()) {
-                        chunk.setBlockState(pos, MOSS_CARPET, 0);
+                        chunk.setBlockState(pos, MOSS_CARPET, false);
                     }
                     continue;
                 }
                 if (acc == ACCENT_MOSSY_PEBBLES) {
                     if (above.isAir() || isSoftPlant(above)) {
                         int cnt = 1 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 7)) * 3.5);
-                        chunk.setBlockState(pos.set(wx, groundY + 1, wz), ClutterBlocks.MOSSY_PEBBLES.withCount(cnt, false), 0);
+                        chunk.setBlockState(pos.set(wx, groundY + 1, wz), ClutterBlocks.MOSSY_PEBBLES.withCount(cnt, false), false);
                     }
                     continue;
                 }
@@ -584,7 +584,7 @@ public final class MicrogeomorphologyDecorator {
 
                 BlockState flora = pickSpringFlora(col, ground, h);
                 if (flora != null) {
-                    chunk.setBlockState(pos.set(wx, groundY + 1, wz), flora, 0);
+                    chunk.setBlockState(pos.set(wx, groundY + 1, wz), flora, false);
                 }
             }
         }
@@ -604,7 +604,7 @@ public final class MicrogeomorphologyDecorator {
             if (r < 0.42) return Blocks.FERN.defaultBlockState();
             if (r < 0.65) return MOSS_CARPET;
             if (r < 0.74) return Blocks.BROWN_MUSHROOM.defaultBlockState();
-            if (r < 0.84 && col.temperature() > 0.0) return Blocks.FIREFLY_BUSH.defaultBlockState();
+            if (r < 0.84 && col.temperature() > 0.0) return Blocks.FERN.defaultBlockState();
             return Blocks.SHORT_GRASS.defaultBlockState();
         }
         if (b == BiomeKind.JUNGLE || b == BiomeKind.BAMBOO_JUNGLE) {
@@ -619,7 +619,7 @@ public final class MicrogeomorphologyDecorator {
         if (r < 0.86 && ground.is(Blocks.GRASS_BLOCK)) {
             return (h & 1L) == 0L ? Blocks.LILY_OF_THE_VALLEY.defaultBlockState() : Blocks.BLUE_ORCHID.defaultBlockState();
         }
-        if (r < 0.92 && col.temperature() > 0.05) return Blocks.FIREFLY_BUSH.defaultBlockState();
+        if (r < 0.92 && col.temperature() > 0.05) return Blocks.FERN.defaultBlockState();
         return Blocks.SHORT_GRASS.defaultBlockState();
     }
 
@@ -655,18 +655,18 @@ public final class MicrogeomorphologyDecorator {
                     if (clump > 0.45 && roll < 0.095) {
                         GroundClutterBlock pebble = dryPebbleFor(terrain, col, wx, wz, site.arid());
                         int cnt = 1 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 5)) * 4.5);
-                        chunk.setBlockState(pos.set(wx, groundY + 1, wz), pebble.withCount(cnt, false), 0);
+                        chunk.setBlockState(pos.set(wx, groundY + 1, wz), pebble.withCount(cnt, false), false);
                     } else if (kind == DRY_BED_EDGE && clump > 0.60 && roll >= 0.095 && roll < 0.145) {
                         int cnt = 1 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 9)) * 2.5);
-                        chunk.setBlockState(pos.set(wx, groundY + 1, wz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false), 0);
+                        chunk.setBlockState(pos.set(wx, groundY + 1, wz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false), false);
                     }
                 } else if (kind == DRY_PUDDLE_RIM) {
                     if (roll < 0.34 && (ground.is(Blocks.MUD) || ground.is(Blocks.PACKED_MUD) || isSoilForFlora(ground))) {
                         BlockState flora = site.arid()
-                            ? (roll < 0.18 ? Blocks.SHORT_DRY_GRASS.defaultBlockState() : Blocks.DEAD_BUSH.defaultBlockState())
+                            ? (roll < 0.18 ? Blocks.DEAD_BUSH.defaultBlockState() : Blocks.DEAD_BUSH.defaultBlockState())
                             : (roll < 0.22 ? Blocks.SHORT_GRASS.defaultBlockState() : Blocks.FERN.defaultBlockState());
                         if (canHostPlant(ground, flora)) {
-                            chunk.setBlockState(pos.set(wx, groundY + 1, wz), flora, 0);
+                            chunk.setBlockState(pos.set(wx, groundY + 1, wz), flora, false);
                         }
                     }
                 } else if (kind == DRY_BANK) {
@@ -675,11 +675,11 @@ public final class MicrogeomorphologyDecorator {
                     if (roll < 0.22) {
                         BlockState flora = pickDryBankFlora(col, ground, site.arid(), h);
                         if (flora != null && canHostPlant(ground, flora)) {
-                            chunk.setBlockState(pos.set(wx, groundY + 1, wz), flora, 0);
+                            chunk.setBlockState(pos.set(wx, groundY + 1, wz), flora, false);
                         }
                     } else if (roll < 0.265) {
                         int cnt = 1 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 15)) * 2.4);
-                        chunk.setBlockState(pos.set(wx, groundY + 1, wz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false), 0);
+                        chunk.setBlockState(pos.set(wx, groundY + 1, wz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false), false);
                     }
                 }
             }
@@ -689,14 +689,14 @@ public final class MicrogeomorphologyDecorator {
     private static BlockState pickDryBankFlora(TerrainEngine.Column col, BlockState ground, boolean arid, long h) {
         double r = TerrainNoise.unit(TerrainNoise.mix(h + 23));
         if (arid) {
-            if (r < 0.52) return Blocks.SHORT_DRY_GRASS.defaultBlockState();
-            if (r < 0.78) return Blocks.TALL_DRY_GRASS.defaultBlockState();
+            if (r < 0.52) return Blocks.DEAD_BUSH.defaultBlockState();
+            if (r < 0.78) return Blocks.DEAD_BUSH.defaultBlockState();
             return Blocks.DEAD_BUSH.defaultBlockState();
         }
-        if (r < 0.42) return Blocks.SHORT_DRY_GRASS.defaultBlockState();
+        if (r < 0.42) return Blocks.DEAD_BUSH.defaultBlockState();
         if (r < 0.74) return Blocks.SHORT_GRASS.defaultBlockState();
         if (r < 0.90) return Blocks.FERN.defaultBlockState();
-        return Blocks.BUSH.defaultBlockState();
+        return Blocks.SHORT_GRASS.defaultBlockState();
     }
 
     private static void decorateGullySurface(ChunkAccess chunk, TerrainEngine terrain, GullySite site,
@@ -730,13 +730,13 @@ public final class MicrogeomorphologyDecorator {
                             || col.biome() == BiomeKind.SAVANNA;
                         GroundClutterBlock pebble = dryPebbleFor(terrain, col, wx, wz, arid);
                         int cnt = 1 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 11)) * 3.8);
-                        chunk.setBlockState(pos.set(wx, groundY + 1, wz), pebble.withCount(cnt, false), 0);
+                        chunk.setBlockState(pos.set(wx, groundY + 1, wz), pebble.withCount(cnt, false), false);
                     }
                 } else if (kind == GULLY_RIM && roll < 0.09 && isSoilForFlora(ground)) {
                     BlockState rimFlora = (h & 1L) == 0L
-                        ? Blocks.SHORT_DRY_GRASS.defaultBlockState()
+                        ? Blocks.DEAD_BUSH.defaultBlockState()
                         : ClutterBlocks.FALLEN_TWIGS.withCount(1 + (int) ((h >>> 4) & 1L), false);
-                    chunk.setBlockState(pos.set(wx, groundY + 1, wz), rimFlora, 0);
+                    chunk.setBlockState(pos.set(wx, groundY + 1, wz), rimFlora, false);
                 }
             }
         }
@@ -793,7 +793,7 @@ public final class MicrogeomorphologyDecorator {
     }
 
     private static boolean canHostPlant(BlockState ground, BlockState flora) {
-        if (flora.is(Blocks.DEAD_BUSH) || flora.is(Blocks.SHORT_DRY_GRASS) || flora.is(Blocks.TALL_DRY_GRASS)) {
+        if (flora.is(Blocks.DEAD_BUSH) || flora.is(Blocks.DEAD_BUSH) || flora.is(Blocks.DEAD_BUSH)) {
             return isSoilForFlora(ground) || ground.is(Blocks.SAND) || ground.is(Blocks.RED_SAND)
                 || ground.is(Blocks.TERRACOTTA) || ground.is(Blocks.PACKED_MUD);
         }
@@ -802,7 +802,7 @@ public final class MicrogeomorphologyDecorator {
 
     private static boolean isSoftPlant(BlockState s) {
         return s.is(Blocks.SHORT_GRASS) || s.is(Blocks.TALL_GRASS) || s.is(Blocks.FERN)
-            || s.is(Blocks.SHORT_DRY_GRASS) || s.is(Blocks.TALL_DRY_GRASS)
+            || s.is(Blocks.DEAD_BUSH) || s.is(Blocks.DEAD_BUSH)
             || s.is(Blocks.DEAD_BUSH) || s.is(Blocks.SNOW) || s.is(Blocks.MOSS_CARPET)
             || s.getBlock() instanceof GroundClutterBlock;
     }

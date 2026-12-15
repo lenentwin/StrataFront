@@ -24,7 +24,7 @@ final class FieldAtlas {
 
     static void register() {
         open = KeyBindingHelper.registerKeyBinding(
-            new KeyMapping("key.stratafront_wgo.field_atlas", InputConstants.KEY_M, KeyMapping.Category.GAMEPLAY));
+            new KeyMapping("key.stratafront_wgo.field_atlas", InputConstants.KEY_M, KeyMapping.CATEGORY_GAMEPLAY));
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level == level && mc.screen instanceof FieldAtlasScreen atlas)
@@ -77,7 +77,7 @@ final class FieldAtlas {
     private static FieldAtlasView.Source capture(IntegratedServer server, UUID owner) {
         if (!server.isRunning() || server.isPublished() || server.getPlayerCount() != 1) return null;
         var player = server.getPlayerList().getPlayer(owner);
-        if (player == null || !server.isSingleplayerOwner(player.nameAndId())) return null;
+        if (player == null || !server.isSingleplayerOwner(player.getGameProfile())) return null;
         var level = server.overworld();
         if (player.level() != level || !(level.getChunkSource().getGenerator() instanceof StrataGenerator gen)) return null;
         TerrainSettings settings = gen.settings();

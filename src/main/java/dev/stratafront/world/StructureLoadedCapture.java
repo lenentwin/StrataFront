@@ -116,7 +116,7 @@ final class StructureLoadedCapture {
         return capture(new LoadedSource() {
             @Override public boolean onServerThread() { return level.getServer().isSameThread(); }
             @Override public Object levelIdentity() { return level; }
-            @Override public String dimension() { return level.dimension().identifier().toString(); }
+            @Override public String dimension() { return level.dimension().location().toString(); }
             @Override public Resident peek(Chunk p) {
                 var cache = level.getChunkSource();
                 // hasChunk is only the current visible holder/ticket-level predicate, not a load.
@@ -263,8 +263,8 @@ final class StructureLoadedCapture {
             var blockKey = block.getBlockHolder().unwrapKey();
             var fluidKey = BuiltInRegistries.FLUID.getResourceKey(fluid.getType());
             if (blockKey.isEmpty() || fluidKey.isEmpty()) return null;
-            return new RawCell(canonical(blockKey.get().identifier().toString(), block.getValues().entrySet().stream()),
-                canonical(fluidKey.get().identifier().toString(), fluid.getValues().entrySet().stream()));
+            return new RawCell(canonical(blockKey.get().location().toString(), block.getValues().entrySet().stream()),
+                canonical(fluidKey.get().location().toString(), fluid.getValues().entrySet().stream()));
         }
     }
 

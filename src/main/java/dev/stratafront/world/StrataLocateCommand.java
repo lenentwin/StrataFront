@@ -343,8 +343,8 @@ public final class StrataLocateCommand {
         String tp = "/tp @s " + x + " " + y + " " + z;
         return message(label).append(" [" + x + ", " + y + ", " + z + "]")
             .withStyle(style -> style.withColor(ChatFormatting.GREEN).withUnderlined(true)
-                .withClickEvent(new ClickEvent.SuggestCommand(tp))
-                .withHoverEvent(new HoverEvent.ShowText(message(label + "_hover", tp))));
+                .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, tp))
+                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, message(label + "_hover", tp))));
     }
 
     /** Server thread only. No level.getBlockState/getChunk: never load or generate missing chunks. */
@@ -386,8 +386,8 @@ public final class StrataLocateCommand {
             .withStyle(style -> style
                 .withColor(ChatFormatting.GREEN)
                 .withUnderlined(true)
-                .withClickEvent(new ClickEvent.SuggestCommand(tp))
-                .withHoverEvent(new HoverEvent.ShowText(message("hover", tp))));
+                .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, tp))
+                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, message("hover", tp))));
         source.sendSuccess(() -> message("found", label, dist)
             .withStyle(ChatFormatting.GOLD).append(coords), false);
         return 1;

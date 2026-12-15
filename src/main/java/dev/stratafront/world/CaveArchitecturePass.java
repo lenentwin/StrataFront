@@ -151,7 +151,7 @@ final class CaveArchitecturePass {
                 }
             }
             if (ortho == 0 || box3 < 2 || (vert == 0 && ortho < 2)) {
-                chunk.setBlockState(pos.set(x0 + lx, y, z0 + lz), AIR);
+                chunk.setBlockState(pos.set(x0 + lx, y, z0 + lz), AIR, false);
                 changed = true;
             }
         }
@@ -218,7 +218,7 @@ final class CaveArchitecturePass {
             }
             if (!anchored) {
                 for (int k = 0; k < tail; k++) {
-                    chunk.setBlockState(pos.set(x0 + qx[k], qy[k], z0 + qz[k]), AIR);
+                    chunk.setBlockState(pos.set(x0 + qx[k], qy[k], z0 + qz[k]), AIR, false);
                 }
             }
         }
@@ -418,7 +418,7 @@ final class CaveArchitecturePass {
                         int yEnd = Math.min(maxY - 1, f.bottom() - 1);
                         for (int y = yBot; y <= yEnd; y++) {
                             if (chunk.getBlockState(pos.set(wx, y, wz)).isAir()) {
-                                chunk.setBlockState(pos, basinBlock(terrain, seed, selfCb, selfSurf, wx, y, wz, f.kind(), isLava));
+                                chunk.setBlockState(pos, basinBlock(terrain, seed, selfCb, selfSurf, wx, y, wz, f.kind(), isLava), false);
                             }
                         }
                     }
@@ -478,7 +478,7 @@ final class CaveArchitecturePass {
                     for (int y = yBase; y <= yCap; y++) {
                         BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
                         if (cur.isAir()) {
-                            chunk.setBlockState(pos, basinBlock(terrain, seed, selfCb, selfSurf, wx, y, wz, rimKind, rimLava));
+                            chunk.setBlockState(pos, basinBlock(terrain, seed, selfCb, selfSurf, wx, y, wz, rimKind, rimLava), false);
                         }
                     }
                 }
@@ -695,7 +695,7 @@ final class CaveArchitecturePass {
                         BlockState cur = chunk.getBlockState(pos.set(wx, y, wz));
                         if (cur.isAir() || (!cur.getFluidState().isEmpty() && y < anchor.floorY() - 1)) {
                             TerrainEngine.Column sc = terrain.sample(wx, wz);
-                            chunk.setBlockState(pos, basinBlock(terrain, salt, null, sc, wx, y, wz, anchor.kind(), anchor.isLava()));
+                            chunk.setBlockState(pos, basinBlock(terrain, salt, null, sc, wx, y, wz, anchor.kind(), anchor.isLava()), false);
                         }
                     }
                 }
@@ -764,7 +764,7 @@ final class CaveArchitecturePass {
                         if (cur.isAir()) {
                             TerrainEngine.Column sc = terrain.sample(wx, wz);
                             if (y < sc.height() - 1) {
-                                chunk.setBlockState(pos, basinBlock(terrain, salt, null, sc, wx, y, wz, anchor.kind(), anchor.isLava()));
+                                chunk.setBlockState(pos, basinBlock(terrain, salt, null, sc, wx, y, wz, anchor.kind(), anchor.isLava()), false);
                             }
                         }
                     }
@@ -894,7 +894,7 @@ final class CaveArchitecturePass {
                             if (!cur.isAir() && cur.getFluidState().isEmpty()) continue;
 
                             BlockState mat = caveRiverPillarBlock(terrain, h, cb, col, wx, y, wz, ug.water());
-                            chunk.setBlockState(pos, mat);
+                            chunk.setBlockState(pos, mat, false);
                         }
                     }
                 }

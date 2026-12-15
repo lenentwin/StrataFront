@@ -47,7 +47,7 @@ final class BranchLog extends SizedWoodParts.Log {
         var state = defaultBlockState().setValue(END_NEG, true).setValue(END_POS, true);
         for (var connection : CONNECTIONS) state = state.setValue(connection, false);
         registerDefaultState(state);
-        shapes = getShapeForEachState(this::shape);
+        shapes = getShapeForEachState(this::shape)::get;
     }
 
     @Override

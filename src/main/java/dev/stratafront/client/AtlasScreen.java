@@ -30,15 +30,12 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
-import net.minecraft.client.input.CharacterEvent;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
@@ -54,8 +51,8 @@ public final class AtlasScreen extends Screen {
     private static final int MARGIN = 12;
     private static final int MAP_TOP = 103;
     private static final int MAP_DEFAULT_SPAN = 24576;
-    private static final Identifier MAP_TEXTURE = Stratafront.id("atlas_map");
-    private static final Identifier COMPARE_TEXTURE = Stratafront.id("atlas_compare_map");
+    private static final ResourceLocation MAP_TEXTURE = Stratafront.id("atlas_map");
+    private static final ResourceLocation COMPARE_TEXTURE = Stratafront.id("atlas_compare_map");
     private static final ExecutorService ATLAS_WORKER = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "Stratafront atlas");
         thread.setDaemon(true);
@@ -176,7 +173,7 @@ public final class AtlasScreen extends Screen {
         }
         this.heightTier = context.selectedDimensions().get(LevelStem.OVERWORLD)
             .flatMap(stem -> stem.type().unwrapKey())
-            .map(ResourceKey::identifier)
+            .map(ResourceKey::location)
             .filter(id -> Stratafront.id(id.getPath()).equals(id))
             .map(id -> AtlasHeightTier.fromDimensionPath(id.getPath()))
             .orElse(AtlasHeightTier.STANDARD);
@@ -1644,7 +1641,7 @@ public final class AtlasScreen extends Screen {
         refreshElevation();
     }
 
-    private void uploadTexture(Identifier id, String debugName, AtlasRaster.Raster raster) {
+    private void uploadTexture(ResourceLocation id, String debugName, AtlasRaster.Raster raster) {
         AtlasRaster.View view = raster.view();
         NativeImage pixels = new NativeImage(view.width(), view.height(), false);
         for (int y = 0; y < view.height(); y++) {
@@ -1652,7 +1649,7 @@ public final class AtlasScreen extends Screen {
                 pixels.setPixel(x, y, raster.pixels()[y * view.width() + x]);
             }
         }
-        minecraft.getTextureManager().register(id, new DynamicTexture(() -> debugName, pixels));
+        minecraft.getTextureManager().register(id, new DynamicTexture(pixels));
     }
 
     @Override
@@ -1789,7 +1786,7 @@ public final class AtlasScreen extends Screen {
             if (compareMode && compareTexturePresent && compareRendered != null) {
                 int splitX = MARGIN + AtlasCompare.splitPixel(mapWidth, compareSplit);
                 graphics.enableScissor(MARGIN, MAP_TOP, splitX, MAP_TOP + mapHeight);
-                graphics.blit(RenderPipelines.GUI_TEXTURED, MAP_TEXTURE, mapX, mapY, 0, 0, drawnWidth, drawnHeight,
+                graphics.blit(RenderType::guiTextured, MAP_TEXTURE, mapX, mapY, 0, 0, drawnWidth, drawnHeight,
                     view.width(), view.height(), view.width(), view.height());
                 graphics.disableScissor();
                 AtlasRaster.View rightView = compareRendered.view();
@@ -1799,13 +1796,13 @@ public final class AtlasScreen extends Screen {
                 int rMapX = MARGIN + (mapWidth - rDrawnW) / 2 + (int) Math.round((rightView.x() - centerX) * mapWidth / span);
                 int rMapY = MAP_TOP + (mapHeight - rDrawnH) / 2 + (int) Math.round((rightView.z() - centerZ) * mapWidth / span);
                 graphics.enableScissor(splitX, MAP_TOP, MARGIN + mapWidth, MAP_TOP + mapHeight);
-                graphics.blit(RenderPipelines.GUI_TEXTURED, COMPARE_TEXTURE, rMapX, rMapY, 0, 0, rDrawnW, rDrawnH,
+                graphics.blit(RenderType::guiTextured, COMPARE_TEXTURE, rMapX, rMapY, 0, 0, rDrawnW, rDrawnH,
                     rightView.width(), rightView.height(), rightView.width(), rightView.height());
                 graphics.disableScissor();
                 drawCompareDivider(graphics, splitX, mouseX, mouseY);
             } else {
                 graphics.enableScissor(MARGIN, MAP_TOP, MARGIN + mapWidth, MAP_TOP + mapHeight);
-                graphics.blit(RenderPipelines.GUI_TEXTURED, MAP_TEXTURE, mapX, mapY, 0, 0, drawnWidth, drawnHeight,
+                graphics.blit(RenderType::guiTextured, MAP_TEXTURE, mapX, mapY, 0, 0, drawnWidth, drawnHeight,
                     view.width(), view.height(), view.width(), view.height());
                 graphics.disableScissor();
             }
@@ -2136,21 +2133,21 @@ public final class AtlasScreen extends Screen {
     }
 
     @Override
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
         // Both section buttons rebuild the widgets. Do not return keyboard focus to a removed control.
-        if (sectionButton != null && sectionButton.isMouseOver(event.x(), event.y())) {
-            return sectionButton.mouseClicked(event, doubleClick);
+        if (sectionButton != null && sectionButton.isMouseOver(mouseX, mouseY)) {
+            return sectionButton.mouseClicked(mouseX, mouseY, button);
         }
         if (section != null) return true;
-        if (navigationOpen) return super.mouseClicked(event, doubleClick);
+        if (navigationOpen) return super.mouseClicked(mouseX, mouseY, button);
         // The guide rebuilds the panel and focuses a new EditBox. Do not let the parent then
         // move focus back to the now-removed button under the mouse.
-        if (validationButton != null && validationButton.visible && validationButton.isMouseOver(event.x(), event.y())) {
-            return validationButton.mouseClicked(event, doubleClick);
+        if (validationButton != null && validationButton.visible && validationButton.isMouseOver(mouseX, mouseY)) {
+            return validationButton.mouseClicked(mouseX, mouseY, button);
         }
-        if (!presetChooser && event.button() == InputConstants.MOUSE_BUTTON_RIGHT
-            && insideMap(event.x(), event.y()) && layer != AtlasRaster.Layer.RELIEF_3D) {
-            AtlasCompare.Hit hit = pickMap(event.x(), event.y());
+        if (!presetChooser && button == InputConstants.MOUSE_BUTTON_RIGHT
+            && insideMap(mouseX, mouseY) && layer != AtlasRaster.Layer.RELIEF_3D) {
+            AtlasCompare.Hit hit = pickMap(mouseX, mouseY);
             if (hit == null) return true;
             int bx = hit.blockX();
             int bz = hit.blockZ();
@@ -2169,16 +2166,16 @@ public final class AtlasScreen extends Screen {
             }
             return true;
         }
-        if (!presetChooser && event.button() == InputConstants.MOUSE_BUTTON_LEFT
-            && insideMap(event.x(), event.y())) {
-            if (compareMode && AtlasCompare.nearDivider(event.x(), MARGIN, mapWidth, compareSplit)) {
+        if (!presetChooser && button == InputConstants.MOUSE_BUTTON_LEFT
+            && insideMap(mouseX, mouseY)) {
+            if (compareMode && AtlasCompare.nearDivider(mouseX, MARGIN, mapWidth, compareSplit)) {
                 dividerDrag = true;
-                compareSplit = AtlasCompare.splitFromMouse(event.x(), MARGIN, mapWidth);
+                compareSplit = AtlasCompare.splitFromMouse(mouseX, MARGIN, mapWidth);
                 setFocused(null);
                 return true;
             }
-            if ((event.hasShiftDown() || measureMode) && layer != AtlasRaster.Layer.RELIEF_3D) {
-                AtlasCompare.Hit hit = pickMap(event.x(), event.y());
+            if ((Screen.hasShiftDown() || measureMode) && layer != AtlasRaster.Layer.RELIEF_3D) {
+                AtlasCompare.Hit hit = pickMap(mouseX, mouseY);
                 if (hit == null) return true;
                 setMeasurePoint(hit);
                 setFocused(null);
@@ -2187,22 +2184,22 @@ public final class AtlasScreen extends Screen {
             }
             mapDrag = true;
             mapPanning = false;
-            dragX = event.x();
-            dragY = event.y();
+            dragX = mouseX;
+            dragY = mouseY;
             setFocused(null);
             return true;
         }
-        return super.mouseClicked(event, doubleClick);
+        return super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (dividerDrag && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            compareSplit = AtlasCompare.splitFromMouse(event.x(), MARGIN, mapWidth);
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dx, double dy) {
+        if (dividerDrag && button == InputConstants.MOUSE_BUTTON_LEFT) {
+            compareSplit = AtlasCompare.splitFromMouse(mouseX, MARGIN, mapWidth);
             return true;
         }
-        if (!mapDrag || event.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseDragged(event, dx, dy);
-        moveMapDrag(event.x(), event.y());
+        if (!mapDrag || button != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseDragged(mouseX, mouseY, button, dx, dy);
+        moveMapDrag(mouseX, mouseY);
         return true;
     }
 
@@ -2220,16 +2217,16 @@ public final class AtlasScreen extends Screen {
     }
 
     @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        if (dividerDrag && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            compareSplit = AtlasCompare.splitFromMouse(event.x(), MARGIN, mapWidth);
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (dividerDrag && button == InputConstants.MOUSE_BUTTON_LEFT) {
+            compareSplit = AtlasCompare.splitFromMouse(mouseX, MARGIN, mapWidth);
             dividerDrag = false;
             return true;
         }
-        if (!mapDrag || event.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseReleased(event);
-        moveMapDrag(event.x(), event.y());
+        if (!mapDrag || button != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseReleased(mouseX, mouseY, button);
+        moveMapDrag(mouseX, mouseY);
         mapDrag = false;
-        AtlasCompare.Hit hit = mapPanning ? null : pickMap(event.x(), event.y());
+        AtlasCompare.Hit hit = mapPanning ? null : pickMap(mouseX, mouseY);
         if (hit != null) {
             selected = hit.biome();
             selectTab(AtlasParameter.Tab.BIOMES);
@@ -2238,68 +2235,68 @@ public final class AtlasScreen extends Screen {
     }
 
     @Override
-    public boolean charTyped(CharacterEvent event) {
+    public boolean charTyped(char codePoint, int modifiers) {
         if (navigationOpen && suppressNavigationKey) {
             // GLFW can deliver the opening G as text after the EditBox has received focus.
             suppressNavigationKey = false;
-            int letter = Character.toLowerCase(event.codepoint());
+            int letter = Character.toLowerCase(codePoint);
             if (letter == 'g' || letter == 'п') return true;
         }
-        return super.charTyped(event);
+        return super.charTyped(codePoint, modifiers);
     }
 
     @Override
-    public boolean keyPressed(KeyEvent event) {
-        if (section != null) return super.keyPressed(event);
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (section != null) return super.keyPressed(keyCode, scanCode, modifiers);
         if (navigationOpen) {
             suppressNavigationKey = false;
-            if (event.key() == InputConstants.KEY_ESCAPE) {
+            if (keyCode == InputConstants.KEY_ESCAPE) {
                 closeNavigation();
                 return true;
             }
             if (navigationInput.isFocused() &&
-                (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER)) {
+                (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER)) {
                 submitNavigation();
                 return true;
             }
-            return super.keyPressed(event);
+            return super.keyPressed(keyCode, scanCode, modifiers);
         }
         if (!presetChooser && searchBox != null && searchBox.isFocused()) {
-            if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
+            if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
                 if (!searchMatches.isEmpty()) {
                     jumpToParameter(searchMatches.getFirst());
                     return true;
                 }
             }
-            if (event.key() == InputConstants.KEY_ESCAPE && !searchQuery.isBlank()) {
+            if (keyCode == InputConstants.KEY_ESCAPE && !searchQuery.isBlank()) {
                 clearSearch();
                 return true;
             }
         }
         if (!presetChooser && !(getFocused() instanceof EditBox)) {
-            if (event.key() == InputConstants.KEY_R && sectionAvailable()) {
+            if (keyCode == InputConstants.KEY_R && sectionAvailable()) {
                 openSection();
                 return true;
             }
-            if (event.key() == InputConstants.KEY_G) {
+            if (keyCode == InputConstants.KEY_G) {
                 openNavigation();
                 suppressNavigationKey = true;
                 return true;
             }
-            if (event.key() == InputConstants.KEY_C || event.isCopy()) {
+            if (keyCode == InputConstants.KEY_C || Screen.isCopy(keyCode)) {
                 copyMapCoordinates();
                 return true;
             }
-            if (event.key() == InputConstants.KEY_M) {
+            if (keyCode == InputConstants.KEY_M) {
                 toggleMeasureMode();
                 return true;
             }
-            if (event.key() == InputConstants.KEY_V) {
+            if (keyCode == InputConstants.KEY_V) {
                 toggleCompareMode();
                 return true;
             }
         }
-        return super.keyPressed(event);
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override

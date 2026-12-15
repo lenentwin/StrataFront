@@ -15,9 +15,7 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.renderer.GameRenderer;
-import net.minecraft.client.renderer.PanoramicScreenshotParameters;
 import net.minecraft.network.chat.Component;
-import org.joml.Vector3f;
 
 /**
  * Client-side utilities for StrataFront, including a Sodium/Iris-safe tick-paced
@@ -139,20 +137,19 @@ public final class StratafrontClient implements ClientModInitializer {
 
         try {
             gameRenderer.setRenderBlockOutline(false);
-            gameRenderer.setPanoramicScreenshotParameters(new PanoramicScreenshotParameters(new Vector3f(0f, 0f, -1f)));
+            gameRenderer.setPanoramicMode(true);
             window.setWidth(CAPTURE_RENDER_SIZE);
             window.setHeight(CAPTURE_RENDER_SIZE);
             target.resize(CAPTURE_RENDER_SIZE, CAPTURE_RENDER_SIZE);
 
             // Render two passes at the square capture resolution so Iris shader FBOs resize & settle cleanly
             for (int pass = 0; pass < 2; pass++) {
-                gameRenderer.updateCamera(DeltaTracker.ONE);
                 gameRenderer.renderLevel(DeltaTracker.ONE);
             }
 
-            Screenshot.grab(mc.gameDirectory, "panorama_" + face + ".png", target, CAPTURE_DOWNSCALE, msg -> {});
+            Screenshot.grab(mc.gameDirectory, "panorama_" + face + ".png", target, msg -> {});
         } finally {
-            gameRenderer.setPanoramicScreenshotParameters(null);
+            gameRenderer.setPanoramicMode(false);
             gameRenderer.setRenderBlockOutline(true);
             window.setWidth(origW);
             window.setHeight(origH);

@@ -14,17 +14,15 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 
 /** Read-only, session-bound map. Forecasts and client observations never share a frame. */
 public final class FieldAtlasScreen extends Screen {
-    private static final Identifier MAP = Stratafront.id("field_atlas");
+    private static final ResourceLocation MAP = Stratafront.id("field_atlas");
     private static final int PAPER = 0xfff0ecdd, MUTE = 0xffb7c8bb, SUN = 0xffffce72;
     private static final int INK = 0xff112428, TINT = 0xd8122428, EDGE = 0xff59746a;
     private static final int LEFT = 6, TOP = 28, BOTTOM = 45;
@@ -296,7 +294,7 @@ public final class FieldAtlasScreen extends Screen {
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) pixels.setPixel(x, y, colors[y * w + x]);
         }
-        minecraft.getTextureManager().register(MAP, new DynamicTexture(() -> "StrataFront field atlas", pixels));
+        minecraft.getTextureManager().register(MAP, new DynamicTexture(pixels));
     }
 
     private boolean inside(double x, double y) {
@@ -421,31 +419,31 @@ public final class FieldAtlasScreen extends Screen {
         refreshIn = 0;
     }
 
-    @Override public boolean keyPressed(KeyEvent event) {
-        if (pathMode && lineB != null && event.key() == InputConstants.KEY_C && event.modifiers() == 0) {
+    @Override public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (pathMode && lineB != null && keyCode == InputConstants.KEY_C && modifiers == 0) {
             toggleVia();
             return true;
         }
-        if (drawingLine && event.key() == InputConstants.KEY_ESCAPE) {
+        if (drawingLine && keyCode == InputConstants.KEY_ESCAPE) {
             if (choosingVia) toggleVia();
             else clearLine();
             return true;
         }
-        return super.keyPressed(event);
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override
-    public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
-        if (profileInLastFrame && inside(e.x(), e.y())) return true;
-        if (e.button() != InputConstants.MOUSE_BUTTON_LEFT || !inside(e.x(), e.y()))
-            return super.mouseClicked(e, doubleClick);
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (profileInLastFrame && inside(mouseX, mouseY)) return true;
+        if (button != InputConstants.MOUSE_BUTTON_LEFT || !inside(mouseX, mouseY))
+            return super.mouseClicked(mouseX, mouseY, button);
         if (drawingLine) {
-            selectPoint((int) e.x() - LEFT, (int) e.y() - TOP, (e.modifiers() & InputConstants.MOD_SHIFT) != 0);
+            selectPoint((int) mouseX - LEFT, (int) mouseY - TOP, Screen.hasShiftDown());
             return true;
         }
         dragging = true;
-        dragX = e.x();
-        dragY = e.y();
+        dragX = mouseX;
+        dragY = mouseY;
         return true;
     }
 
@@ -456,18 +454,18 @@ public final class FieldAtlasScreen extends Screen {
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dx, double dy) {
         if (profileInLastFrame) return true;
-        if (!dragging || e.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseDragged(e, dx, dy);
-        move(e.x(), e.y());
+        if (!dragging || button != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseDragged(mouseX, mouseY, button, dx, dy);
+        move(mouseX, mouseY);
         return true;
     }
 
     @Override
-    public boolean mouseReleased(MouseButtonEvent e) {
-        if (profileInLastFrame && inside(e.x(), e.y())) return true;
-        if (!dragging || e.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseReleased(e);
-        move(e.x(), e.y());
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (profileInLastFrame && inside(mouseX, mouseY)) return true;
+        if (!dragging || button != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseReleased(mouseX, mouseY, button);
+        move(mouseX, mouseY);
         dragging = false;
         startAt = 0;
         return true;
@@ -508,7 +506,7 @@ public final class FieldAtlasScreen extends Screen {
             if (showingBlocks) {
                 if (snapshot != null) {
                     var grid = view.sampleView();
-                    g.blit(RenderPipelines.GUI_TEXTURED, MAP, LEFT, TOP, 0, 0, view.width(), view.height(),
+                    g.blit(RenderType::guiTextured, MAP, LEFT, TOP, 0, 0, view.width(), view.height(),
                         grid.width(), grid.height(), grid.width(), grid.height());
                     drawObservedLandmarks(g, snapshot);
                 }
@@ -818,7 +816,7 @@ public final class FieldAtlasScreen extends Screen {
             w = view.width();
             h = view.height();
         }
-        g.blit(RenderPipelines.GUI_TEXTURED, MAP, x, y, 0, 0, w, h, old.width(), old.height(), old.width(), old.height());
+        g.blit(RenderType::guiTextured, MAP, x, y, 0, 0, w, h, old.width(), old.height(), old.width(), old.height());
     }
 
     private void drawPlayer(GuiGraphics g, int x, int z) {

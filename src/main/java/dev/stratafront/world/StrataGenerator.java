@@ -26,10 +26,10 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.WorldGenRegion;
-import net.minecraft.util.Util;
+import net.minecraft.Util;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -47,17 +47,14 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.PalettedContainer;
-import net.minecraft.world.level.chunk.PalettedContainerRO;
-import net.minecraft.world.level.chunk.Strategy;
+import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.blending.Blender;
-import net.minecraft.world.level.levelgen.feature.FallenTreeFeature;
 import net.minecraft.world.level.levelgen.feature.TreeFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
@@ -71,7 +68,7 @@ public final class StrataGenerator extends ChunkGenerator {
         StrataBiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.source)
     ).apply(instance, StrataGenerator::new));
 
-    private static final Strategy<BlockState> BLOCK_PALETTE = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+    private static final PalettedContainer.Strategy BLOCK_PALETTE = PalettedContainer.Strategy.SECTION_STATES;
     private static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
     private static final ThreadLocal<SectionFillScratch> SECTION_SCRATCH = ThreadLocal.withInitial(SectionFillScratch::new);
     private final StrataBiomeSource source;
@@ -184,12 +181,12 @@ public final class StrataGenerator extends ChunkGenerator {
                 if (section.hasOnlyAir()) {
                     if (uniformDeepslate(columns, startY)) {
                         chunkSections[index] = new LevelChunkSection(
-                            new PalettedContainer<>(Blocks.DEEPSLATE.defaultBlockState(), BLOCK_PALETTE), section.getBiomes());
+                            new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.DEEPSLATE.defaultBlockState(), BLOCK_PALETTE), section.getBiomes());
                         continue;
                     }
                     if (uniformWater(columns, startY)) {
                         chunkSections[index] = new LevelChunkSection(
-                            new PalettedContainer<>(Blocks.WATER.defaultBlockState(), BLOCK_PALETTE), section.getBiomes());
+                            new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.WATER.defaultBlockState(), BLOCK_PALETTE), section.getBiomes());
                         continue;
                     }
                     if (tryDirectFillSection(chunkSections, index, section, columns, startY, scratch)) {
@@ -253,7 +250,7 @@ public final class StrataGenerator extends ChunkGenerator {
             Structure structure = entry.getKey();
             StructureStart start = entry.getValue();
             if (!start.isValid() || structure.step() != GenerationStep.Decoration.SURFACE_STRUCTURES) continue;
-            Identifier id = structureRegistry.getKey(structure);
+            ResourceLocation id = structureRegistry.getKey(structure);
             String path = id == null ? "" : id.getPath();
             if (path.equals("monument")) {
                 groundOceanMonument(terrain, start);
@@ -594,17 +591,7 @@ public final class StrataGenerator extends ChunkGenerator {
                 return true; // Already an empty air section
             }
             chunkSections[sectionIndex] = new LevelChunkSection(
-                new PalettedContainer<>(only, BLOCK_PALETTE), existing.getBiomes());
-            return true;
-        }
-
-        List<BlockState> entries = List.of(Arrays.copyOf(palette, paletteSize));
-        var unpacked = PalettedContainer.unpack(
-            BLOCK_PALETTE,
-            new PalettedContainerRO.PackedData<>(entries, Optional.of(LongStream.of(Arrays.copyOf(packed, 256))))
-        );
-        if (unpacked.isSuccess()) {
-            chunkSections[sectionIndex] = new LevelChunkSection(unpacked.getOrThrow(), existing.getBiomes());
+                new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, only, BLOCK_PALETTE), existing.getBiomes());
             return true;
         }
         return false;
@@ -726,13 +713,12 @@ public final class StrataGenerator extends ChunkGenerator {
             var steps = biome.value().getGenerationSettings().features();
             for (int i = 0; i < steps.size(); i++) {
                 for (var placed : steps.get(i)) {
-                    if (placed.unwrapKey().map(key -> switch (key.identifier().getPath()) {
+                    if (placed.unwrapKey().map(key -> switch (key.location().getPath()) {
                         case "patch_waterlily", "lake_lava_surface", "lake_lava_underground", "spring_lava", "spring_lava_frozen", "spring_water", "flower_plain", "flower_meadow", "patch_sunflower" -> true;
                         default -> false;
                     }).orElse(false)) continue;
                     boolean hasTree = placed.value().getFeatures().anyMatch(configured ->
-                        configured.feature() instanceof TreeFeature
-                            || configured.feature() instanceof FallenTreeFeature);
+                        configured.feature() instanceof TreeFeature);
                     if (!hasTree) builder.addFeature(i, placed);
                 }
             }

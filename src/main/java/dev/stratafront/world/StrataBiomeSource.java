@@ -17,7 +17,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.biome.Biome;
@@ -57,7 +57,7 @@ public final class StrataBiomeSource extends BiomeSource {
                 found.put(biome, registry.getOrThrow(Biomes.BIRCH_FOREST));
                 continue;
             }
-            ResourceKey<Biome> key = ResourceKey.create(Registries.BIOME, Identifier.parse(biome.id()));
+            ResourceKey<Biome> key = ResourceKey.create(Registries.BIOME, ResourceLocation.parse(biome.id()));
             found.put(biome, registry.getOrThrow(key));
         }
         biomes = Map.copyOf(found);

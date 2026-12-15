@@ -203,25 +203,25 @@ final class StructureTerrainIntegration {
                 if (newH > origH) {
                     // Demote old exposed grass block before burying it
                     if (origH >= minY && chunk.getBlockState(pos.set(bx, origH, bz)).is(Blocks.GRASS_BLOCK)) {
-                        chunk.setBlockState(pos, sub, 0);
+                        chunk.setBlockState(pos, sub, false);
                     }
                     for (int y = origH + 1; y < newH; y++) {
                         BlockState fill = (newH - y <= soilDepth) ? sub : col.rockAt(y);
-                        chunk.setBlockState(pos.set(bx, y, bz), fill, 0);
+                        chunk.setBlockState(pos.set(bx, y, bz), fill, false);
                     }
-                    chunk.setBlockState(pos.set(bx, newH, bz), surf, 0);
+                    chunk.setBlockState(pos.set(bx, newH, bz), surf, false);
                 } else {
                     // Gently cut uphill bank and re-cap with natural biome surface + subsoil
                     for (int y = origH; y > newH; y--) {
                         BlockState existing = chunk.getBlockState(pos.set(bx, y, bz));
                         if (!existing.getFluidState().isEmpty()) break;
-                        chunk.setBlockState(pos, air, 0);
+                        chunk.setBlockState(pos, air, false);
                     }
-                    chunk.setBlockState(pos.set(bx, newH, bz), surf, 0);
+                    chunk.setBlockState(pos.set(bx, newH, bz), surf, false);
                     for (int y = newH - 1; y >= Math.max(minY, newH - soilDepth); y--) {
                         BlockState existing = chunk.getBlockState(pos.set(bx, y, bz));
                         if (existing.isAir() || !existing.getFluidState().isEmpty()) break;
-                        chunk.setBlockState(pos, sub, 0);
+                        chunk.setBlockState(pos, sub, false);
                     }
                 }
             }
@@ -249,7 +249,7 @@ final class StructureTerrainIntegration {
                     for (int y = yStart; y <= yEnd; y++) {
                         BlockState cur = chunk.getBlockState(pos.set(bx, y, bz));
                         if (cur.isAir()) {
-                            chunk.setBlockState(pos, col.rockAt(y), 0);
+                            chunk.setBlockState(pos, col.rockAt(y), false);
                         }
                     }
                 }

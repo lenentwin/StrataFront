@@ -2,7 +2,7 @@ package dev.stratafront.mixin;
 
 import dev.stratafront.world.RiverWater;
 import dev.stratafront.world.CaveLiquids;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,9 +31,9 @@ abstract class LiquidBlockMixin extends Block {
     @Inject(method = "createBlockStateDefinition", at = @At("TAIL"))
     private void stratafront$trackGeneratedWater(StateDefinition.Builder<Block, BlockState> builder, CallbackInfo callback) {
         var key = ((BlockPropertiesAccessor) (Object) properties()).stratafront$id();
-        if (key != null && key.identifier().equals(Identifier.withDefaultNamespace("water"))) {
+        if (key != null && key.location().equals(ResourceLocation.withDefaultNamespace("water"))) {
             builder.add(RiverWater.GENERATED, CaveLiquids.STATIC);
-        } else if (key != null && key.identifier().equals(Identifier.withDefaultNamespace("lava"))) {
+        } else if (key != null && key.location().equals(ResourceLocation.withDefaultNamespace("lava"))) {
             builder.add(CaveLiquids.STATIC);
         }
     }

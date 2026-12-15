@@ -2,14 +2,19 @@
   "temperature": 0.3,
   "downfall": 0.75,
   "has_precipitation": true,
-  "attributes": {
-    "minecraft:visual/sky_color": "#89afdf",
-    "minecraft:visual/water_fog_color": "#214257"
-  },
   "effects": {
-    "water_color": "#427eaa",
-    "grass_color": "#8ba85c",
-    "foliage_color": "#a1b457"
+    "fog_color": 12638463,
+    "sky_color": 9023455,
+    "water_color": 4357802,
+    "water_fog_color": 2179671,
+    "mood_sound": {
+      "block_search_extent": 8,
+      "offset": 2.0,
+      "sound": "minecraft:ambient.cave",
+      "tick_delay": 6000
+    },
+    "grass_color": 9152604,
+    "foliage_color": 10597463
   },
   "carvers": [
     "minecraft:cave",
@@ -68,9 +73,8 @@
       "minecraft:patch_grass_taiga_2",
       "minecraft:brown_mushroom_taiga",
       "minecraft:red_mushroom_taiga",
-      "minecraft:patch_pumpkin",
       "minecraft:patch_sugar_cane",
-      "minecraft:patch_firefly_bush_near_water",
+      "minecraft:patch_pumpkin",
       "minecraft:patch_berry_common"
     ],
     [

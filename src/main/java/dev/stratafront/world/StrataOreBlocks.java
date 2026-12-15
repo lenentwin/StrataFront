@@ -10,7 +10,7 @@ import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.valueproviders.ConstantInt;
 import net.minecraft.util.valueproviders.IntProvider;
@@ -84,7 +84,7 @@ public final class StrataOreBlocks {
             Map<Ore, Block> byOre = new EnumMap<>(Ore.class);
             for (Ore ore : Ore.values()) {
                 String id = host.key + "_" + ore.key + "_ore";
-                Identifier name = Stratafront.id(id);
+                ResourceLocation name = Stratafront.id(id);
                 ResourceKey<Block> blockKey = ResourceKey.create(Registries.BLOCK, name);
                 BlockBehaviour.Properties props = BlockBehaviour.Properties.of()
                     .setId(blockKey)
@@ -115,7 +115,7 @@ public final class StrataOreBlocks {
 
     public static void initialize() {
         ItemGroupEvents.modifyEntriesEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
-            Identifier.withDefaultNamespace("natural_blocks"))).register(output -> ITEMS.forEach(output::accept));
+            ResourceLocation.withDefaultNamespace("natural_blocks"))).register(output -> ITEMS.forEach(output::accept));
     }
 
     public static Block get(Host host, Ore ore) {

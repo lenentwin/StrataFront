@@ -22,14 +22,14 @@ public final class FieldShrubs {
     private static final long SALT = 0xEF4F07D233E79C89L;
 
     public enum Palette {
-        MEADOW_OAK(Blocks.OAK_LEAVES, Blocks.AZALEA_LEAVES, TreeShapes.Wood.OAK, Blocks.BUSH, false),
+        MEADOW_OAK(Blocks.OAK_LEAVES, Blocks.AZALEA_LEAVES, TreeShapes.Wood.OAK, Blocks.SHORT_GRASS, false),
         BLOSSOM_AZALEA(Blocks.AZALEA_LEAVES, Blocks.FLOWERING_AZALEA_LEAVES, TreeShapes.Wood.OAK, Blocks.FLOWERING_AZALEA, false),
         CHERRY_BRAMBLE(Blocks.CHERRY_LEAVES, Blocks.FLOWERING_AZALEA_LEAVES, TreeShapes.Wood.CHERRY, Blocks.FLOWERING_AZALEA, false),
-        BIRCH_HAZEL(Blocks.BIRCH_LEAVES, Blocks.OAK_LEAVES, TreeShapes.Wood.BIRCH, Blocks.BUSH, false),
-        AUTUMN_POPLAR(Blocks.BIRCH_LEAVES, Blocks.OAK_LEAVES, TreeShapes.Wood.BIRCH, Blocks.BUSH, false),
+        BIRCH_HAZEL(Blocks.BIRCH_LEAVES, Blocks.OAK_LEAVES, TreeShapes.Wood.BIRCH, Blocks.SHORT_GRASS, false),
+        AUTUMN_POPLAR(Blocks.BIRCH_LEAVES, Blocks.OAK_LEAVES, TreeShapes.Wood.BIRCH, Blocks.SHORT_GRASS, false),
         AUTUMN_CRIMSON(Blocks.OAK_LEAVES, Blocks.BIRCH_LEAVES, TreeShapes.Wood.BIRCH, Blocks.FERN, false),
         DARK_BRAMBLE(Blocks.DARK_OAK_LEAVES, Blocks.AZALEA_LEAVES, TreeShapes.Wood.DARK_OAK, Blocks.AZALEA, false),
-        PALE_THICKET(Blocks.PALE_OAK_LEAVES, Blocks.PALE_OAK_LEAVES, TreeShapes.Wood.PALE_OAK, Blocks.BUSH, false),
+        PALE_THICKET(Blocks.PALE_OAK_LEAVES, Blocks.PALE_OAK_LEAVES, TreeShapes.Wood.PALE_OAK, Blocks.SHORT_GRASS, false),
         TAIGA_JUNIPER(Blocks.SPRUCE_LEAVES, Blocks.AZALEA_LEAVES, TreeShapes.Wood.SPRUCE, Blocks.FERN, false),
         SNOWY_DWARF_PINE(Blocks.SPRUCE_LEAVES, Blocks.SPRUCE_LEAVES, TreeShapes.Wood.SPRUCE, Blocks.FERN, false),
         SAVANNA_SCRUB(Blocks.ACACIA_LEAVES, Blocks.OAK_LEAVES, TreeShapes.Wood.ACACIA, Blocks.DEAD_BUSH, true),
@@ -199,7 +199,7 @@ public final class FieldShrubs {
                             case 's', 't' -> level + 1 == sprig.height() ? palette.tip : stem;
                             default -> level > 0 && level + 1 == sprig.height() ? palette.tip : palette.leaf;
                         };
-                        chunk.setBlockState(position.set(bx, y + level, bz), part);
+                        chunk.setBlockState(position.set(bx, y + level, bz), part, false);
                     }
                 }
             }

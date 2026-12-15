@@ -125,14 +125,12 @@ tasks.register('generateCustomBiomeResources') {
                 json.downfall = spec.downfall
                 json.has_precipitation = spec.has_precipitation
 
-                def attrs = (json.attributes instanceof Map) ? new LinkedHashMap(json.attributes as Map) : new LinkedHashMap()
-                attrs['minecraft:visual/sky_color'] = spec.sky
-                json.attributes = attrs
-
+                def hexToInt = { String hex -> Integer.parseInt(hex.replace('#', ''), 16) }
                 def effects = (json.effects instanceof Map) ? new LinkedHashMap(json.effects as Map) : new LinkedHashMap()
-                effects.water_color = spec.water
-                effects.grass_color = spec.grass
-                effects.foliage_color = spec.foliage
+                effects.sky_color = hexToInt(spec.sky)
+                effects.water_color = hexToInt(spec.water)
+                effects.grass_color = hexToInt(spec.grass)
+                effects.foliage_color = hexToInt(spec.foliage)
                 json.effects = effects
 
                 write("data/${ns}/worldgen/biome/${spec.id}.json", json)

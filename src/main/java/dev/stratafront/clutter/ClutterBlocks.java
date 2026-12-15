@@ -8,7 +8,7 @@ import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -58,7 +58,7 @@ public final class ClutterBlocks {
     private ClutterBlocks() {}
 
     private static SandDriftBlock registerSandDrift(String id) {
-        Identifier name = Stratafront.id(id);
+        ResourceLocation name = Stratafront.id(id);
         ResourceKey<net.minecraft.world.level.block.Block> blockKey = ResourceKey.create(Registries.BLOCK, name);
         BlockBehaviour.Properties properties = BlockBehaviour.Properties.of()
             .setId(blockKey)
@@ -76,7 +76,7 @@ public final class ClutterBlocks {
 
     public static void initialize() {
         ItemGroupEvents.modifyEntriesEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
-            Identifier.withDefaultNamespace("natural_blocks"))).register(output -> ITEMS.forEach(output::accept));
+            ResourceLocation.withDefaultNamespace("natural_blocks"))).register(output -> ITEMS.forEach(output::accept));
     }
 
     public static List<GroundClutterBlock> allBlocks() {
@@ -91,12 +91,12 @@ public final class ClutterBlocks {
                                                              Function<BlockBehaviour.Properties, T> factory,
                                                              SoundType sound,
                                                              MapColor color) {
-        Identifier name = Stratafront.id(id);
+        ResourceLocation name = Stratafront.id(id);
         ResourceKey<net.minecraft.world.level.block.Block> blockKey = ResourceKey.create(Registries.BLOCK, name);
         BlockBehaviour.Properties properties = BlockBehaviour.Properties.of()
             .setId(blockKey)
             .mapColor(color)
-            .noCollision()
+            .noCollission()
             .noOcclusion()
             .instabreak()
             .replaceable()

@@ -407,7 +407,7 @@ public final class ForestDecorator {
                     BlockState ground = chunk.getBlockState(position.set(x, y - 1, z));
                     if (!ColumnBlocks.isPlantableSoilBlock(ground, column.slope(), mangrove)
                         && (ground.is(Blocks.SAND) || ground.is(Blocks.GRAVEL) || ground.is(Blocks.CLAY))) {
-                        chunk.setBlockState(position, Blocks.DIRT.defaultBlockState());
+                        chunk.setBlockState(position, Blocks.DIRT.defaultBlockState(), false);
                     }
                 }
                 // One deterministic turn for the complete template, before clipping to this chunk.
@@ -437,7 +437,7 @@ public final class ForestDecorator {
                         && !(plant.wood() == MANGROVE && !leaves && previous.is(Blocks.WATER))) {
                         continue;
                     }
-                    chunk.setBlockState(position, state(plant.wood(), rotation, plant.foliage(), voxel, previous));
+                    chunk.setBlockState(position, state(plant.wood(), rotation, plant.foliage(), voxel, previous), false);
 
                     // Ground any overhanging 2x2 / 3x3 trunk base column straight down into sloped terrain.
                     if (!leaves && voxel.y() == 0 && plant.wood() != MANGROVE) {
@@ -453,7 +453,7 @@ public final class ForestDecorator {
                                 position.set(blockX, py, blockZ);
                                 BlockState prev = chunk.getBlockState(position);
                                 if (isReplaceableSurface(prev) || prev.is(Blocks.WATER)) {
-                                    chunk.setBlockState(position, pillar);
+                                    chunk.setBlockState(position, pillar, false);
                                 }
                             }
                         }
@@ -503,7 +503,7 @@ public final class ForestDecorator {
             if (x >= minX && x <= maxX && z >= minZ && z <= maxZ && !chunk.isOutsideBuildHeight(y - 1)) {
                 BlockState ground = chunk.getBlockState(position.set(x, y - 1, z));
                 if (ground.is(Blocks.SAND) || ground.is(Blocks.GRAVEL) || ground.is(Blocks.CLAY)) {
-                    chunk.setBlockState(position, Blocks.DIRT.defaultBlockState());
+                    chunk.setBlockState(position, Blocks.DIRT.defaultBlockState(), false);
                 }
             }
             for (TreeShapes.Voxel voxel : shape) {
@@ -525,7 +525,7 @@ public final class ForestDecorator {
                 BlockState previous = chunk.getBlockState(position);
                 boolean replaceable = isReplaceableSurface(previous);
                 if (!replaceable && (leaves || !previous.is(BlockTags.LEAVES))) continue;
-                chunk.setBlockState(position, state(OAK, rotation, 0, voxel, previous));
+                chunk.setBlockState(position, state(OAK, rotation, 0, voxel, previous), false);
             }
         }
     }
@@ -551,7 +551,7 @@ public final class ForestDecorator {
             pos.set(bx, origY, bz);
             BlockState prev = chunk.getBlockState(pos);
             if (isReplaceableSurface(prev) || prev.is(BlockTags.LEAVES)) {
-                chunk.setBlockState(pos, state(wood, rotation, foliage, voxel, prev));
+                chunk.setBlockState(pos, state(wood, rotation, foliage, voxel, prev), false);
             }
             return;
         }
@@ -570,7 +570,7 @@ public final class ForestDecorator {
                 BlockState part = radial <= 1
                     ? WoodParts.state(wood, 0, TreeShapes.Part.stair(false, toTreeFacing(towardTrunk)))
                     : WoodParts.state(wood, 0, TreeShapes.Part.LOWER_SLAB);
-                chunk.setBlockState(pos, waterlog(part, prev));
+                chunk.setBlockState(pos, waterlog(part, prev), false);
             }
             return;
         }
@@ -589,7 +589,7 @@ public final class ForestDecorator {
             BlockState cling = radial <= 1 && py <= trunkY
                 ? WoodParts.bark(wood, Direction.Axis.Y)
                 : WoodParts.verticalSlab(wood, towardTrunk);
-            chunk.setBlockState(pos, waterlog(cling, prev));
+            chunk.setBlockState(pos, waterlog(cling, prev), false);
         }
 
         // Foot resting flush on the soil at groundTop (colGround + 1).
@@ -600,7 +600,7 @@ public final class ForestDecorator {
                 BlockState foot = (innerGround > colGround || bridgeMax > groundTop)
                     ? WoodParts.state(wood, 0, TreeShapes.Part.stair(false, toTreeFacing(towardTrunk)))
                     : WoodParts.state(wood, 0, TreeShapes.Part.LOWER_SLAB);
-                chunk.setBlockState(pos, waterlog(foot, prev));
+                chunk.setBlockState(pos, waterlog(foot, prev), false);
             }
         }
     }
@@ -657,8 +657,8 @@ public final class ForestDecorator {
             return true;
         }
         var block = state.getBlock();
-        if (block instanceof net.minecraft.world.level.block.VegetationBlock
-            || block instanceof net.minecraft.world.level.block.FlowerBedBlock
+        if (block instanceof net.minecraft.world.level.block.BushBlock
+            || block instanceof net.minecraft.world.level.block.PinkPetalsBlock
             || block instanceof GroundClutterBlock
             || block instanceof SandDriftBlock) {
             return true;
@@ -676,14 +676,14 @@ public final class ForestDecorator {
             || state.is(Blocks.TALL_GRASS)
             || state.is(Blocks.FERN)
             || state.is(Blocks.LARGE_FERN)
-            || state.is(Blocks.SHORT_DRY_GRASS)
-            || state.is(Blocks.TALL_DRY_GRASS)
-            || state.is(Blocks.BUSH)
-            || state.is(Blocks.FIREFLY_BUSH)
-            || state.is(Blocks.WILDFLOWERS)
+            || state.is(Blocks.DEAD_BUSH)
+            || state.is(Blocks.DEAD_BUSH)
+            || state.is(Blocks.SHORT_GRASS)
+            || state.is(Blocks.FERN)
             || state.is(Blocks.PINK_PETALS)
-            || state.is(Blocks.LEAF_LITTER)
-            || state.is(Blocks.CACTUS_FLOWER)
+            || state.is(Blocks.PINK_PETALS)
+            || state.is(Blocks.MOSS_CARPET)
+            || state.is(Blocks.AIR)
             || state.is(Blocks.MOSS_CARPET)
             || state.is(Blocks.PALE_MOSS_CARPET)
             || state.is(Blocks.GLOW_LICHEN)
@@ -726,7 +726,7 @@ public final class ForestDecorator {
                         BlockState rootPart = dy == maxDrop
                             ? WoodParts.state(wood, 0, TreeShapes.Part.stair(false, toTreeFacing(wallFace)))
                             : WoodParts.verticalSlab(wood, wallFace);
-                        chunk.setBlockState(pos, waterlog(rootPart, prev));
+                        chunk.setBlockState(pos, waterlog(rootPart, prev), false);
                     }
                 }
             }
@@ -737,7 +737,7 @@ public final class ForestDecorator {
                     pos.set(footX, footY, footZ);
                     BlockState prev = chunk.getBlockState(pos);
                     if (isReplaceableSurface(prev) || prev.is(Blocks.WATER)) {
-                        chunk.setBlockState(pos, waterlog(WoodParts.state(wood, 0, TreeShapes.Part.LOWER_SLAB), prev));
+                        chunk.setBlockState(pos, waterlog(WoodParts.state(wood, 0, TreeShapes.Part.LOWER_SLAB), prev), false);
                     }
                 }
             }
@@ -1050,7 +1050,7 @@ public final class ForestDecorator {
             }
             BlockState next = state(wood, 0, leafColor, voxel, previous);
             if (chunk != null) {
-                chunk.setBlockState(pos, next);
+                chunk.setBlockState(pos, next, false);
             } else {
                 level.setBlock(pos, next, 2 | 16);
             }
@@ -1105,7 +1105,7 @@ public final class ForestDecorator {
             }
             BlockState next = state(wood, rot, leafColor, voxel, previous);
             if (chunk != null) {
-                chunk.setBlockState(pos, next);
+                chunk.setBlockState(pos, next, false);
             } else {
                 level.setBlock(pos, next, 2 | 16);
             }

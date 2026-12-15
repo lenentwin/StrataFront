@@ -380,7 +380,7 @@ public final class BiomeShowcaseArena {
                     } else if (r < 0.21) {
                         level.setBlock(pos.set(x, baseY, z), ClutterBlocks.STONE_PEBBLES.withCount(1 + (int) (r * 35) % 5, false), FLAGS);
                     } else if (r < 0.25) {
-                        level.setBlock(pos.set(x, baseY, z), Blocks.BUSH.defaultBlockState(), FLAGS);
+                        level.setBlock(pos.set(x, baseY, z), Blocks.SHORT_GRASS.defaultBlockState(), FLAGS);
                     }
                 }
             }
@@ -464,7 +464,7 @@ public final class BiomeShowcaseArena {
                     } else if (dist < 7.0 && r < 0.36) {
                         level.setBlock(pos.set(x, baseY, z), ClutterBlocks.FALLEN_TWIGS.withCount(1 + (int) (r * 19) % 3, false), FLAGS);
                     } else if (dist >= 6.5 && r > 0.90) {
-                        level.setBlock(pos.set(x, baseY, z), Blocks.FIREFLY_BUSH.defaultBlockState(), FLAGS);
+                        level.setBlock(pos.set(x, baseY, z), Blocks.FERN.defaultBlockState(), FLAGS);
                     } else if (dist >= 6.5 && r < 0.12) {
                         level.setBlock(pos.set(x, baseY, z), ClutterBlocks.MOSSY_PEBBLES.withCount(2 + (int) (r * 30) % 5, false), FLAGS);
                     }
@@ -488,7 +488,7 @@ public final class BiomeShowcaseArena {
                     }
                     int topY = baseY + lift;
                     if (dz < 3 && r < 0.22) {
-                        level.setBlock(pos.set(x, topY, z), Blocks.SHORT_DRY_GRASS.defaultBlockState(), FLAGS);
+                        level.setBlock(pos.set(x, topY, z), Blocks.DEAD_BUSH.defaultBlockState(), FLAGS);
                     } else if (r < 0.16) {
                         level.setBlock(pos.set(x, topY, z), ClutterBlocks.SEASHELLS.withCount(1 + (int) (r * 25) % 4, false), FLAGS);
                     } else if (r < 0.24) {
@@ -580,7 +580,7 @@ public final class BiomeShowcaseArena {
         // Cactus + cactus flower
         level.setBlock(pos.set(x0 + 5, baseY, z0 + 6), Blocks.CACTUS.defaultBlockState(), FLAGS);
         level.setBlock(pos.set(x0 + 5, baseY + 1, z0 + 6), Blocks.CACTUS.defaultBlockState(), FLAGS);
-        level.setBlock(pos.set(x0 + 5, baseY + 2, z0 + 6), Blocks.CACTUS_FLOWER.defaultBlockState(), FLAGS);
+        level.setBlock(pos.set(x0 + 5, baseY + 2, z0 + 6), Blocks.AIR.defaultBlockState(), FLAGS);
 
         // Sandstone outcrop
         level.setBlock(pos.set(x0 + 7, baseY, z0 + 15), Blocks.SANDSTONE.defaultBlockState(), FLAGS);
@@ -600,7 +600,7 @@ public final class BiomeShowcaseArena {
                     level.setBlock(pos.set(x, baseY, z), ClutterBlocks.SANDSTONE_PEBBLES.withCount(1 + (int) (r * 45) % 7, false), FLAGS);
                 } else if (dx >= 11 && r < 0.30) {
                     level.setBlock(pos.set(x, baseY, z),
-                        (r < 0.25 ? Blocks.SHORT_DRY_GRASS : Blocks.TALL_DRY_GRASS).defaultBlockState(), FLAGS);
+                        (r < 0.25 ? Blocks.DEAD_BUSH : Blocks.DEAD_BUSH).defaultBlockState(), FLAGS);
                 } else if (dx >= 11 && r < 0.37) {
                     level.setBlock(pos.set(x, baseY, z), ClutterBlocks.FALLEN_TWIGS.withCount(1 + (int) (r * 21) % 3, false), FLAGS);
                 }
@@ -609,18 +609,18 @@ public final class BiomeShowcaseArena {
     }
 
     private static BlockState leafLitter(long h) {
-        BlockState s = Blocks.LEAF_LITTER.defaultBlockState();
+        BlockState s = Blocks.MOSS_CARPET.defaultBlockState();
         if (s.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
             s = s.setValue(BlockStateProperties.HORIZONTAL_FACING, HORIZONTAL[(int) Math.floorMod(h >>> 8, 4)]);
         }
-        if (s.hasProperty(BlockStateProperties.SEGMENT_AMOUNT)) {
-            s = s.setValue(BlockStateProperties.SEGMENT_AMOUNT, 1 + (int) Math.floorMod(h >>> 12, 4));
+        if (s.hasProperty(BlockStateProperties.FLOWER_AMOUNT)) {
+            s = s.setValue(BlockStateProperties.FLOWER_AMOUNT, 1 + (int) Math.floorMod(h >>> 12, 4));
         }
         return s;
     }
 
     private static BlockState wildflowers(long h) {
-        BlockState s = Blocks.WILDFLOWERS.defaultBlockState();
+        BlockState s = Blocks.PINK_PETALS.defaultBlockState();
         if (s.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
             s = s.setValue(BlockStateProperties.HORIZONTAL_FACING, HORIZONTAL[(int) Math.floorMod(h >>> 8, 4)]);
         }

@@ -69,7 +69,9 @@ public final class SandDriftBlock extends Block {
         // A ChunkAccess masks x/z to local coordinates. Never let a position wrap
         // onto the opposite edge. For live placement/shape updates do not load chunks.
         private static ChunkAccess available(BlockGetter view, BlockPos pos) {
-            if (view instanceof ChunkAccess chunk) return chunk.getPos().contains(pos) ? chunk : null;
+            if (view instanceof ChunkAccess chunk) {
+                return (pos.getX() >> 4) == chunk.getPos().x && (pos.getZ() >> 4) == chunk.getPos().z ? chunk : null;
+            }
             if (view instanceof Level level) {
                 return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
             }

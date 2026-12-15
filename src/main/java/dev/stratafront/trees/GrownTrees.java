@@ -41,7 +41,7 @@ public final class GrownTrees {
         if (wood == null || !(generator instanceof StrataGenerator)) {
             return null;
         }
-        String biome = level.getBiome(origin).unwrapKey().map(key -> key.identifier().getPath()).orElse("forest");
+        String biome = level.getBiome(origin).unwrapKey().map(key -> key.location().getPath()).orElse("forest");
         TreeShapes.Site site = ForestDecorator.site(biome);
         int variant = random.nextInt(TreeShapes.VARIANTS);
         int rotation = random.nextInt(4);
@@ -93,7 +93,7 @@ public final class GrownTrees {
         TreeShapes.Wood wood = detectWood(trunkState, foliageState);
         if (wood == null) return null;
 
-        String biome = level.getBiome(origin).unwrapKey().map(key -> key.identifier().getPath()).orElse("plains");
+        String biome = level.getBiome(origin).unwrapKey().map(key -> key.location().getPath()).orElse("plains");
         TreeShapes.Site site = ForestDecorator.site(biome);
         int variant = random.nextInt(TreeShapes.VARIANTS);
         int rotation = random.nextInt(4);

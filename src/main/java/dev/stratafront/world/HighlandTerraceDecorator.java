@@ -21,7 +21,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.RandomizableContainer;
 import net.minecraft.world.level.WorldGenLevel;
@@ -129,7 +129,7 @@ public final class HighlandTerraceDecorator {
                     }
                 }
                 if (!cliffWall && upOne >= 1 && upOne <= 2 && lowerOrEq >= 1) {
-                    chunk.setBlockState(pos.set(wx, y + 1, wz), slab);
+                    chunk.setBlockState(pos.set(wx, y + 1, wz), slab, false);
                 }
             }
         }
@@ -303,7 +303,7 @@ public final class HighlandTerraceDecorator {
 
     private static void buildMeadowSlice(ChunkAccess chunk, TerrainEngine terrain, int ax, int terraceY, int az,
                                          BiomeKind biome, long bits, int x0, int z0, BlockPos.MutableBlockPos pos) {
-        CampWriter writer = (x, y, z, state) -> chunk.setBlockState(pos.set(x, y, z), state);
+        CampWriter writer = (x, y, z, state) -> chunk.setBlockState(pos.set(x, y, z), state, false);
         renderAlpineMeadow(writer, chunk, terrain, ax, terraceY, az, biome, bits,
             x0, z0, x0 + 15, z0 + 15, chunk.getMinY() + 2, chunk.getMaxY() - 3);
     }
@@ -483,7 +483,7 @@ public final class HighlandTerraceDecorator {
             public void setBlockEntity(int x, int y, int z, CompoundTag nbt, String lootTableId, long lootSeed) {
                 if (lootTableId == null || lootTableId.isEmpty()) return;
                 if (level.getBlockEntity(pos.set(x, y, z)) instanceof RandomizableContainer container) {
-                    Identifier id = Identifier.tryParse(lootTableId);
+                    ResourceLocation id = ResourceLocation.tryParse(lootTableId);
                     if (id != null) {
                         container.setLootTable(ResourceKey.create(Registries.LOOT_TABLE, id), lootSeed);
                     }
@@ -500,7 +500,7 @@ public final class HighlandTerraceDecorator {
         CampWriter writer = new CampWriter() {
             @Override
             public void set(int x, int y, int z, BlockState state) {
-                chunk.setBlockState(pos.set(x, y, z), state);
+                chunk.setBlockState(pos.set(x, y, z), state, false);
             }
 
             @Override
@@ -742,51 +742,53 @@ public final class HighlandTerraceDecorator {
         if (stream == null) return EMPTY_TENT;
         try (InputStream in = stream) {
             CompoundTag root = NbtIo.readCompressed(in, NbtAccounter.unlimitedHeap());
-            ListTag paletteTag = root.getListOrEmpty("palette");
+            ListTag paletteTag = root.getList("palette", net.minecraft.nbt.Tag.TAG_COMPOUND);
             BlockState[] palette = new BlockState[paletteTag.size()];
             for (int i = 0; i < paletteTag.size(); i++) {
-                BlockState state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK, paletteTag.getCompoundOrEmpty(i));
+                BlockState state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK, paletteTag.getCompound(i));
                 if (state.hasProperty(BlockStateProperties.PERSISTENT)) {
                     state = state.setValue(BlockStateProperties.PERSISTENT, true);
                 }
                 palette[i] = state;
             }
 
-            ListTag sizeTag = root.getListOrEmpty("size");
-            int sx = sizeTag.size() >= 3 ? sizeTag.getInt(0).orElse(8) : 8;
-            int sy = sizeTag.size() >= 3 ? sizeTag.getInt(1).orElse(8) : 8;
-            int sz = sizeTag.size() >= 3 ? sizeTag.getInt(2).orElse(8) : 8;
+            ListTag sizeTag = root.getList("size", net.minecraft.nbt.Tag.TAG_INT);
+            int sx = sizeTag.size() >= 3 ? sizeTag.getInt(0) : 8;
+            int sy = sizeTag.size() >= 3 ? sizeTag.getInt(1) : 8;
+            int sz = sizeTag.size() >= 3 ? sizeTag.getInt(2) : 8;
             boolean[][][] occupied = new boolean[Math.max(1, sy)][Math.max(1, sz)][Math.max(1, sx)];
             BlockState southRoof = null;
             BlockState northRoof = null;
             int roofMinX = sx;
             int roofMaxX = -1;
 
-            ListTag blocksTag = root.getListOrEmpty("blocks");
+            ListTag blocksTag = root.getList("blocks", net.minecraft.nbt.Tag.TAG_COMPOUND);
             List<TentBlock> parsed = new ArrayList<>(blocksTag.size() + 32);
             for (int i = 0; i < blocksTag.size(); i++) {
-                CompoundTag entry = blocksTag.getCompoundOrEmpty(i);
-                int stateIdx = entry.getInt("state").orElse(-1);
+                CompoundTag entry = blocksTag.getCompound(i);
+                int stateIdx = entry.contains("state", net.minecraft.nbt.Tag.TAG_INT) ? entry.getInt("state") : -1;
                 if (stateIdx < 0 || stateIdx >= palette.length) continue;
                 BlockState state = palette[stateIdx];
                 if (state.isAir() || state.is(Blocks.STRUCTURE_VOID)) continue;
 
-                ListTag posTag = entry.getListOrEmpty("pos");
+                ListTag posTag = entry.getList("pos", net.minecraft.nbt.Tag.TAG_INT);
                 if (posTag.size() < 3) continue;
-                int dx = posTag.getInt(0).orElse(0);
-                int dy = posTag.getInt(1).orElse(0);
-                int dz = posTag.getInt(2).orElse(0);
+                int dx = posTag.getInt(0);
+                int dy = posTag.getInt(1);
+                int dz = posTag.getInt(2);
 
                 CompoundTag beNbt = null;
                 String lootTable = null;
                 if (state.is(Blocks.JIGSAW)) {
-                    String finalState = entry.getCompoundOrEmpty("nbt").getStringOr("final_state", "minecraft:grass_block");
+                    String finalState = entry.contains("nbt", net.minecraft.nbt.Tag.TAG_COMPOUND)
+                        ? entry.getCompound("nbt").getString("final_state") : "minecraft:grass_block";
+                    if (finalState.isEmpty()) finalState = "minecraft:grass_block";
                     state = finalState.contains("dirt_path")
                         ? Blocks.DIRT_PATH.defaultBlockState()
                         : Blocks.GRASS_BLOCK.defaultBlockState();
-                } else if (entry.getCompound("nbt").isPresent()) {
-                    beNbt = entry.getCompoundOrEmpty("nbt").copy();
-                    String lt = beNbt.getStringOr("LootTable", "");
+                } else if (entry.contains("nbt", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+                    beNbt = entry.getCompound("nbt").copy();
+                    String lt = beNbt.getString("LootTable");
                     if (!lt.isEmpty()) lootTable = lt;
                 }
                 if (dy >= 0 && dy < sy && dz >= 0 && dz < sz && dx >= 0 && dx < sx) {

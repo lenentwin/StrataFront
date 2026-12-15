@@ -128,7 +128,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
                 Section section = sectionAt(z);
                 for (int x = pos.getMinBlockX(); x <= pos.getMaxBlockX(); x++) {
                     Block block = ground(x, z, section);
-                    if (block != null) flat.setBlockState(marker.set(x, y, z), block.defaultBlockState());
+                    if (block != null) flat.setBlockState(marker.set(x, y, z), block.defaultBlockState(), false);
                 }
             }
             return flat;
@@ -288,20 +288,20 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         var menu = Component.empty();
         menu.append(Component.literal("[Обновить всё] ")
             .withStyle(style -> style.withColor(ChatFormatting.AQUA)
-                .withClickEvent(new ClickEvent.RunCommand("/treestudio update"))));
+                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/treestudio update"))));
         menu.append(Component.literal("[Тест обрывов] ")
             .withStyle(style -> style.withColor(ChatFormatting.YELLOW)
-                .withClickEvent(new ClickEvent.RunCommand("/treestudio cliffs"))));
+                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/treestudio cliffs"))));
         menu.append(Component.literal("[Тест кустов] ")
             .withStyle(style -> style.withColor(ChatFormatting.LIGHT_PURPLE)
-                .withClickEvent(new ClickEvent.RunCommand("/treestudio shrubs"))));
+                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/treestudio shrubs"))));
         menu.append(Component.literal("[Полигон биомов и декора] ")
             .withStyle(style -> style.withColor(ChatFormatting.GOLD)
-                .withClickEvent(new ClickEvent.RunCommand("/treestudio biomes"))));
+                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/treestudio biomes"))));
         for (Species species : SPECIES) {
             menu.append(Component.literal("[" + species.name() + "] ")
                 .withStyle(style -> style.withColor(ChatFormatting.GREEN)
-                    .withClickEvent(new ClickEvent.RunCommand("/treestudio " + species.id()))));
+                    .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/treestudio " + species.id()))));
         }
         source.sendSystemMessage(menu);
         return 1;

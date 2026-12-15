@@ -52,23 +52,23 @@ public final class StratafrontMixinPlugin implements IMixinConfigPlugin {
         // Resolve runtime names (named in dev, intermediary in production remapped JARs)
         MappingResolver mr = FabricLoader.getInstance().getMappingResolver();
         String compoundTag = mr.mapClassName("intermediary", "net.minecraft.class_2487").replace('.', '/');
-        String getByteOr = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_68562", "(Ljava/lang/String;B)B");
-        String getIntOr = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_68083", "(Ljava/lang/String;I)I");
+        String getByte = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_10571", "(Ljava/lang/String;)B");
+        String getInt = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_10550", "(Ljava/lang/String;)I");
         String putByte = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_10567", "(Ljava/lang/String;B)V");
         String writeDesc = "()L" + compoundTag + ";";
         String bypassDesc = "(L" + compoundTag + ";Ljava/lang/String;I)V";
 
-        // Widen section "Y" NBT reads (getByteOr -> getIntOr) and writes (i2b + putByte -> StrataHeightBypass.putSectionY)
+        // Widen section "Y" NBT reads (getByte -> getInt) and writes (i2b + putByte -> StrataHeightBypass.putSectionY)
         // so chunks above Y=2032 or below Y=-2048 save and reload losslessly without signed-byte wraparound.
         for (MethodNode method : targetClass.methods) {
             if ("parse".equals(method.name) || "method_61794".equals(method.name)) {
                 for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                     if (insn instanceof MethodInsnNode call
                         && compoundTag.equals(call.owner)
-                        && getByteOr.equals(call.name)
-                        && "(Ljava/lang/String;B)B".equals(call.desc)) {
-                        call.name = getIntOr;
-                        call.desc = "(Ljava/lang/String;I)I";
+                        && getByte.equals(call.name)
+                        && "(Ljava/lang/String;)B".equals(call.desc)) {
+                        call.name = getInt;
+                        call.desc = "(Ljava/lang/String;)I";
                     }
                 }
             } else if (("write".equals(method.name) || "method_12410".equals(method.name)) && writeDesc.equals(method.desc)) {

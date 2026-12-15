@@ -187,13 +187,13 @@ final class CoastalCliffDecorator {
                         double holeTop = SEA - 2 + (archVaultTop - (SEA - 2)) * Math.pow(1.0 - u * u, 0.62)
                             + TerrainNoise.simplex(bits + 14, wx + y * 0.2, wz - y * 0.2, 6.5) * 1.2;
                         if (y < holeTop) {
-                            if (y > SEA) chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                            if (y > SEA) chunk.setBlockState(pos.set(wx, y, wz), AIR, false);
                             continue;
                         }
                     }
 
                     boolean cap = (y == yHi && y > SEA + 10);
-                    chunk.setBlockState(pos.set(wx, y, wz), rockAt(palette, wx, y, wz, cap, bits));
+                    chunk.setBlockState(pos.set(wx, y, wz), rockAt(palette, wx, y, wz, cap, bits), false);
                 }
             }
         }
@@ -246,7 +246,7 @@ final class CoastalCliffDecorator {
                     if (hx * hx + hy * hy < 1.0) continue;
 
                     boolean cap = (y == yHi && y > SEA + 12 && Math.abs(across) < 0.9);
-                    chunk.setBlockState(pos.set(wx, y, wz), rockAt(palette, wx, y, wz, cap, bits));
+                    chunk.setBlockState(pos.set(wx, y, wz), rockAt(palette, wx, y, wz, cap, bits), false);
                 }
             }
         }
@@ -299,7 +299,7 @@ final class CoastalCliffDecorator {
                         double lim = 1.0 - yT * 0.22 + notch + baseShelf + strata;
                         if (d <= lim) {
                             boolean cap = (y == yHi && y > SEA + 10);
-                            chunk.setBlockState(pos.set(wx, y, wz), rockAt(palette, wx, y, wz, cap, sb));
+                            chunk.setBlockState(pos.set(wx, y, wz), rockAt(palette, wx, y, wz, cap, sb), false);
                         }
                     }
                 }
@@ -362,7 +362,7 @@ final class CoastalCliffDecorator {
                                 ? (palette == RockPalette.SANDSTONE ? Blocks.PACKED_MUD.defaultBlockState()
                                     : Blocks.MOSSY_COBBLESTONE.defaultBlockState())
                                 : rockAt(palette, wx, y, wz, false, bb);
-                            chunk.setBlockState(pos.set(wx, y, wz), mat);
+                            chunk.setBlockState(pos.set(wx, y, wz), mat, false);
                         }
                     }
                 }

@@ -43,7 +43,7 @@ final class MeadowFlowers {
                     !chunk.getBlockState(pos.set(bx, height, bz)).is(Blocks.GRASS_BLOCK)) continue;
                 pos.set(bx, height + 1, bz);
                 if (chunk.getBlockState(pos).isAir()) {
-                    chunk.setBlockState(pos, MIX[flower]);
+                    chunk.setBlockState(pos, MIX[flower], false);
                 }
             }
         }

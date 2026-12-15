@@ -59,13 +59,13 @@ final class LakePlantDecorator {
         }
         int style = WetlandBlocks.reedStyle(x, z);
         for (int i = 0; i <= age; i++) {
-            chunk.setBlockState(pos.set(x, y + i, z), WetlandBlocks.reedSegment(plant, age, i, count, style));
+            chunk.setBlockState(pos.set(x, y + i, z), WetlandBlocks.reedSegment(plant, age, i, count, style), false);
         }
         return true;
     }
 
     private static void setIf(ChunkAccess chunk, BlockPos pos, BlockState plant, boolean underwater) {
         BlockState old = chunk.getBlockState(pos);
-        if (underwater ? old.is(Blocks.WATER) : old.isAir()) chunk.setBlockState(pos, plant);
+        if (underwater ? old.is(Blocks.WATER) : old.isAir()) chunk.setBlockState(pos, plant, false);
     }
 }

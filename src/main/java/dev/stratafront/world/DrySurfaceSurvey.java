@@ -80,7 +80,7 @@ public final class DrySurfaceSurvey {
                         || chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) != p.target().getY()) continue;
                 }
                 // Full opaque cube for full opaque cube. Never change fluid, headroom or neighbours.
-                chunk.setBlockState(p.target(), p.after(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                chunk.setBlockState(p.target(), p.after(), false);
             }
         }
     }

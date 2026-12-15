@@ -10,7 +10,7 @@ import java.util.stream.Stream;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.biome.Biome;
@@ -47,7 +47,7 @@ final class CaveBiomePalette {
     private static List<Holder<Biome>> candidates(HolderGetter<Biome> registry,
             Map<BiomeKind, Holder<Biome>> surface, String zone, String opposite) {
         var fallback = registry.getOrThrow(key(zone));
-        var tag = TagKey.create(Registries.BIOME, Identifier.fromNamespaceAndPath(NS, "vertical/" + zone));
+        var tag = TagKey.create(Registries.BIOME, ResourceLocation.fromNamespaceAndPath(NS, "vertical/" + zone));
         var members = registry.get(tag);
         if (members.isEmpty() || !members.get().isBound()) return List.of(fallback);
         // Keep this deterministic across pack order, common tags and duplicate entries.
@@ -55,7 +55,7 @@ final class CaveBiomePalette {
         var other = key(opposite);
         for (var holder : members.get()) {
             if (!holder.isBound() || holder.unwrapKey().isEmpty() || holder.is(other)) continue;
-            var id = holder.unwrapKey().orElseThrow().identifier();
+            var id = holder.unwrapKey().orElseThrow().location();
             if (id.getNamespace().equals("minecraft") || surface.containsValue(holder)) continue;
             // Disabled woodland holders are deliberately absent from the source palette.
             if (id.toString().equals(BiomeKind.ALDER_CARR.id()) || id.toString().equals(BiomeKind.LARCH_WOODLAND.id())) continue;
@@ -67,7 +67,7 @@ final class CaveBiomePalette {
     }
 
     private static ResourceKey<Biome> key(String zone) {
-        return ResourceKey.create(Registries.BIOME, Identifier.fromNamespaceAndPath(NS, zone + "_caves"));
+        return ResourceKey.create(Registries.BIOME, ResourceLocation.fromNamespaceAndPath(NS, zone + "_caves"));
     }
 
     /**

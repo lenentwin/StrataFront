@@ -9,7 +9,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -59,7 +59,7 @@ public final class WoodParts {
 
     public static void initialize() {
         ItemGroupEvents.modifyEntriesEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
-            Identifier.withDefaultNamespace("building_blocks"))).register(output -> ITEMS.forEach(output::accept));
+            ResourceLocation.withDefaultNamespace("building_blocks"))).register(output -> ITEMS.forEach(output::accept));
         SizedWoodParts.initialize();
     }
 
@@ -113,7 +113,7 @@ public final class WoodParts {
     static Block register(ResourceKey<Block> key, Block block, List<Item> items) {
         Registry.register(BuiltInRegistries.BLOCK, key, block);
         FlammableBlockRegistry.getDefaultInstance().add(block, 5, 20);
-        ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, key.identifier());
+        ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, key.location());
         Item.Properties properties = new Item.Properties().setId(itemKey).useBlockDescriptionPrefix();
         items.add(Registry.register(BuiltInRegistries.ITEM, itemKey, new BlockItem(block, properties)));
         return block;

@@ -95,7 +95,7 @@ final class CaveDecorator {
                         ? mantleMaterial(seed, wx, y, wz, config, old, zone.flora(), floor, ceiling, pick, patch)
                         : material(seed, wx, y, wz, CaveZones.coupledZone(zone.at(y, mega), surfaceStyle, y, mega),
                             surfaceStyle, surfaceBiome, config, old, zone.flora(), floor, ceiling, pick, patch);
-                    if (next != old) chunk.setBlockState(pos, next, 0);
+                    if (next != old) chunk.setBlockState(pos, next, false);
                 }
                 for (int first = here.nextSetBit(1); first >= 0;) {
                     int end = here.nextClearBit(first);
@@ -150,7 +150,7 @@ final class CaveDecorator {
                         BlockPos p = pos.above(i);
                         if (!chunk.getBlockState(p).isAir()) break;
                         chunk.setBlockState(p, (i == h - 1 && (fine & 3) == 0
-                            ? Blocks.MAGMA_BLOCK : Blocks.BASALT).defaultBlockState(), 0);
+                            ? Blocks.MAGMA_BLOCK : Blocks.BASALT).defaultBlockState(), false);
                     }
                 }
             }
@@ -167,16 +167,16 @@ final class CaveDecorator {
 
         if (kind == CaveZones.Zone.WET && below.is(Blocks.MOSS_BLOCK)) {
             if (style == CaveZones.SurfaceCaveStyle.LUSH && clearance >= 3 && finePick < 0.032 * mossFactor) {
-                chunk.setBlockState(pos, ((fine & 3L) == 0L ? Blocks.FLOWERING_AZALEA : Blocks.AZALEA).defaultBlockState(), 0);
+                chunk.setBlockState(pos, ((fine & 3L) == 0L ? Blocks.FLOWERING_AZALEA : Blocks.AZALEA).defaultBlockState(), false);
                 return;
             }
             if (finePick < 0.068 * mossFactor && patchPick > 0.55) {
                 GroundClutterBlock mush = (fine & 3L) == 0L ? ClutterBlocks.RED_MUSHROOM_CLUSTER : ClutterBlocks.BROWN_MUSHROOM_CLUSTER;
-                chunk.setBlockState(pos, mush.withCount(1 + (int) (unit(mix(fine + 11)) * 3.2), false), 0);
+                chunk.setBlockState(pos, mush.withCount(1 + (int) (unit(mix(fine + 11)) * 3.2), false), false);
                 return;
             }
             if (finePick < 0.28 * mossFactor) {
-                chunk.setBlockState(pos, Blocks.MOSS_CARPET.defaultBlockState(), 0);
+                chunk.setBlockState(pos, Blocks.MOSS_CARPET.defaultBlockState(), false);
                 return;
             }
         }
@@ -192,7 +192,7 @@ final class CaveDecorator {
                 pebble = kind == CaveZones.Zone.WET ? ClutterBlocks.MOSSY_PEBBLES : ClutterBlocks.STONE_PEBBLES;
             }
             int cnt = 1 + (int) (unit(mix(fine + 19)) * 6.4);
-            chunk.setBlockState(pos, pebble.withCount(cnt, false), 0);
+            chunk.setBlockState(pos, pebble.withCount(cnt, false), false);
             return;
         }
         // Standing karst stalagmites on solid cave floors (never blocking tight 3-block squeezes).
@@ -207,10 +207,10 @@ final class CaveDecorator {
         }
         if (clearance >= 3 && zone.flora() > 0.32 && patchPick < zone.settings().puddleChance()) {
             if (kind == CaveZones.Zone.THERMAL) {
-                chunk.setBlockState(pos.below(), Blocks.MAGMA_BLOCK.defaultBlockState(), 0);
-                chunk.setBlockState(pos, CaveLiquids.water(), 0);
+                chunk.setBlockState(pos.below(), Blocks.MAGMA_BLOCK.defaultBlockState(), false);
+                chunk.setBlockState(pos, CaveLiquids.water(), false);
             } else if (kind == CaveZones.Zone.WET) {
-                chunk.setBlockState(pos, CaveLiquids.water(), 0);
+                chunk.setBlockState(pos, CaveLiquids.water(), false);
             }
         }
     }
@@ -233,7 +233,7 @@ final class CaveDecorator {
                     BlockPos tip = pos.below(i);
                     if (!chunk.getBlockState(tip).isAir()) break;
                     chunk.setBlockState(tip, (i == len - 1 && (bits & 3) == 0 ? Blocks.MAGMA_BLOCK
-                        : i < len - 1 ? Blocks.BASALT : Blocks.BLACKSTONE).defaultBlockState(), 0);
+                        : i < len - 1 ? Blocks.BASALT : Blocks.BLACKSTONE).defaultBlockState(), false);
                 }
             }
             return;
@@ -242,7 +242,7 @@ final class CaveDecorator {
         switch (kind) {
             case WET -> {
                 if (vineFactor > 0.01 && clearance >= 6 && above.is(Blocks.MOSS_BLOCK) && pick < 0.008 * vineFactor) {
-                    chunk.setBlockState(pos, Blocks.SPORE_BLOSSOM.defaultBlockState(), 0);
+                    chunk.setBlockState(pos, Blocks.SPORE_BLOSSOM.defaultBlockState(), false);
                 } else if (vineFactor > 0.01 && clearance >= 6 && zone.flora() > 0.18 && pick < 0.036 * vineFactor) {
                     placeCaveVines(chunk, pos, Math.min(clearance - 3, 2 + (int) (unit(mix(bits + 3)) * 5)), bits);
                 } else if (dripFactor > 0.01 && clearance >= 5 && pick < 0.068 * dripFactor) {
@@ -268,7 +268,7 @@ final class CaveDecorator {
                     for (int i = 0; i < len; i++) {
                         BlockPos tip = pos.below(i);
                         if (!chunk.getBlockState(tip).isAir()) break;
-                        chunk.setBlockState(tip, (i < len - 1 ? Blocks.PACKED_ICE : Blocks.BLUE_ICE).defaultBlockState(), 0);
+                        chunk.setBlockState(tip, (i < len - 1 ? Blocks.PACKED_ICE : Blocks.BLUE_ICE).defaultBlockState(), false);
                     }
                 }
             }
@@ -306,7 +306,7 @@ final class CaveDecorator {
             BlockState state = Blocks.POINTED_DRIPSTONE.defaultBlockState()
                 .setValue(PointedDripstoneBlock.TIP_DIRECTION, tipDirection)
                 .setValue(PointedDripstoneBlock.THICKNESS, thickness);
-            chunk.setBlockState(p, state, 0);
+            chunk.setBlockState(p, state, false);
         }
     }
 
@@ -322,7 +322,7 @@ final class CaveDecorator {
             boolean berries = unit(mix(bits + i * 31L)) < 0.24;
             BlockState state = (i == actual - 1 ? Blocks.CAVE_VINES : Blocks.CAVE_VINES_PLANT)
                 .defaultBlockState().setValue(CaveVines.BERRIES, berries);
-            chunk.setBlockState(p, state, 0);
+            chunk.setBlockState(p, state, false);
         }
     }
 
@@ -494,7 +494,7 @@ final class CaveDecorator {
         BlockPos supportPos = pos.relative(face);
         if (!rock(chunk.getBlockState(supportPos))) return;
         BlockState lichen = existing.isAir() ? Blocks.GLOW_LICHEN.defaultBlockState() : existing;
-        chunk.setBlockState(pos, lichen.setValue(GlowLichenBlock.getFaceProperty(face), true), 0);
+        chunk.setBlockState(pos, lichen.setValue(GlowLichenBlock.getFaceProperty(face), true), false);
     }
 
     private static int index(int x, int z) {

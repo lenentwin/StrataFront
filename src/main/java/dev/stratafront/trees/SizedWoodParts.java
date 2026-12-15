@@ -11,7 +11,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -44,7 +44,7 @@ public final class SizedWoodParts {
 
     static void registerSpecies(TreeShapes.Wood wood, String species, Block strippedLog, Block bark, Block vanillaSlab,
                                 Block vanillaStairs, BlockState[] smoothParts, BlockState[] barkParts) {
-        Block log = BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(species + "_log"));
+        Block log = BuiltInRegistries.BLOCK.getValue(ResourceLocation.withDefaultNamespace(species + "_log"));
         for (Width width : Width.values()) {
             if (width == Width.SMALL) {
                 ITEMS.add(log.asItem());
@@ -192,7 +192,7 @@ public final class SizedWoodParts {
             super(properties);
             this.width = width;
             shapes = getShapeForEachState(state -> width.scaleFootprint(
-                super.getShape(state, EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.empty())), WATERLOGGED);
+                super.getShape(state, EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.empty())))::get;
         }
 
         @Override public Width width() { return width; }
@@ -211,7 +211,7 @@ public final class SizedWoodParts {
             super(full.defaultBlockState(), properties);
             this.width = width;
             shapes = getShapeForEachState(state -> width.scaleFootprint(
-                super.getShape(state, EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.empty())), WATERLOGGED);
+                super.getShape(state, EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.empty())))::get;
         }
 
         @Override public Width width() { return width; }

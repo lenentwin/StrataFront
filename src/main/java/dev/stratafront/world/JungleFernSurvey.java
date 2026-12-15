@@ -62,7 +62,7 @@ final class JungleFernSurvey {
         }
         for (int i = 0; i < targets.length; i++) {
             if (targets[i] != null && mask.grouped(i & 15, i >> 4)) {
-                chunk.setBlockState(targets[i], fern, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                chunk.setBlockState(targets[i], fern, false);
             }
         }
     }

@@ -7,11 +7,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 
 /** A single-use, modal forecast. Only the main thread touches widgets, textures and the displayed result. */
 final class AtlasSectionPanel {
@@ -22,7 +22,7 @@ final class AtlasSectionPanel {
         AtlasSection.LAVA, AtlasSection.ICE, MIXED
     };
     private static final String[] NAMES = {"sky", "rock", "cavity", "water", "lava", "ice", "mixed"};
-    private final Identifier texture = Stratafront.id("atlas_section");
+    private final ResourceLocation texture = Stratafront.id("atlas_section");
     private final Job job;
     private final boolean compare;
     private AtlasSection data;
@@ -65,7 +65,7 @@ final class AtlasSectionPanel {
                 for (int row = 0; row < next.rows(); row++) {
                     for (int i = 0; i < next.width(); i++) pixels.setPixel(i, row, color(next.mask(i, row)));
                 }
-                textures.register(texture, new DynamicTexture(() -> "StrataFront ruler section", pixels));
+                textures.register(texture, new DynamicTexture(pixels));
             } catch (RuntimeException error) {
                 pixels.close();
                 throw error;
@@ -134,7 +134,7 @@ final class AtlasSectionPanel {
             g.drawString(font, label(failed ? "error" : "loading"), x + 8, y + 8, PAPER, false);
             return;
         }
-        g.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0, 0, b.plotWidth(), b.plotHeight(),
+        g.blit(RenderType::guiTextured, texture, x, y, 0, 0, b.plotWidth(), b.plotHeight(),
             data.width(), data.rows(), data.width(), data.rows());
         g.drawString(font, "Y", b.left(), y, ACCENT, false);
         axis(g, font, b, y, y, data.maxY());

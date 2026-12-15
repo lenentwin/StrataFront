@@ -98,24 +98,24 @@ public final class AmbientClutterDecorator {
                     if (isCoastal(biome) && (below.is(Blocks.SAND) || below.is(Blocks.GRAVEL))) {
                         if (cluster > 0.44 && roll < 0.068) {
                             int cnt = 1 + (int) (unit(mix(h + 1)) * 3.8);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SEASHELLS.withCount(cnt, true));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SEASHELLS.withCount(cnt, true), false);
                         } else if (col.temperature() > 0.05 && cluster > 0.56 && roll < 0.098) {
                             int cnt = 1 + (int) (unit(mix(h + 21)) * 2.8);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.STARFISH.withCount(cnt, true));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.STARFISH.withCount(cnt, true), false);
                         } else if (col.temperature() > 0.25 && cluster > 0.52 && roll < 0.132) {
                             int cnt = 1 + (int) (unit(mix(h + 22)) * 3.5);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.CORAL_RUBBLE.withCount(cnt, true));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.CORAL_RUBBLE.withCount(cnt, true), false);
                         } else if (cluster > 0.36 && roll < 0.19) {
                             int cnt = 1 + (int) (unit(mix(h + 2)) * 5.8);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, true));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, true), false);
                         }
                     } else if (col.river() || col.riverInfluence() > 0.15 || col.lake() || col.lakeShoreline() > 0.05) {
                         if (cluster > 0.38 && roll < 0.17) {
                             int cnt = 2 + (int) (unit(mix(h + 3)) * 6.8);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, true));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, true), false);
                         } else if (isSwamp(biome) && waterDepth == 1 && cluster > 0.62 && roll < 0.22) {
                             int cnt = 1 + (int) (unit(mix(h + 23)) * 2.6);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(cnt, true));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(cnt, true), false);
                         }
                     }
                     continue;
@@ -130,7 +130,7 @@ public final class AmbientClutterDecorator {
                         int layers = 1 + (int) Math.clamp(Math.round((driftWave - 0.36) * 8.5), 0, 5);
                         if (below.is(Blocks.SNOW_BLOCK) || layers >= 2) {
                             chunk.setBlockState(pos.set(bx, y, bz),
-                                Blocks.SNOW.defaultBlockState().setValue(BlockStateProperties.LAYERS, layers));
+                                Blocks.SNOW.defaultBlockState().setValue(BlockStateProperties.LAYERS, layers), false);
                             continue;
                         }
                     }
@@ -143,18 +143,18 @@ public final class AmbientClutterDecorator {
                     if (below.is(Blocks.SAND)) {
                         if (cluster > 0.48 && roll < 0.068) {
                             int cnt = 1 + (int) (unit(mix(h + 4)) * 3.6);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SEASHELLS.withCount(cnt, false));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SEASHELLS.withCount(cnt, false), false);
                         } else if (col.temperature() > 0.05 && cluster > 0.62 && roll < 0.095) {
                             int cnt = 1 + (int) (unit(mix(h + 24)) * 2.6);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.STARFISH.withCount(cnt, false));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.STARFISH.withCount(cnt, false), false);
                         } else if (col.temperature() > 0.25 && cluster > 0.60 && roll < 0.12) {
                             int cnt = 1 + (int) (unit(mix(h + 25)) * 3.2);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.CORAL_RUBBLE.withCount(cnt, false));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.CORAL_RUBBLE.withCount(cnt, false), false);
                         } else if (cluster > 0.58 && roll < 0.145) {
                             int cnt = 1 + (int) (unit(mix(h + 26)) * 2.8);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(cnt, false));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(cnt, false), false);
                         } else if (surfaceY >= terrain.bounds().seaLevel() + 2 && cluster > 0.62 && roll < 0.19) {
-                            chunk.setBlockState(pos.set(bx, y, bz), Blocks.SHORT_DRY_GRASS.defaultBlockState());
+                            chunk.setBlockState(pos.set(bx, y, bz), Blocks.DEAD_BUSH.defaultBlockState(), false);
                         }
                         continue;
                     }
@@ -166,13 +166,13 @@ public final class AmbientClutterDecorator {
                             if (driftNoise > 0.24 && roll < driftChance) {
                                 int layers = sandDist == 1 && driftNoise > 0.58 ? 2 : 1;
                                 if (sandDist == 1 && driftNoise > 0.78) layers = 3;
-                                chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SAND_DRIFT.withState(layers, false, false, false, false));
+                                chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SAND_DRIFT.withState(layers, false, false, false, false), false);
                                 continue;
                             }
                             if ((below.is(Blocks.COARSE_DIRT) || below.is(Blocks.ROOTED_DIRT)) && roll < 0.78) {
                                 int cnt = 2 + (int) (unit(mix(h + 34)) * 5.6);
                                 GroundClutterBlock peb = (h & 3L) == 0L ? ClutterBlocks.RIVER_PEBBLES : ClutterBlocks.SANDSTONE_PEBBLES;
-                                chunk.setBlockState(pos.set(bx, y, bz), peb.withCount(cnt, false));
+                                chunk.setBlockState(pos.set(bx, y, bz), peb.withCount(cnt, false), false);
                                 continue;
                             }
                         }
@@ -182,9 +182,9 @@ public final class AmbientClutterDecorator {
                 if (biome == BiomeKind.STONY_SHORE || (biome == BiomeKind.SEA_CLIFFS && surfaceY <= terrain.bounds().seaLevel() + 4)) {
                     if (cluster > 0.36 && roll < 0.18) {
                         int cnt = 2 + (int) (unit(mix(h + 6)) * 6.8);
-                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, false));
+                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, false), false);
                     } else if (cluster > 0.64 && roll < 0.215) {
-                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(1 + (int) (unit(mix(h + 27)) * 2.4), false));
+                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(1 + (int) (unit(mix(h + 27)) * 2.4), false), false);
                     }
                     continue;
                 }
@@ -194,18 +194,18 @@ public final class AmbientClutterDecorator {
                     if (below.is(Blocks.GRAVEL) || below.is(Blocks.SAND) || below.is(Blocks.CLAY) || below.is(Blocks.MUD)) {
                         if (cluster > 0.36 && roll < 0.16) {
                             int cnt = 2 + (int) (unit(mix(h + 7)) * 6.8);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, false));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, false), false);
                             continue;
                         }
                         if (cluster > 0.52 && roll < 0.21) {
                             int cnt = 1 + (int) (unit(mix(h + 8)) * 3.2);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false), false);
                             continue;
                         }
                     }
                     if ((isSwamp(biome) || col.temperature() > -0.1) && below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.MUD)) {
                         if (cluster > 0.68 && roll < 0.032) {
-                            chunk.setBlockState(pos.set(bx, y, bz), Blocks.FIREFLY_BUSH.defaultBlockState());
+                            chunk.setBlockState(pos.set(bx, y, bz), Blocks.FERN.defaultBlockState(), false);
                             continue;
                         }
                     }
@@ -215,51 +215,51 @@ public final class AmbientClutterDecorator {
                 if (isArid(biome)) {
                     if (cluster > 0.44 && roll < 0.105) {
                         int cnt = 1 + (int) (unit(mix(h + 9)) * 6.6);
-                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SANDSTONE_PEBBLES.withCount(cnt, false));
+                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SANDSTONE_PEBBLES.withCount(cnt, false), false);
                     } else if (biome == BiomeKind.DESERT && below.is(Blocks.SAND) && cluster > 0.58 && roll < 0.145) {
                         chunk.setBlockState(pos.set(bx, y, bz),
-                            (roll < 0.132 ? Blocks.SHORT_DRY_GRASS : Blocks.TALL_DRY_GRASS).defaultBlockState());
+                            (roll < 0.132 ? Blocks.DEAD_BUSH : Blocks.DEAD_BUSH).defaultBlockState(), false);
                     } else if (biome == BiomeKind.DESERT && below.is(Blocks.SAND) && cluster > 0.72 && roll < 0.153
                         && y + 4 < chunk.getMaxY() && hasOpenCactusSpace(chunk, bx, y, bz, x0, z0, pos)) {
                         int ch = 2 + (int) Math.floorMod(mix(h + 31), 3);
                         for (int cy = 0; cy < ch; cy++) {
-                            chunk.setBlockState(pos.set(bx, y + cy, bz), Blocks.CACTUS.defaultBlockState());
+                            chunk.setBlockState(pos.set(bx, y + cy, bz), Blocks.CACTUS.defaultBlockState(), false);
                         }
                         if ((h & 3L) != 0L) {
-                            chunk.setBlockState(pos.set(bx, y + ch, bz), Blocks.CACTUS_FLOWER.defaultBlockState());
+                            chunk.setBlockState(pos.set(bx, y + ch, bz), Blocks.AIR.defaultBlockState(), false);
                         }
                     } else if (biome == BiomeKind.WOODED_BADLANDS) {
                         boolean sandSoil = below.is(Blocks.RED_SAND) || below.is(Blocks.SAND);
                         boolean mesaEarth = below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.COARSE_DIRT) || below.is(Blocks.ROOTED_DIRT);
                         if (mesaEarth && cluster > 0.30 && roll < 0.28) {
                             chunk.setBlockState(pos.set(bx, y, bz),
-                                (roll < 0.21 ? Blocks.SHORT_DRY_GRASS : Blocks.TALL_DRY_GRASS).defaultBlockState());
+                                (roll < 0.21 ? Blocks.DEAD_BUSH : Blocks.DEAD_BUSH).defaultBlockState(), false);
                         } else if (sandSoil && cluster > 0.44 && roll < 0.19) {
                             chunk.setBlockState(pos.set(bx, y, bz),
-                                (roll < 0.14 ? Blocks.SHORT_DRY_GRASS : Blocks.DEAD_BUSH).defaultBlockState());
+                                (roll < 0.14 ? Blocks.DEAD_BUSH : Blocks.DEAD_BUSH).defaultBlockState(), false);
                         } else if (sandSoil && cluster > 0.70 && roll < 0.205
                             && y + 4 < chunk.getMaxY() && hasOpenCactusSpace(chunk, bx, y, bz, x0, z0, pos)) {
                             int ch = 2 + (int) Math.floorMod(mix(h + 31), 3);
                             for (int cy = 0; cy < ch; cy++) {
-                                chunk.setBlockState(pos.set(bx, y + cy, bz), Blocks.CACTUS.defaultBlockState());
+                                chunk.setBlockState(pos.set(bx, y + cy, bz), Blocks.CACTUS.defaultBlockState(), false);
                             }
                             if ((h & 3L) != 0L) {
-                                chunk.setBlockState(pos.set(bx, y + ch, bz), Blocks.CACTUS_FLOWER.defaultBlockState());
+                                chunk.setBlockState(pos.set(bx, y + ch, bz), Blocks.AIR.defaultBlockState(), false);
                             }
                         } else if (mesaEarth && cluster > 0.50 && roll < 0.34) {
                             int cnt = 1 + (int) (unit(mix(h + 10)) * 3.0);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false), false);
                         } else if (cluster > 0.54 && roll < 0.38) {
                             int cnt = 1 + (int) (unit(mix(h + 19)) * 4.5);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SANDSTONE_PEBBLES.withCount(cnt, false));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SANDSTONE_PEBBLES.withCount(cnt, false), false);
                         }
                     } else if (biome != BiomeKind.DESERT && below.is(Blocks.GRASS_BLOCK) && cluster > 0.42 && roll < 0.18) {
                         chunk.setBlockState(pos.set(bx, y, bz),
-                            (roll < 0.15 ? Blocks.SHORT_DRY_GRASS : Blocks.TALL_DRY_GRASS).defaultBlockState());
+                            (roll < 0.15 ? Blocks.DEAD_BUSH : Blocks.DEAD_BUSH).defaultBlockState(), false);
                     } else if ((biome == BiomeKind.SAVANNA || biome == BiomeKind.BRYCE_HOODOOS)
                         && cluster > 0.58 && roll < 0.21) {
                         int cnt = 1 + (int) (unit(mix(h + 10)) * 2.8);
-                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false));
+                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false), false);
                     }
                     continue;
                 }
@@ -271,7 +271,7 @@ public final class AmbientClutterDecorator {
                         GroundClutterBlock pebble = below.is(Blocks.DEEPSLATE) || below.is(Blocks.COBBLED_DEEPSLATE) || below.is(Blocks.TUFF)
                             ? ClutterBlocks.DEEPSLATE_PEBBLES
                             : (col.humidity() > 0.25 && isForestOrTaiga(biome) ? ClutterBlocks.MOSSY_PEBBLES : ClutterBlocks.STONE_PEBBLES);
-                        chunk.setBlockState(pos.set(bx, y, bz), pebble.withCount(cnt, false));
+                        chunk.setBlockState(pos.set(bx, y, bz), pebble.withCount(cnt, false), false);
                     }
                     continue;
                 }
@@ -285,19 +285,19 @@ public final class AmbientClutterDecorator {
                         double drift = patch(seed ^ 0x3f91b4L, bx, bz, 26.0);
                         double bloomRate = (0.045 + 0.19 * glade * drift) * Math.min(2.0, meadowFlowerDensity);
                         if (roll < bloomRate) {
-                            chunk.setBlockState(pos.set(bx, y, bz), gladeBloom(col, drift, h));
+                            chunk.setBlockState(pos.set(bx, y, bz), gladeBloom(col, drift, h), false);
                             continue;
                         }
                     }
                     double headland = NaturalTransitions.headlandExposure(terrain, bx, bz, col);
                     if (headland > 0.42 && cluster > 0.48) {
                         if (roll < 0.14 * headland) {
-                            chunk.setBlockState(pos.set(bx, y, bz), Blocks.SHORT_DRY_GRASS.defaultBlockState());
+                            chunk.setBlockState(pos.set(bx, y, bz), Blocks.DEAD_BUSH.defaultBlockState(), false);
                             continue;
                         }
                         if (roll < 0.175 * headland) {
                             int cnt = 1 + (int) (unit(mix(h + 41)) * 3.8);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.STONE_PEBBLES.withCount(cnt, false));
+                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.STONE_PEBBLES.withCount(cnt, false), false);
                             continue;
                         }
                     }
@@ -335,7 +335,7 @@ public final class AmbientClutterDecorator {
                         case BERRIES -> ClutterBlocks.WILD_BERRY_CLUMP.withCount(count, false);
                         case PINECONES -> ClutterBlocks.PINECONES.withCount(count, false);
                     };
-                    chunk.setBlockState(pos.set(bx, y, bz), state);
+                    chunk.setBlockState(pos.set(bx, y, bz), state, false);
                     continue;
                 }
 
@@ -343,7 +343,7 @@ public final class AmbientClutterDecorator {
                     if (biome == BiomeKind.CHERRY_GROVE && below.is(Blocks.GRASS_BLOCK) && !underTree
                         && cluster > 0.44 && roll < 0.22) {
                         BlockState petals = forestLitter(biome, h);
-                        if (petals != null) chunk.setBlockState(pos.set(bx, y, bz), petals);
+                        if (petals != null) chunk.setBlockState(pos.set(bx, y, bz), petals, false);
                         continue;
                     }
                     if (biome == BiomeKind.TSINGY_SPIRES && terrain.tsingyLiftAt(bx, bz, col) >= 1.4) {
@@ -351,22 +351,22 @@ public final class AmbientClutterDecorator {
                     }
                     if (underTree && roll < 0.14) {
                         int cnt = 1 + (int) (unit(mix(h + 15)) * 3.5);
-                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false));
+                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.FALLEN_TWIGS.withCount(cnt, false), false);
                     } else if (underTree && roll < 0.205 && isSoil(below)) {
                         GroundClutterBlock mush = (biome == BiomeKind.DARK_FOREST ? (h & 1L) == 0L : (h & 3L) == 0L)
                             ? ClutterBlocks.RED_MUSHROOM_CLUSTER : ClutterBlocks.BROWN_MUSHROOM_CLUSTER;
-                        chunk.setBlockState(pos.set(bx, y, bz), mush.withCount(1 + (int) (unit(mix(h + 30)) * 3.5), false));
+                        chunk.setBlockState(pos.set(bx, y, bz), mush.withCount(1 + (int) (unit(mix(h + 30)) * 3.5), false), false);
                     } else if (underTree && roll < 0.39 && (below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.DIRT)
                         || below.is(Blocks.PODZOL) || below.is(Blocks.COARSE_DIRT) || below.is(Blocks.ROOTED_DIRT)
                         || below.is(Blocks.MOSS_BLOCK))) {
                         BlockState litter = forestLitter(biome, h);
-                        if (litter != null) chunk.setBlockState(pos.set(bx, y, bz), litter);
+                        if (litter != null) chunk.setBlockState(pos.set(bx, y, bz), litter, false);
                     } else if (cluster > 0.66 && roll < 0.036 && isSoil(below)) {
                         chunk.setBlockState(pos.set(bx, y, bz),
-                            ClutterBlocks.WILD_BERRY_CLUMP.withCount(1 + (int) (unit(mix(h + 32)) * 3.0), false));
+                            ClutterBlocks.WILD_BERRY_CLUMP.withCount(1 + (int) (unit(mix(h + 32)) * 3.0), false), false);
                     } else if (cluster > 0.52 && roll < 0.075) {
                         int cnt = 1 + (int) (unit(mix(h + 16)) * 5.0);
-                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.MOSSY_PEBBLES.withCount(cnt, false));
+                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.MOSSY_PEBBLES.withCount(cnt, false), false);
                     }
                     continue;
                 }
@@ -375,12 +375,12 @@ public final class AmbientClutterDecorator {
                 if (biome == BiomeKind.PLAINS || biome == BiomeKind.MEADOW || biome == BiomeKind.DESERT_OASIS
                     || biome == BiomeKind.SEA_CLIFFS) {
                     if (below.is(Blocks.GRASS_BLOCK) && cluster > 0.58 && roll < 0.11) {
-                        chunk.setBlockState(pos.set(bx, y, bz), wildflowers(h));
+                        chunk.setBlockState(pos.set(bx, y, bz), wildflowers(h), false);
                     } else if (cluster > 0.52 && roll < 0.042 && slope > 0.12) {
                         int cnt = 1 + (int) (unit(mix(h + 17)) * 4.5);
-                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.STONE_PEBBLES.withCount(cnt, false));
+                        chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.STONE_PEBBLES.withCount(cnt, false), false);
                     } else if (below.is(Blocks.GRASS_BLOCK) && cluster > 0.74 && roll < 0.065) {
-                        chunk.setBlockState(pos.set(bx, y, bz), Blocks.BUSH.defaultBlockState());
+                        chunk.setBlockState(pos.set(bx, y, bz), Blocks.SHORT_GRASS.defaultBlockState(), false);
                     }
                 }
             }
@@ -422,7 +422,7 @@ public final class AmbientClutterDecorator {
                 if (!state.is(ClutterBlocks.SAND_DRIFT)) continue;
                 BlockPos anchor = pos.immutable();
                 chunk.setBlockState(anchor, ClutterBlocks.SAND_DRIFT.connectedState(
-                    chunk, anchor, state.getValue(SandDriftBlock.LAYERS)));
+                    chunk, anchor, state.getValue(SandDriftBlock.LAYERS)), false);
                 // Worldgen may only inspect this chunk. Vanilla recomputes all faces once
                 // the surrounding 3x3 is FULL, before this chunk starts ticking.
                 if (chunk instanceof ProtoChunk proto && SandDriftBlock.Links.atRim(bx, bz)) {
@@ -525,7 +525,7 @@ public final class AmbientClutterDecorator {
             if (!chunk.getBlockState(pos.set(cx, baseY + dy, cz)).isAir()) return;
         }
         for (int dy = 1; dy <= height; dy++) {
-            chunk.setBlockState(pos.set(cx, baseY + dy, cz), stumpLog);
+            chunk.setBlockState(pos.set(cx, baseY + dy, cz), stumpLog, false);
         }
 
         // Strict top-decor rules by stump size:
@@ -537,20 +537,20 @@ public final class AmbientClutterDecorator {
             if (sizeTier == 0) {
                 if (topRoll < 0.42) {
                     chunk.setBlockState(pos.set(cx, baseY + height + 1, cz),
-                        (topRoll < 0.21 ? Blocks.BROWN_MUSHROOM : Blocks.RED_MUSHROOM).defaultBlockState());
+                        (topRoll < 0.21 ? Blocks.BROWN_MUSHROOM : Blocks.RED_MUSHROOM).defaultBlockState(), false);
                 }
             } else if (sizeTier == 1) {
                 if (topRoll < 0.42) {
-                    chunk.setBlockState(pos.set(cx, baseY + height + 1, cz), Blocks.MOSS_CARPET.defaultBlockState());
+                    chunk.setBlockState(pos.set(cx, baseY + height + 1, cz), Blocks.MOSS_CARPET.defaultBlockState(), false);
                 } else if (topRoll < 0.70) {
                     chunk.setBlockState(pos.set(cx, baseY + height + 1, cz),
-                        (topRoll < 0.56 ? Blocks.BROWN_MUSHROOM : Blocks.RED_MUSHROOM).defaultBlockState());
+                        (topRoll < 0.56 ? Blocks.BROWN_MUSHROOM : Blocks.RED_MUSHROOM).defaultBlockState(), false);
                 }
             } else {
                 // 1.25x & 1.5x: never moss carpet!
                 if (topRoll < 0.36) {
                     chunk.setBlockState(pos.set(cx, baseY + height + 1, cz),
-                        (topRoll < 0.18 ? Blocks.BROWN_MUSHROOM : Blocks.RED_MUSHROOM).defaultBlockState());
+                        (topRoll < 0.18 ? Blocks.BROWN_MUSHROOM : Blocks.RED_MUSHROOM).defaultBlockState(), false);
                 }
             }
         }
@@ -578,7 +578,7 @@ public final class AmbientClutterDecorator {
                 && isNaturalSupport(chunk.getBlockState(pos.set(nx, baseY, nz)))
                 && chunk.getBlockState(pos.set(nx, baseY + 1, nz)).isAir()) {
                 int cnt = 1 + (int) (unit(mix(bits + 50L + dir.ordinal())) * 2.8);
-                chunk.setBlockState(pos.set(nx, baseY + 1, nz), around.withCount(cnt, false));
+                chunk.setBlockState(pos.set(nx, baseY + 1, nz), around.withCount(cnt, false), false);
             }
         }
     }
@@ -626,7 +626,7 @@ public final class AmbientClutterDecorator {
             double progress = (double) i / Math.max(1, actualLen - 1);
             int tier = (int) Math.round(startTier + (endTier - startTier) * progress);
             BlockState seg = SizedWoodParts.naturalLogByTier(species, tier, axis, standardLog);
-            chunk.setBlockState(pos.set(x, y + 1, z), seg);
+            chunk.setBlockState(pos.set(x, y + 1, z), seg, false);
 
             long b = mix(bits + 10L + i * 7L);
             // Top decor respects thickness: moss ONLY on 1.0x segments; 0.75x gets at most 1 single mushroom; 1.25x+ no moss.
@@ -634,17 +634,17 @@ public final class AmbientClutterDecorator {
                 double r = unit(b);
                 if (tier == 1) {
                     if (r < 0.36) {
-                        chunk.setBlockState(pos.set(x, y + 2, z), Blocks.MOSS_CARPET.defaultBlockState());
+                        chunk.setBlockState(pos.set(x, y + 2, z), Blocks.MOSS_CARPET.defaultBlockState(), false);
                     } else if (r < 0.56) {
                         GroundClutterBlock mush = (b & 1L) == 0L ? ClutterBlocks.BROWN_MUSHROOM_CLUSTER : ClutterBlocks.RED_MUSHROOM_CLUSTER;
-                        chunk.setBlockState(pos.set(x, y + 2, z), mush.withCount(1 + (int) (unit(mix(b + 5L)) * 2.5), false));
+                        chunk.setBlockState(pos.set(x, y + 2, z), mush.withCount(1 + (int) (unit(mix(b + 5L)) * 2.5), false), false);
                     }
                 } else if (tier == 0 && r < 0.20) {
                     chunk.setBlockState(pos.set(x, y + 2, z),
-                        ((b & 1L) == 0L ? Blocks.BROWN_MUSHROOM : Blocks.RED_MUSHROOM).defaultBlockState());
+                        ((b & 1L) == 0L ? Blocks.BROWN_MUSHROOM : Blocks.RED_MUSHROOM).defaultBlockState(), false);
                 } else if (tier >= 2 && r < 0.22) {
                     chunk.setBlockState(pos.set(x, y + 2, z),
-                        ((b & 1L) == 0L ? Blocks.BROWN_MUSHROOM : Blocks.RED_MUSHROOM).defaultBlockState());
+                        ((b & 1L) == 0L ? Blocks.BROWN_MUSHROOM : Blocks.RED_MUSHROOM).defaultBlockState(), false);
                 }
             }
 
@@ -663,17 +663,17 @@ public final class AmbientClutterDecorator {
                 if (upperHalf && sr < 0.26) {
                     // Broken side branch stub (0.5x thin log perpendicular to trunk)
                     BlockState stub = SizedWoodParts.naturalLogByTier(species, -1, perpAxis, standardLog);
-                    chunk.setBlockState(pos.set(sx, sy + 1, sz), stub);
+                    chunk.setBlockState(pos.set(sx, sy + 1, sz), stub, false);
                     if (unit(mix(b + side * 71L)) < 0.55 && chunk.getBlockState(pos.set(sx, sy + 2, sz)).isAir()) {
-                        chunk.setBlockState(pos.set(sx, sy + 2, sz), leaves);
+                        chunk.setBlockState(pos.set(sx, sy + 2, sz), leaves, false);
                     }
                 } else if (upperHalf && sr < 0.52) {
                     // Fallen crown leaves resting beside the upper trunk
-                    chunk.setBlockState(pos.set(sx, sy + 1, sz), leaves);
+                    chunk.setBlockState(pos.set(sx, sy + 1, sz), leaves, false);
                 } else if (sr < 0.72) {
                     GroundClutterBlock clutter = sr < 0.62 ? ClutterBlocks.FALLEN_TWIGS : ClutterBlocks.MOSSY_PEBBLES;
                     int cnt = 1 + (int) (unit(mix(b + 33L)) * (clutter.maxCount() - 1));
-                    chunk.setBlockState(pos.set(sx, sy + 1, sz), clutter.withCount(cnt, false));
+                    chunk.setBlockState(pos.set(sx, sy + 1, sz), clutter.withCount(cnt, false), false);
                 }
             }
         }
@@ -685,7 +685,7 @@ public final class AmbientClutterDecorator {
             int tipY = terrain.sample(tipX, tipZ).height();
             if (Math.abs(tipY - baseY) <= 1 && isNaturalSupport(chunk.getBlockState(pos.set(tipX, tipY, tipZ)))
                 && chunk.getBlockState(pos.set(tipX, tipY + 1, tipZ)).isAir()) {
-                chunk.setBlockState(pos.set(tipX, tipY + 1, tipZ), leaves);
+                chunk.setBlockState(pos.set(tipX, tipY + 1, tipZ), leaves, false);
             }
         }
         return true;
@@ -758,15 +758,15 @@ public final class AmbientClutterDecorator {
                 if (!isNaturalSupport(chunk.getBlockState(pos.set(x, colY, z)))) continue;
                 if (!chunk.getBlockState(pos.set(x, colY + 1, z)).isAir()) continue;
                 BlockState rock = unit(mix(b + 3)) < 0.62 ? primary : secondary;
-                chunk.setBlockState(pos.set(x, colY + 1, z), rock);
+                chunk.setBlockState(pos.set(x, colY + 1, z), rock, false);
                 placed++;
                 int topY = colY + 1;
                 if (d2 == 0 && unit(mix(b + 5)) < 0.58 && chunk.getBlockState(pos.set(x, colY + 2, z)).isAir()) {
-                    chunk.setBlockState(pos.set(x, colY + 2, z), rock);
+                    chunk.setBlockState(pos.set(x, colY + 2, z), rock, false);
                     topY = colY + 2;
                 }
                 if (mossy && unit(mix(b + 7)) < 0.65 && chunk.getBlockState(pos.set(x, topY + 1, z)).isAir()) {
-                    chunk.setBlockState(pos.set(x, topY + 1, z), Blocks.MOSS_CARPET.defaultBlockState());
+                    chunk.setBlockState(pos.set(x, topY + 1, z), Blocks.MOSS_CARPET.defaultBlockState(), false);
                 }
             }
         }
@@ -785,7 +785,7 @@ public final class AmbientClutterDecorator {
                 if (isNaturalSupport(chunk.getBlockState(pos.set(x, colY, z)))
                     && chunk.getBlockState(pos.set(x, colY + 1, z)).isAir()) {
                     int cnt = 2 + (int) (unit(mix(b + 2)) * 5.2);
-                    chunk.setBlockState(pos.set(x, colY + 1, z), pebbles.withCount(cnt, false));
+                    chunk.setBlockState(pos.set(x, colY + 1, z), pebbles.withCount(cnt, false), false);
                 }
             }
         }
@@ -804,12 +804,12 @@ public final class AmbientClutterDecorator {
             }
             return state;
         }
-        BlockState state = Blocks.LEAF_LITTER.defaultBlockState();
+        BlockState state = Blocks.MOSS_CARPET.defaultBlockState();
         if (state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
             state = state.setValue(BlockStateProperties.HORIZONTAL_FACING, facing);
         }
-        if (state.hasProperty(BlockStateProperties.SEGMENT_AMOUNT)) {
-            state = state.setValue(BlockStateProperties.SEGMENT_AMOUNT, amount);
+        if (state.hasProperty(BlockStateProperties.FLOWER_AMOUNT)) {
+            state = state.setValue(BlockStateProperties.FLOWER_AMOUNT, amount);
         }
         return state;
     }
@@ -840,7 +840,7 @@ public final class AmbientClutterDecorator {
     private static BlockState wildflowers(long h) {
         Direction facing = HORIZONTAL[(int) Math.floorMod(h >>> 12, 4)];
         int amount = 1 + (int) Math.floorMod(h >>> 16, 4);
-        BlockState state = Blocks.WILDFLOWERS.defaultBlockState();
+        BlockState state = Blocks.PINK_PETALS.defaultBlockState();
         if (state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
             state = state.setValue(BlockStateProperties.HORIZONTAL_FACING, facing);
         }
@@ -901,18 +901,18 @@ public final class AmbientClutterDecorator {
             int x = cx + (alongX ? i : 0), z = cz + (alongX ? 0 : i);
             long b = mix(bits + 101L + i * 17L);
             if (len >= 6 && i == 2 && (bits & 4L) != 0L) {
-                chunk.setBlockState(pos.set(x, baseY + 1, z), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(2 + (int) (b & 1L), false));
+                chunk.setBlockState(pos.set(x, baseY + 1, z), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(2 + (int) (b & 1L), false), false);
             } else {
-                chunk.setBlockState(pos.set(x, baseY + 1, z), wood);
+                chunk.setBlockState(pos.set(x, baseY + 1, z), wood, false);
                 // Place starfish, seashells, or coral rubble resting right on top of the washed-up log!
                 if (chunk.getBlockState(pos.set(x, baseY + 2, z)).isAir()) {
                     double topRoll = unit(b);
                     if (topRoll < 0.28) {
-                        chunk.setBlockState(pos, ClutterBlocks.STARFISH.withCount(1 + (int) (b & 1L), false));
+                        chunk.setBlockState(pos, ClutterBlocks.STARFISH.withCount(1 + (int) (b & 1L), false), false);
                     } else if (topRoll < 0.44) {
-                        chunk.setBlockState(pos, ClutterBlocks.SEASHELLS.withCount(1 + (int) (b & 1L), false));
+                        chunk.setBlockState(pos, ClutterBlocks.SEASHELLS.withCount(1 + (int) (b & 1L), false), false);
                     } else if (topRoll < 0.54) {
-                        chunk.setBlockState(pos, ClutterBlocks.CORAL_RUBBLE.withCount(1 + (int) (b & 1L), false));
+                        chunk.setBlockState(pos, ClutterBlocks.CORAL_RUBBLE.withCount(1 + (int) (b & 1L), false), false);
                     }
                 }
             }
@@ -923,9 +923,9 @@ public final class AmbientClutterDecorator {
                 if (bx >= x0 + 1 && bx <= x0 + 14 && bz >= z0 + 1 && bz <= z0 + 14
                     && chunk.getBlockState(pos.set(bx, baseY, bz)).is(Blocks.SAND)
                     && chunk.getBlockState(pos.set(bx, baseY + 1, bz)).isAir()) {
-                    chunk.setBlockState(pos, branchWood);
+                    chunk.setBlockState(pos, branchWood, false);
                     if (chunk.getBlockState(pos.set(bx, baseY + 2, bz)).isAir() && (b & 1L) == 0L) {
-                        chunk.setBlockState(pos, ClutterBlocks.STARFISH.withCount(1, false));
+                        chunk.setBlockState(pos, ClutterBlocks.STARFISH.withCount(1, false), false);
                     }
                 }
             }
@@ -939,14 +939,14 @@ public final class AmbientClutterDecorator {
                 if (!sg.is(Blocks.SAND) && !sg.is(Blocks.COARSE_DIRT) && !sg.is(Blocks.GRAVEL)) continue;
                 double sideRoll = unit(mix(b + side * 31L));
                 if (sideRoll < 0.16) {
-                    chunk.setBlockState(pos.set(sx, baseY + 1, sz), ClutterBlocks.STARFISH.withCount(1 + (int) (b & 2L), false));
+                    chunk.setBlockState(pos.set(sx, baseY + 1, sz), ClutterBlocks.STARFISH.withCount(1 + (int) (b & 2L), false), false);
                 } else if (sideRoll < 0.30) {
-                    chunk.setBlockState(pos.set(sx, baseY + 1, sz), ClutterBlocks.SEASHELLS.withCount(1 + (int) (b & 3L), false));
+                    chunk.setBlockState(pos.set(sx, baseY + 1, sz), ClutterBlocks.SEASHELLS.withCount(1 + (int) (b & 3L), false), false);
                 } else if (sideRoll < 0.40) {
-                    chunk.setBlockState(pos.set(sx, baseY + 1, sz), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(1 + (int) (b & 1L), false));
+                    chunk.setBlockState(pos.set(sx, baseY + 1, sz), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(1 + (int) (b & 1L), false), false);
                 } else if (sideRoll < 0.56) {
                     chunk.setBlockState(pos.set(sx, baseY + 1, sz),
-                        ClutterBlocks.SAND_DRIFT.withState(1, false, false, false, false));
+                        ClutterBlocks.SAND_DRIFT.withState(1, false, false, false, false), false);
                 }
             }
         }
@@ -959,15 +959,15 @@ public final class AmbientClutterDecorator {
             for (int dx = -1; dx <= 1; dx++) {
                 int x = cx + dx, z = cz + dz;
                 if (Math.abs(dx) == 1 && Math.abs(dz) == 1 && ((bits >> (dx + dz + 2)) & 1L) == 0L) {
-                    chunk.setBlockState(pos.set(x, baseY, z), Blocks.COBBLESTONE.defaultBlockState());
+                    chunk.setBlockState(pos.set(x, baseY, z), Blocks.COBBLESTONE.defaultBlockState(), false);
                     continue;
                 }
-                chunk.setBlockState(pos.set(x, baseY - 1, z), Blocks.GRAVEL.defaultBlockState());
-                chunk.setBlockState(pos.set(x, baseY, z), Blocks.WATER.defaultBlockState());
+                chunk.setBlockState(pos.set(x, baseY - 1, z), Blocks.GRAVEL.defaultBlockState(), false);
+                chunk.setBlockState(pos.set(x, baseY, z), Blocks.WATER.defaultBlockState(), false);
                 if (dx == 0 && dz == 0) {
-                    chunk.setBlockState(pos.set(x, baseY, z), ClutterBlocks.STARFISH.withCount(2, true));
+                    chunk.setBlockState(pos.set(x, baseY, z), ClutterBlocks.STARFISH.withCount(2, true), false);
                 } else if (((bits + dx * 3L + dz * 7L) & 3L) == 0L) {
-                    chunk.setBlockState(pos.set(x, baseY, z), ClutterBlocks.SEASHELLS.withCount(2, true));
+                    chunk.setBlockState(pos.set(x, baseY, z), ClutterBlocks.SEASHELLS.withCount(2, true), false);
                 }
             }
         }
@@ -995,7 +995,7 @@ public final class AmbientClutterDecorator {
                     boolean corner = Math.abs(dx) == 1 && Math.abs(dz) == 1;
                     if (corner && y >= 2 && y < trunkH - 1) continue;
                     if (corner && y == trunkH) continue;
-                    chunk.setBlockState(pos.set(cx + dx, baseY + y, cz + dz), bark);
+                    chunk.setBlockState(pos.set(cx + dx, baseY + y, cz + dz), bark, false);
                 }
             }
         }
@@ -1004,18 +1004,18 @@ public final class AmbientClutterDecorator {
         for (int i = 0; i < dirs.length; i++) {
             int bx = cx + dirs[i][0], bz = cz + dirs[i][1];
             int by = baseY + trunkH + 1 + (i & 1);
-            chunk.setBlockState(pos.set(cx + Integer.signum(dirs[i][0]), baseY + trunkH, cz + Integer.signum(dirs[i][1])), bark);
-            chunk.setBlockState(pos.set(bx, by, bz), bark);
+            chunk.setBlockState(pos.set(cx + Integer.signum(dirs[i][0]), baseY + trunkH, cz + Integer.signum(dirs[i][1])), bark, false);
+            chunk.setBlockState(pos.set(bx, by, bz), bark, false);
             for (int ldz = -2; ldz <= 2; ldz++) {
                 for (int ldx = -2; ldx <= 2; ldx++) {
                     if (Math.abs(ldx) == 2 && Math.abs(ldz) == 2) continue;
                     int lx = bx + ldx, lz = bz + ldz;
                     if (lx < x0 || lx > x0 + 15 || lz < z0 || lz > z0 + 15) continue;
                     if (chunk.getBlockState(pos.set(lx, by + 1, lz)).isAir()) {
-                        chunk.setBlockState(pos, leaf);
+                        chunk.setBlockState(pos, leaf, false);
                     }
                     if (Math.abs(ldx) <= 1 && Math.abs(ldz) <= 1 && chunk.getBlockState(pos.set(lx, by + 2, lz)).isAir()) {
-                        chunk.setBlockState(pos, leaf);
+                        chunk.setBlockState(pos, leaf, false);
                     }
                 }
             }
@@ -1033,17 +1033,17 @@ public final class AmbientClutterDecorator {
         int h = 5 + (int) Math.floorMod(mix(bits + 71), 4);
         BlockState log = Blocks.DARK_OAK_LOG.defaultBlockState();
         for (int y = 1; y <= h; y++) {
-            chunk.setBlockState(pos.set(cx, baseY + y, cz), log);
+            chunk.setBlockState(pos.set(cx, baseY + y, cz), log, false);
         }
         // Crooked broken limb
         Direction d = HORIZONTAL[(int) Math.floorMod(mix(bits + 72), 4)];
         chunk.setBlockState(pos.set(cx + d.getStepX(), baseY + h - 2, cz + d.getStepZ()),
-            log.setValue(RotatedPillarBlock.AXIS, d.getAxis()));
+            log.setValue(RotatedPillarBlock.AXIS, d.getAxis()), false);
         // 3D mushroom cluster at root
         Direction mDir = d.getClockWise();
         int mx = cx + mDir.getStepX(), mz = cz + mDir.getStepZ();
         if (isSoil(chunk.getBlockState(pos.set(mx, baseY, mz))) && chunk.getBlockState(pos.set(mx, baseY + 1, mz)).isAir()) {
-            chunk.setBlockState(pos, ClutterBlocks.BROWN_MUSHROOM_CLUSTER.withCount(3, false));
+            chunk.setBlockState(pos, ClutterBlocks.BROWN_MUSHROOM_CLUSTER.withCount(3, false), false);
         }
     }
 
@@ -1058,15 +1058,15 @@ public final class AmbientClutterDecorator {
                 if (Math.abs(dx) == 1 && Math.abs(dz) == 1) continue;
                 int x = cx + dx, z = cz + dz;
                 chunk.setBlockState(pos.set(x, baseY, z),
-                    ((dx + dz) & 1) == 0 ? Blocks.MUD.defaultBlockState() : Blocks.MOSS_BLOCK.defaultBlockState());
+                    ((dx + dz) & 1) == 0 ? Blocks.MUD.defaultBlockState() : Blocks.MOSS_BLOCK.defaultBlockState(), false);
             }
         }
         if (chunk.getBlockState(pos.set(cx, baseY + 1, cz)).isAir()) {
-            chunk.setBlockState(pos, Blocks.MOSS_BLOCK.defaultBlockState());
+            chunk.setBlockState(pos, Blocks.MOSS_BLOCK.defaultBlockState(), false);
             if (chunk.getBlockState(pos.set(cx, baseY + 2, cz)).isAir()) {
                 chunk.setBlockState(pos, (bits & 1L) == 0L
-                    ? Blocks.FIREFLY_BUSH.defaultBlockState()
-                    : ClutterBlocks.BROWN_MUSHROOM_CLUSTER.withCount(3, false));
+                    ? Blocks.FERN.defaultBlockState()
+                    : ClutterBlocks.BROWN_MUSHROOM_CLUSTER.withCount(3, false), false);
             }
         }
     }

@@ -17,7 +17,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BonemealableBlock;
 import net.minecraft.world.level.block.SimpleWaterloggedBlock;
-import net.minecraft.world.level.block.VegetationBlock;
+import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -27,7 +27,7 @@ import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-final class ReedBlock extends VegetationBlock implements SimpleWaterloggedBlock, BonemealableBlock {
+final class ReedBlock extends BushBlock implements SimpleWaterloggedBlock, BonemealableBlock {
     static final MapCodec<ReedBlock> CODEC = simpleCodec(ReedBlock::new);
     static final int MAX_COUNT = 4;
     static final int STYLE_COUNT = 12; // 3 layout variants * 4 Y rotations (0, 90, 180, 270)
@@ -48,7 +48,7 @@ final class ReedBlock extends VegetationBlock implements SimpleWaterloggedBlock,
     }
 
     @Override
-    protected MapCodec<? extends VegetationBlock> codec() {
+    protected MapCodec<? extends BushBlock> codec() {
         return CODEC;
     }
 

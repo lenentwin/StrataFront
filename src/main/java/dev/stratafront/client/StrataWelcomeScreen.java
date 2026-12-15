@@ -309,7 +309,7 @@ public final class StrataWelcomeScreen extends Screen {
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         renderPanorama(graphics, delta);
-        renderBlurredBackground(graphics);
+        renderBlurredBackground();
         graphics.fill(0, 0, width, height, 0x800e171a);
     }
 

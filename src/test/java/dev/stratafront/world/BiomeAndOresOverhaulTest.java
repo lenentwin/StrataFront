@@ -60,13 +60,12 @@ final class BiomeAndOresOverhaulTest {
             JsonObject biome = loadJson("/data/stratafront_wgo/worldgen/biome/" + id + ".json");
             assertTrue(biome.has("temperature"), id + " missing temperature");
             assertTrue(biome.has("downfall"), id + " missing downfall");
-            JsonObject attrs = biome.getAsJsonObject("attributes");
-            assertNotNull(attrs, id + " missing attributes block");
             assertTrue(biome.has("spawners"), id + " missing spawners");
             assertTrue(biome.has("spawn_costs"), id + " missing spawn_costs");
-            assertTrue(attrs.get("minecraft:visual/sky_color").getAsString().startsWith("#"), id + " sky_color must be #hex");
             JsonObject effects = biome.getAsJsonObject("effects");
-            assertTrue(effects.get("water_color").getAsString().startsWith("#"), id + " water_color must be #hex");
+            assertNotNull(effects, id + " missing effects block");
+            assertTrue(effects.get("sky_color").getAsInt() > 0, id + " sky_color must be RGB int");
+            assertTrue(effects.get("water_color").getAsInt() > 0, id + " water_color must be RGB int");
         }
     }
 
@@ -95,7 +94,7 @@ final class BiomeAndOresOverhaulTest {
             for (String key : new String[]{"foliage_color", "grass_color", "water_color"}) {
                 assertTrue(tints.add(data.getAsJsonObject("effects").get(key).getAsString()));
             }
-            assertTrue(tints.add(data.getAsJsonObject("attributes").get("minecraft:visual/water_fog_color").getAsString()));
+            assertTrue(tints.add(data.getAsJsonObject("effects").get("water_fog_color").getAsString()));
         }
     }
 

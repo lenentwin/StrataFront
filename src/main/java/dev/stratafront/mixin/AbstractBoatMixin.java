@@ -2,7 +2,7 @@ package dev.stratafront.mixin;
 
 import dev.stratafront.terrain.BoatHydrology;
 import dev.stratafront.world.SlopedRiverBoatPhysics;
-import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
+import net.minecraft.world.entity.vehicle.AbstractBoat;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;

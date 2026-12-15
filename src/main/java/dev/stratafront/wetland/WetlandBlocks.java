@@ -10,7 +10,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -44,7 +44,7 @@ public final class WetlandBlocks {
 
     public static void initialize() {
         ItemGroupEvents.modifyEntriesEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
-            Identifier.withDefaultNamespace("natural_blocks"))).register(output -> ITEMS.forEach(output::accept));
+            ResourceLocation.withDefaultNamespace("natural_blocks"))).register(output -> ITEMS.forEach(output::accept));
     }
 
     public static boolean suitableSediment(BlockState state) {
@@ -73,10 +73,10 @@ public final class WetlandBlocks {
     }
 
     private static Block register(String id, Function<BlockBehaviour.Properties, Block> factory, ItemKind kind) {
-        Identifier name = Stratafront.id(id);
+        ResourceLocation name = Stratafront.id(id);
         ResourceKey<Block> blockKey = ResourceKey.create(Registries.BLOCK, name);
         BlockBehaviour.Properties properties = BlockBehaviour.Properties.of().setId(blockKey)
-            .noCollision().noOcclusion().instabreak().sound(SoundType.GRASS);
+            .noCollission().noOcclusion().instabreak().sound(SoundType.GRASS);
         Block block = Registry.register(BuiltInRegistries.BLOCK, blockKey, factory.apply(properties));
         ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, name);
         Item.Properties itemProperties = new Item.Properties().setId(itemKey);

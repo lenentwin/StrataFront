@@ -2,6 +2,7 @@ package dev.stratafront.world;
 
 import dev.stratafront.terrain.AlpineShallows;
 import dev.stratafront.terrain.MountainWaterfalls;
+import dev.stratafront.terrain.RockStrata;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.WaterfallStrata;
@@ -26,37 +27,141 @@ import net.minecraft.world.level.material.Fluids;
  *    from the lake shoreline into the mountain's deep cave network.
  */
 public final class MountainWaterfallDecorator {
-    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
-    private static final BlockState STONE = Blocks.STONE.defaultBlockState();
-    private static final BlockState ANDESITE = Blocks.ANDESITE.defaultBlockState();
-    private static final BlockState TUFF = Blocks.TUFF.defaultBlockState();
-    private static final BlockState MOSSY_COBBLE = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
-    private static final BlockState COBBLESTONE = Blocks.COBBLESTONE.defaultBlockState();
-    private static final BlockState GRAVEL = Blocks.GRAVEL.defaultBlockState();
-    private static final BlockState SAND = Blocks.SAND.defaultBlockState();
-    private static final BlockState GRASS = Blocks.GRASS_BLOCK.defaultBlockState();
-    private static final BlockState MOSS = Blocks.MOSS_BLOCK.defaultBlockState();
-    private static final BlockState DIRT = Blocks.DIRT.defaultBlockState();
-    private static final BlockState SNOW_BLOCK = Blocks.SNOW_BLOCK.defaultBlockState();
-    private static final BlockState STATIC_WATER = CaveLiquids.water();
-    private static final BlockState STATIC_FALLING_WATER = Fluids.WATER.getFlowing(8, true)
-        .createLegacyBlock()
-        .setValue(CaveLiquids.STATIC, true);
-    private static final BlockState STATIC_SPILL_WATER = Fluids.WATER.getFlowing(7, false)
-        .createLegacyBlock()
-        .setValue(CaveLiquids.STATIC, true);
-    private static final BlockState DRIPSTONE_TIP = Blocks.POINTED_DRIPSTONE.defaultBlockState()
-        .setValue(PointedDripstoneBlock.TIP_DIRECTION, Direction.DOWN)
-        .setValue(PointedDripstoneBlock.THICKNESS, SpeleothemThickness.TIP);
-    private static final BlockState DRIPSTONE_FRUSTUM = Blocks.POINTED_DRIPSTONE.defaultBlockState()
-        .setValue(PointedDripstoneBlock.TIP_DIRECTION, Direction.DOWN)
-        .setValue(PointedDripstoneBlock.THICKNESS, SpeleothemThickness.FRUSTUM);
-    private static final BlockState GLOW_LICHEN_CEIL = Blocks.GLOW_LICHEN.defaultBlockState()
-        .setValue(GlowLichenBlock.getFaceProperty(Direction.UP), true);
-    private static final BlockState GLOW_LICHEN_FLOOR = Blocks.GLOW_LICHEN.defaultBlockState()
-        .setValue(GlowLichenBlock.getFaceProperty(Direction.DOWN), true);
+    /** Lazy block-state holder so pure geometry helpers run without initializing Minecraft Blocks. */
+    private static final class Palette {
+        static final BlockState AIR = Blocks.AIR.defaultBlockState();
+        static final BlockState STONE = Blocks.STONE.defaultBlockState();
+        static final BlockState ANDESITE = Blocks.ANDESITE.defaultBlockState();
+        static final BlockState TUFF = Blocks.TUFF.defaultBlockState();
+        static final BlockState MOSSY_COBBLE = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
+        static final BlockState COBBLESTONE = Blocks.COBBLESTONE.defaultBlockState();
+        static final BlockState GRAVEL = Blocks.GRAVEL.defaultBlockState();
+        static final BlockState SAND = Blocks.SAND.defaultBlockState();
+        static final BlockState GRASS = Blocks.GRASS_BLOCK.defaultBlockState();
+        static final BlockState MOSS = Blocks.MOSS_BLOCK.defaultBlockState();
+        static final BlockState DIRT = Blocks.DIRT.defaultBlockState();
+        static final BlockState SNOW_BLOCK = Blocks.SNOW_BLOCK.defaultBlockState();
+        static final BlockState STATIC_WATER = CaveLiquids.water();
+        static final BlockState STATIC_FALLING_WATER = Fluids.WATER.getFlowing(8, true)
+            .createLegacyBlock()
+            .setValue(CaveLiquids.STATIC, true);
+        static final BlockState STATIC_SPILL_WATER = Fluids.WATER.getFlowing(7, false)
+            .createLegacyBlock()
+            .setValue(CaveLiquids.STATIC, true);
+        static final BlockState DRIPSTONE_TIP = Blocks.POINTED_DRIPSTONE.defaultBlockState()
+            .setValue(PointedDripstoneBlock.TIP_DIRECTION, Direction.DOWN)
+            .setValue(PointedDripstoneBlock.THICKNESS, SpeleothemThickness.TIP);
+        static final BlockState DRIPSTONE_FRUSTUM = Blocks.POINTED_DRIPSTONE.defaultBlockState()
+            .setValue(PointedDripstoneBlock.TIP_DIRECTION, Direction.DOWN)
+            .setValue(PointedDripstoneBlock.THICKNESS, SpeleothemThickness.FRUSTUM);
+        static final BlockState GLOW_LICHEN_CEIL = Blocks.GLOW_LICHEN.defaultBlockState()
+            .setValue(GlowLichenBlock.getFaceProperty(Direction.UP), true);
+        static final BlockState GLOW_LICHEN_FLOOR = Blocks.GLOW_LICHEN.defaultBlockState()
+            .setValue(GlowLichenBlock.getFaceProperty(Direction.DOWN), true);
+    }
+
+    /**
+     * V12 dry side viewing overlook window beside the waterfall amphitheater flank,
+     * guaranteed strictly outside both watertight lake basins and clear of the waterfall curtain.
+     */
+    public record ViewWindow(
+        int centerX,
+        int centerZ,
+        int shelfY,
+        double sideSign,
+        double alongMin,
+        double alongMax,
+        double acrossMin,
+        double acrossMax,
+        double minUpperDist,
+        double minLowerDist
+    ) {
+        public boolean contains(int wx, int wz, double along, double across, double uDist, double lDist) {
+            if (along < alongMin || along > alongMax) return false;
+            double signedAcross = across * sideSign;
+            if (signedAcross < acrossMin || signedAcross > acrossMax) return false;
+            if (uDist < minUpperDist || lDist < minLowerDist) return false;
+            return radialNorm(along, across) <= 1.0;
+        }
+
+        public double radialNorm(double along, double across) {
+            double alongMid = 0.5 * (alongMin + alongMax);
+            double alongHalf = Math.max(0.5, 0.5 * (alongMax - alongMin));
+            double acrossMid = 0.5 * (acrossMin + acrossMax);
+            double acrossHalf = Math.max(0.5, 0.5 * (acrossMax - acrossMin));
+            return Math.hypot((along - alongMid) / alongHalf, (across * sideSign - acrossMid) / acrossHalf);
+        }
+
+        public double outerEdgeFactor(double across) {
+            double span = Math.max(1.0, acrossMax - acrossMin);
+            return Math.clamp((across * sideSign - acrossMin) / span, 0.0, 1.0);
+        }
+    }
 
     private MountainWaterfallDecorator() {}
+
+    /**
+     * Pure deterministic V12 side viewing-window geometry for a waterfall site:
+     * picks one flank ({@code sideSign = (s.bits() & 1L) == 0L ? 1.0 : -1.0}), places a compact
+     * dry rocky overlook at {@code along in [3.5, 11.5]} strictly outside both watertight lake rims
+     * ({@code uDist >= upperRadius + 4.5}, {@code lDist >= lowerRadius + 2.5}) and well clear of the
+     * waterfall curtain ({@code across * sideSign >= fallHalfWidth + 5.0}), elevated 7..12 blocks
+     * above {@code lowerWaterY}.
+     */
+    public static ViewWindow viewWindowFor(MountainWaterfalls.Site s) {
+        double sideSign = (s.bits() & 1L) == 0L ? 1.0 : -1.0;
+        double alongMin = 3.5;
+        double alongMax = 11.5;
+        double alongMid = 0.5 * (alongMin + alongMax);
+        double minUpperDist = s.upperRadius() + 4.5;
+        double minLowerDist = s.lowerRadius() + 2.5;
+        double minCurtainAcross = s.fallHalfWidth() + 5.0;
+
+        double dx = s.dirX();
+        double dz = s.dirZ();
+        double px = -dz;
+        double pz = dx;
+
+        // Locate the natural dry flank immediately outside the warped lower plunge-pool rim at alongMid
+        double da = alongMid - s.lowerRadius() * 0.88;
+        double lowerRimAcross = Math.sqrt(Math.max(0.0, minLowerDist * minLowerDist - da * da));
+        double startAcross = Math.max(minCurtainAcross, lowerRimAcross - 6.0);
+        double clearAcross = Math.max(minCurtainAcross, lowerRimAcross + 6.0);
+        for (double probe = startAcross; probe <= s.lowerRadius() + 22.0; probe += 0.5) {
+            int wx = (int) Math.round(s.lipX() + alongMid * dx + probe * sideSign * px);
+            int wz = (int) Math.round(s.lipZ() + alongMid * dz + probe * sideSign * pz);
+            double uDist = AlpineShallows.distance(s, true, wx, wz);
+            double lDist = AlpineShallows.distance(s, false, wx, wz);
+            if (uDist >= minUpperDist + 1.0 && lDist >= minLowerDist + 1.0) {
+                clearAcross = probe;
+                break;
+            }
+        }
+
+        double acrossMin = Math.max(minCurtainAcross, clearAcross);
+        double acrossMax = acrossMin + 6.5;
+        double acrossMid = 0.5 * (acrossMin + acrossMax);
+        int centerX = (int) Math.round(s.lipX() + alongMid * dx + acrossMid * sideSign * px);
+        int centerZ = (int) Math.round(s.lipZ() + alongMid * dz + acrossMid * sideSign * pz);
+        for (int step = 0; step < 24; step++) {
+            double uDist = AlpineShallows.distance(s, true, centerX, centerZ);
+            double lDist = AlpineShallows.distance(s, false, centerX, centerZ);
+            if (uDist >= minUpperDist && lDist >= minLowerDist) break;
+            acrossMin += 1.0;
+            acrossMax += 1.0;
+            acrossMid += 1.0;
+            centerX = (int) Math.round(s.lipX() + alongMid * dx + acrossMid * sideSign * px);
+            centerZ = (int) Math.round(s.lipZ() + alongMid * dz + acrossMid * sideSign * pz);
+        }
+
+        int shelfY = s.lowerWaterY() + 7
+            + (int) (TerrainNoise.unit(TerrainNoise.mix(s.bits() + 191L)) * 6.0);
+        return new ViewWindow(
+            centerX, centerZ, shelfY, sideSign,
+            alongMin, alongMax, acrossMin, acrossMax,
+            minUpperDist, minLowerDist
+        );
+    }
 
     public static void place(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns,
                              long seed, int x0, int z0) {
@@ -93,6 +198,7 @@ public final class MountainWaterfallDecorator {
         boolean shallows = terrain.settings().alpineShallowsEnabled();
         boolean useStrata = terrain.settings().waterfallStrataEnabled() && vanillaOrePalette();
         boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
+        ViewWindow viewWindow = waterWindTraces ? viewWindowFor(s) : null;
 
         double lowerRimOuter = s.lowerRadius() + 20.0;
         double wallOuter = s.lowerRadius() + 30.0;
@@ -136,8 +242,10 @@ public final class MountainWaterfallDecorator {
                     && along >= -2.2 && along <= 6.5;
                 boolean inBehindGrotto = Math.abs(across) <= s.fallHalfWidth() + 5.5
                     && along >= -13.5 && along <= 2.5;
+                boolean inViewWindow = viewWindow != null
+                    && viewWindow.contains(wx, wz, along, across, uDist, lDist);
 
-                if (!inLowerZone && !inUpperZone && !inSpillway && !inFallCurtain && !inBehindGrotto && !nearCave) {
+                if (!inLowerZone && !inUpperZone && !inSpillway && !inFallCurtain && !inBehindGrotto && !nearCave && !inViewWindow) {
                     continue;
                 }
 
@@ -165,13 +273,15 @@ public final class MountainWaterfallDecorator {
                         for (int y = baseY; y < bedY; y++) {
                             chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, false));
                         }
-                        chunk.setBlockState(pos.set(wx, bedY, wz), basinBed(h, profile.sediment()));
+                        chunk.setBlockState(pos.set(wx, bedY, wz),
+                            harmonizedBasinBed(terrain, col.terrainColumn(), wx, bedY, wz, h,
+                                profile.sediment(), waterWindTraces, uDist > s.upperRadius() - 4.0));
                         for (int y = bedY + 1; y <= uwY; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), STATIC_WATER);
+                            chunk.setBlockState(pos.set(wx, y, wz), Palette.STATIC_WATER);
                         }
                         int clearTop = Math.min(maxY, Math.max(natTop + 2, uwY + 20));
                         for (int y = uwY + 1; y <= clearTop; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                            chunk.setBlockState(pos.set(wx, y, wz), Palette.AIR);
                         }
                     } else if (!(along > 6.0 && lDist < s.lowerRadius() + 8.0)) {
                         double rimN = 0.5 + 0.5 * TerrainNoise.simplex(bits + 61L, wx, wz, 8.0);
@@ -191,16 +301,16 @@ public final class MountainWaterfallDecorator {
                             }
                             if (targetY >= minY) {
                                 chunk.setBlockState(pos.set(wx, targetY, wz),
-                                    snowyUpper ? SNOW_BLOCK : ((h & 3L) == 0L ? MOSS : rockBlock(h, targetY, pastShore < 4.0)));
+                                    snowyUpper ? Palette.SNOW_BLOCK : ((h & 3L) == 0L ? Palette.MOSS : rockBlock(h, targetY, pastShore < 4.0)));
                             }
                         } else if (natTop > targetY + 1) {
                             // Uphill cirque bank slopes smoothly up into the mountain without an abrupt step
                             for (int y = targetY + 1; y <= Math.min(maxY, natTop + 2); y++) {
-                                chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                                chunk.setBlockState(pos.set(wx, y, wz), Palette.AIR);
                             }
                             if (targetY >= minY) {
                                 chunk.setBlockState(pos.set(wx, targetY, wz),
-                                    snowyUpper ? SNOW_BLOCK : rockBlock(h, targetY, pastShore < 4.0));
+                                    snowyUpper ? Palette.SNOW_BLOCK : rockBlock(h, targetY, pastShore < 4.0));
                             }
                         }
                     }
@@ -224,9 +334,11 @@ public final class MountainWaterfallDecorator {
                         for (int y = baseY; y < bedY; y++) {
                             chunk.setBlockState(pos.set(wx, y, wz), rockBlock(h, y, false));
                         }
-                        chunk.setBlockState(pos.set(wx, bedY, wz), basinBed(h, profile.sediment()));
+                        chunk.setBlockState(pos.set(wx, bedY, wz),
+                            harmonizedBasinBed(terrain, col.terrainColumn(), wx, bedY, wz, h,
+                                profile.sediment(), waterWindTraces, lDist > s.lowerRadius() - 4.0));
                         for (int y = bedY + 1; y <= lwY; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), STATIC_WATER);
+                            chunk.setBlockState(pos.set(wx, y, wz), Palette.STATIC_WATER);
                         }
                     } else if (lDist <= lowerRimOuter && along >= 0.2) {
                         double rimN = 0.5 + 0.5 * TerrainNoise.simplex(bits + 51L, wx, wz, 8.5);
@@ -245,11 +357,11 @@ public final class MountainWaterfallDecorator {
                             }
                             if (pastShore >= 1.2 && targetTop >= minY) {
                                 BlockState cap = blendT > 0.35 && !snowyUpper
-                                    ? ((h & 3L) == 0L ? MOSS : GRASS)
-                                    : ((h & 7L) == 0L ? MOSS : (rimN > 0.55 ? MOSSY_COBBLE : (snowyUpper ? SNOW_BLOCK : GRASS)));
+                                    ? ((h & 3L) == 0L ? Palette.MOSS : Palette.GRASS)
+                                    : ((h & 7L) == 0L ? Palette.MOSS : (rimN > 0.55 ? Palette.MOSSY_COBBLE : (snowyUpper ? Palette.SNOW_BLOCK : Palette.GRASS)));
                                 chunk.setBlockState(pos.set(wx, targetTop, wz), cap);
-                                if (cap == GRASS && targetTop - 1 >= minY) {
-                                    chunk.setBlockState(pos.set(wx, targetTop - 1, wz), DIRT);
+                                if (cap == Palette.GRASS && targetTop - 1 >= minY) {
+                                    chunk.setBlockState(pos.set(wx, targetTop - 1, wz), Palette.DIRT);
                                 }
                             }
                         }
@@ -261,7 +373,7 @@ public final class MountainWaterfallDecorator {
                     if (lDist <= s.lowerRadius() - 10.5 && along >= 22.0) {
                         // Deep interior of the huge lower lake well clear of the back cliff (fast path)
                         for (int y = lwY + 1; y <= clearTop; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                            chunk.setBlockState(pos.set(wx, y, wz), Palette.AIR);
                         }
                     } else if (along >= -1.5) {
                         // 3D height-modulated rough cliff wall (sampled every 4 blocks in Y + per-block micro crag)
@@ -304,13 +416,13 @@ public final class MountainWaterfallDecorator {
 
                                 if (carveAir) {
                                     if (!cur.isAir()) {
-                                        chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                                        chunk.setBlockState(pos.set(wx, y, wz), Palette.AIR);
                                     }
                                     // Decorate ONLY genuinely exposed solid rock ledges (never write moss into empty sky air!)
                                     if (curSolid && prevSolid && y - 1 >= lwY + 2 && y <= Math.max(natTop, uwY + 4)) {
                                         long lh = h ^ (y * 0xbf58476d1ce4e5b9L);
-                                        BlockState ledge = (lh & 3L) == 0L ? MOSS
-                                            : ((lh & 3L) == 1L ? MOSSY_COBBLE : ((lh & 7L) == 2L ? TUFF : ANDESITE));
+                                        BlockState ledge = (lh & 3L) == 0L ? Palette.MOSS
+                                            : ((lh & 3L) == 1L ? Palette.MOSSY_COBBLE : ((lh & 7L) == 2L ? Palette.TUFF : Palette.ANDESITE));
                                         chunk.setBlockState(pos.set(wx, y - 1, wz), ledge);
                                     }
                                     prevAir = true;
@@ -322,7 +434,7 @@ public final class MountainWaterfallDecorator {
                                         if ((oh & 7L) == 0L && y - 1 > lwY + 3) {
                                             BlockState below = chunk.getBlockState(pos.set(wx, y - 1, wz));
                                             if (below.isAir()) {
-                                                chunk.setBlockState(pos.set(wx, y - 1, wz), DRIPSTONE_TIP);
+                                                chunk.setBlockState(pos.set(wx, y - 1, wz), Palette.DRIPSTONE_TIP);
                                             }
                                         }
                                     }
@@ -371,11 +483,11 @@ public final class MountainWaterfallDecorator {
                         }
                         chunk.setBlockState(pos.set(wx, y, wz), rock);
                     }
-                    chunk.setBlockState(pos.set(wx, uwY - 1, wz), STATIC_WATER);
-                    chunk.setBlockState(pos.set(wx, uwY, wz), along >= -1.5 ? STATIC_SPILL_WATER : STATIC_WATER);
+                    chunk.setBlockState(pos.set(wx, uwY - 1, wz), Palette.STATIC_WATER);
+                    chunk.setBlockState(pos.set(wx, uwY, wz), along >= -1.5 ? Palette.STATIC_SPILL_WATER : Palette.STATIC_WATER);
                     int clearTop = Math.min(maxY, Math.max(natTop + 2, uwY + 14));
                     for (int y = uwY + 1; y <= clearTop; y++) {
-                        chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                        chunk.setBlockState(pos.set(wx, y, wz), Palette.AIR);
                     }
                 }
 
@@ -402,19 +514,19 @@ public final class MountainWaterfallDecorator {
                         int topY = Math.min(maxY, uwY);
                         int botY = Math.max(minY, lwY + 1);
                         for (int y = botY; y <= topY; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), STATIC_FALLING_WATER);
+                            chunk.setBlockState(pos.set(wx, y, wz), Palette.STATIC_FALLING_WATER);
                         }
                         if (lwY >= minY) {
-                            chunk.setBlockState(pos.set(wx, lwY, wz), STATIC_WATER);
+                            chunk.setBlockState(pos.set(wx, lwY, wz), Palette.STATIC_WATER);
                         }
                         int clearTop = Math.min(maxY, Math.max(natTop + 2, uwY + 10));
                         for (int y = topY + 1; y <= clearTop; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                            chunk.setBlockState(pos.set(wx, y, wz), Palette.AIR);
                         }
                     } else if (along > 2.85 && along <= 6.2 && edgeDist <= s.fallHalfWidth() + 1.8) {
                         int clearTop = Math.min(maxY, Math.max(natTop + 2, uwY + 8));
                         for (int y = lwY + 1; y <= clearTop; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                            chunk.setBlockState(pos.set(wx, y, wz), Palette.AIR);
                         }
                     }
                 }
@@ -436,16 +548,16 @@ public final class MountainWaterfallDecorator {
                         floorY = Math.max(minY + 2, floorY);
                         roofY = Math.min(maxY - 2, roofY);
                         for (int y = floorY - 2; y <= floorY; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), (y == floorY && (h & 3L) == 0L) ? MOSS : rockBlock(h, y, true));
+                            chunk.setBlockState(pos.set(wx, y, wz), (y == floorY && (h & 3L) == 0L) ? Palette.MOSS : rockBlock(h, y, true));
                         }
                         for (int y = floorY + 1; y <= roofY; y++) {
-                            chunk.setBlockState(pos.set(wx, y, wz), y <= lwY ? STATIC_WATER : AIR);
+                            chunk.setBlockState(pos.set(wx, y, wz), y <= lwY ? Palette.STATIC_WATER : Palette.AIR);
                         }
                         if (roofY > lwY + 3) {
                             if ((h & 15L) == 0L) {
-                                chunk.setBlockState(pos.set(wx, roofY, wz), DRIPSTONE_TIP);
+                                chunk.setBlockState(pos.set(wx, roofY, wz), Palette.DRIPSTONE_TIP);
                             } else if ((h & 15L) == 5L) {
-                                chunk.setBlockState(pos.set(wx, roofY, wz), GLOW_LICHEN_CEIL);
+                                chunk.setBlockState(pos.set(wx, roofY, wz), Palette.GLOW_LICHEN_CEIL);
                             }
                         }
                     }
@@ -457,6 +569,14 @@ public final class MountainWaterfallDecorator {
                 if (nearCave && caveAlong >= -5.0 && caveAlong <= s.caveLength() + 4.0) {
                     carveLakeCaveTunnel(chunk, s, wx, wz, caveAlong, caveAcrossRaw,
                         cavePhase1, cavePhase2, bits, h, minY, maxY, pos);
+                }
+
+                // =========================================================================
+                // PART F: V12 Dry Side Viewing Window Shelf (strictly outside basins & curtain)
+                // =========================================================================
+                if (inViewWindow && !inSpillway && !inFallCurtain && !inBehindGrotto) {
+                    applyViewWindowShelf(chunk, terrain, col.terrainColumn(), viewWindow,
+                        wx, wz, along, across, natTop, h, minY, maxY, pos);
                 }
             }
         }
@@ -552,9 +672,9 @@ public final class MountainWaterfallDecorator {
         boolean floodedMouth = caveAlong <= 16.0;
         for (int y = floorY; y <= ceilY; y++) {
             if (floodedMouth && y <= (int) lwY) {
-                chunk.setBlockState(pos.set(wx, y, wz), STATIC_WATER);
+                chunk.setBlockState(pos.set(wx, y, wz), Palette.STATIC_WATER);
             } else {
-                chunk.setBlockState(pos.set(wx, y, wz), AIR);
+                chunk.setBlockState(pos.set(wx, y, wz), Palette.AIR);
             }
         }
 
@@ -564,10 +684,10 @@ public final class MountainWaterfallDecorator {
             long fh = h ^ (floorY * 0x9e3779b97f4a7c15L);
             BlockState floorMat = floodedMouth
                 ? bedBlock(fh)
-                : ((fh & 3L) == 0L ? MOSS : ((fh & 3L) == 1L ? MOSSY_COBBLE : rockBlock(h, floorY - 1, true)));
+                : ((fh & 3L) == 0L ? Palette.MOSS : ((fh & 3L) == 1L ? Palette.MOSSY_COBBLE : rockBlock(h, floorY - 1, true)));
             chunk.setBlockState(pos.set(wx, floorY - 1, wz), floorMat);
             if (!floodedMouth && (fh & 15L) == 2L && floorY < ceilY) {
-                chunk.setBlockState(pos.set(wx, floorY, wz), GLOW_LICHEN_FLOOR);
+                chunk.setBlockState(pos.set(wx, floorY, wz), Palette.GLOW_LICHEN_FLOOR);
             }
         }
 
@@ -576,15 +696,65 @@ public final class MountainWaterfallDecorator {
         if (!above.isAir() && above.getBlock() != Blocks.WATER && ceilY - floorY >= 5) {
             long ch = h ^ (ceilY * 0xbf58476d1ce4e5b9L);
             if ((ch & 15L) == 0L) {
-                chunk.setBlockState(pos.set(wx, ceilY, wz), DRIPSTONE_FRUSTUM);
+                chunk.setBlockState(pos.set(wx, ceilY, wz), Palette.DRIPSTONE_FRUSTUM);
                 if (ceilY - 1 > floorY + 2) {
-                    chunk.setBlockState(pos.set(wx, ceilY - 1, wz), DRIPSTONE_TIP);
+                    chunk.setBlockState(pos.set(wx, ceilY - 1, wz), Palette.DRIPSTONE_TIP);
                 }
             } else if ((ch & 15L) == 4L) {
-                chunk.setBlockState(pos.set(wx, ceilY, wz), DRIPSTONE_TIP);
+                chunk.setBlockState(pos.set(wx, ceilY, wz), Palette.DRIPSTONE_TIP);
             } else if ((ch & 15L) == 9L) {
-                chunk.setBlockState(pos.set(wx, ceilY, wz), GLOW_LICHEN_CEIL);
+                chunk.setBlockState(pos.set(wx, ceilY, wz), Palette.GLOW_LICHEN_CEIL);
             }
+        }
+    }
+
+    /**
+     * Smooths a compact 3-5 block dry rocky overlook terrace inside {@link ViewWindow} strictly where solid
+     * natural rock already stands at and beneath {@code shelfY} (never creating floating balconies, never
+     * breaking into the cave/grotto or cutting into water), with 1-2 framing boulders on the outer rim.
+     */
+    private static void applyViewWindowShelf(ChunkAccess chunk, TerrainEngine terrain, TerrainEngine.Column column,
+                                             ViewWindow window, int wx, int wz, double along, double across,
+                                             int natTop, long h, int minY, int maxY, BlockPos.MutableBlockPos pos) {
+        int shelfY = window.shelfY();
+        if (natTop < shelfY - 2 || shelfY < minY + 3 || shelfY + 6 > maxY) return;
+        if (!isSolidRockBlock(chunk.getBlockState(pos.set(wx, shelfY, wz)))
+            || !isSolidRockBlock(chunk.getBlockState(pos.set(wx, shelfY - 1, wz)))
+            || !isSolidRockBlock(chunk.getBlockState(pos.set(wx, shelfY - 2, wz)))) {
+            return;
+        }
+        for (int y = shelfY + 1; y <= shelfY + 5; y++) {
+            if (!chunk.getBlockState(pos.set(wx, y, wz)).getFluidState().isEmpty()) {
+                return;
+            }
+        }
+
+        RockStrata.Contact contact = terrain.rockContactAt(wx, shelfY, wz, column);
+        BlockState floor = contact.inLens()
+            ? (contact.darkAccent() ? Palette.TUFF : Palette.ANDESITE)
+            : ((h & 3L) == 0L ? Palette.MOSSY_COBBLE : ((h & 3L) == 1L ? Palette.ANDESITE : rockBlock(h, shelfY, true)));
+        chunk.setBlockState(pos.set(wx, shelfY, wz), floor);
+
+        double radial = window.radialNorm(along, across);
+        double outerBias = window.outerEdgeFactor(across);
+        boolean framingBoulder = outerBias > 0.62 && radial >= 0.65 && (h & 3L) == 0L;
+        if (framingBoulder) {
+            BlockState boulder = contact.inLens()
+                ? (contact.darkAccent() ? Palette.TUFF : Palette.ANDESITE)
+                : ((h & 16L) == 0L ? Palette.MOSSY_COBBLE : Palette.ANDESITE);
+            int topB = shelfY + ((h & 8L) == 0L ? 2 : 1);
+            for (int y = shelfY + 1; y <= topB; y++) {
+                chunk.setBlockState(pos.set(wx, y, wz), boulder);
+            }
+            for (int y = topB + 1; y <= shelfY + 5; y++) {
+                chunk.setBlockState(pos.set(wx, y, wz), Palette.AIR);
+            }
+            return;
+        }
+
+        int headClear = radial <= 0.55 ? 5 : 4;
+        for (int y = shelfY + 1; y <= shelfY + headClear; y++) {
+            chunk.setBlockState(pos.set(wx, y, wz), Palette.AIR);
         }
     }
 
@@ -599,18 +769,18 @@ public final class MountainWaterfallDecorator {
     // Unlike the original broad solidity test, new paint must never replace ore,
     // snow, plants, soil, dripstone, fluids or the sediment of an alpine shelf.
     private static boolean isStrataHost(BlockState state) {
-        return state == STONE || state == ANDESITE || state == TUFF || state == COBBLESTONE
-            || state == MOSSY_COBBLE || state.is(Blocks.DIORITE) || state.is(Blocks.GRANITE)
+        return state == Palette.STONE || state == Palette.ANDESITE || state == Palette.TUFF || state == Palette.COBBLESTONE
+            || state == Palette.MOSSY_COBBLE || state.is(Blocks.DIORITE) || state.is(Blocks.GRANITE)
             || state.is(Blocks.DEEPSLATE);
     }
 
     // Check once per intersecting site/chunk. If a data pack changes the relevant
     // vanilla ore tags for any of our hosts, fall back to the original rock entirely.
     private static boolean vanillaOrePalette() {
-        return stoneHost(STONE) && stoneHost(ANDESITE) && stoneHost(Blocks.DIORITE.defaultBlockState())
-            && stoneHost(Blocks.GRANITE.defaultBlockState()) && rubble(COBBLESTONE) && rubble(MOSSY_COBBLE)
-            && TUFF.is(BlockTags.BASE_STONE_OVERWORLD) && TUFF.is(BlockTags.HEIGHT_SPECIFIC_ORE_REPLACEABLES)
-            && !TUFF.is(BlockTags.STONE_ORE_REPLACEABLES) && !TUFF.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
+        return stoneHost(Palette.STONE) && stoneHost(Palette.ANDESITE) && stoneHost(Blocks.DIORITE.defaultBlockState())
+            && stoneHost(Blocks.GRANITE.defaultBlockState()) && rubble(Palette.COBBLESTONE) && rubble(Palette.MOSSY_COBBLE)
+            && Palette.TUFF.is(BlockTags.BASE_STONE_OVERWORLD) && Palette.TUFF.is(BlockTags.HEIGHT_SPECIFIC_ORE_REPLACEABLES)
+            && !Palette.TUFF.is(BlockTags.STONE_ORE_REPLACEABLES) && !Palette.TUFF.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES);
     }
 
     private static boolean stoneHost(BlockState state) {
@@ -635,42 +805,60 @@ public final class MountainWaterfallDecorator {
         // Y=8. Below that, or in deepslate, never infer an equivalent host.
         if (y <= 8 || original.is(Blocks.DEEPSLATE)) return original;
         WaterfallStrata.Rock rock = column.at(y);
-        if (original == COBBLESTONE || original == MOSSY_COBBLE) {
-            return rock == WaterfallStrata.Rock.MOSSY_COBBLE ? MOSSY_COBBLE : COBBLESTONE;
+        if (original == Palette.COBBLESTONE || original == Palette.MOSSY_COBBLE) {
+            return rock == WaterfallStrata.Rock.MOSSY_COBBLE ? Palette.MOSSY_COBBLE : Palette.COBBLESTONE;
         }
         return switch (rock) {
-            case STONE -> STONE;
-            case ANDESITE -> ANDESITE;
-            case TUFF, COBBLESTONE, MOSSY_COBBLE -> TUFF;
+            case STONE -> Palette.STONE;
+            case ANDESITE -> Palette.ANDESITE;
+            case TUFF, COBBLESTONE, MOSSY_COBBLE -> Palette.TUFF;
         };
     }
 
     private static BlockState rockBlock(long h, int y, boolean mossy) {
         long mix = h ^ (y * 0x9e3779b97f4a7c15L);
-        if (mossy && (mix & 3L) == 0L) return MOSSY_COBBLE;
+        if (mossy && (mix & 3L) == 0L) return Palette.MOSSY_COBBLE;
         return switch ((int) (mix & 3L)) {
-            case 1 -> ANDESITE;
-            case 2 -> (mix & 8L) == 0L ? COBBLESTONE : TUFF;
-            default -> STONE;
+            case 1 -> Palette.ANDESITE;
+            case 2 -> (mix & 8L) == 0L ? Palette.COBBLESTONE : Palette.TUFF;
+            default -> Palette.STONE;
         };
+    }
+
+    private static BlockState harmonizedBasinBed(TerrainEngine terrain, TerrainEngine.Column column,
+                                                 int wx, int bedY, int wz, long h,
+                                                 AlpineShallows.Sediment sediment,
+                                                 boolean waterWindTraces, boolean nearMargin) {
+        if (waterWindTraces && nearMargin && sediment == AlpineShallows.Sediment.NATURAL && (h & 3L) == 0L) {
+            RockStrata.Contact contact = terrain.rockContactAt(wx, bedY, wz, column);
+            if (contact.inLens()) {
+                return contact.darkAccent() ? Palette.TUFF : Palette.ANDESITE;
+            }
+            return switch (terrain.rock(wx, bedY, wz, column)) {
+                case TUFF, DEEPSLATE -> Palette.TUFF;
+                case ANDESITE, GRANITE, DIORITE -> Palette.ANDESITE;
+                default -> Palette.MOSSY_COBBLE;
+            };
+        }
+        return basinBed(h, sediment);
     }
 
     private static BlockState basinBed(long h, AlpineShallows.Sediment sediment) {
         return switch (sediment) {
             case NATURAL -> bedBlock(h);
-            case MOSSY_COBBLE -> MOSSY_COBBLE;
-            case ANDESITE -> ANDESITE;
-            case TUFF -> TUFF;
+            case MOSSY_COBBLE -> Palette.MOSSY_COBBLE;
+            case ANDESITE -> Palette.ANDESITE;
+            case TUFF -> Palette.TUFF;
             case CLAY -> Blocks.CLAY.defaultBlockState();
         };
     }
 
     private static BlockState bedBlock(long h) {
         return switch ((int) (h & 3L)) {
-            case 0 -> GRAVEL;
-            case 1 -> MOSSY_COBBLE;
-            case 2 -> SAND;
-            default -> ANDESITE;
+            case 0 -> Palette.GRAVEL;
+            case 1 -> Palette.MOSSY_COBBLE;
+            case 2 -> Palette.SAND;
+            default -> Palette.ANDESITE;
         };
     }
 }

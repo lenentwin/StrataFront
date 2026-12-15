@@ -7,6 +7,7 @@ import dev.stratafront.terrain.WoodlandBiomes;
 import dev.stratafront.terrain.WorldOption;
 import dev.stratafront.trees.NaturalTransitions;
 import dev.stratafront.trees.SizedWoodParts;
+import dev.stratafront.world.LakePlantDecorator;
 import dev.stratafront.world.LocalBoulders;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -34,6 +35,13 @@ public final class AmbientClutterDecorator {
     };
     private static final int[][] GLADE_RIM_CANDIDATES = {
         { 2, 2 }, { 13, 2 }, { 2, 13 }, { 13, 13 }, { 7, 2 }, { 2, 8 }
+    };
+    private static final int SNAG_CLUSTER_CELL_CHUNKS = 3;
+    private static final int[][] LAKESHORE_SNAG_CANDIDATES = {
+        { 4, 4 }, { 11, 4 }, { 4, 11 }, { 11, 11 }, { 7, 4 }, { 4, 8 }, { 11, 8 }, { 8, 11 }
+    };
+    private static final int[][] SNAG_CLUSTER_OFFSETS = {
+        { 0, 0 }, { 2, 1 }, { -2, 1 }, { 1, -2 }, { -1, -2 }, { 3, -1 }, { -3, -1 }, { 0, 3 }, { 0, -3 }, { 2, -2 }, { -2, 2 }
     };
 
     @FunctionalInterface
@@ -443,6 +451,12 @@ public final class AmbientClutterDecorator {
     private static void placeChunkMicroFeatures(ChunkAccess chunk, TerrainEngine terrain, long seed,
                                                 int x0, int z0, List<BoundingBox> structureBoxes,
                                                 BlockPos.MutableBlockPos pos) {
+        boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
+        // V06: Rare weathered dead-snag cluster on gentle dry calm-lake shores outside boat-landing gaps
+        if (waterWindTraces && isLakeshoreSnagClusterChunk(seed, x0 >> 4, z0 >> 4)
+            && placeLakeshoreSnagCluster(chunk, terrain, seed, x0, z0, structureBoxes, pos)) {
+            return;
+        }
         long bits = hash(seed ^ 0x9b2f13c5L, x0 >> 4, z0 >> 4);
         double pick = unit(bits);
         int lx = 4 + (int) (Math.floorMod(mix(bits + 1), 8));
@@ -490,7 +504,6 @@ public final class AmbientClutterDecorator {
             placeSwampHummock(chunk, bx, surfaceY, bz, x0, z0, bits, pos);
             return;
         }
-        boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
         double gapsOption = waterWindTraces ? terrain.settings().option(WorldOption.FOREST_GAPS) : 0.0;
         double glade = waterWindTraces ? NaturalTransitions.meadowGlade(seed, bx, bz, col, gapsOption) : 0.0;
 
@@ -1147,6 +1160,207 @@ public final class AmbientClutterDecorator {
         if (isSoil(chunk.getBlockState(pos.set(mx, baseY, mz))) && chunk.getBlockState(pos.set(mx, baseY + 1, mz)).isAir()) {
             chunk.setBlockState(pos, ClutterBlocks.BROWN_MUSHROOM_CLUSTER.withCount(3, false));
         }
+    }
+
+    /** Pure V06 biome predicate for flooded-forest lakeshore snag clusters. */
+    public static boolean isLakeshoreSnagBiome(BiomeKind biome) {
+        return isBroadleafForest(biome) || isConifer(biome) || isSwamp(biome)
+            || biome == BiomeKind.PLAINS || biome == BiomeKind.MEADOW;
+    }
+
+    /**
+     * Pure V06 column predicate: gentle dry shoreline right beside a calm lake, in a forested/temperate/swamp
+     * biome, strictly outside flowing rivers and outside any boat-landing open sector.
+     */
+    public static boolean isLakeshoreSnagColumn(long seed, int x, int z, TerrainEngine.Column col) {
+        if (col.river() || col.lake() || col.waterLevel() > col.height()) return false;
+        if (col.slope() > 0.22) return false;
+        if (col.lakeShoreline() <= 0.12 && col.lakeInfluence() <= 0.35) return false;
+        if (!isLakeshoreSnagBiome(col.biome())) return false;
+        return !LakePlantDecorator.isBoatLandingGap(seed, x, z);
+    }
+
+    /**
+     * Macro-cell chunk selector for V06 snag clusters: picks at most one chunk per 3x3 chunk cell
+     * (~1 cluster per shallow lake arc, never a continuous picket fence).
+     */
+    public static boolean isLakeshoreSnagClusterChunk(long seed, int chunkX, int chunkZ) {
+        int gx = Math.floorDiv(chunkX, SNAG_CLUSTER_CELL_CHUNKS);
+        int gz = Math.floorDiv(chunkZ, SNAG_CLUSTER_CELL_CHUNKS);
+        long cellBits = hash(seed ^ 0x4e7a9c13b5d20861L, gx, gz);
+        int pickX = (int) Math.floorMod(mix(cellBits + 1L), SNAG_CLUSTER_CELL_CHUNKS);
+        int pickZ = (int) Math.floorMod(mix(cellBits + 2L), SNAG_CLUSTER_CELL_CHUNKS);
+        return Math.floorMod(chunkX, SNAG_CLUSTER_CELL_CHUNKS) == pickX
+            && Math.floorMod(chunkZ, SNAG_CLUSTER_CELL_CHUNKS) == pickZ;
+    }
+
+    /** Confirms shallow calm lake water (depth 1..3, {@code lake && !river}) lies directly adjacent to this shore. */
+    public static boolean hasNearbyCalmShallowLake(TerrainEngine terrain, int x, int z) {
+        for (int dist : new int[] { 3, 6, 9 }) {
+            for (Direction d : HORIZONTAL) {
+                TerrainEngine.Column probe = terrain.sample(x + d.getStepX() * dist, z + d.getStepZ() * dist);
+                if (probe.lake() && !probe.river()) {
+                    int depth = probe.waterLevel() - probe.height();
+                    if (depth >= 1 && depth <= 3) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Full pure terrain eligibility predicate for a V06 lakeshore dead-snag column. */
+    public static boolean isLakeshoreSnagEligible(TerrainEngine terrain, long seed, int x, int z) {
+        if (!terrain.settings().waterWindTracesEnabled()) return false;
+        TerrainEngine.Column col = terrain.sample(x, z);
+        if (!isLakeshoreSnagColumn(seed, x, z, col)) return false;
+        if (col.biome() == BiomeKind.TSINGY_SPIRES && terrain.tsingyLiftAt(x, z, col) >= 1.2) return false;
+        return hasNearbyCalmShallowLake(terrain, x, z);
+    }
+
+    /**
+     * Deterministically finds a dry, gentle, calm-lake shoreline anchor inside an eligible V06 snag-cluster chunk,
+     * outside structures and outside boat-landing gaps. Returns {@code null} when disabled or ineligible.
+     */
+    public static int[] findLakeshoreSnagAnchor(TerrainEngine terrain, long seed, int x0, int z0,
+                                                List<BoundingBox> structureBoxes) {
+        if (!terrain.settings().waterWindTracesEnabled()) return null;
+        if (!isLakeshoreSnagClusterChunk(seed, x0 >> 4, z0 >> 4)) return null;
+        int minY = terrain.bounds().minY() + 4;
+        int maxY = terrain.bounds().maxY() - 10;
+        long bits = hash(seed ^ 0x62a9d41e7f31b053L, x0 >> 4, z0 >> 4);
+        int start = (int) Math.floorMod(bits, LAKESHORE_SNAG_CANDIDATES.length);
+        for (int i = 0; i < LAKESHORE_SNAG_CANDIDATES.length; i++) {
+            int[] off = LAKESHORE_SNAG_CANDIDATES[(start + i) % LAKESHORE_SNAG_CANDIDATES.length];
+            int cx = x0 + off[0];
+            int cz = z0 + off[1];
+            TerrainEngine.Column col = terrain.sample(cx, cz);
+            int h = col.height();
+            if (h < minY || h >= maxY) continue;
+            if (inStructure(structureBoxes, cx, h + 1, cz)) continue;
+            if (isLakeshoreSnagEligible(terrain, seed, cx, cz)) {
+                return new int[] { cx, cz };
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Places a coherent V06 cluster of 2..4 weathered dead snags (heights 3..7) on solid dry lakeshore ground,
+     * strictly outside boat-landing gaps and structures, never carving air pockets underwater.
+     */
+    private static boolean placeLakeshoreSnagCluster(ChunkAccess chunk, TerrainEngine terrain, long seed,
+                                                     int x0, int z0, List<BoundingBox> structureBoxes,
+                                                     BlockPos.MutableBlockPos pos) {
+        int[] anchor = findLakeshoreSnagAnchor(terrain, seed, x0, z0, structureBoxes);
+        if (anchor == null) return false;
+        int ax = anchor[0];
+        int az = anchor[1];
+        TerrainEngine.Column anchorCol = terrain.sample(ax, az);
+        long clusterBits = hash(seed ^ 0x73c18b4a2e9d5f11L, ax, az);
+        int targetCount = 2 + (int) Math.floorMod(mix(clusterBits + 11L), 3); // 2..4 snags
+        int[] placedX = new int[targetCount];
+        int[] placedZ = new int[targetCount];
+        int placed = 0;
+
+        int offsetRotate = (int) Math.floorMod(mix(clusterBits + 13L), SNAG_CLUSTER_OFFSETS.length - 1);
+        for (int idx = 0; idx < SNAG_CLUSTER_OFFSETS.length && placed < targetCount; idx++) {
+            int[] off = idx == 0
+                ? SNAG_CLUSTER_OFFSETS[0]
+                : SNAG_CLUSTER_OFFSETS[1 + ((offsetRotate + idx - 1) % (SNAG_CLUSTER_OFFSETS.length - 1))];
+            int sx = ax + off[0];
+            int sz = az + off[1];
+            if (sx < x0 + 2 || sx > x0 + 13 || sz < z0 + 2 || sz > z0 + 13) continue;
+
+            boolean tooClose = false;
+            for (int j = 0; j < placed; j++) {
+                if (Math.max(Math.abs(sx - placedX[j]), Math.abs(sz - placedZ[j])) < 2) {
+                    tooClose = true;
+                    break;
+                }
+            }
+            if (tooClose) continue;
+
+            TerrainEngine.Column sc = terrain.sample(sx, sz);
+            int sy = sc.height();
+            if (sc.river() || sc.lake() || sc.waterLevel() > sy || sc.slope() > 0.24) continue;
+            if (sy < chunk.getMinY() + 4 || sy + 9 >= chunk.getMaxY()) continue;
+            if (inStructure(structureBoxes, sx, sy + 1, sz)) continue;
+            if (LakePlantDecorator.isBoatLandingGap(seed, sx, sz)) continue;
+
+            BlockState ground = chunk.getBlockState(pos.set(sx, sy, sz));
+            if (!isSoil(ground) && !ground.is(Blocks.SAND) && !ground.is(Blocks.CLAY) && !ground.is(Blocks.GRAVEL)) {
+                continue;
+            }
+
+            long sb = mix(clusterBits ^ (idx * 0x9e3779b97f4a7c15L));
+            int snagH = placed == 0
+                ? 5 + (int) Math.floorMod(mix(sb + 1L), 3) // 5..7 primary weathered snag
+                : 3 + (int) Math.floorMod(mix(sb + 1L), 4); // 3..6 companion snags
+            boolean clear = true;
+            for (int y = 1; y <= snagH + 1; y++) {
+                if (!chunk.getBlockState(pos.set(sx, sy + y, sz)).isAir()) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (!clear) continue;
+
+            BlockState log = weatheredLakeshoreSnagLog(anchorCol.biome(), sb);
+            for (int y = 1; y <= snagH; y++) {
+                chunk.setBlockState(pos.set(sx, sy + y, sz), log);
+            }
+            if (snagH >= 5) {
+                Direction d = HORIZONTAL[(int) Math.floorMod(mix(sb + 2L), 4)];
+                int lx = sx + d.getStepX();
+                int lz = sz + d.getStepZ();
+                int ly = sy + snagH - 2;
+                if (lx >= x0 + 1 && lx <= x0 + 14 && lz >= z0 + 1 && lz <= z0 + 14
+                    && !inStructure(structureBoxes, lx, ly, lz)
+                    && chunk.getBlockState(pos.set(lx, ly, lz)).isAir()) {
+                    chunk.setBlockState(pos, log.setValue(RotatedPillarBlock.AXIS, d.getAxis()));
+                }
+            }
+            if (placed == 0) {
+                Direction mDir = HORIZONTAL[(int) Math.floorMod(mix(sb + 3L), 4)];
+                int mx = sx + mDir.getStepX();
+                int mz = sz + mDir.getStepZ();
+                if (mx >= x0 + 1 && mx <= x0 + 14 && mz >= z0 + 1 && mz <= z0 + 14
+                    && !inStructure(structureBoxes, mx, sy + 1, mz)
+                    && isSoil(chunk.getBlockState(pos.set(mx, sy, mz)))
+                    && chunk.getBlockState(pos.set(mx, sy + 1, mz)).isAir()) {
+                    chunk.setBlockState(pos, (sb & 1L) == 0L
+                        ? ClutterBlocks.DRIFTWOOD_ROOTS.withCount(2, false)
+                        : ClutterBlocks.BROWN_MUSHROOM_CLUSTER.withCount(2, false));
+                }
+            }
+            placedX[placed] = sx;
+            placedZ[placed] = sz;
+            placed++;
+        }
+        return placed > 0;
+    }
+
+    private static BlockState weatheredLakeshoreSnagLog(BiomeKind biome, long sb) {
+        int roll = (int) Math.floorMod(mix(sb + 5L), 3);
+        if (biome == BiomeKind.DARK_FOREST || isSwamp(biome)) {
+            return switch (roll) {
+                case 0 -> Blocks.DARK_OAK_LOG.defaultBlockState();
+                case 1 -> Blocks.STRIPPED_OAK_LOG.defaultBlockState();
+                default -> Blocks.OAK_LOG.defaultBlockState();
+            };
+        }
+        if (biome == BiomeKind.BIRCH_FOREST || biome == BiomeKind.PLAINS || biome == BiomeKind.MEADOW) {
+            return switch (roll) {
+                case 0 -> Blocks.STRIPPED_BIRCH_LOG.defaultBlockState();
+                case 1 -> Blocks.STRIPPED_OAK_LOG.defaultBlockState();
+                default -> Blocks.OAK_LOG.defaultBlockState();
+            };
+        }
+        return switch (roll) {
+            case 0 -> Blocks.STRIPPED_BIRCH_LOG.defaultBlockState();
+            case 1 -> Blocks.OAK_LOG.defaultBlockState();
+            default -> Blocks.DARK_OAK_LOG.defaultBlockState();
+        };
     }
 
     /** Swamp raised mud & moss hummock with firefly bush and 3D mushrooms. */

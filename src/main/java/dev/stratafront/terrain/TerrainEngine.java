@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.DoubleBinaryOperator;
 
 import static dev.stratafront.terrain.BiomeKind.*;
 import static dev.stratafront.terrain.TerrainNoise.*;
@@ -88,6 +89,7 @@ public final class TerrainEngine {
     private final double scale;
     private final RegionalClimate regionalClimate;
     private final double moistureStrength;
+    private final DoubleBinaryOperator orographicMoisture;
     private final double duneHeight;
     private final double boundaryWarp;
     private final double temperatureScale, humidityScale, cooling, altitudeRain, continentality;
@@ -125,6 +127,7 @@ public final class TerrainEngine {
         moistureStrength = clamp(settings.option(OROGRAPHIC_MOISTURE), 0.0, 1.0);
         regionalClimate = moistureStrength == 0 ? null
             : new RegionalClimate(seed, (x, z) -> cell(x, z).island.height(x, z));
+        orographicMoisture = regionalClimate == null ? null : this::orographicMoistureRaw;
         reliefGrid = ThreadLocal.withInitial(() -> new ReliefGrid(scale, settings.mountains() > 0));
         int verticalBudget = Math.max(HEIGHT, bounds.height());
         duneHeight = Math.min(verticalBudget, settings.landscape().duneHeight());
@@ -193,10 +196,105 @@ public final class TerrainEngine {
 
     /** Rounded old-river terrace gravel pocket strength [0..1] for V01/P1.2 (0 when Water & Wind Traces is off). */
     public double terraceGravelAt(int x, int z) {
-        if (!settings.waterWindTracesEnabled()) return 0.0;
+        if (!waterWindTraces) return 0.0;
         double sx = x / scale + ORIGIN_X;
         double sz = z / scale + ORIGIN_Z;
-        return cell(sx, sz).drainage(settings, lakes).terraceGravelAt(sx, sz);
+        return cell(sx, sz).drainage(settings, lakes, orographicMoisture).terraceGravelAt(sx, sz);
+    }
+
+    /**
+     * Height Above Nearest Drainage (Nobre et al., 2011; water-surface approximation) in blocks.
+     * Returns {@code Double.NaN} when {@link WorldOption#WATER_WIND_TRACES} is disabled or the column
+     * lies in an isolated closed basin without a connected drainage receiver.
+     */
+    public double handAt(int x, int z) {
+        if (!waterWindTraces) return Double.NaN;
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        Cell cell = cell(sx, sz);
+        Drainage drainage = cell.drainage(settings, lakes, orographicMoisture);
+        return drainage.handAt(sx, sz, cell.island.height(sx, sz));
+    }
+
+    /**
+     * Topographic Wetness Index (Beven &amp; Kirkby) clamped to {@code [0.0, 14.0]}.
+     * Returns {@code Double.NaN} when {@link WorldOption#WATER_WIND_TRACES} is disabled or on sea/lake surfaces.
+     */
+    public double twiAt(int x, int z) {
+        if (!waterWindTraces) return Double.NaN;
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        Cell cell = cell(sx, sz);
+        double raw = cell.island.height(sx, sz);
+        if (raw <= SEA_LEVEL) return Double.NaN;
+        Drainage drainage = cell.drainage(settings, lakes, orographicMoisture);
+        if (isLakeSurface(sx, sz, raw, cell.island, drainage)) return Double.NaN;
+        return drainage.twiGridAt(sx, sz);
+    }
+
+    /**
+     * Accumulated orographic runoff modulation factor in {@code [0.8, 1.2]} relative to base drainage flow.
+     * Returns {@code 1.0} when {@link WorldOption#WATER_WIND_TRACES} is disabled or
+     * {@link WorldOption#OROGRAPHIC_MOISTURE} is {@code 0}.
+     */
+    public double orographicRunoffFactorAt(int x, int z) {
+        if (!waterWindTraces) return 1.0;
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        return cell(sx, sz).drainage(settings, lakes, orographicMoisture).orographicRunoffFactorAt(sx, sz);
+    }
+
+    /**
+     * Bounded {@code [0.0, 1.0]} soil/wetland tendency cue combining low HAND ({@code <= 10} blocks),
+     * high convergent TWI ({@code >= 7.5}), and the accumulated orographic runoff factor.
+     * Returns {@code 0.0} when {@link WorldOption#WATER_WIND_TRACES} is disabled, on sea/lakes,
+     * or on dry high ridges; stays modest on ordinary non-convergent flat plains.
+     */
+    public double wetlandSoilCueAt(int x, int z) {
+        if (!waterWindTraces) return 0.0;
+        double sx = x / scale + ORIGIN_X;
+        double sz = z / scale + ORIGIN_Z;
+        Cell cell = cell(sx, sz);
+        double raw = cell.island.height(sx, sz);
+        if (raw <= SEA_LEVEL) return 0.0;
+        Drainage drainage = cell.drainage(settings, lakes, orographicMoisture);
+        if (isLakeSurface(sx, sz, raw, cell.island, drainage)) return 0.0;
+        double hand = drainage.handAt(sx, sz, raw);
+        double twi = drainage.twiGridAt(sx, sz);
+        if (!Double.isFinite(hand) || !Double.isFinite(twi)) return 0.0;
+        double handCue = 1.0 - smoother(1.5, 10.0, hand);
+        if (handCue <= 0.0) return 0.0;
+        double twiCue = smoother(7.5, 13.2, twi);
+        if (twiCue <= 0.0) return 0.0;
+        double runoff = drainage.orographicRunoffFactorAt(sx, sz);
+        double runoffMod = lerp(0.75, 1.15, clamp((runoff - 0.8) / 0.4, 0.0, 1.0));
+        return clamp(handCue * Math.pow(twiCue, 1.25) * runoffMod, 0.0, 1.0);
+    }
+
+    private boolean isLakeSurface(double sx, double sz, double raw, Island island, Drainage drainage) {
+        LakeBasins.Sample basin = lakes.sample(sx, sz, raw, island, drainage.lakes(), this::neighborLakes);
+        if (basin.interior()) return true;
+        RiverOxbow oxbow = drainage.oxbowAt(sx, sz);
+        if (oxbow != null) {
+            double d = oxbow.distance(sx, sz);
+            if (d < 1.4 && oxbow.bed(d, raw) < oxbow.water()) return true;
+        }
+        Island.VolcanoSample vs = island.sampleVolcano(sx, sz);
+        return vs.influence() > 0.30 && vs.inCaldera() && !vs.active() && raw < vs.fluidY();
+    }
+
+    /**
+     * Safe moisture callback for {@link Drainage}: reads only uncut {@link Island#height(double, double)}
+     * via {@link RegionalClimate} without acquiring any {@link Cell} lock or disturbing {@link #lastCell}.
+     */
+    private double orographicMoistureRaw(double islandX, double islandZ) {
+        if (regionalClimate == null) return 0.0;
+        Cell prev = lastCell.get();
+        try {
+            return regionalClimate.moisture(islandX, islandZ);
+        } finally {
+            lastCell.set(prev);
+        }
     }
 
     public double mountainUpliftAt(int x, int z) {
@@ -570,7 +668,7 @@ public final class TerrainEngine {
             waterLevel = SEA_LEVEL;
             biome = choose(water, OCEAN, climateX, climateZ, temperature, humidity, raw, slope).biome();
         } else {
-            Drainage drainage = cell.drainage(settings, lakes);
+            Drainage drainage = cell.drainage(settings, lakes, orographicMoisture);
             LakeBasins.Sample basin = lakes.sample(sampleX, sampleZ, raw, island, drainage.lakes(), this::neighborLakes);
             Drainage.Channel channel = drainage.channel(sampleX, sampleZ, raw);
             channelInfluence = channel.influence();
@@ -1046,7 +1144,7 @@ public final class TerrainEngine {
             for (int cx = cMinX; cx <= cMaxX; cx++) {
                 Cell cell = cell(((double) cx + 0.5) * Island.SIZE, ((double) cz + 0.5) * Island.SIZE);
                 Island island = cell.island;
-                Drainage drainage = cell.drainage(settings, lakes);
+                Drainage drainage = cell.drainage(settings, lakes, orographicMoisture);
                 for (Drainage.SourcePoint src : drainage.undergroundSources()) {
                     int wx = (int) Math.round((island.originX + src.x() - ORIGIN_X) * scale);
                     int wz = (int) Math.round((island.originZ + src.z() - ORIGIN_Z) * scale);
@@ -1065,7 +1163,7 @@ public final class TerrainEngine {
 
     private LakeBasins.LakeIndex neighborLakes(int x, int z) {
         return cell(((double) x + 0.5) * Island.SIZE, ((double) z + 0.5) * Island.SIZE)
-            .drainage(settings, lakes).lakes();
+            .drainage(settings, lakes, orographicMoisture).lakes();
     }
 
     private Cell cell(double x, double z) {
@@ -1153,13 +1251,14 @@ public final class TerrainEngine {
             this.island = island;
         }
 
-        private Drainage drainage(TerrainSettings settings, LakeBasins lakes) {
+        private Drainage drainage(TerrainSettings settings, LakeBasins lakes,
+                                  DoubleBinaryOperator orographicMoisture) {
             Drainage present = drainage;
             if (present == null) {
                 synchronized (this) {
                     present = drainage;
                     if (present == null) {
-                        present = new Drainage(island, settings, lakes);
+                        present = new Drainage(island, settings, lakes, orographicMoisture);
                         drainage = present;
                     }
                 }

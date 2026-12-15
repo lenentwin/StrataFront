@@ -259,7 +259,7 @@ public final class ForestDecorator {
         Map.entry("savanna", new Profile(OPEN, 0.21, ACACIA, ACACIA, ACACIA, OAK)),
         Map.entry("savanna_plateau", new Profile(OPEN, 0.18, ACACIA, ACACIA, OAK)),
         Map.entry("windswept_savanna", new Profile(OPEN, 0.13, ACACIA)),
-        Map.entry("wooded_badlands", new Profile(OPEN, 0.16, OAK, OAK, ACACIA)),
+        Map.entry("wooded_badlands", new Profile(OPEN, 0.34, OAK, OAK, ACACIA, DARK_OAK)),
         Map.entry("jungle", new Profile(TROPICAL, 0.78, JUNGLE, JUNGLE, JUNGLE, OAK)),
         Map.entry("bamboo_jungle", new Profile(TROPICAL, 0.49, JUNGLE, JUNGLE, OAK)),
         Map.entry("sparse_jungle", new Profile(TROPICAL, 0.35, JUNGLE, JUNGLE, OAK)),

@@ -64,6 +64,10 @@ public final class StrataBiomeSource extends BiomeSource {
         return settings;
     }
 
+    Holder<Biome> holderOf(BiomeKind kind) {
+        return biomes.get(kind);
+    }
+
     public StrataBiomeSource withSettings(TerrainSettings updated) {
         var copy = new StrataBiomeSource(registry, updated);
         copy.bounds = bounds();

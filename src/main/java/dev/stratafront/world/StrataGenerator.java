@@ -1,5 +1,6 @@
 package dev.stratafront.world;
 
+import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.stratafront.clutter.AmbientClutterDecorator;
@@ -23,10 +24,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.LongStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.ChunkPos;
@@ -277,6 +280,40 @@ public final class StrataGenerator extends ChunkGenerator {
                 structures.setStartForStructure(structure, StructureStart.INVALID_START, chunk);
             }
         }
+    }
+
+    @Override
+    public Pair<BlockPos, Holder<Structure>> findNearestMapStructure(
+        ServerLevel level,
+        HolderSet<Structure> structureSet,
+        BlockPos pos,
+        int radius,
+        boolean skipKnownStructures
+    ) {
+        boolean hasCustom = false;
+        boolean hasVanilla = false;
+        for (Holder<Structure> holder : structureSet) {
+            var key = holder.unwrapKey();
+            if (key.isPresent() && "stratafront_wgo".equals(key.get().identifier().getNamespace())) {
+                hasCustom = true;
+            } else {
+                hasVanilla = true;
+            }
+        }
+        if (!hasCustom) {
+            return super.findNearestMapStructure(level, structureSet, pos, radius, skipKnownStructures);
+        }
+        TerrainEngine terrain = source.terrain(level.getSeed());
+        Pair<BlockPos, Holder<Structure>> customHit = CustomStructureLocator.findNearest(
+            level, source, terrain, meadowMills, stoneMills, settlementLayouts, structureSet, pos, radius);
+        if (!hasVanilla) {
+            return customHit;
+        }
+        Pair<BlockPos, Holder<Structure>> vanillaHit = super.findNearestMapStructure(
+            level, structureSet, pos, radius, skipKnownStructures);
+        if (customHit == null) return vanillaHit;
+        if (vanillaHit == null) return customHit;
+        return customHit.getFirst().distSqr(pos) <= vanillaHit.getFirst().distSqr(pos) ? customHit : vanillaHit;
     }
 
     @Override

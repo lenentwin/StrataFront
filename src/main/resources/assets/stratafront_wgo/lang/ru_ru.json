@@ -643,7 +643,7 @@
   "stratafront_wgo.welcome.mod.dh": "Дальняя прорисовка рельефа (LOD)",
   "stratafront_wgo.welcome.mod.chunky": "Быстрая предгенерация мира",
   "stratafront_wgo.welcome.mod.c2me": "Многопоточная генерация чанков",
-  "stratafront_wgo.welcome.mod.warpgen": "Ускорение генерации мира",
+  "stratafront_wgo.welcome.mod.seedgen_vulkanite": "Upcoming soon from Mobius · Ускорение генерации мира",
   "stratafront_wgo.welcome.mod.scalablelux": "Многопоточный движок света",
   "stratafront_wgo.welcome.mod.lithium": "Общая оптимизация тиков и сервера",
   "stratafront_wgo.welcome.mod.barrel_roll": "Реалистичная физика полёта на элитрах",

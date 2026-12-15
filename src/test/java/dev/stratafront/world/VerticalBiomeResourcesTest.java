@@ -83,6 +83,8 @@ final class VerticalBiomeResourcesTest {
             assertTrue(strings.get(prefix + "incompat.detected").getAsString().contains("%s"));
             assertTrue(strings.get(prefix + "tab.performance").getAsString().contains("%s"));
             assertTrue(strings.get(prefix + "tab.immersion").getAsString().contains("%s"));
+            assertTrue(strings.has(prefix + "mod.seedgen_vulkanite"), "Missing Seedgen Vulkanite welcome entry");
+            assertFalse(strings.has(prefix + "mod.warpgen"), "WarpGen must be removed from welcome screen");
         }
         // Custom 360-degree panorama must be bundled, while mod list stays icon-free
         for (int face = 0; face < 6; face++) {

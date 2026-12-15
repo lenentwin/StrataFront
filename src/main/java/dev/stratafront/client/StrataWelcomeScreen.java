@@ -4,7 +4,6 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import dev.stratafront.Stratafront;
 import java.io.IOException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,13 +12,11 @@ import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /**
- * Icon-free welcome & companion-mod screen with Modrinth / CurseForge links and
+ * Clean icon-free, link-free welcome & recommended companion-mod screen with
  * incompatible Overworld generator warnings. Responsive from 854x480 up to 4K.
  */
 public final class StrataWelcomeScreen extends Screen {
@@ -39,13 +36,7 @@ public final class StrataWelcomeScreen extends Screen {
 
     private enum Tab { PERFORMANCE, IMMERSION, INCOMPATIBLE }
 
-    private record ModEntry(
-        String name,
-        String descKey,
-        String[] modIds,
-        String modrinthUrl,
-        String curseForgeUrl
-    ) {
+    private record ModEntry(String name, String descKey, String[] modIds) {
         boolean isInstalled() {
             FabricLoader loader = FabricLoader.getInstance();
             for (String id : modIds) {
@@ -57,54 +48,32 @@ public final class StrataWelcomeScreen extends Screen {
 
     private static final List<ModEntry> PERFORMANCE_MODS = List.of(
         new ModEntry("Voxy", "stratafront_wgo.welcome.mod.voxy",
-            new String[]{"voxy"},
-            "https://modrinth.com/mod/voxy", null),
+            new String[]{"voxy"}),
         new ModEntry("Distant Horizons", "stratafront_wgo.welcome.mod.dh",
-            new String[]{"distanthorizons"},
-            "https://modrinth.com/mod/distanthorizons",
-            "https://www.curseforge.com/minecraft/mc-mods/distant-horizons"),
+            new String[]{"distanthorizons"}),
+        new ModEntry("Seedgen Vulkanite", "stratafront_wgo.welcome.mod.seedgen_vulkanite",
+            new String[]{"seedgen_vulkanite", "seedgen-vulkanite", "seedgen", "vulkanite"}),
         new ModEntry("Chunky", "stratafront_wgo.welcome.mod.chunky",
-            new String[]{"chunky"},
-            "https://modrinth.com/mod/chunky",
-            "https://www.curseforge.com/minecraft/mc-mods/chunky-pregenerator-forge"),
+            new String[]{"chunky"}),
         new ModEntry("C2ME", "stratafront_wgo.welcome.mod.c2me",
-            new String[]{"c2me"},
-            "https://modrinth.com/mod/c2me-fabric",
-            "https://www.curseforge.com/minecraft/mc-mods/c2me-fabric"),
-        new ModEntry("WarpGen", "stratafront_wgo.welcome.mod.warpgen",
-            new String[]{"warpgen"},
-            "https://modrinth.com/project/larpgen", null),
+            new String[]{"c2me"}),
         new ModEntry("ScalableLux", "stratafront_wgo.welcome.mod.scalablelux",
-            new String[]{"scalablelux"},
-            "https://modrinth.com/mod/scalablelux",
-            "https://www.curseforge.com/minecraft/mc-mods/scalablelux"),
+            new String[]{"scalablelux"}),
         new ModEntry("Lithium", "stratafront_wgo.welcome.mod.lithium",
-            new String[]{"lithium"},
-            "https://modrinth.com/mod/lithium",
-            "https://www.curseforge.com/minecraft/mc-mods/lithium")
+            new String[]{"lithium"})
     );
 
     private static final List<ModEntry> IMMERSION_MODS = List.of(
         new ModEntry("Do a Barrel Roll", "stratafront_wgo.welcome.mod.barrel_roll",
-            new String[]{"do_a_barrel_roll"},
-            "https://modrinth.com/mod/do-a-barrel-roll",
-            "https://www.curseforge.com/minecraft/mc-mods/do-a-barrel-roll"),
+            new String[]{"do_a_barrel_roll"}),
         new ModEntry("Dynamic Surroundings", "stratafront_wgo.welcome.mod.dsurround",
-            new String[]{"dsurround", "dynamicsurroundings"},
-            "https://modrinth.com/mod/dynamicsurroundingsfabric",
-            "https://www.curseforge.com/minecraft/mc-mods/dynamic-surroundings-fabric-edition"),
+            new String[]{"dsurround", "dynamicsurroundings"}),
         new ModEntry("AmbientSounds", "stratafront_wgo.welcome.mod.ambient",
-            new String[]{"ambientsounds"},
-            "https://modrinth.com/mod/ambientsounds",
-            "https://www.curseforge.com/minecraft/mc-mods/ambientsounds"),
+            new String[]{"ambientsounds"}),
         new ModEntry("Presence Footsteps", "stratafront_wgo.welcome.mod.footsteps",
-            new String[]{"presencefootsteps"},
-            "https://modrinth.com/mod/presence-footsteps",
-            "https://www.curseforge.com/minecraft/mc-mods/presence-footsteps"),
+            new String[]{"presencefootsteps"}),
         new ModEntry("Sound Physics Remastered", "stratafront_wgo.welcome.mod.sound_physics",
-            new String[]{"sound_physics_remastered"},
-            "https://modrinth.com/mod/sound-physics-remastered",
-            "https://www.curseforge.com/minecraft/mc-mods/sound-physics-remastered")
+            new String[]{"sound_physics_remastered"})
     );
 
     private static final String[][] OVERWORLD_MODS = {
@@ -260,36 +229,9 @@ public final class StrataWelcomeScreen extends Screen {
 
         if (activeTab != Tab.INCOMPATIBLE) {
             List<ModEntry> entries = activeTab == Tab.PERFORMANCE ? PERFORMANCE_MODS : IMMERSION_MODS;
-            int availH = Math.max(80, listBottom - listTop);
-            rowH = Math.min(compact ? 25 : 30, Math.max(18, (availH - rowGap * (entries.size() - 1)) / entries.size()));
-            int btnH = Math.min(rowH - 4, 16);
-            int cfW = compact ? 58 : 66;
-            int mrW = compact ? 52 : 58;
-
-            for (int i = 0; i < entries.size(); i++) {
-                ModEntry mod = entries.get(i);
-                int ry = listTop + i * (rowH + rowGap);
-                int by = ry + (rowH - btnH) / 2;
-                int rightEdge = panelX + panelW - pad - 4;
-
-                if (mod.curseForgeUrl() != null) {
-                    int cfX = rightEdge - cfW;
-                    addRenderableWidget(Button.builder(Component.literal("CurseForge"),
-                            ConfirmLinkScreen.confirmLink(this, URI.create(mod.curseForgeUrl())))
-                        .bounds(cfX, by, cfW, btnH)
-                        .tooltip(Tooltip.create(Component.literal(mod.curseForgeUrl())))
-                        .build());
-                    rightEdge = cfX - 4;
-                }
-                if (mod.modrinthUrl() != null) {
-                    int mrX = rightEdge - mrW;
-                    addRenderableWidget(Button.builder(Component.literal("Modrinth"),
-                            ConfirmLinkScreen.confirmLink(this, URI.create(mod.modrinthUrl())))
-                        .bounds(mrX, by, mrW, btnH)
-                        .tooltip(Tooltip.create(Component.literal(mod.modrinthUrl())))
-                        .build());
-                }
-            }
+            int availH = Math.max(60, listBottom - listTop);
+            int maxFit = Math.max(14, (availH - rowGap * Math.max(0, entries.size() - 1)) / Math.max(1, entries.size()));
+            rowH = Math.min(compact ? 25 : 30, maxFit);
         }
 
         int btnW = Math.min(196, (innerW - 8) / 2);
@@ -345,8 +287,6 @@ public final class StrataWelcomeScreen extends Screen {
     private void renderModList(GuiGraphicsExtractor graphics, List<ModEntry> entries) {
         int rowX = panelX + pad;
         int rowW = panelW - pad * 2;
-        int buttonsReserve = compact ? 124 : 138;
-        int maxTextW = Math.max(80, rowW - buttonsReserve - 10);
 
         for (int i = 0; i < entries.size(); i++) {
             ModEntry mod = entries.get(i);
@@ -358,18 +298,23 @@ public final class StrataWelcomeScreen extends Screen {
 
             String status = Component.translatable(installed
                 ? "stratafront_wgo.welcome.installed" : "stratafront_wgo.welcome.missing").getString();
-            String header = mod.name() + "  ·  " + status;
-            if (rowH >= 26) {
-                graphics.text(font, font.plainSubstrByWidth(header, maxTextW),
+            int statusW = font.width(status);
+            int statusX = rowX + rowW - statusW - 8;
+            int maxTextW = Math.max(80, statusX - (rowX + 8) - 8);
+            String desc = Component.translatable(mod.descKey()).getString();
+
+            if (rowH >= 24) {
+                graphics.text(font, font.plainSubstrByWidth(mod.name(), maxTextW),
                     rowX + 8, ry + 4, installed ? ACCENT : PAPER, false);
-                String desc = Component.translatable(mod.descKey()).getString();
                 graphics.text(font, font.plainSubstrByWidth(desc, maxTextW),
                     rowX + 8, ry + 15, MUTE, false);
+                graphics.text(font, status, statusX, ry + (rowH - 8) / 2, installed ? ACCENT : MUTE, false);
             } else {
-                String desc = Component.translatable(mod.descKey()).getString();
                 String combined = mod.name() + " — " + desc;
+                int textY = ry + (rowH - 8) / 2;
                 graphics.text(font, font.plainSubstrByWidth(combined, maxTextW),
-                    rowX + 8, ry + (rowH - 8) / 2, installed ? ACCENT : PAPER, false);
+                    rowX + 8, textY, installed ? ACCENT : PAPER, false);
+                graphics.text(font, status, statusX, textY, installed ? ACCENT : MUTE, false);
             }
         }
     }

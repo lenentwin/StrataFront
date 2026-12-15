@@ -2,7 +2,6 @@
   "replace": false,
   "values": [
     "stratafront_wgo:overworld",
-    "stratafront_wgo:experimental_beta",
     "stratafront_wgo:tree_studio"
   ]
 }

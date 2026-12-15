@@ -304,10 +304,7 @@ public final class AtlasScreen extends Screen {
             }).setTooltip(Tooltip.create(Component.translatable(
                 "stratafront_wgo.editor.profile_summary",
                 summary.heightBlocks(), summary.minY(), summary.maxY(),
-                summary.peakBlocks(), summary.modifiedParameters(),
-                Math.round(summary.villageFrequency() * 100),
-                Math.round(summary.outpostFrequency() * 100),
-                Math.round(summary.landmarkFrequency() * 100))));
+                summary.peakBlocks(), summary.modifiedParameters())));
         }
         button(panelX + half + 4, 74, panelWidth - half - 4,
             Component.translatable("stratafront_wgo.editor.world_height", heightTier.height()), () -> {

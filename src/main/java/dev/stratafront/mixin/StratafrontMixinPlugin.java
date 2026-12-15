@@ -33,6 +33,10 @@ public final class StratafrontMixinPlugin implements IMixinConfigPlugin {
             || mixinClassName.endsWith("LithiumWoodVoxelSweeperMixin")) {
             return FabricLoader.getInstance().isModLoaded("lithium");
         }
+        if (mixinClassName.endsWith("VoxySeedTerrainMixin")) {
+            return FabricLoader.getInstance().isModLoaded("voxyseedgen")
+                && FabricLoader.getInstance().isModLoaded("voxy");
+        }
         return true;
     }
 

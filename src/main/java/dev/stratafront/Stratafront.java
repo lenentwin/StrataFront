@@ -1,6 +1,7 @@
 package dev.stratafront;
 
 import dev.stratafront.clutter.ClutterBlocks;
+import dev.stratafront.compat.CompatDiagnostics;
 import dev.stratafront.world.DrySurfaceSurvey;
 import dev.stratafront.world.StrataBiomeSource;
 import dev.stratafront.world.StrataGenerator;
@@ -44,6 +45,21 @@ public final class Stratafront implements ModInitializer {
         TreeStudioGenerator.registerCommands();
         StrataLocateCommand.register();
         ServerChunkEvents.CHUNK_GENERATE.register(DrySurfaceSurvey::place);
+        CompatDiagnostics.logStartupDiagnostics();
+        if (CompatDiagnostics.isModLoaded("distanthorizons")) {
+            initOptionalCompat("dev.stratafront.compat.dh.StrataDhCompat");
+        }
+        if (CompatDiagnostics.isModLoaded("voxyseedgen") && CompatDiagnostics.isModLoaded("voxy")) {
+            initOptionalCompat("dev.stratafront.compat.voxy.StrataVoxyBridge");
+        }
         LOGGER.info("Registered StrataFront: WorldGen Overhaul generator");
+    }
+
+    private static void initOptionalCompat(String className) {
+        try {
+            Class.forName(className).getMethod("initialize").invoke(null);
+        } catch (Throwable t) {
+            LOGGER.error("[StrataFront Compat] Failed to initialize optional bridge {}", className, t);
+        }
     }
 }

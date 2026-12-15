@@ -23,6 +23,24 @@ dependencies {
     productionRuntimeMods("net.fabricmc.fabric-api:fabric-api:${fabric_api_version}") {
         transitive = false
     }
+    def compatModsDir = findProperty('strataCompatModsDir')
+        ? file(findProperty('strataCompatModsDir'))
+        : file('../qa/dh-voxy-matrix/mods-cache')
+    def dhJar = new File(compatModsDir, 'DistantHorizons-3.3.4-26.3-fabric-neoforge.jar')
+    def voxyJar = new File(compatModsDir, 'voxy-0.2.20-beta.jar')
+    def voxySeedGenJar = new File(compatModsDir, 'VoxySeedGen-0.3.1-26.3-Fabric.jar')
+    if (dhJar.isFile()) {
+        compileOnly files(dhJar)
+        testImplementation files(dhJar)
+    }
+    if (voxyJar.isFile()) {
+        compileOnly files(voxyJar)
+        testImplementation files(voxyJar)
+    }
+    if (voxySeedGenJar.isFile()) {
+        compileOnly files(voxySeedGenJar)
+        testImplementation files(voxySeedGenJar)
+    }
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }

@@ -3,6 +3,7 @@ package dev.stratafront.mixin;
 import java.util.List;
 import java.util.Set;
 import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.MappingResolver;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
@@ -48,24 +49,33 @@ public final class StratafrontMixinPlugin implements IMixinConfigPlugin {
         if (!mixinClassName.endsWith("SerializableChunkDataMixin")) {
             return;
         }
+        // Resolve runtime names (named in dev, intermediary in production remapped JARs)
+        MappingResolver mr = FabricLoader.getInstance().getMappingResolver();
+        String compoundTag = mr.mapClassName("intermediary", "net.minecraft.class_2487").replace('.', '/');
+        String getByteOr = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_68562", "(Ljava/lang/String;B)B");
+        String getIntOr = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_68083", "(Ljava/lang/String;I)I");
+        String putByte = mr.mapMethodName("intermediary", "net.minecraft.class_2487", "method_10567", "(Ljava/lang/String;B)V");
+        String writeDesc = "()L" + compoundTag + ";";
+        String bypassDesc = "(L" + compoundTag + ";Ljava/lang/String;I)V";
+
         // Widen section "Y" NBT reads (getByteOr -> getIntOr) and writes (i2b + putByte -> StrataHeightBypass.putSectionY)
         // so chunks above Y=2032 or below Y=-2048 save and reload losslessly without signed-byte wraparound.
         for (MethodNode method : targetClass.methods) {
-            if ("parse".equals(method.name)) {
+            if ("parse".equals(method.name) || "method_61794".equals(method.name)) {
                 for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                     if (insn instanceof MethodInsnNode call
-                        && "net/minecraft/nbt/CompoundTag".equals(call.owner)
-                        && "getByteOr".equals(call.name)
+                        && compoundTag.equals(call.owner)
+                        && getByteOr.equals(call.name)
                         && "(Ljava/lang/String;B)B".equals(call.desc)) {
-                        call.name = "getIntOr";
+                        call.name = getIntOr;
                         call.desc = "(Ljava/lang/String;I)I";
                     }
                 }
-            } else if ("write".equals(method.name) && "()Lnet/minecraft/nbt/CompoundTag;".equals(method.desc)) {
+            } else if (("write".equals(method.name) || "method_12410".equals(method.name)) && writeDesc.equals(method.desc)) {
                 for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                     if (insn instanceof MethodInsnNode call
-                        && "net/minecraft/nbt/CompoundTag".equals(call.owner)
-                        && "putByte".equals(call.name)
+                        && compoundTag.equals(call.owner)
+                        && putByte.equals(call.name)
                         && "(Ljava/lang/String;B)V".equals(call.desc)) {
                         AbstractInsnNode prev = insn.getPrevious();
                         if (prev != null && prev.getOpcode() == Opcodes.I2B) {
@@ -73,7 +83,7 @@ public final class StratafrontMixinPlugin implements IMixinConfigPlugin {
                             call.setOpcode(Opcodes.INVOKESTATIC);
                             call.owner = "dev/stratafront/world/StrataHeightBypass";
                             call.name = "putSectionY";
-                            call.desc = "(Lnet/minecraft/nbt/CompoundTag;Ljava/lang/String;I)V";
+                            call.desc = bypassDesc;
                             call.itf = false;
                         }
                     }

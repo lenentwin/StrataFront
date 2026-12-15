@@ -2,7 +2,7 @@
   "required": true,
   "package": "dev.stratafront.mixin",
   "plugin": "dev.stratafront.mixin.StratafrontMixinPlugin",
-  "compatibilityLevel": "JAVA_25",
+  "compatibilityLevel": "JAVA_21",
   "mixins": [
     "AbstractBoatMixin",
     "BlockPosHeightMixin",

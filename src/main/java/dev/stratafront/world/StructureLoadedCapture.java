@@ -215,7 +215,7 @@ final class StructureLoadedCapture {
 
     private record LoadedLevelChunk(ServerLevel level, LevelChunk loaded) implements Resident {
         @Override public Object identity() { return loaded; }
-        @Override public Chunk position() { return new Chunk(loaded.getPos().x(), loaded.getPos().z()); }
+        @Override public Chunk position() { return new Chunk(loaded.getPos().x, loaded.getPos().z); }
 
         @Override
         public ResidentStatus status() {
@@ -260,11 +260,11 @@ final class StructureLoadedCapture {
             var pos = new BlockPos(p.x(), p.y(), p.z());
             var block = loaded.getBlockState(pos);
             var fluid = loaded.getFluidState(pos);
-            var blockKey = block.typeHolder().unwrapKey();
+            var blockKey = block.getBlockHolder().unwrapKey();
             var fluidKey = BuiltInRegistries.FLUID.getResourceKey(fluid.getType());
             if (blockKey.isEmpty() || fluidKey.isEmpty()) return null;
-            return new RawCell(canonical(blockKey.get().identifier().toString(), block.getValues()),
-                canonical(fluidKey.get().identifier().toString(), fluid.getValues()));
+            return new RawCell(canonical(blockKey.get().identifier().toString(), block.getValues().entrySet().stream()),
+                canonical(fluidKey.get().identifier().toString(), fluid.getValues().entrySet().stream()));
         }
     }
 

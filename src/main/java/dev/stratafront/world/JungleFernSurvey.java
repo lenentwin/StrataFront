@@ -25,7 +25,7 @@ final class JungleFernSurvey {
         int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
         var grass = Blocks.SHORT_GRASS.defaultBlockState();
         var fern = Blocks.FERN.defaultBlockState();
-        if (grass.getLightDampening() != fern.getLightDampening()
+        if (grass.getLightBlock() != fern.getLightBlock()
             || grass.getLightEmission() != fern.getLightEmission()
             || grass.propagatesSkylightDown() != fern.propagatesSkylightDown()) return;
 
@@ -45,7 +45,7 @@ final class JungleFernSurvey {
                 var current = source.getBlockState(plant);
                 if (current != grass && current != fern) continue;
                 var ground = source.getBlockState(floor);
-                if (ground != Blocks.GRASS_BLOCK.defaultBlockState() || !ground.is(BlockTags.SUPPORTS_VEGETATION)
+                if (ground != Blocks.GRASS_BLOCK.defaultBlockState() || !ground.is(BlockTags.DIRT)
                     || !source.getBlockState(floor.below()).is(Blocks.DIRT)
                     || !source.getBlockState(plant.above()).is(Blocks.AIR)
                     || !grass.getCollisionShape(source, plant).isEmpty()

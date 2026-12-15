@@ -88,8 +88,8 @@ public final class GrownTrees {
             return false;
         }
 
-        BlockState trunkState = config.trunkProvider.getState(level, random, origin);
-        BlockState foliageState = config.foliageProvider.getState(level, random, origin);
+        BlockState trunkState = config.trunkProvider.getState(random, origin);
+        BlockState foliageState = config.foliageProvider.getState(random, origin);
         TreeShapes.Wood wood = detectWood(trunkState, foliageState);
         if (wood == null) return null;
 

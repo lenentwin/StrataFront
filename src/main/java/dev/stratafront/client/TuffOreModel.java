@@ -6,22 +6,23 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.model.loading.v1.PreparableModelLoadingPlugin;
-import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableQuadView;
-import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
-import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadTransform;
-import net.fabricmc.fabric.api.client.rendering.v1.SpriteSourceRegistry;
-import net.minecraft.client.renderer.block.BlockAndTintGetter;
-import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
-import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
-import net.minecraft.client.renderer.block.dispatch.SingleVariant;
+import net.fabricmc.fabric.api.client.rendering.v1.AtlasSourceRegistry;
+import net.fabricmc.fabric.api.renderer.v1.mesh.MutableQuadView;
+import net.fabricmc.fabric.api.renderer.v1.mesh.QuadEmitter;
+import net.fabricmc.fabric.api.renderer.v1.mesh.QuadTransform;
+import net.minecraft.client.renderer.block.model.BlockModelPart;
+import net.minecraft.client.renderer.block.model.BlockStateModel;
+import net.minecraft.client.renderer.block.model.SingleVariant;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
-import net.minecraft.client.resources.model.sprite.Material;
+import net.minecraft.client.resources.model.Material;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -40,7 +41,7 @@ final class TuffOreModel implements BlockStateModel {
     }
 
     static void register() {
-        SpriteSourceRegistry.register(TuffOreSprites.TYPE, TuffOreSprites.CODEC);
+        AtlasSourceRegistry.register(TuffOreSprites.TYPE, TuffOreSprites.CODEC);
         PreparableModelLoadingPlugin.<Map<Identifier, Identifier>>register(
                 (state, executor) -> CompletableFuture.supplyAsync(
                         () -> TuffOreSprites.candidates(state.resourceManager()), executor),
@@ -49,11 +50,12 @@ final class TuffOreModel implements BlockStateModel {
                     Identifier block = BuiltInRegistries.BLOCK.getKey(bake.state().getBlock());
                     Identifier skin = skins.get(block);
                     if (skin == null) return model;
-                    var base = model.particleMaterial();
-                    if (base.forceTranslucent() || !ordinaryCube(model, block, base.sprite())) return model;
-                    var material = bake.baker().materials().get(new Material(skin), skin::toString);
-                    if (material == null || !supported(material.sprite(), skin)) return model;
-                    return new TuffOreModel(model, base.sprite(), material.sprite());
+                    TextureAtlasSprite base = model.particleIcon();
+                    if (!ordinaryCube(model, block, base)) return model;
+                    TextureAtlasSprite sprite = bake.baker().sprites()
+                            .get(new Material(TextureAtlas.LOCATION_BLOCKS, skin), skin::toString);
+                    if (!supported(sprite, skin)) return model;
+                    return new TuffOreModel(model, base, sprite);
                 }));
     }
 
@@ -65,15 +67,14 @@ final class TuffOreModel implements BlockStateModel {
 
     private static boolean ordinaryCube(BlockStateModel model, Identifier block, TextureAtlasSprite sprite) {
         if (!supported(sprite, Identifier.withDefaultNamespace("block/" + block.getPath()))) return false;
-        var parts = new ArrayList<BlockStateModelPart>(1);
+        var parts = new ArrayList<BlockModelPart>(1);
         model.collectParts(RandomSource.create(0L), parts);
         if (parts.size() != 1 || !parts.getFirst().getQuads(null).isEmpty()) return false;
         for (Direction side : SIDES) {
             var quads = parts.getFirst().getQuads(side);
             if (quads.size() != 1) return false;
             var face = quads.getFirst();
-            if (face.direction() != side || face.materialInfo().sprite() != sprite
-                    || face.materialInfo().isTinted()) return false;
+            if (face.direction() != side || face.sprite() != sprite || face.isTinted()) return false;
             int vertices = 0;
             for (int i = 0; i < 4; i++) {
                 var p = face.position(i);
@@ -90,11 +91,11 @@ final class TuffOreModel implements BlockStateModel {
 
     private static boolean unit(float v) { return v == 0 || v == 1; }
 
-    @Override public void collectParts(RandomSource random, List<BlockStateModelPart> parts) {
+    @Override public void collectParts(RandomSource random, List<BlockModelPart> parts) {
         original.collectParts(random, parts);
     }
-    @Override public Material.Baked particleMaterial() { return original.particleMaterial(); }
-    @Override public int materialFlags() { return original.materialFlags(); }
+
+    @Override public TextureAtlasSprite particleIcon() { return original.particleIcon(); }
 
     // No geometry cache key: the result depends on neighbors, not merely the state.
     @Override public void emitQuads(QuadEmitter emitter, BlockAndTintGetter view, BlockPos pos, BlockState state,

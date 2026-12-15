@@ -2,7 +2,7 @@ package dev.stratafront.client;
 
 import java.util.Locale;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
 /** Display-only ruler insert. All profile sampling and layout happen on a new map or new endpoints. */
@@ -49,7 +49,7 @@ final class AtlasProfileOverlay {
         return value > 0 ? "+" + value : Integer.toString(value);
     }
 
-    void draw(GuiGraphicsExtractor graphics, Font font, int x, int y) {
+    void draw(GuiGraphics graphics, Font font, int x, int y) {
         int start = x + 5, end = start + strip.left.top.length;
         graphics.fill(x, y, end + 5, y + AtlasProfileStrip.HEIGHT, 0xee152326);
         graphics.fill(start, y + 23, end, y + 24, 0xff344747);
@@ -58,25 +58,25 @@ final class AtlasProfileOverlay {
         int need = secondary == null ? next : next + 13 + font.width(secondary) + 8;
         if (need > right) {
             Component title = summary(font, end - start);
-            graphics.text(font, font.plainSubstrByWidth(title.getString(), end - start), start, y + 3, PAPER, false);
+            graphics.drawString(font, font.plainSubstrByWidth(title.getString(), end - start), start, y + 3, PAPER, false);
         } else {
             key(graphics, font, start, y + 3, false, peak);
             if (secondary != null) key(graphics, font, next, y + 3, true, secondary);
-            else if (next + font.width(ascent) + 8 <= right) graphics.text(font, ascent, next, y + 3, MUTE, false);
-            graphics.text(font, step, right, y + 3, PAPER, false);
+            else if (next + font.width(ascent) + 8 <= right) graphics.drawString(font, ascent, next, y + 3, MUTE, false);
+            graphics.drawString(font, step, right, y + 3, PAPER, false);
         }
         drawTrace(graphics, start, y, strip.left, false);
         if (strip.right != null) drawTrace(graphics, start, y, strip.right, true);
     }
 
-    private static void key(GuiGraphicsExtractor g, Font font, int x, int y, boolean dashed, Component text) {
+    private static void key(GuiGraphics g, Font font, int x, int y, boolean dashed, Component text) {
         int color = dashed ? B : A;
         g.fill(x, y + 4, x + (dashed ? 4 : 10), y + 5, color);
         if (dashed) g.fill(x + 6, y + 4, x + 10, y + 5, color);
-        g.text(font, text, x + 13, y, color, false);
+        g.drawString(font, text, x + 13, y, color, false);
     }
 
-    private static void drawTrace(GuiGraphicsExtractor g, int x, int y, AtlasProfileStrip.Trace trace, boolean dashed) {
+    private static void drawTrace(GuiGraphics g, int x, int y, AtlasProfileStrip.Trace trace, boolean dashed) {
         int width = trace.top.length;
         for (int i = 0; i < width;) {
             if (dashed && i % 6 >= 4 && i != width - 1) { i++; continue; }

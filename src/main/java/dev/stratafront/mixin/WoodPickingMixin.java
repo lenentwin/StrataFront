@@ -14,8 +14,8 @@ import org.spongepowered.asm.mixin.injection.At;
 
 @Mixin(BlockGetter.class)
 public interface WoodPickingMixin {
-    // Targets BlockGetter.clip's per-cell visitor lambda in Minecraft 26.3.
-    @ModifyReturnValue(method = "lambda$clip$0", at = @At("RETURN"))
+    // Targets BlockGetter.clip's per-cell visitor lambda (Intermediary method_17743 on 1.21.x).
+    @ModifyReturnValue(method = "method_17743", at = @At("RETURN"), remap = false)
     private BlockHitResult stratafront$pickWoodOverhang(BlockHitResult hit, ClipContext context, BlockPos cell) {
         BlockGetter getter = (BlockGetter) this;
         if (!(getter instanceof Level level)) return hit;

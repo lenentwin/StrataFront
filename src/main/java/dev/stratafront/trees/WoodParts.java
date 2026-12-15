@@ -3,7 +3,7 @@ package dev.stratafront.trees;
 import dev.stratafront.Stratafront;
 import java.util.ArrayList;
 import java.util.List;
-import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
+import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.fabricmc.fabric.api.registry.FlammableBlockRegistry;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
@@ -58,7 +58,7 @@ public final class WoodParts {
     private WoodParts() { }
 
     public static void initialize() {
-        CreativeModeTabEvents.modifyOutputEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
+        ItemGroupEvents.modifyEntriesEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
             Identifier.withDefaultNamespace("building_blocks"))).register(output -> ITEMS.forEach(output::accept));
         SizedWoodParts.initialize();
     }

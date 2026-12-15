@@ -10,7 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.atomic.AtomicLong;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
@@ -482,12 +482,12 @@ public final class FieldAtlasScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         graphics.fill(0, 0, width, height, INK);
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
+    public void render(GuiGraphics g, int mx, int my, float delta) {
         if (closed || !session.valid(minecraft)) {
             g.fill(0, 0, width, height, INK);
             return;
@@ -536,7 +536,7 @@ public final class FieldAtlasScreen extends Screen {
         int playerRight = removeViaButton.visible ? removeViaButton.getX() : viaButton.visible ? viaButton.getX() : right;
         text(g, label("player", player.getBlockX(), player.getBlockY(), player.getBlockZ()),
             LEFT + 2, bottom + 33, playerRight - LEFT - 4, SUN);
-        super.extractRenderState(g, mx, my, delta);
+        super.render(g, mx, my, delta);
         profileInLastFrame = profile != null;
     }
 
@@ -586,25 +586,25 @@ public final class FieldAtlasScreen extends Screen {
             : label("profile_narration", profile.startY(), profile.finishY(), profile.minY(), profile.maxY());
     }
 
-    private void drawRouteProfile(GuiGraphicsExtractor g, FieldRouteProfile profile, int right, int bottom) {
+    private void drawRouteProfile(GuiGraphics g, FieldRouteProfile profile, int right, int bottom) {
         int textWidth = right - LEFT - 20;
         text(g, label("profile_title"), LEFT + 10, TOP + 10, textWidth, PAPER);
         text(g, label("profile_metrics", Math.round(profile.distance() * 10) / 10.0,
                 profile.totalAscent(), profile.totalDescent(), profile.maxGradePercent()),
             LEFT + 10, TOP + 23, textWidth, MUTE);
         int third = textWidth / 3;
-        g.text(font, "A  Y " + profile.startY(), LEFT + 10, TOP + 36, PAPER, false);
+        g.drawString(font, "A  Y " + profile.startY(), LEFT + 10, TOP + 36, PAPER, false);
         if (profile.hasVia())
-            g.text(font, "C  Y " + profile.viaY(), LEFT + 10 + third, TOP + 36, PAPER, false);
-        g.text(font, "B  Y " + profile.finishY(), LEFT + 10 + 2 * third, TOP + 36, PAPER, false);
+            g.drawString(font, "C  Y " + profile.viaY(), LEFT + 10 + third, TOP + 36, PAPER, false);
+        g.drawString(font, "B  Y " + profile.finishY(), LEFT + 10 + 2 * third, TOP + 36, PAPER, false);
 
         int left = LEFT + 36, edge = right - 16, top = TOP + 52, base = bottom - 27;
         g.fill(left, top, edge + 1, top + 1, EDGE);
         g.fill(left, base, edge + 1, base + 1, EDGE);
         String high = Integer.toString(profile.maxY()), low = Integer.toString(profile.minY());
-        g.text(font, high, left - font.width(high) - 5, profile.y(profile.maxY(), top, base) - 4, MUTE, false);
+        g.drawString(font, high, left - font.width(high) - 5, profile.y(profile.maxY(), top, base) - 4, MUTE, false);
         if (profile.minY() != profile.maxY())
-            g.text(font, low, left - font.width(low) - 5, base - 4, MUTE, false);
+            g.drawString(font, low, left - font.width(low) - 5, base - 4, MUTE, false);
 
         // Draw every verified support; even steps sharing one display X retain their extrema.
         var points = profile.samples();
@@ -622,16 +622,16 @@ public final class FieldAtlasScreen extends Screen {
         if (profile.hasVia()) routeProfilePin(g, profile, profile.viaIndex(), "C", left, edge, top, base, 15);
     }
 
-    private void routeProfilePin(GuiGraphicsExtractor g, FieldRouteProfile profile, int i, String title,
+    private void routeProfilePin(GuiGraphics g, FieldRouteProfile profile, int i, String title,
                                  int left, int edge, int top, int base, int labelGap) {
         var point = profile.samples().get(i);
         int x = profile.x(point, left, edge), y = profile.y(point.y(), top, base);
         g.fill(x, base + 1, x + 1, base + labelGap - 1, EDGE);
         g.fill(x - 1, y - 1, x + 2, y + 2, SUN);
-        g.text(font, title, x - font.width(title) / 2, base + labelGap, PAPER, false);
+        g.drawString(font, title, x - font.width(title) / 2, base + labelGap, PAPER, false);
     }
 
-    private void describePath(GuiGraphicsExtractor g, int bottom, FieldRouteProfile profile) {
+    private void describePath(GuiGraphics g, int bottom, FieldRouteProfile profile) {
         var route = currentPath();
         Component status = notice != null ? label(notice)
             : choosingVia ? label("via_pick")
@@ -655,7 +655,7 @@ public final class FieldAtlasScreen extends Screen {
         text(g, hint, LEFT + 2, bottom + 16, hintWidth, MUTE);
     }
 
-    private void drawPath(GuiGraphicsExtractor g) {
+    private void drawPath(GuiGraphics g) {
         var route = currentPath();
         if (route != null && route.status() == FieldPath.Status.FOUND && notice == null) {
             var steps = route.steps();
@@ -697,7 +697,7 @@ public final class FieldAtlasScreen extends Screen {
         return Component.literal(String.join(" · ", flags));
     }
 
-    private void describeLine(GuiGraphicsExtractor g, int bottom) {
+    private void describeLine(GuiGraphics g, int bottom) {
         var line = currentLine();
         Component status = notice != null ? label(notice)
             : lineA == null ? label("line_start") : lineB == null ? label("line_end", lineA.x(), lineA.z())
@@ -708,7 +708,7 @@ public final class FieldAtlasScreen extends Screen {
         text(g, hint, LEFT + 2, bottom + 16, width - 16, MUTE);
     }
 
-    private void drawLine(GuiGraphicsExtractor g) {
+    private void drawLine(GuiGraphics g) {
         int ax = LEFT + view.mapX(lineA.x()), az = TOP + view.mapZ(lineA.z());
         if (lineB != null) {
             int bx = LEFT + view.mapX(lineB.x()), bz = TOP + view.mapZ(lineB.z());
@@ -738,7 +738,7 @@ public final class FieldAtlasScreen extends Screen {
         pin(g, ax, az, "A");
     }
 
-    private void pin(GuiGraphicsExtractor g, int x, int y, String name) {
+    private void pin(GuiGraphics g, int x, int y, String name) {
         g.fill(x - 2, y - 2, x + 3, y + 3, INK);
         g.fill(x - 1, y - 1, x + 2, y + 2, SUN);
         int px = Math.clamp(x, LEFT + 6, LEFT + Math.max(6, view.width() - 6));
@@ -748,19 +748,19 @@ public final class FieldAtlasScreen extends Screen {
                 && (nearPin(x, y, lineA) || nearPin(x, y, lineB))) below = true;
         int py = below ? y + 10 : y - 10;
         g.fill(px - 6, py - 6, px + 6, py + 6, INK);
-        g.text(font, name, px - 3, py - 4, SUN, false);
+        g.drawString(font, name, px - 3, py - 4, SUN, false);
     }
 
     private boolean nearPin(int x, int y, FieldLine.Point p) {
         return p != null && Math.abs(LEFT + view.mapX(p.x()) - x) < 14 && Math.abs(TOP + view.mapZ(p.z()) - y) < 14;
     }
 
-    private void describeBlock(GuiGraphicsExtractor g, int mx, int my, int right, int bottom) {
+    private void describeBlock(GuiGraphics g, int mx, int my, int right, int bottom) {
         var hit = snapshot == null ? null : snapshot.pick(view, mx - LEFT, my - TOP);
         var top = hit == null ? null : hit.top();
         String pos = hit == null ? "" : "X " + hit.x() + "   Z " + hit.z();
         int posX = right - font.width(pos) - 2;
-        g.text(font, pos, posX, bottom + 5, MUTE, false);
+        g.drawString(font, pos, posX, bottom + 5, MUTE, false);
         Component name = top != null ? Component.translatable(top.translation())
             : label(hit != null || snapshot == null || snapshot.empty() ? "unknown" : "inspect");
         text(g, name, LEFT + 2, bottom + 5, posX - LEFT - 8, PAPER);
@@ -772,7 +772,7 @@ public final class FieldAtlasScreen extends Screen {
         text(g, detail, LEFT + 2, bottom + 16, width - 16, MUTE);
     }
 
-    private void drawObservedLandmarks(GuiGraphicsExtractor g, FieldBlocks blocks) {
+    private void drawObservedLandmarks(GuiGraphics g, FieldBlocks blocks) {
         var marks = blocks.observedLandmarks();
         for (int i = 0; i < marks.size(); i++) {
             var mark = marks.get(i);
@@ -785,7 +785,7 @@ public final class FieldAtlasScreen extends Screen {
         }
     }
 
-    private void describeForecast(GuiGraphicsExtractor g, int mx, int my, int right, int bottom) {
+    private void describeForecast(GuiGraphics g, int mx, int my, int right, int bottom) {
         var hit = view.pick(raster, mx - LEFT, my - TOP);
         boolean ready = raster != null && view.sampleView().equals(raster.view());
         if (failed || !ready || hit == null) {
@@ -797,7 +797,7 @@ public final class FieldAtlasScreen extends Screen {
             int y = bottom + 5;
             String pos = "X " + hit.blockX() + "   Z " + hit.blockZ();
             int posX = right - font.width(pos) - 2;
-            g.text(font, pos, posX, y, MUTE, false);
+            g.drawString(font, pos, posX, y, MUTE, false);
             text(g, Component.translatable(hit.biome().translationKey()), LEFT + 2, y, posX - LEFT - 8, PAPER);
             Component ground = label("ground", c.height());
             if (c.waterLevel() > c.height()) ground = ground.copy().append("    ").append(label("water", c.waterLevel()));
@@ -805,7 +805,7 @@ public final class FieldAtlasScreen extends Screen {
         }
     }
 
-    private void drawForecast(GuiGraphicsExtractor g) {
+    private void drawForecast(GuiGraphics g) {
         var old = raster.view();
         double scale = view.width() / view.span();
         int w = Math.max(1, (int) Math.round(old.span() * scale));
@@ -821,7 +821,7 @@ public final class FieldAtlasScreen extends Screen {
         g.blit(RenderPipelines.GUI_TEXTURED, MAP, x, y, 0, 0, w, h, old.width(), old.height(), old.width(), old.height());
     }
 
-    private void drawPlayer(GuiGraphicsExtractor g, int x, int z) {
+    private void drawPlayer(GuiGraphics g, int x, int z) {
         for (int dy = -6; dy <= 6; dy++) {
             int r = 6 - Math.abs(dy);
             g.fill(x - r, z + dy, x + r + 1, z + dy + 1, INK);
@@ -830,22 +830,22 @@ public final class FieldAtlasScreen extends Screen {
         g.fill(x - 1, z - 1, x + 2, z + 2, INK);
     }
 
-    private void drawCompassAndScale(GuiGraphicsExtractor g, int bottom) {
+    private void drawCompassAndScale(GuiGraphics g, int bottom) {
         g.fill(LEFT + 4, TOP + 4, LEFT + 21, TOP + 21, TINT);
-        g.text(font, "N", LEFT + 10, TOP + 9, PAPER, false);
+        g.drawString(font, "N", LEFT + 10, TOP + 9, PAPER, false);
         int blocks = Integer.highestOneBit(Math.max(1, (int) (view.span() / view.width() * 76)));
         int pixels = Math.max(1, (int) Math.round(blocks * view.width() / view.span()));
         String legend = label("scale", blocks).getString();
         int x = LEFT + 9, y = bottom - 9;
         g.fill(x - 5, y - 10, x + Math.max(pixels, font.width(legend)) + 5, y + 6, TINT);
-        g.text(font, legend, x, y - 9, PAPER, false);
+        g.drawString(font, legend, x, y - 9, PAPER, false);
         g.fill(x, y + 1, x + pixels, y + 2, PAPER);
         g.fill(x, y - 1, x + 1, y + 2, PAPER);
         g.fill(x + pixels - 1, y - 1, x + pixels, y + 2, PAPER);
     }
 
-    private void text(GuiGraphicsExtractor g, Component text, int x, int y, int w, int color) {
-        g.text(font, font.plainSubstrByWidth(text.getString(), Math.max(0, w)), x, y, color, false);
+    private void text(GuiGraphics g, Component text, int x, int y, int w, int color) {
+        g.drawString(font, font.plainSubstrByWidth(text.getString(), Math.max(0, w)), x, y, color, false);
     }
 
     @Override

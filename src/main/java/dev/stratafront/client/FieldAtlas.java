@@ -6,7 +6,7 @@ import dev.stratafront.terrain.WorldBounds;
 import dev.stratafront.world.StrataGenerator;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -23,17 +23,17 @@ final class FieldAtlas {
     private FieldAtlas() {}
 
     static void register() {
-        open = KeyMappingHelper.registerKeyMapping(
+        open = KeyBindingHelper.registerKeyBinding(
             new KeyMapping("key.stratafront_wgo.field_atlas", InputConstants.KEY_M, KeyMapping.Category.GAMEPLAY));
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level == level && mc.screen instanceof FieldAtlasScreen atlas)
-                atlas.loaded(chunk.getPos().x(), chunk.getPos().z());
+                atlas.loaded(chunk.getPos().x, chunk.getPos().z);
         });
         ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level == level && mc.screen instanceof FieldAtlasScreen atlas)
-                atlas.unloaded(chunk.getPos().x(), chunk.getPos().z());
+                atlas.unloaded(chunk.getPos().x, chunk.getPos().z);
         });
     }
 
@@ -46,7 +46,7 @@ final class FieldAtlas {
         // Yield rather than stealing another map's binding. Users can rebind either in Controls.
         for (KeyMapping other : mc.options.keyMappings) {
             if (other != open && open.same(other)) {
-                mc.player.sendOverlayMessage(label("conflict"));
+                mc.player.displayClientMessage(label("conflict"), true);
                 return;
             }
         }
@@ -54,7 +54,7 @@ final class FieldAtlas {
         IntegratedServer server = mc.getSingleplayerServer();
         var session = new Session(server, mc.level, mc.player);
         if (!session.valid(mc)) {
-            mc.player.sendOverlayMessage(label("local_only"));
+            mc.player.displayClientMessage(label("local_only"), true);
             return;
         }
         opening = session;
@@ -66,7 +66,7 @@ final class FieldAtlas {
                 if (opening != session) return;
                 opening = null;
                 if (mc.screen != null || !session.valid(mc)) return;
-                if (result == null) mc.player.sendOverlayMessage(label("local_only"));
+                if (result == null) mc.player.displayClientMessage(label("local_only"), true);
                 else mc.setScreen(new FieldAtlasScreen(session, result));
             });
         });

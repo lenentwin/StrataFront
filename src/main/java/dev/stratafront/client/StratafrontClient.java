@@ -5,8 +5,8 @@ import com.mojang.blaze3d.platform.Window;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import java.io.File;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.ChatFormatting;
@@ -15,7 +15,9 @@ import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.PanoramicScreenshotParameters;
 import net.minecraft.network.chat.Component;
+import org.joml.Vector3f;
 
 /**
  * Client-side utilities for StrataFront, including a Sodium/Iris-safe tick-paced
@@ -56,11 +58,11 @@ public final class StratafrontClient implements ClientModInitializer {
         // FieldAtlas (клавиша M / построение маршрута) временно отключён.
         TuffOreModel.register();
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
-            dispatcher.register(ClientCommands.literal("sfpanorama")
+            dispatcher.register(ClientCommandManager.literal("sfpanorama")
                 .executes(ctx -> startPanorama(ctx.getSource(), DEFAULT_WARMUP_TICKS))
-                .then(ClientCommands.argument("warmupTicks", IntegerArgumentType.integer(2, 40))
+                .then(ClientCommandManager.argument("warmupTicks", IntegerArgumentType.integer(2, 40))
                     .executes(ctx -> startPanorama(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "warmupTicks")))));
-            dispatcher.register(ClientCommands.literal("stratafront_panorama")
+            dispatcher.register(ClientCommandManager.literal("stratafront_panorama")
                 .executes(ctx -> startPanorama(ctx.getSource(), DEFAULT_WARMUP_TICKS)));
         });
 
@@ -137,21 +139,20 @@ public final class StratafrontClient implements ClientModInitializer {
 
         try {
             gameRenderer.setRenderBlockOutline(false);
-            camera.enablePanoramicMode();
+            gameRenderer.setPanoramicScreenshotParameters(new PanoramicScreenshotParameters(new Vector3f(0f, 0f, -1f)));
             window.setWidth(CAPTURE_RENDER_SIZE);
             window.setHeight(CAPTURE_RENDER_SIZE);
             target.resize(CAPTURE_RENDER_SIZE, CAPTURE_RENDER_SIZE);
 
             // Render two passes at the square capture resolution so Iris shader FBOs resize & settle cleanly
             for (int pass = 0; pass < 2; pass++) {
-                gameRenderer.update(DeltaTracker.ONE, true);
-                gameRenderer.extract(DeltaTracker.ONE, true);
+                gameRenderer.updateCamera(DeltaTracker.ONE);
                 gameRenderer.renderLevel(DeltaTracker.ONE);
             }
 
             Screenshot.grab(mc.gameDirectory, "panorama_" + face + ".png", target, CAPTURE_DOWNSCALE, msg -> {});
         } finally {
-            camera.disablePanoramicMode();
+            gameRenderer.setPanoramicScreenshotParameters(null);
             gameRenderer.setRenderBlockOutline(true);
             window.setWidth(origW);
             window.setHeight(origH);

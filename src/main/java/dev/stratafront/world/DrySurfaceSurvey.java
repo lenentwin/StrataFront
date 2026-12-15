@@ -37,7 +37,7 @@ public final class DrySurfaceSurvey {
             || chunk.isUpgrading() || chunk.isOldNoiseGeneration() || !chunk.isLightCorrect()
             || containsStructure(chunk) || !containsTarget(chunk, desert, jungle || ferns)) return;
 
-        int cx = chunk.getPos().x(), cz = chunk.getPos().z();
+        int cx = chunk.getPos().x, cz = chunk.getPos().z;
         var around = new ChunkAccess[9];
         var protectedAreas = new ArrayList<BoundingBox>();
         for (int dz = -1; dz <= 1; dz++) {
@@ -156,7 +156,7 @@ public final class DrySurfaceSurvey {
     static Proposal inspect(ChunkAccess chunk, List<BoundingBox> boxes, DryHollows field,
                             int x, int z, TerrainEngine.Column column) {
         int y = column.height();
-        if ((x >> 4) != chunk.getPos().x() || (z >> 4) != chunk.getPos().z()
+        if ((x >> 4) != chunk.getPos().x || (z >> 4) != chunk.getPos().z
             || y <= chunk.getMinY() || y + 2 >= chunk.getMaxY()) return null;
         DryHollows.Mark mark = field.weathered(x, z, field.sample(x, z, column));
         if (mark == DryHollows.Mark.KEEP || protectedFootprint(boxes, x, z)

@@ -21,7 +21,7 @@ import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Checkbox;
@@ -563,14 +563,14 @@ public final class AtlasScreen extends Screen {
         rebuildWidgets();
     }
 
-    private void drawNavigation(GuiGraphicsExtractor graphics) {
+    private void drawNavigation(GuiGraphics graphics) {
         var dialog = AtlasNavigation.dialog(width, height);
         int x = dialog.left(), y = dialog.y(), w = dialog.contentWidth();
         graphics.fill(dialog.x(), y, dialog.x() + dialog.width(), y + dialog.height(), PANEL);
         graphics.fill(dialog.x(), y, dialog.x() + dialog.width(), y + 2, ACCENT);
         drawClipped(graphics, label("navigate_title"), x, y + 11, w, PAPER);
         drawClipped(graphics, label("navigate_note"), x, y + 26, w, MUTE);
-        graphics.text(font, "X Z     /     X Y Z     /     /tp @s X Y Z", x, y + 41, ACCENT, false);
+        graphics.drawString(font, "X Z     /     X Y Z     /     /tp @s X Y Z", x, y + 41, ACCENT, false);
         var limits = AtlasNavigation.limits(span, mapWidth, mapHeight);
         Component status;
         int color;
@@ -1656,20 +1656,20 @@ public final class AtlasScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         graphics.fill(0, 0, width, height, BACK);
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         if (section != null) {
             section.draw(graphics, font, AtlasSectionPanel.layout(width, height), mouseX, mouseY);
-            super.extractRenderState(graphics, mouseX, mouseY, delta);
+            super.render(graphics, mouseX, mouseY, delta);
             return;
         }
         if (navigationOpen) {
             drawNavigation(graphics);
-            super.extractRenderState(graphics, mouseX, mouseY, delta);
+            super.render(graphics, mouseX, mouseY, delta);
             return;
         }
         if (presetChooser) {
@@ -1690,15 +1690,15 @@ public final class AtlasScreen extends Screen {
                 graphics.fill(x + 12, boxTop, x + w - 12, boxTop + 2, accent);
                 graphics.fill(x + 12, boxBot - 1, x + w - 12, boxBot, 0xff8a4b38);
                 Component warnTitle = label("warning_gigaphilia_title");
-                graphics.text(font, warnTitle, x + 12, 12, accent, false);
+                graphics.drawString(font, warnTitle, x + 12, 12, accent, false);
                 drawClipped(graphics, warnTitle, x + 20, boxTop + 11, w - 40, accent);
                 int ly = boxTop + 28;
                 for (String line : lines) {
                     if (ly + font.lineHeight > maxTextY) break;
-                    graphics.text(font, line, x + 24, ly, PAPER, false);
+                    graphics.drawString(font, line, x + 24, ly, PAPER, false);
                     ly += lineStep;
                 }
-                super.extractRenderState(graphics, mouseX, mouseY, delta);
+                super.render(graphics, mouseX, mouseY, delta);
                 return;
             }
             if (pendingDeletePreset != null) {
@@ -1714,15 +1714,15 @@ public final class AtlasScreen extends Screen {
                 graphics.fill(x + 12, boxTop, x + w - 12, boxTop + 2, 0xffff9696);
                 graphics.fill(x + 12, boxBot - 1, x + w - 12, boxBot, 0xff8a4b38);
                 Component delTitle = label("preset_delete_title");
-                graphics.text(font, delTitle, x + 12, 12, 0xffff9696, false);
+                graphics.drawString(font, delTitle, x + 12, 12, 0xffff9696, false);
                 drawClipped(graphics, delTitle, x + 20, boxTop + 11, w - 40, 0xffff9696);
                 int ly = boxTop + 28;
                 for (String line : lines) {
                     if (ly + font.lineHeight > maxTextY) break;
-                    graphics.text(font, line, x + 24, ly, PAPER, false);
+                    graphics.drawString(font, line, x + 24, ly, PAPER, false);
                     ly += lineStep;
                 }
-                super.extractRenderState(graphics, mouseX, mouseY, delta);
+                super.render(graphics, mouseX, mouseY, delta);
                 return;
             }
             int titleWidth = historyButton == null ? w - 24 : Math.max(0, historyButton.getX() - x - 20);
@@ -1730,19 +1730,19 @@ public final class AtlasScreen extends Screen {
                 x + 12, 12, titleWidth, invalid.isEmpty() ? PAPER : 0xffffa2a3);
             if (customPresetTab) {
                 if (customPresets.isEmpty() && !libraryReadFailed) {
-                    graphics.text(font, label("preset_empty"), x + 12, 112, MUTE, false);
+                    graphics.drawString(font, label("preset_empty"), x + 12, 112, MUTE, false);
                 }
                 int lastCustomPage = Math.max(0, (customPresets.size() - 1) / customPresetPageSize());
                 if (lastCustomPage > 0) {
                     String page = (presetPage + 1) + " / " + (lastCustomPage + 1);
-                    graphics.text(font, page, width / 2 - font.width(page) / 2, height - 49, MUTE, false);
+                    graphics.drawString(font, page, width / 2 - font.width(page) / 2, height - 49, MUTE, false);
                 }
                 drawClipped(graphics, presetStatus, x + 12, lastCustomPage > 0 ? height - 69 : height - 47, w - 24, ACCENT);
             } else {
                 int lastBuiltinPage = builtinPresetLastPage();
                 if (lastBuiltinPage > 0) {
                     String page = (presetPage + 1) + " / " + (lastBuiltinPage + 1);
-                    graphics.text(font, page, width / 2 - font.width(page) / 2, height - 49, MUTE, false);
+                    graphics.drawString(font, page, width / 2 - font.width(page) / 2, height - 49, MUTE, false);
                 }
                 boolean showCard = lastBuiltinPage > 0 ? height >= 290 : height >= 265;
                 if (showCard) {
@@ -1763,18 +1763,18 @@ public final class AtlasScreen extends Screen {
                     int ly = cardTop + 21;
                     for (String line : wrapLines(desc, w - 40)) {
                         if (ly + font.lineHeight > cardBot - 4) break;
-                        graphics.text(font, line, x + 20, ly, MUTE, false);
+                        graphics.drawString(font, line, x + 20, ly, MUTE, false);
                         ly += font.lineHeight + 2;
                     }
                 }
             }
-            super.extractRenderState(graphics, mouseX, mouseY, delta);
+            super.render(graphics, mouseX, mouseY, delta);
             return;
         }
         graphics.fill(MARGIN, 24, width - MARGIN, 25, EDGE);
-        if (sectionButton == null) graphics.text(font, getTitle(), MARGIN, 10, PAPER, false);
+        if (sectionButton == null) graphics.drawString(font, getTitle(), MARGIN, 10, PAPER, false);
         Component seedText = seedLabel();
-        graphics.text(font, seedText, width - MARGIN - font.width(seedText), 10, MUTE, false);
+        graphics.drawString(font, seedText, width - MARGIN - font.width(seedText), 10, MUTE, false);
 
         graphics.fill(MARGIN - 1, MAP_TOP - 1, MARGIN + mapWidth + 1, MAP_TOP + mapHeight + 1, EDGE);
         graphics.fill(MARGIN, MAP_TOP, MARGIN + mapWidth, MAP_TOP + mapHeight, PANEL);
@@ -1879,34 +1879,34 @@ public final class AtlasScreen extends Screen {
                 drawClipped(graphics, label("compare_identical"), panelX + 6, biomeRowY + 26, panelWidth - 12, MUTE);
             } else if (compareDiffPages > 1) {
                 String page = (compareDiffPage + 1) + " / " + compareDiffPages;
-                graphics.text(font, page, panelX + (panelWidth - font.width(page)) / 2, pagerY + 6, MUTE, false);
+                graphics.drawString(font, page, panelX + (panelWidth - font.width(page)) / 2, pagerY + 6, MUTE, false);
             }
         } else if (searching) {
             if (searchMatches.isEmpty()) {
                 drawClipped(graphics, label("search_no_results"), panelX + 6, biomeRowY + 4, panelWidth - 12, MUTE);
             } else if (searchPages > 1) {
                 String page = (searchPage + 1) + " / " + searchPages;
-                graphics.text(font, page, panelX + (panelWidth - font.width(page)) / 2, pagerY + 6, MUTE, false);
+                graphics.drawString(font, page, panelX + (panelWidth - font.width(page)) / 2, pagerY + 6, MUTE, false);
             }
         } else {
             if (tab == AtlasParameter.Tab.BIOMES) {
                 int nameWidth = panelWidth - 60;
                 String text = font.plainSubstrByWidth(biomeName(selected).getString(), nameWidth);
-                graphics.text(font, text, panelX + (panelWidth - font.width(text)) / 2, biomeRowY + 6, ACCENT, false);
+                graphics.drawString(font, text, panelX + (panelWidth - font.width(text)) / 2, biomeRowY + 6, ACCENT, false);
             }
             if (settingPages > 1) {
                 String page = (settingPage + 1) + " / " + settingPages;
-                graphics.text(font, page, panelX + (panelWidth - font.width(page)) / 2, pagerY + 6, MUTE, false);
+                graphics.drawString(font, page, panelX + (panelWidth - font.width(page)) / 2, pagerY + 6, MUTE, false);
             }
         }
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.render(graphics, mouseX, mouseY, delta);
     }
 
-    private void mapOverlay(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+    private void mapOverlay(GuiGraphics graphics, int mouseX, int mouseY) {
         int right = MARGIN + mapWidth;
         int bottom = MAP_TOP + mapHeight;
         graphics.fill(right - 19, MAP_TOP + 5, right - 4, MAP_TOP + 23, 0xbc152326);
-        graphics.text(font, "N", right - 14, MAP_TOP + 7, PAPER, false);
+        graphics.drawString(font, "N", right - 14, MAP_TOP + 7, PAPER, false);
         graphics.fill(right - 12, MAP_TOP + 15, right - 11, MAP_TOP + 20, PAPER);
 
         // Draw pinned custom spawn marker on 2D map layers
@@ -1960,7 +1960,7 @@ public final class AtlasScreen extends Screen {
             Component widthLabel = Component.translatable("stratafront_wgo.editor.width", (int) span);
             int edge = profileY > mapHeight / 2 ? MAP_TOP + profileY : bottom;
             graphics.fill(MARGIN + 5, edge - 17, MARGIN + 13 + font.width(widthLabel), edge - 4, 0xbc152326);
-            graphics.text(font, widthLabel, MARGIN + 9, edge - 14, PAPER, false);
+            graphics.drawString(font, widthLabel, MARGIN + 9, edge - 14, PAPER, false);
             return;
         }
 
@@ -2024,7 +2024,7 @@ public final class AtlasScreen extends Screen {
         graphics.fill(mouseX, mouseY - 1, mouseX + 1, mouseY + 2, 0xccffffff);
     }
 
-    private void drawNavigationMarker(GuiGraphicsExtractor graphics) {
+    private void drawNavigationMarker(GuiGraphics graphics) {
         var pin = AtlasNavigation.marker(navigationTarget, rendered, compareReady() ? compareRendered : null,
             compareSplit, mapWidth, mapHeight);
         if (pin == null) {
@@ -2056,7 +2056,7 @@ public final class AtlasScreen extends Screen {
         graphics.disableScissor();
     }
 
-    private void drawCompareDivider(GuiGraphicsExtractor graphics, int splitX, int mouseX, int mouseY) {
+    private void drawCompareDivider(GuiGraphics graphics, int splitX, int mouseX, int mouseY) {
         int bottom = MAP_TOP + mapHeight;
         boolean hovered = dividerDrag || (insideMap(mouseX, mouseY) && Math.abs(mouseX - splitX) <= AtlasCompare.DIVIDER_GRAB_HALF_WIDTH);
         int lineColor = hovered ? 0xffffd54f : PAPER;
@@ -2072,10 +2072,10 @@ public final class AtlasScreen extends Screen {
         graphics.fill(lx, midY - hh, rx, midY - hh + 1, lineColor);
         graphics.fill(lx, midY + hh, rx, midY + hh + 1, lineColor);
         String arrows = "◀▶";
-        graphics.text(font, arrows, splitX - font.width(arrows) / 2, midY - 4, lineColor, false);
+        graphics.drawString(font, arrows, splitX - font.width(arrows) / 2, midY - 4, lineColor, false);
     }
 
-    private void drawCompareBadges(GuiGraphicsExtractor graphics, boolean busyOrToast) {
+    private void drawCompareBadges(GuiGraphics graphics, boolean busyOrToast) {
         int right = MARGIN + mapWidth;
         int maxPillW = Math.max(28, (mapWidth - 42) / 2);
         int pillY = MAP_TOP + 5;
@@ -2083,13 +2083,13 @@ public final class AtlasScreen extends Screen {
             String leftText = font.plainSubstrByWidth("A: " + currentVariantLabel().getString(), maxPillW - 8);
             int lw = font.width(leftText) + 8;
             graphics.fill(MARGIN + 5, pillY, MARGIN + 5 + lw, pillY + 12, 0xcc152326);
-            graphics.text(font, leftText, MARGIN + 9, pillY + 2, ACCENT, false);
+            graphics.drawString(font, leftText, MARGIN + 9, pillY + 2, ACCENT, false);
         }
         String rightText = font.plainSubstrByWidth("B: " + activeCompareOption().label().getString(), maxPillW - 8);
         int rw = font.width(rightText) + 8;
         int rx = Math.max(MARGIN + 5, right - 24 - rw);
         graphics.fill(rx, pillY, rx + rw, pillY + 12, 0xcc152326);
-        graphics.text(font, rightText, rx + 4, pillY + 2, 0xffffd54f, false);
+        graphics.drawString(font, rightText, rx + 4, pillY + 2, 0xffffd54f, false);
     }
 
     private int mapScreenX(double worldX) {
@@ -2100,14 +2100,14 @@ public final class AtlasScreen extends Screen {
         return MAP_TOP + mapHeight / 2 + (int) Math.round((worldZ - centerZ) * mapWidth / span);
     }
 
-    private static void drawMarker(GuiGraphicsExtractor graphics, int cx, int cy, int color) {
+    private static void drawMarker(GuiGraphics graphics, int cx, int cy, int color) {
         graphics.fill(cx - 4, cy - 1, cx + 5, cy + 2, 0xff152326);
         graphics.fill(cx - 1, cy - 4, cx + 2, cy + 5, 0xff152326);
         graphics.fill(cx - 3, cy, cx + 4, cy + 1, color);
         graphics.fill(cx, cy - 3, cx + 1, cy + 4, color);
     }
 
-    private void drawDashedLine(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, int color) {
+    private void drawDashedLine(GuiGraphics graphics, int x0, int y0, int x1, int y1, int color) {
         var ticks = AtlasRaster.visibleTicks(x0, y0, x1, y1, MARGIN, MAP_TOP, mapWidth, mapHeight);
         for (int i = ticks.first(); i <= ticks.last(); i++) {
             double t = (double) i / ticks.count();
@@ -2131,8 +2131,8 @@ public final class AtlasScreen extends Screen {
         return Component.translatable("stratafront_wgo.editor.measure_distance", rounded, dyStr);
     }
 
-    private void drawClipped(GuiGraphicsExtractor graphics, Component text, int x, int y, int maxWidth, int color) {
-        graphics.text(font, font.plainSubstrByWidth(text.getString(), maxWidth), x, y, color, false);
+    private void drawClipped(GuiGraphics graphics, Component text, int x, int y, int maxWidth, int color) {
+        graphics.drawString(font, font.plainSubstrByWidth(text.getString(), maxWidth), x, y, color, false);
     }
 
     @Override

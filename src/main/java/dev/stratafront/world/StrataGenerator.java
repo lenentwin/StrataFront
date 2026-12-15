@@ -501,8 +501,8 @@ public final class StrataGenerator extends ChunkGenerator {
         List<BoundingBox> boxes = List.of();
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
-                int cx = pos.x() + dx;
-                int cz = pos.z() + dz;
+                int cx = pos.x + dx;
+                int cz = pos.z + dz;
                 if (!level.hasChunk(cx, cz)) continue;
                 List<StructureStart> starts = structures.startsForStructure(
                     new ChunkPos(cx, cz), s -> s.step() == GenerationStep.Decoration.SURFACE_STRUCTURES
@@ -731,8 +731,8 @@ public final class StrataGenerator extends ChunkGenerator {
                         default -> false;
                     }).orElse(false)) continue;
                     boolean hasTree = placed.value().getFeatures().anyMatch(configured ->
-                        configured.value().feature() instanceof TreeFeature
-                            || configured.value().feature() instanceof FallenTreeFeature);
+                        configured.feature() instanceof TreeFeature
+                            || configured.feature() instanceof FallenTreeFeature);
                     if (!hasTree) builder.addFeature(i, placed);
                 }
             }

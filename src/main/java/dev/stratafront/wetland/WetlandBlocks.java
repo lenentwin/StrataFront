@@ -4,7 +4,7 @@ import dev.stratafront.Stratafront;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
-import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
+import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
@@ -23,8 +23,8 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.LilyPadBlock;
 import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.WaterlilyBlock;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
@@ -43,7 +43,7 @@ public final class WetlandBlocks {
     private WetlandBlocks() {}
 
     public static void initialize() {
-        CreativeModeTabEvents.modifyOutputEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
+        ItemGroupEvents.modifyEntriesEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
             Identifier.withDefaultNamespace("natural_blocks"))).register(output -> ITEMS.forEach(output::accept));
     }
 
@@ -113,7 +113,7 @@ public final class WetlandBlocks {
         }
     }
 
-    private static final class FloatingBlossom extends LilyPadBlock {
+    private static final class FloatingBlossom extends WaterlilyBlock {
         FloatingBlossom(Properties properties) {
             super(properties);
         }

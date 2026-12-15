@@ -17,7 +17,7 @@ final class FieldBlockReader {
     static FieldBlocks.Columns find(ClientChunkCache cache, int cx, int cz) {
         // ChunkSource.getChunkNow requests FULL with create=false. Refuse even a fallback chunk.
         var chunk = cache.getChunkNow(cx, cz);
-        if (chunk == null || chunk.isEmpty() || chunk.getPos().x() != cx || chunk.getPos().z() != cz)
+        if (chunk == null || chunk.isEmpty() || chunk.getPos().x != cx || chunk.getPos().z != cz)
             return null;
         // Never call getHeight(Types, ...) or getOrCreateHeightmapUnprimed: missing means unknown.
         for (var entry : chunk.getHeightmaps()) {

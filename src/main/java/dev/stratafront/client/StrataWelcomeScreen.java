@@ -11,7 +11,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
@@ -307,14 +307,14 @@ public final class StrataWelcomeScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        extractPanorama(graphics, delta);
-        extractBlurredBackground(graphics);
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+        renderPanorama(graphics, delta);
+        renderBlurredBackground(graphics);
         graphics.fill(0, 0, width, height, 0x800e171a);
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         // Panel frame
         graphics.fill(panelX - 1, panelY - 1, panelX + panelW + 1, panelY + panelH + 1, EDGE);
         graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, PANEL_BG);
@@ -322,14 +322,14 @@ public final class StrataWelcomeScreen extends Screen {
         graphics.fill(panelX, panelY, panelX + panelW, panelY + 2, detectedIncompatible.isEmpty() ? ACCENT : WARN);
 
         // Header title & subtitle
-        graphics.text(font, getTitle(), panelX + pad, panelY + (compact ? 7 : 9), PAPER, false);
+        graphics.drawString(font, getTitle(), panelX + pad, panelY + (compact ? 7 : 9), PAPER, false);
         if (!compact) {
             Component sub = switch (activeTab) {
                 case PERFORMANCE -> Component.translatable("stratafront_wgo.welcome.subtitle");
                 case IMMERSION -> Component.translatable("stratafront_wgo.welcome.subtitle_immersion");
                 case INCOMPATIBLE -> Component.translatable("stratafront_wgo.welcome.incompat.title");
             };
-            graphics.text(font, font.plainSubstrByWidth(sub.getString(), panelW - pad * 2),
+            graphics.drawString(font, font.plainSubstrByWidth(sub.getString(), panelW - pad * 2),
                 panelX + pad, panelY + 23, activeTab == Tab.INCOMPATIBLE ? WARN : MUTE, false);
         }
 
@@ -339,10 +339,10 @@ public final class StrataWelcomeScreen extends Screen {
             renderModList(graphics, activeTab == Tab.PERFORMANCE ? PERFORMANCE_MODS : IMMERSION_MODS);
         }
 
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.render(graphics, mouseX, mouseY, delta);
     }
 
-    private void renderModList(GuiGraphicsExtractor graphics, List<ModEntry> entries) {
+    private void renderModList(GuiGraphics graphics, List<ModEntry> entries) {
         int rowX = panelX + pad;
         int rowW = panelW - pad * 2;
         int buttonsReserve = compact ? 124 : 138;
@@ -360,21 +360,21 @@ public final class StrataWelcomeScreen extends Screen {
                 ? "stratafront_wgo.welcome.installed" : "stratafront_wgo.welcome.missing").getString();
             String header = mod.name() + "  ·  " + status;
             if (rowH >= 26) {
-                graphics.text(font, font.plainSubstrByWidth(header, maxTextW),
+                graphics.drawString(font, font.plainSubstrByWidth(header, maxTextW),
                     rowX + 8, ry + 4, installed ? ACCENT : PAPER, false);
                 String desc = Component.translatable(mod.descKey()).getString();
-                graphics.text(font, font.plainSubstrByWidth(desc, maxTextW),
+                graphics.drawString(font, font.plainSubstrByWidth(desc, maxTextW),
                     rowX + 8, ry + 15, MUTE, false);
             } else {
                 String desc = Component.translatable(mod.descKey()).getString();
                 String combined = mod.name() + " — " + desc;
-                graphics.text(font, font.plainSubstrByWidth(combined, maxTextW),
+                graphics.drawString(font, font.plainSubstrByWidth(combined, maxTextW),
                     rowX + 8, ry + (rowH - 8) / 2, installed ? ACCENT : PAPER, false);
             }
         }
     }
 
-    private void renderIncompatibleTab(GuiGraphicsExtractor graphics) {
+    private void renderIncompatibleTab(GuiGraphics graphics) {
         int bx = panelX + pad;
         int bw = panelW - pad * 2;
         int bh = Math.max(60, listBottom - listTop);
@@ -387,20 +387,20 @@ public final class StrataWelcomeScreen extends Screen {
                 String.join(", ", detectedIncompatible));
             for (var line : font.split(alert, bw - 16)) {
                 if (y + 10 > listBottom - 4) break;
-                graphics.text(font, line, bx + 8, y, DANGER, false);
+                graphics.drawString(font, line, bx + 8, y, DANGER, false);
                 y += 11;
             }
             y += 4;
         }
         for (var line : font.split(Component.translatable("stratafront_wgo.welcome.advice"), bw - 16)) {
             if (y + 10 > listBottom - 4) break;
-            graphics.text(font, line, bx + 8, y, WARN, false);
+            graphics.drawString(font, line, bx + 8, y, WARN, false);
             y += 11;
         }
         y += 6;
         for (String bullet : INCOMPATIBLE_LIST) {
             if (y + 10 > listBottom - 4) break;
-            graphics.text(font, font.plainSubstrByWidth(bullet, bw - 16), bx + 10, y, PAPER, false);
+            graphics.drawString(font, font.plainSubstrByWidth(bullet, bw - 16), bx + 10, y, PAPER, false);
             y += 11;
         }
     }

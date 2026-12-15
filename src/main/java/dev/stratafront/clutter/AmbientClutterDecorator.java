@@ -326,7 +326,7 @@ public final class AmbientClutterDecorator {
                     // Use the continuous rule-filtered field, not the winning biome ID:
                     // a few ferns and cones overlap across the transition into bare Shield.
                     Understory palette = woodlandBiomes && biome == BiomeKind.SHIELD && isAir && waterDepth == 0
-                        && isSoil(below) && !below.is(Blocks.MUD) && below.is(BlockTags.SUPPORTS_VEGETATION)
+                        && isSoil(below) && !below.is(Blocks.MUD) && below.is(BlockTags.DIRT)
                         ? Understory.pick(seed, bx, bz, terrain.woodlandWeights(bx, bz, col)) : Understory.KEEP;
                     BlockState state = switch (palette) {
                         case KEEP -> scatter.withCount(count, false);

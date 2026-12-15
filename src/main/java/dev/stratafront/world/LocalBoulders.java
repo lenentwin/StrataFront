@@ -19,7 +19,7 @@ public final class LocalBoulders {
     public static BlockState primary(ChunkAccess chunk, TerrainEngine terrain, long seed, int x, int z,
                                      List<BoundingBox> boxes, BlockState fallback) {
         if (!fallback.is(Blocks.ANDESITE) || !fits(x) || !fits(z)
-                || chunk.getPos().x() != (x >> 4) || chunk.getPos().z() != (z >> 4)) return fallback;
+                || chunk.getPos().x != (x >> 4) || chunk.getPos().z != (z >> 4)) return fallback;
         var center = terrain.sample(x, z);
         if (!eligible(center) || !dry(center) || protectedSite(chunk, boxes, x, z)) return fallback;
 

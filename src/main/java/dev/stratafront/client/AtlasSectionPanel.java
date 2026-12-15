@@ -6,7 +6,7 @@ import java.util.StringJoiner;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
@@ -122,21 +122,21 @@ final class AtlasSectionPanel {
         return new Layout((width - w) / 2, (height - h) / 2, w, h);
     }
 
-    void draw(GuiGraphicsExtractor g, Font font, Layout b, int mouseX, int mouseY) {
+    void draw(GuiGraphics g, Font font, Layout b, int mouseX, int mouseY) {
         g.fill(b.x(), b.y(), b.x() + b.width(), b.y() + b.height(), 0xff222f32);
         g.fill(b.x(), b.y(), b.x() + b.width(), b.y() + 2, ACCENT);
-        g.text(font, label(compare ? "title_a" : "title"), b.left(), b.y() + 10, PAPER, false);
-        g.text(font, label("limits"), b.left(), b.y() + 26, MUTE, false);
+        g.drawString(font, label(compare ? "title_a" : "title"), b.left(), b.y() + 10, PAPER, false);
+        g.drawString(font, label("limits"), b.left(), b.y() + 26, MUTE, false);
         int x = b.plotX(), y = b.plotY(), bottom = b.bottom();
         g.fill(x - 1, y - 1, b.right() + 1, bottom + 1, 0xff536c68);
         if (data == null) {
             g.fill(x, y, b.right(), bottom, 0xff152326);
-            g.text(font, label(failed ? "error" : "loading"), x + 8, y + 8, PAPER, false);
+            g.drawString(font, label(failed ? "error" : "loading"), x + 8, y + 8, PAPER, false);
             return;
         }
         g.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0, 0, b.plotWidth(), b.plotHeight(),
             data.width(), data.rows(), data.width(), data.rows());
-        g.text(font, "Y", b.left(), y, ACCENT, false);
+        g.drawString(font, "Y", b.left(), y, ACCENT, false);
         axis(g, font, b, y, y, data.maxY());
         if (data.minY() < 0 && data.maxY() > 0) {
             int zeroY = y + data.maxY() * b.plotHeight() / (data.maxY() - data.minY() + 1);
@@ -157,27 +157,27 @@ final class AtlasSectionPanel {
             for (int i = 0; i < KEYS.length - 1; i++) {
                 if ((bits & KEYS[i]) != 0) contents.add(label(NAMES[i]).getString());
             }
-            g.text(font, at, b.left(), bottom + 6, PAPER, false);
-            g.text(font, contents.toString(), b.left(), bottom + 18, ACCENT, false);
+            g.drawString(font, at, b.left(), bottom + 6, PAPER, false);
+            g.drawString(font, contents.toString(), b.left(), bottom + 18, ACCENT, false);
         } else {
             int last = data.width() - 1;
             String ends = "X Z    " + data.blockX(0) + ", " + data.blockZ(0)
                 + "    →    " + data.blockX(last) + ", " + data.blockZ(last);
-            g.text(font, ends, b.left(), bottom + 6, PAPER, false);
-            g.text(font, label("samples", data.width()), b.left(), bottom + 18, ACCENT, false);
+            g.drawString(font, ends, b.left(), bottom + 6, PAPER, false);
+            g.drawString(font, label("samples", data.width()), b.left(), bottom + 18, ACCENT, false);
         }
         for (int i = 0; i < KEYS.length; i++) {
             int left = b.left() + i % 4 * (b.right() - b.left()) / 4;
             int top = bottom + 34 + i / 4 * 13;
             g.fill(left, top, left + 9, top + 8, color(KEYS[i]));
-            g.text(font, label(NAMES[i]), left + 12, top, PAPER, false);
+            g.drawString(font, label(NAMES[i]), left + 12, top, PAPER, false);
         }
     }
 
-    private static void axis(GuiGraphicsExtractor g, Font f, Layout b, int y, int labelY, int value) {
+    private static void axis(GuiGraphics g, Font f, Layout b, int y, int labelY, int value) {
         String s = Integer.toString(value);
         g.fill(b.plotX() - 4, y, b.plotX(), y + 1, MUTE);
-        g.text(f, s, b.plotX() - 6 - f.width(s), labelY, PAPER, false);
+        g.drawString(f, s, b.plotX() - 6 - f.width(s), labelY, PAPER, false);
     }
 
     private static Component label(String key, Object... args) {

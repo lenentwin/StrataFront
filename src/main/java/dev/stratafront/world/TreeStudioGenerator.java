@@ -198,7 +198,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         int referenceX = west - 24;
         Species species = section.species();
         BlockPos tree = new BlockPos(referenceX, y, z + REFERENCE_Z);
-        if (chunk.getPos().equals(ChunkPos.containing(tree))) {
+        if (chunk.getPos().equals(new ChunkPos(tree))) {
             var feature = level.registryAccess().lookupOrThrow(Registries.CONFIGURED_FEATURE).getOrThrow(species.reference()).value();
             if (!feature.place(level, this, RandomSource.create(1234L + (compact ? z : z / section.pitch())), tree)) {
                 Stratafront.LOGGER.warn("Could not place tree studio reference {} in row {}", species.id(), row + 1);
@@ -220,7 +220,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
     }
 
     private static void sign(WorldGenLevel level, ChunkAccess chunk, BlockPos pos, String... words) {
-        if (!chunk.getPos().equals(ChunkPos.containing(pos))) return;
+        if (!chunk.getPos().equals(new ChunkPos(pos))) return;
         var state = Blocks.OAK_SIGN.defaultBlockState().setValue(StandingSignBlock.ROTATION, 8);
         level.setBlock(pos, state, Block.UPDATE_CLIENTS);
         Component[] lines = new Component[] { Component.literal(words[0]), Component.literal(words[1]),

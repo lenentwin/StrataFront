@@ -4,7 +4,7 @@ import dev.stratafront.Stratafront;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
-import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
+import net.fabricmc.fabric.api.itemgroup.v1.FabricItemGroup;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction.Axis;
 import net.minecraft.core.Registry;
@@ -35,7 +35,7 @@ public final class SizedWoodParts {
     private SizedWoodParts() { }
 
     public static void initialize() {
-        Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, Stratafront.id("sized_wood"), FabricCreativeModeTab.builder()
+        Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, Stratafront.id("sized_wood"), FabricItemGroup.builder()
             .title(Component.translatable("itemGroup.stratafront_wgo.sized_wood"))
             .icon(() -> new ItemStack(ITEMS.getFirst()))
             .displayItems((parameters, output) -> ITEMS.forEach(output::accept))

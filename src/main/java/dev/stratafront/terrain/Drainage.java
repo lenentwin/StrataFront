@@ -18,14 +18,41 @@ final class Drainage {
 
     static final Channel NO_CHANNEL = new Channel(0, OUTER_BANK, SEA, 0, 0, 0, 0, 0, 0, 0, false, false);
     private static final ThreadLocal<Match> MATCH = ThreadLocal.withInitial(Match::new);
+    private static final ThreadLocal<double[]> TERRACE_WATER = ThreadLocal.withInitial(() -> new double[1]);
 
     private final Island island;
     private final RiverReach[] indexedSegments;
     private final Node index;
     private final List<RiverOxbow> oxbows;
+    private final List<RiverChute> chutes;
+    private final RiverChute.SurveyStats chuteStats;
 
     List<RiverOxbow> oxbows() {
         return oxbows;
+    }
+
+    List<RiverChute> chutes() {
+        return chutes;
+    }
+
+    RiverChute.SurveyStats chuteStats() {
+        return chuteStats;
+    }
+
+    double outer() {
+        return outer;
+    }
+
+    double terraceGravelAt(double worldX, double worldZ) {
+        if (chutes == null || chutes.isEmpty()) return 0.0;
+        double best = 0.0;
+        for (int i = 0; i < chutes.size(); i++) {
+            RiverChute chute = chutes.get(i);
+            if (!chute.containsBounds(worldX, worldZ)) continue;
+            double pocket = chute.gravelPocket(worldX, worldZ);
+            if (pocket > best) best = pocket;
+        }
+        return best;
     }
 
     RiverOxbow oxbowAt(double x, double z) {
@@ -89,6 +116,8 @@ final class Drainage {
         double humidity = clamp(settings.humidity(), -1.5, 1.5);
         if (!(maximumWidth > 0) || !(maximumDepth > 0) || landscape.riverDensity() == 0) {
             oxbows = List.of();
+            chutes = List.of();
+            chuteStats = RiverChute.SurveyStats.EMPTY;
             indexedSegments = new RiverReach[0];
             index = null;
             lakes = lakeSurvey.index(island, lakeSurvey.survey(island));
@@ -291,6 +320,14 @@ final class Drainage {
             }
         }
         undergroundSources = List.copyOf(buried);
+        if (settings.waterWindTracesEnabled()) {
+            var chuteSurvey = RiverChute.survey(island, indexedSegments, this, scale, oxbows);
+            chutes = chuteSurvey.chutes();
+            chuteStats = chuteSurvey.stats();
+        } else {
+            chutes = List.of();
+            chuteStats = RiverChute.SurveyStats.EMPTY;
+        }
     }
 
     private void extendMainStem(double[] x, double[] z, double[] raw, double[] floor, int[] order, int visited,
@@ -554,11 +591,42 @@ final class Drainage {
         match.reset();
         match.surface = surface;
         find(index, match, x, z);
-        if (match.reach == null) return NO_CHANNEL;
+        if (match.reach == null) {
+            if (!Double.isNaN(surface) && chutes != null && !chutes.isEmpty()) {
+                double[] waterOut = TERRACE_WATER.get();
+                double terraced = shapeTerraces(worldX, worldZ, surface, surface, Double.NaN, 1.0, waterOut);
+                if (!Double.isNaN(terraced) && terraced < surface) {
+                    return new Channel(0, OUTER_BANK, waterOut[0], 0, 0, 0, 0, 0, 0, surface - terraced, false, false);
+                }
+            }
+            return NO_CHANNEL;
+        }
         double carve = (!Double.isNaN(surface) && surface - match.water >= 48.0) ? 0.0 : match.carve;
+        if (!Double.isNaN(surface) && !match.wet && match.caveCeiling <= 0 && match.distance > 1.05
+                && surface - match.water < 48.0 && chutes != null && !chutes.isEmpty()) {
+            double bankFade = smoother(1.05, 1.20, match.distance);
+            double shaped = surface - carve;
+            double terraced = shapeTerraces(worldX, worldZ, surface, shaped, match.water, bankFade, null);
+            if (!Double.isNaN(terraced) && terraced >= match.water + 1.5) {
+                carve = Math.max(0.0, surface - terraced);
+            }
+        }
         return new Channel(match.influence, match.distance, match.water, match.bedOffset, match.drop,
             match.directionX, match.directionZ, match.caveCeiling, match.caveDepth,
             carve, match.passageCore, match.wet);
+    }
+
+    private double shapeTerraces(double worldX, double worldZ, double rawSurface, double shaped,
+                                 double channelWater, double bankFade, double[] waterOut) {
+        for (int i = 0; i < chutes.size(); i++) {
+            RiverChute chute = chutes.get(i);
+            if (!chute.containsBounds(worldX, worldZ)) continue;
+            double terraced = chute.shapeChannelColumn(worldX, worldZ, rawSurface, shaped, channelWater, bankFade, waterOut);
+            if (!Double.isNaN(terraced)) {
+                return terraced;
+            }
+        }
+        return Double.NaN;
     }
 
     LakeBasins.LakeIndex lakes() {

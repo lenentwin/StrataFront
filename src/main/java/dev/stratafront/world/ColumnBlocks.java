@@ -2,6 +2,7 @@ package dev.stratafront.world;
 
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.Rock;
+import dev.stratafront.terrain.RockStrata;
 import dev.stratafront.terrain.CaveEntrances;
 import java.util.List;
 import java.util.BitSet;
@@ -439,8 +440,20 @@ public final class ColumnBlocks {
     static BlockState bedrockMaterial(TerrainEngine terrain, int x, int y, int z, TerrainEngine.Column column) {
         BiomeKind kind = column.biome();
         int depth = column.height() - y;
+        boolean contactActive = terrain.settings().waterWindTracesEnabled() && depth >= 0 && depth <= 160;
         if (depth >= 0 && depth <= 260 && y >= TerrainEngine.SEA_LEVEL - 12) {
             if (kind == BiomeKind.WHITE_CLIFFS && depth <= 140) {
+                if (contactActive) {
+                    RockStrata.Contact contact = terrain.rockContactAt(x, y, z, column);
+                    if (contact.inLens()) {
+                        if (contact.darkAccent()) {
+                            return contact.strength() > 0.55
+                                ? Blocks.TUFF.defaultBlockState() : Blocks.ANDESITE.defaultBlockState();
+                        }
+                        return contact.strength() > 0.50
+                            ? Blocks.ANDESITE.defaultBlockState() : Blocks.STONE.defaultBlockState();
+                    }
+                }
                 // Weathered 3D Dover/Etretat chalk cliffs that feather naturally into grey coastal rock & mountains
                 // near biome edges (ecotone) and higher elevations (y > SEA_LEVEL + 110) — zero sharp white walls or stripes!
                 double macro = dev.stratafront.terrain.TerrainNoise.simplex(9401L, x * 0.65 + y * 0.30, z * 0.65 - y * 0.22, 42.0);
@@ -495,6 +508,14 @@ public final class ColumnBlocks {
                 };
             }
             if (kind == BiomeKind.YOSEMITE_VALLEY && depth <= 180 && column.slope() > 0.34) {
+                if (contactActive) {
+                    RockStrata.Contact contact = terrain.rockContactAt(x, y, z, column);
+                    if (contact.inLens()) {
+                        return contact.darkAccent()
+                            ? (contact.strength() > 0.52 ? Blocks.TUFF.defaultBlockState() : Blocks.ANDESITE.defaultBlockState())
+                            : Blocks.DIORITE.defaultBlockState();
+                    }
+                }
                 // Monolithic Sierra Nevada pale granite domes & sheer walls (3D batholith patches, zero horizontal stripes!)
                 double macro = dev.stratafront.terrain.TerrainNoise.simplex(9301L, x * 0.65 + y * 0.35, z * 0.65 - y * 0.25, 58.0);
                 double streak = dev.stratafront.terrain.TerrainNoise.simplex(9307L, x * 1.15, z * 1.15 + y * 0.18, 20.0);
@@ -508,6 +529,21 @@ public final class ColumnBlocks {
             if (kind == BiomeKind.SEA_CLIFFS && depth <= 180) {
                 // Weathered 3D coastal basalt/granite/sandstone cliff rock (tilted 3D masses + vertical sea-spray streaks, ZERO zebra stripes!)
                 boolean warmDry = column.temperature() > 0.42 && column.humidity() < -0.05;
+                if (contactActive) {
+                    RockStrata.Contact contact = terrain.rockContactAt(x, y, z, column);
+                    if (contact.inLens()) {
+                        if (warmDry) {
+                            return contact.darkAccent()
+                                ? Blocks.TERRACOTTA.defaultBlockState() : Blocks.PACKED_MUD.defaultBlockState();
+                        }
+                        if (contact.darkAccent()) {
+                            return contact.strength() > 0.50
+                                ? Blocks.DEEPSLATE.defaultBlockState() : Blocks.TUFF.defaultBlockState();
+                        }
+                        return contact.strength() > 0.45
+                            ? Blocks.DIORITE.defaultBlockState() : Blocks.STONE.defaultBlockState();
+                    }
+                }
                 double tiltY = y * 0.48 + x * 0.22 - z * 0.18 + column.strataOffset() * 0.30;
                 double mass = dev.stratafront.terrain.TerrainNoise.simplex(9451L, x * 0.60 + tiltY * 0.38, z * 0.60 - tiltY * 0.30, 48.0);
                 double streak = dev.stratafront.terrain.TerrainNoise.simplex(9457L, x * 1.12, z * 1.12 + y * 0.14, 18.0);
@@ -569,6 +605,26 @@ public final class ColumnBlocks {
                 && kind != BiomeKind.TSINGY_SPIRES && kind != BiomeKind.YOSEMITE_VALLEY
                 && kind != BiomeKind.SEA_CLIFFS) {
                 TerrainEngine.GeologicalProvince prov = terrain.geologicalProvinceAt(x, z);
+                if (contactActive && kind != BiomeKind.VOLCANIC_CALDERA) {
+                    RockStrata.Contact contact = terrain.rockContactAt(x, y, z, column);
+                    if (contact.inLens()) {
+                        return switch (prov) {
+                            case ALPINE_GRANITE -> contact.darkAccent()
+                                ? (contact.strength() > 0.50 ? Blocks.TUFF.defaultBlockState() : Blocks.ANDESITE.defaultBlockState())
+                                : Blocks.DIORITE.defaultBlockState();
+                            case DOLOMITE_LIMESTONE -> contact.darkAccent()
+                                ? (contact.strength() > 0.52 ? Blocks.TUFF.defaultBlockState() : Blocks.ANDESITE.defaultBlockState())
+                                : Blocks.ANDESITE.defaultBlockState();
+                            case RED_OROGEN -> contact.darkAccent()
+                                ? Blocks.TERRACOTTA.defaultBlockState() : Blocks.PACKED_MUD.defaultBlockState();
+                            case BASALT_SHIELD -> contact.darkAccent()
+                                ? Blocks.SMOOTH_BASALT.defaultBlockState()
+                                : (contact.strength() > 0.50 ? Blocks.STONE.defaultBlockState() : Blocks.ANDESITE.defaultBlockState());
+                            case SLATE_HIGHLANDS -> contact.darkAccent()
+                                ? Blocks.SMOOTH_BASALT.defaultBlockState() : Blocks.STONE.defaultBlockState();
+                        };
+                    }
+                }
                 // Steeply dipping diagonal tectonic coordinate so rock masses cut obliquely across slopes instead of tracing contour lines
                 double tiltY = y * 0.56 + x * 0.26 - z * 0.20 + column.strataOffset() * 0.42;
                 double batholith = dev.stratafront.terrain.TerrainNoise.simplex(9201L, x * 0.58 + tiltY * 0.42, z * 0.58 - tiltY * 0.34, 72.0);
@@ -920,6 +976,20 @@ public final class ColumnBlocks {
             double snowChance = snowAlt * snowSlope - windScour + 0.14 * blendPatch + 0.10 * dither;
             if (snowChance > 0.50) {
                 return new SurfaceLayer(Blocks.SNOW_BLOCK.defaultBlockState(), bedrockMaterial(terrain, x, height - 1, z, column), 0);
+            }
+        }
+        if (!submerged && terrain.settings().waterWindTracesEnabled() && column.slope() <= 0.42) {
+            double pocket = terrain.terraceGravelAt(x, z);
+            if (pocket > 0.28) {
+                double edgeMix = pocket + (coherent - 0.5) * 0.24 + grains * 0.10;
+                if (edgeMix > 0.62) {
+                    BlockState sub = edgeMix > 0.80 ? Blocks.GRAVEL.defaultBlockState() : Blocks.COARSE_DIRT.defaultBlockState();
+                    return new SurfaceLayer(Blocks.GRAVEL.defaultBlockState(), sub, 2);
+                }
+                if (edgeMix > 0.40) {
+                    BlockState top = (grains > 0.15 ? Blocks.COARSE_DIRT : Blocks.GRAVEL).defaultBlockState();
+                    return new SurfaceLayer(top, Blocks.DIRT.defaultBlockState(), 2);
+                }
             }
         }
         return slopeLayer;

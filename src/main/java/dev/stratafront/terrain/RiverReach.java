@@ -144,6 +144,29 @@ final class RiverReach {
         return distance;
     }
 
+    double approxLengthBlocks() {
+        return arcLengthBlocks(start, 1.0);
+    }
+
+    double arcLengthBlocks(double fromT, double toT) {
+        double a = clamp(fromT, start, 1.0);
+        double b = clamp(toT, start, 1.0);
+        if (b <= a) return 0.0;
+        final int samples = 16;
+        double distance = 0.0;
+        double prevX = x(a);
+        double prevZ = z(a);
+        for (int i = 1; i <= samples; i++) {
+            double t = lerp(a, b, (double) i / samples);
+            double px = x(t);
+            double pz = z(t);
+            distance += Math.hypot(px - prevX, pz - prevZ) * scale;
+            prevX = px;
+            prevZ = pz;
+        }
+        return distance;
+    }
+
     boolean routed() {
         return profile != null;
     }

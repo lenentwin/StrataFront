@@ -1,14 +1,7 @@
 package dev.stratafront.world;
 
 import com.mojang.brigadier.CommandDispatcher;
-import dev.stratafront.eb.core.EbCoords;
-import dev.stratafront.eb.runtime.EbDomainSolver;
-import dev.stratafront.eb.runtime.EbDomainSolver.OwnerSnapshot;
-import dev.stratafront.eb.runtime.EbProjector;
-import dev.stratafront.eb.science.EbGeology.BedrockType;
 import dev.stratafront.terrain.BiomeKind;
-import dev.stratafront.world.eb.EbBiomeSource;
-import dev.stratafront.world.eb.EbChunkGenerator;
 import dev.stratafront.terrain.CliffSearch;
 import dev.stratafront.terrain.MountainFallSearch;
 import dev.stratafront.terrain.MountainFallView;
@@ -59,10 +52,6 @@ public final class StrataLocateCommand {
     private static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("strata")
             .then(Commands.literal("info").executes(ctx -> showInfo(ctx.getSource())))
-            .then(Commands.literal("eb")
-                .then(Commands.literal("info").executes(ctx -> showEbInfo(ctx.getSource())))
-                .then(Commands.literal("audit").executes(ctx -> showEbAudit(ctx.getSource())))
-            )
             .then(Commands.literal("locate")
                 .then(Commands.literal("volcano").executes(ctx -> locateVolcano(ctx.getSource())))
                 .then(Commands.literal("waterfall").executes(ctx -> startSearch(ctx.getSource(), Landmark.WATERFALL)))
@@ -94,10 +83,6 @@ public final class StrataLocateCommand {
     }
 
     private static int showInfo(CommandSourceStack source) {
-        ServerLevel level = source.getLevel();
-        if (level != null && level.getChunkSource().getGenerator() instanceof EbChunkGenerator) {
-            return showEbInfo(source);
-        }
         TerrainEngine engine = engineFor(source);
         if (engine == null) return 0;
         BlockPos p = BlockPos.containing(source.getPosition());
@@ -405,99 +390,6 @@ public final class StrataLocateCommand {
                 .withHoverEvent(new HoverEvent.ShowText(message("hover", tp))));
         source.sendSuccess(() -> message("found", label, dist)
             .withStyle(ChatFormatting.GOLD).append(coords), false);
-        return 1;
-    }
-
-    private static int showEbInfo(CommandSourceStack source) {
-        ServerLevel level = source.getLevel();
-        if (level == null || !(level.getChunkSource().getGenerator() instanceof EbChunkGenerator ebGen)) {
-            source.sendFailure(Component.literal("[EB-S1] Команда доступна только в мире StrataFront EB-S1 (experimental_beta)."));
-            return 0;
-        }
-        BlockPos p = BlockPos.containing(source.getPosition());
-        long seed = level.getSeed();
-        var ebSrc = ebGen.ebBiomeSource();
-        long hx = EbCoords.blockToHydro(p.getX());
-        long hz = EbCoords.blockToHydro(p.getZ());
-        OwnerSnapshot snap = ebSrc.cache().getForHydroCell(seed, ebSrc.dimensionId(), ebSrc.profile(), hx, hz);
-        int idx = snap.indexOf(hx, hz);
-        if (idx < 0) {
-            source.sendFailure(Component.literal("[EB-S1] Гидроячейка вне окна владельца."));
-            return 0;
-        }
-
-        var b = ebSrc.bounds();
-        int projY = EbProjector.projectElevationToBlockY(snap.hDisplay[idx], b.minY(), b.maxY() + 1, b.seaLevel());
-        BiomeKind biome = EbBiomeSource.classifyBiomeKindAtBlock(ebSrc.cache(), seed, ebSrc.dimensionId(), ebSrc.profile(), p.getX(), p.getZ());
-        BedrockType rock = BedrockType.byId(snap.exposedBedrockId[idx]);
-        BedrockType base = BedrockType.byId(snap.basementBedrockId[idx]);
-        String waterTag = switch (snap.waterClass[idx]) {
-            case EbDomainSolver.WATER_OCEAN -> "OCEAN";
-            case EbDomainSolver.WATER_LAKE -> String.format(java.util.Locale.ROOT, "LAKE(stage=%.1fm, f=%.2f)", snap.lakeStageM[idx], snap.wetFraction[idx]);
-            case EbDomainSolver.WATER_RIVER -> String.format(java.util.Locale.ROOT, "RIVER(Q=%.2fm3/s, W=%.1fm, y=%.2fm%s)",
-                snap.edgeQMeanM3s[idx], snap.edgeWMeanM[idx], snap.edgeYMeanM[idx], snap.diagnosticOnlyWater[idx] ? ", DIAG_ONLY" : "");
-            default -> "DRY";
-        };
-        float fTree = snap.dryCoverF[0][idx] + snap.dryCoverF[1][idx] + snap.dryCoverF[2][idx];
-        String line1 = String.format(
-            java.util.Locale.ROOT,
-            "[EB-S1] hydro=(%d,%d) owner=(%d,%d) | Biome %s | H0=%.1fm Hs=%.1fm Hdisp=%.1fm -> Y=%d",
-            hx, hz, snap.owner.kx(), snap.owner.kz(), biome.id(),
-            snap.h0[idx], snap.hs[idx], snap.hDisplay[idx], projY
-        );
-        String line2 = String.format(
-            java.util.Locale.ROOT,
-            "Litho %s (base %s, carb=%.1fm, reg=%.2fm, frac=%.2f) | T=%.1fC [%.1f..%.1f] | P=%.0fmm ET0=%.0fmm | Ice=%.1fm",
-            rock.name(), base.name(), snap.exposedCarbonateM[idx], snap.regolithDepthM[idx], snap.fractureIndex[idx],
-            snap.tMeanC[idx], snap.tColdestC[idx], snap.tWarmestC[idx],
-            snap.annualPrecipMm[idx], snap.annualEt0Mm[idx], snap.iceHeightM[idx]
-        );
-        String line3 = String.format(
-            java.util.Locale.ROOT,
-            "Hydro %s (A=%.1fkm2) | Soil AWC=%.1fmm SOC=%s KarstJ=%.3f | E1 M=%.2f Ftree=%.2f Fshrub=%.2f Fherb=%.2f | %s/%s sha=%s",
-            waterTag, snap.drainageAreaKm2[idx], snap.awcMm[idx],
-            Float.isNaN(snap.socGPerKg[idx]) ? "N/A" : decimal(snap.socGPerKg[idx]) + "g/kg",
-            snap.karstPotentialJ[idx], snap.moistureIndexM[idx],
-            fTree, snap.dryCoverF[3][idx], snap.dryCoverF[4][idx],
-            ebSrc.settings().hydrologyMode().name(), ebSrc.settings().projectionMode().name(),
-            snap.rulesDigestHex.substring(0, 16)
-        );
-        source.sendSuccess(() -> Component.literal(line1).withStyle(ChatFormatting.AQUA), false);
-        source.sendSuccess(() -> Component.literal(line2).withStyle(ChatFormatting.GRAY), false);
-        source.sendSuccess(() -> Component.literal(line3).withStyle(ChatFormatting.GREEN), false);
-        return 1;
-    }
-
-    private static int showEbAudit(CommandSourceStack source) {
-        ServerLevel level = source.getLevel();
-        if (level == null || !(level.getChunkSource().getGenerator() instanceof EbChunkGenerator ebGen)) {
-            source.sendFailure(Component.literal("[EB-S1] Команда доступна только в мире StrataFront EB-S1 (experimental_beta)."));
-            return 0;
-        }
-        BlockPos p = BlockPos.containing(source.getPosition());
-        long seed = level.getSeed();
-        var ebSrc = ebGen.ebBiomeSource();
-        long hx = EbCoords.blockToHydro(p.getX());
-        long hz = EbCoords.blockToHydro(p.getZ());
-        OwnerSnapshot snap = ebSrc.cache().getForHydroCell(seed, ebSrc.dimensionId(), ebSrc.profile(), hx, hz);
-        double denom = snap.totalMarineExportM3Yr + snap.totalVirtualExportM3Yr;
-        double rv = denom > 0.0 ? (snap.totalVirtualExportM3Yr / denom) : 0.0;
-        String audit1 = String.format(
-            java.util.Locale.ROOT,
-            "[EB-S1 Audit] owner=(%d,%d) anchor=(%d,%d) | ownedCells=%d | landComponents=%d | fluvial accepted=%d rejected=%d",
-            snap.owner.kx(), snap.owner.kz(), snap.owner.sx(), snap.owner.sz(),
-            snap.ownedCellCount, snap.ownedLandComponentCount,
-            snap.fluvialAcceptedCount, snap.fluvialRejectedCount
-        );
-        String audit2 = String.format(
-            java.util.Locale.ROOT,
-            "Water Wland=%.3e Vsea=%.3e Vvirt=%.3e m3/yr (r_v=%.3f) | max|WatRes|=%.3e m3/yr | max|SedRes|=%.3e m3 | cache=%d owners (%.1f MiB)",
-            snap.totalLandRunoffM3Yr, snap.totalMarineExportM3Yr, snap.totalVirtualExportM3Yr, rv,
-            snap.maxAbsWaterResidualM3Yr, snap.maxAbsSedimentResidualM3,
-            ebSrc.cache().cachedOwnerCount(), ebSrc.cache().currentCacheBytes() / (1024.0 * 1024.0)
-        );
-        source.sendSuccess(() -> Component.literal(audit1).withStyle(ChatFormatting.GOLD), false);
-        source.sendSuccess(() -> Component.literal(audit2).withStyle(ChatFormatting.AQUA), false);
         return 1;
     }
 }

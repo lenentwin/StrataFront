@@ -182,6 +182,11 @@ public final class TerrainEngine {
         return OceanAtolls.locate(this, seed, x, z, radius);
     }
 
+    public java.util.Optional<OceanAtolls.Hit> nearestAtoll(int x, int z, int radius,
+                                                            java.util.function.BooleanSupplier cancelled) {
+        return OceanAtolls.locate(this, seed, x, z, radius, cancelled);
+    }
+
     public double inlandAt(int x, int z) {
         double sx = x / scale + ORIGIN_X;
         double sz = z / scale + ORIGIN_Z;
@@ -243,23 +248,44 @@ public final class TerrainEngine {
 
     /** Finds nearest stratovolcano caldera center (in world block coords [x, y, z, active01]), or null if none in range. */
     public int[] nearestVolcano(int originBlockX, int originBlockZ, int maxCellRadius) {
+        return nearestVolcano(originBlockX, originBlockZ, maxCellRadius, () -> false);
+    }
+
+    /** Finds nearest stratovolcano caldera center (in world block coords [x, y, z, active01]), or null if none in range or cancelled. */
+    public int[] nearestVolcano(int originBlockX, int originBlockZ, int maxCellRadius,
+                                java.util.function.BooleanSupplier cancelled) {
+        java.util.Objects.requireNonNull(cancelled, "cancelled");
+        if (maxCellRadius < 0 || settings.mountains() <= 0.05 || settings.option(VOLCANO_FREQUENCY) <= 0.001) {
+            return null;
+        }
         double sx = originBlockX / scale + ORIGIN_X;
         double sz = originBlockZ / scale + ORIGIN_Z;
-        int baseCx = (int) Math.floor(sx / Island.SIZE);
-        int baseCz = (int) Math.floor(sz / Island.SIZE);
+        long baseCx = (long) Math.floor(sx / Island.SIZE);
+        long baseCz = (long) Math.floor(sz / Island.SIZE);
         double bestDist2 = Double.POSITIVE_INFINITY;
         int[] best = null;
         for (int r = 0; r <= maxCellRadius; r++) {
             for (int dz = -r; dz <= r; dz++) {
-                for (int dx = -r; dx <= r; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
-                    Island isl = cell(((double) (baseCx + dx) + 0.5) * Island.SIZE,
-                        ((double) (baseCz + dz) + 0.5) * Island.SIZE).island;
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) return null;
+                    long cx = baseCx + dx;
+                    long cz = baseCz + dz;
+                    if (cellOutsideHorizontalLimit(cx, cz)) continue;
+                    Island isl = cell(((double) cx + 0.5) * Island.SIZE,
+                        ((double) cz + 0.5) * Island.SIZE).island;
                     Island.VolcanoSpec v = isl.volcano();
                     if (v == null) continue;
-                    int wx = (int) Math.round((v.worldX() - ORIGIN_X) * scale);
-                    int wz = (int) Math.round((v.worldZ() - ORIGIN_Z) * scale);
-                    double d2 = (double) (wx - originBlockX) * (wx - originBlockX) + (double) (wz - originBlockZ) * (wz - originBlockZ);
+                    long wxLong = Math.round((v.worldX() - ORIGIN_X) * scale);
+                    long wzLong = Math.round((v.worldZ() - ORIGIN_Z) * scale);
+                    if (wxLong <= -8_000_000L || wxLong >= 8_000_000L || wzLong <= -8_000_000L || wzLong >= 8_000_000L) {
+                        continue;
+                    }
+                    int wx = (int) wxLong;
+                    int wz = (int) wzLong;
+                    double ddx = (double) wx - originBlockX;
+                    double ddz = (double) wz - originBlockZ;
+                    double d2 = ddx * ddx + ddz * ddz;
                     if (d2 < bestDist2) {
                         bestDist2 = d2;
                         int wy = sample(wx, wz).height();
@@ -276,23 +302,44 @@ public final class TerrainEngine {
 
     /** Finds nearest tectonic mountain rift center (world block coords [x, y, z]), or null if none in range. */
     public int[] nearestRift(int originBlockX, int originBlockZ, int maxCellRadius) {
+        return nearestRift(originBlockX, originBlockZ, maxCellRadius, () -> false);
+    }
+
+    /** Finds nearest tectonic mountain rift center (world block coords [x, y, z]), or null if none in range or cancelled. */
+    public int[] nearestRift(int originBlockX, int originBlockZ, int maxCellRadius,
+                             java.util.function.BooleanSupplier cancelled) {
+        java.util.Objects.requireNonNull(cancelled, "cancelled");
+        if (maxCellRadius < 0 || settings.mountains() <= 0.01) {
+            return null;
+        }
         double sx = originBlockX / scale + ORIGIN_X;
         double sz = originBlockZ / scale + ORIGIN_Z;
-        int baseCx = (int) Math.floor(sx / Island.SIZE);
-        int baseCz = (int) Math.floor(sz / Island.SIZE);
+        long baseCx = (long) Math.floor(sx / Island.SIZE);
+        long baseCz = (long) Math.floor(sz / Island.SIZE);
         double bestDist2 = Double.POSITIVE_INFINITY;
         int[] best = null;
         for (int r = 0; r <= maxCellRadius; r++) {
             for (int dz = -r; dz <= r; dz++) {
-                for (int dx = -r; dx <= r; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
-                    Island isl = cell(((double) (baseCx + dx) + 0.5) * Island.SIZE,
-                        ((double) (baseCz + dz) + 0.5) * Island.SIZE).island;
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) return null;
+                    long cx = baseCx + dx;
+                    long cz = baseCz + dz;
+                    if (cellOutsideHorizontalLimit(cx, cz)) continue;
+                    Island isl = cell(((double) cx + 0.5) * Island.SIZE,
+                        ((double) cz + 0.5) * Island.SIZE).island;
                     double[] pts = isl.riftWorldCenters();
                     for (int i = 0; i < pts.length; i += 2) {
-                        int wx = (int) Math.round((pts[i] - ORIGIN_X) * scale);
-                        int wz = (int) Math.round((pts[i + 1] - ORIGIN_Z) * scale);
-                        double d2 = (double) (wx - originBlockX) * (wx - originBlockX) + (double) (wz - originBlockZ) * (wz - originBlockZ);
+                        long wxLong = Math.round((pts[i] - ORIGIN_X) * scale);
+                        long wzLong = Math.round((pts[i + 1] - ORIGIN_Z) * scale);
+                        if (wxLong <= -8_000_000L || wxLong >= 8_000_000L || wzLong <= -8_000_000L || wzLong >= 8_000_000L) {
+                            continue;
+                        }
+                        int wx = (int) wxLong;
+                        int wz = (int) wzLong;
+                        double ddx = (double) wx - originBlockX;
+                        double ddz = (double) wz - originBlockZ;
+                        double d2 = ddx * ddx + ddz * ddz;
                         if (d2 < bestDist2) {
                             bestDist2 = d2;
                             best = new int[]{wx, sample(wx, wz).height(), wz};
@@ -303,6 +350,15 @@ public final class TerrainEngine {
             if (best != null) break;
         }
         return best;
+    }
+
+    private boolean cellOutsideHorizontalLimit(long cx, long cz) {
+        double minX = (((double) cx - 0.25) * Island.SIZE - ORIGIN_X) * scale;
+        double maxX = (((double) cx + 1.25) * Island.SIZE - ORIGIN_X) * scale;
+        if (maxX <= -8_000_000.0 || minX >= 8_000_000.0) return true;
+        double minZ = (((double) cz - 0.25) * Island.SIZE - ORIGIN_Z) * scale;
+        double maxZ = (((double) cz + 1.25) * Island.SIZE - ORIGIN_Z) * scale;
+        return maxZ <= -8_000_000.0 || minZ >= 8_000_000.0;
     }
 
     int surfaceHeight(int x, int z) {

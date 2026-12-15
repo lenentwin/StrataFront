@@ -106,10 +106,15 @@ final class AtlasPresetTest {
         assertTrue(small.gulliesFrequency() < 1.0 && small.gulliesScale() < 1.0);
         assertTrue(small.dryStreamsFrequency() < 1.0 && small.dryStreamsScale() < 1.0);
 
-        // Legacy empty JSON / minimal .34 world_gen_settings must still decode to TerrainSettings.defaults() (all opt-ins OFF)
+        // Legacy empty JSON / minimal .34 world_gen_settings must still decode cleanly (all opt-ins OFF)
         var legacy34 = new JsonObject();
-        legacy34.addProperty("algorithm_version", 1);
-        assertEquals(TerrainSettings.defaults(), TerrainSettings.CODEC.parse(JsonOps.INSTANCE, legacy34).getOrThrow());
+        legacy34.addProperty("algorithm_version", TerrainSettings.V1_ALGORITHM_VERSION);
+        assertEquals(TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V1_ALGORITHM_VERSION),
+            TerrainSettings.CODEC.parse(JsonOps.INSTANCE, legacy34).getOrThrow());
+        var currentMinimal = new JsonObject();
+        currentMinimal.addProperty("algorithm_version", TerrainSettings.CURRENT_ALGORITHM_VERSION);
+        assertEquals(TerrainSettings.defaults(),
+            TerrainSettings.CODEC.parse(JsonOps.INSTANCE, currentMinimal).getOrThrow());
         assertEquals(TerrainSettings.defaults().withAlgorithmVersion(0),
             TerrainSettings.CODEC.parse(JsonOps.INSTANCE, new JsonObject()).getOrThrow());
     }

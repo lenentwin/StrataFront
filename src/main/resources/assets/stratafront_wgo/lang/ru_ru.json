@@ -683,6 +683,8 @@
   "stratafront_wgo.command.error": "Ошибка поиска скал.",
   "stratafront_wgo.command.full": "Очередь поиска заполнена. Повтори позже.",
   "stratafront_wgo.command.search": "Ищу скалы… Для отмены — /strata locate cancel",
+  "stratafront_wgo.command.locate_search": "Ищу ориентир… Для отмены — /strata locate cancel",
+  "stratafront_wgo.command.locate_error": "Не удалось выполнить поиск ориентира.",
   "stratafront_wgo.command.no_atoll": "[StrataFront] Атолл с лагуной не найден в радиусе 15 км.",
   "stratafront_wgo.command.no_trench": "[StrataFront] Океанский объект не найден в радиусе 15 км.",
   "stratafront_wgo.command.cherry": "Вишнёвая долина",

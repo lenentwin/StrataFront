@@ -20,7 +20,9 @@ import static org.junit.jupiter.api.Assertions.*;
 /** N06 pure terrain tests: quart anchors, not Minecraft's interpolated biome lookup. */
 class VerticalBiomeAuditTest {
     private static final long SECOND = 2236296070635946539L;
-    private static final TerrainSettings ON = TerrainSettings.defaults().withOption(WorldOption.VERTICAL_BIOMES, 1);
+    private static final TerrainSettings V1 = TerrainSettings.defaults()
+        .withAlgorithmVersion(TerrainSettings.V1_ALGORITHM_VERSION);
+    private static final TerrainSettings ON = V1.withOption(WorldOption.VERTICAL_BIOMES, 1);
 
     @Test
     void beta24WetAndDryVoidsAreOptInAndDoNotReachTheRoofOrMantle() {
@@ -32,7 +34,7 @@ class VerticalBiomeAuditTest {
     }
 
     private static void checkAnchor(long seed, int x, int y, int z, Kind expected) {
-        var old = new TerrainEngine(seed, TerrainSettings.defaults());
+        var old = new TerrainEngine(seed, V1);
         var terrain = new TerrainEngine(seed, ON);
         var column = VerticalBiomes.sample(terrain, seed, x, z);
         assertEquals(SURFACE, VerticalBiomes.sample(old, seed, x, z).kindAt(y));
@@ -156,7 +158,7 @@ class VerticalBiomeAuditTest {
 
     private static void compareSurface(long seed, Site... sites) {
         var legacy = new TerrainEngine(seed, TerrainSettings.defaults().withAlgorithmVersion(0));
-        var off = new TerrainEngine(seed, TerrainSettings.defaults());
+        var off = new TerrainEngine(seed, V1);
         var on = new TerrainEngine(seed, ON);
         for (Site site : sites) {
             long hash = 1;

@@ -21,7 +21,8 @@
     "TreeFeatureMixin",
     "TreeGrowerMixin",
     "WoodBlockCollisionsMixin",
-    "WoodPickingMixin"
+    "WoodPickingMixin",
+    "WorldBorderMixin"
   ],
   "client": [
     "CreateWorldGameTabMixin",

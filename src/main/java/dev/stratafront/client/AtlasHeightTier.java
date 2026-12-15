@@ -1,9 +1,12 @@
 package dev.stratafront.client;
 
+import dev.stratafront.Stratafront;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.WorldBounds;
 
 import java.util.Locale;
+import java.util.Optional;
+import net.minecraft.resources.Identifier;
 
 /** Ready-made Overworld vertical bounds presets selectable in the Atlas editor (pure Java, headless-testable). */
 enum AtlasHeightTier {
@@ -53,6 +56,18 @@ enum AtlasHeightTier {
 
     String tooltipKey() {
         return "stratafront_wgo.editor.world_height." + name().toLowerCase(Locale.ROOT);
+    }
+
+    static Optional<AtlasHeightTier> fromDimensionId(Identifier id) {
+        if (id == null || !Stratafront.ID.equals(id.getNamespace())) {
+            return Optional.empty();
+        }
+        for (AtlasHeightTier tier : values()) {
+            if (tier.dimensionPath.equals(id.getPath())) {
+                return Optional.of(tier);
+            }
+        }
+        return Optional.empty();
     }
 
     static AtlasHeightTier fromDimensionPath(String path) {

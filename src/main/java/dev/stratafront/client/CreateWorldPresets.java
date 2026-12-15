@@ -83,11 +83,11 @@ public final class CreateWorldPresets {
         if (!isStrataWorld(uiState)) return null;
         WorldDimensions dimensions = uiState.getSettings().selectedDimensions();
         StrataGenerator generator = (StrataGenerator) dimensions.overworld();
-        AtlasHeightTier tier = dimensions.get(LevelStem.OVERWORLD)
+        Optional<AtlasHeightTier> tier = dimensions.get(LevelStem.OVERWORLD)
             .flatMap(stem -> stem.type().unwrapKey())
-            .map(key -> AtlasHeightTier.fromDimensionPath(key.identifier().getPath()))
-            .orElse(AtlasHeightTier.STANDARD);
-        return detectPreset(generator.settings(), tier);
+            .flatMap(key -> AtlasHeightTier.fromDimensionId(key.identifier()));
+        if (tier.isEmpty()) return null;
+        return detectPreset(generator.settings(), tier.get());
     }
 
     static AtlasPreset detectPreset(TerrainSettings settings, AtlasHeightTier tier) {

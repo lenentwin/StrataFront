@@ -51,6 +51,15 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         FlatLevelGeneratorSettings.CODEC.fieldOf("settings").forGetter(TreeStudioGenerator::settings),
         Codec.BOOL.optionalFieldOf("compact", false).forGetter(generator -> generator.compact)
     ).apply(instance, TreeStudioGenerator::new));
+    public static final int ARENA_X_OFFSET = -48;
+    public static final int CLIFF_ARENA_Z0 = -72;
+    public static final int CLIFF_CLEAR_MIN_DX = -6;
+    public static final int CLIFF_CLEAR_MAX_DX = 86;
+    public static final int CLIFF_CLEAR_MIN_DZ = -6;
+    public static final int CLIFF_CLEAR_MAX_DZ = 42;
+    public static final int BIOME_SHOWCASE_Z0 = -210;
+    public static final int SHRUB_SHOWCASE_Z0 = 56;
+
     private static final int AGES = 5, HUB_Z = 0, COMPACT_ROWS = 4, LEGACY_ROWS = 6;
     private static final int REFERENCE_Z = 24;
     private static final List<String> AGES_RU = List.of("Малыш", "Молодое", "Среднее", "Взрослое", "Старое");
@@ -241,6 +250,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
     public static void registerCommands() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> dispatcher.register(
             Commands.literal("treestudio")
+                .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                 .executes(context -> showMenu(context.getSource()))
                 .then(Commands.literal("hub").executes(context -> {
                     var generator = studio(context.getSource());
@@ -273,12 +283,6 @@ public final class TreeStudioGenerator extends FlatLevelSource {
                     .then(Commands.argument("plot", IntegerArgumentType.integer(1, LEGACY_ROWS * AGES))
                         .executes(context -> gotoPlot(context.getSource(), StringArgumentType.getString(context, "species"),
                             IntegerArgumentType.getInteger(context, "plot")))))));
-        CommandRegistrationCallback.EVENT.register((dispatcher, context, environment) ->
-            dispatcher.register(Commands.literal("biomeshowcase")
-                .executes(cmd -> {
-                    BlockPos origin = cmd.getSource().getPlayerOrException().blockPosition().offset(-36, 0, 6);
-                    return BiomeShowcaseArena.buildAt(cmd.getSource(), origin);
-                })));
     }
 
     private static int showMenu(net.minecraft.commands.CommandSourceStack source) {
@@ -344,6 +348,12 @@ public final class TreeStudioGenerator extends FlatLevelSource {
     }
 
     private static TreeStudioGenerator studio(net.minecraft.commands.CommandSourceStack source) {
+        if (source == null || !Commands.LEVEL_GAMEMASTERS.check(source.permissions())) {
+            if (source != null) {
+                source.sendFailure(Component.literal("Недостаточно прав (требуется уровень оператора)."));
+            }
+            return null;
+        }
         var level = source.getLevel();
         if (level != null && level.getChunkSource().getGenerator() instanceof TreeStudioGenerator generator) return generator;
         source.sendFailure(Component.literal("Эта команда доступна в мире «Питомник деревьев»."));
@@ -399,10 +409,11 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         var generator = studio(source);
         if (generator == null) return 0;
+        var player = source.getPlayerOrException();
         var level = source.getLevel();
         int baseY = generator.groundY(level.getMinY()) + 1;
-        int x0 = generator.hubX - 48;
-        int z0 = -72;
+        int x0 = generator.hubX + ARENA_X_OFFSET;
+        int z0 = CLIFF_ARENA_Z0;
         int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
         var air = Blocks.AIR.defaultBlockState();
         var stone = Blocks.STONE.defaultBlockState();
@@ -413,8 +424,8 @@ public final class TreeStudioGenerator extends FlatLevelSource {
 
         // Clear arena volume first.
         for (int y = baseY; y <= Math.min(level.getMaxY(), baseY + 42); y++) {
-            for (int dz = -6; dz <= 42; dz++) {
-                for (int dx = -6; dx <= 86; dx++) {
+            for (int dz = CLIFF_CLEAR_MIN_DZ; dz <= CLIFF_CLEAR_MAX_DZ; dz++) {
+                for (int dx = CLIFF_CLEAR_MIN_DX; dx <= CLIFF_CLEAR_MAX_DX; dx++) {
                     cursor.set(x0 + dx, y, z0 + dz);
                     if (!level.getBlockState(cursor).isAir()) {
                         level.setBlock(cursor, air, flags);
@@ -461,7 +472,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         }
         ForestDecorator.placeStudioTree(level, null, new BlockPos(x0 + 77, baseY + 7, z0 + 11), "oak", 2, 1);
 
-        source.getPlayerOrException().teleportTo(level, x0 + 37.5, baseY + 6.0, z0 + 29.5,
+        player.teleportTo(level, x0 + 37.5, baseY + 6.0, z0 + 29.5,
             Set.of(), 180, 12, false);
         source.sendSystemMessage(Component.literal("Полигон склонов и обрывов построен! Осмотри корни по стенам.")
             .withStyle(ChatFormatting.YELLOW));
@@ -473,18 +484,20 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         var generator = studio(source);
         if (generator == null) return 0;
         var level = source.getLevel();
-        int baseY = generator.groundY(level.getMinY()) + 1;
-        return BiomeShowcaseArena.buildAt(source, new BlockPos(generator.hubX - 48, baseY, -162));
+        int baseY = Math.max(generator.groundY(level.getMinY()) + 1,
+            level.getMinY() + BiomeShowcaseArena.MIN_BASE_Y_ABOVE_MIN);
+        return BiomeShowcaseArena.buildAt(source, new BlockPos(generator.hubX + ARENA_X_OFFSET, baseY, BIOME_SHOWCASE_Z0));
     }
 
     private static int buildShrubShowcase(net.minecraft.commands.CommandSourceStack source)
         throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         var generator = studio(source);
         if (generator == null) return 0;
+        var player = source.getPlayerOrException();
         var level = source.getLevel();
         int baseY = generator.groundY(level.getMinY()) + 1;
-        int x0 = generator.hubX - 48;
-        int z0 = 56;
+        int x0 = generator.hubX + ARENA_X_OFFSET;
+        int z0 = SHRUB_SHOWCASE_Z0;
         int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
         var air = Blocks.AIR.defaultBlockState();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -518,7 +531,7 @@ public final class TreeStudioGenerator extends FlatLevelSource {
                 FieldShrubs.placeShowcase(level, new BlockPos(px + v * 6, baseY, pz), palette, variant);
             }
         }
-        source.getPlayerOrException().teleportTo(level, x0 + 24.5, baseY + 5.0, z0 - 8.0,
+        player.teleportTo(level, x0 + 24.5, baseY + 5.0, z0 - 8.0,
             Set.of(), 0, 20, false);
         source.sendSystemMessage(Component.literal("Выставка всех " + palettes.length + " биомных типов кустарников построена!")
             .withStyle(ChatFormatting.LIGHT_PURPLE));

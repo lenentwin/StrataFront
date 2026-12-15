@@ -683,6 +683,8 @@
   "stratafront_wgo.command.error": "Cliff search failed.",
   "stratafront_wgo.command.full": "The search queue is full. Try again later.",
   "stratafront_wgo.command.search": "Searching for cliffs… Use /strata locate cancel to stop.",
+  "stratafront_wgo.command.locate_search": "Searching for landmark… Use /strata locate cancel to stop.",
+  "stratafront_wgo.command.locate_error": "Landmark search failed.",
   "stratafront_wgo.command.no_atoll": "[StrataFront] No atoll with a lagoon found within 15 km.",
   "stratafront_wgo.command.no_trench": "[StrataFront] No trench found within 15 km.",
   "stratafront_wgo.command.cherry": "Cherry Valley",

@@ -8,11 +8,15 @@ import dev.stratafront.terrain.MountainFallView;
 import dev.stratafront.terrain.MountainFallView.Cell;
 import dev.stratafront.terrain.MountainWaterfalls;
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.TerrainSettings;
+import dev.stratafront.terrain.WorldOption;
+import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.ChatFormatting;
@@ -49,25 +53,37 @@ public final class StrataLocateCommand {
         }));
     }
 
-    private static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
+    static final int BIOME_STEP = 96;
+    static final int BIOME_MAX_RING = 140;
+    static final int TRENCH_STEP = 128;
+    static final int TRENCH_MAX_RING = 120;
+    static final int PROVINCE_STEP = 192;
+    static final int PROVINCE_MAX_RING = 100;
+    private static final int CLIFF_RADIUS = 13_440;
+    private static final int ATOLL_RADIUS = 15_360;
+    private static final int VOLCANO_CELL_RADIUS = 3;
+    private static final int RIFT_CELL_RADIUS = 2;
+
+    static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("strata")
             .then(Commands.literal("info").executes(ctx -> showInfo(ctx.getSource())))
             .then(Commands.literal("locate")
-                .then(Commands.literal("volcano").executes(ctx -> locateVolcano(ctx.getSource())))
-                .then(Commands.literal("waterfall").executes(ctx -> startSearch(ctx.getSource(), Landmark.WATERFALL)))
-                .then(Commands.literal("rift").executes(ctx -> locateRift(ctx.getSource())))
-                .then(Commands.literal("cherry_valley").executes(ctx -> locateBiome(ctx.getSource(), BiomeKind.CHERRY_GROVE, message("cherry"))))
-                .then(Commands.literal("tsingy").executes(ctx -> locateBiome(ctx.getSource(), BiomeKind.TSINGY_SPIRES, message("tsingy"))))
+                .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                .then(Commands.literal("volcano").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.VOLCANO)))
+                .then(Commands.literal("waterfall").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.WATERFALL)))
+                .then(Commands.literal("rift").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.RIFT)))
+                .then(Commands.literal("cherry_valley").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.CHERRY_VALLEY)))
+                .then(Commands.literal("tsingy").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.TSINGY)))
                 .then(Commands.literal("cancel").executes(ctx -> cancelSearch(ctx.getSource())))
-                .then(Commands.literal("cliff").executes(ctx -> startSearch(ctx.getSource(), Landmark.CLIFF)))
-                .then(Commands.literal("trench").executes(ctx -> locateOceanFeature(ctx.getSource(), true)))
-                .then(Commands.literal("atoll").executes(ctx -> locateOceanFeature(ctx.getSource(), false)))
+                .then(Commands.literal("cliff").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.CLIFF)))
+                .then(Commands.literal("trench").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.TRENCH)))
+                .then(Commands.literal("atoll").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.ATOLL)))
                 .then(Commands.literal("province")
-                    .then(Commands.literal("granite").executes(ctx -> locateProvince(ctx.getSource(), TerrainEngine.GeologicalProvince.ALPINE_GRANITE)))
-                    .then(Commands.literal("dolomite").executes(ctx -> locateProvince(ctx.getSource(), TerrainEngine.GeologicalProvince.DOLOMITE_LIMESTONE)))
-                    .then(Commands.literal("red").executes(ctx -> locateProvince(ctx.getSource(), TerrainEngine.GeologicalProvince.RED_OROGEN)))
-                    .then(Commands.literal("basalt").executes(ctx -> locateProvince(ctx.getSource(), TerrainEngine.GeologicalProvince.BASALT_SHIELD)))
-                    .then(Commands.literal("slate").executes(ctx -> locateProvince(ctx.getSource(), TerrainEngine.GeologicalProvince.SLATE_HIGHLANDS)))
+                    .then(Commands.literal("granite").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_GRANITE)))
+                    .then(Commands.literal("dolomite").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_DOLOMITE)))
+                    .then(Commands.literal("red").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_RED)))
+                    .then(Commands.literal("basalt").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_BASALT)))
+                    .then(Commands.literal("slate").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_SLATE)))
                 )
             )
         );
@@ -93,7 +109,7 @@ public final class StrataLocateCommand {
         double vInf = engine.volcanoInfluenceAt(p.getX(), p.getZ());
         var b = engine.bounds();
         BiomeKind surface = engine.surfaceBiome(p.getX(), p.getZ(), col);
-        source.sendSuccess(() -> message("info", surface.id(), prov.name().toLowerCase(java.util.Locale.ROOT),
+        source.sendSuccess(() -> message("info", surface.id(), prov.name().toLowerCase(Locale.ROOT),
             col.height(), b.minY(), b.maxY() - 1, decimal(col.slope()), Math.round(uplift), decimal(incision),
             decimal(vInf)).withStyle(ChatFormatting.AQUA), false);
         var report = SurfaceReport.sample(engine, source.getLevel().getSeed(), p.getX(), p.getZ());
@@ -109,53 +125,6 @@ public final class StrataLocateCommand {
         return 1;
     }
 
-    private static int locateVolcano(CommandSourceStack source) {
-        TerrainEngine engine = engineFor(source);
-        if (engine == null) return 0;
-        BlockPos p = BlockPos.containing(source.getPosition());
-        int[] hit = engine.nearestVolcano(p.getX(), p.getZ(), 3);
-        if (hit == null) {
-            source.sendFailure(message("no_volcano"));
-            return 0;
-        }
-        Component kind = hit[3] == 1 ? message("active") : message("dormant");
-        return sendFound(source, kind, p, hit[0], hit[1] + 24, hit[2]);
-    }
-
-    private static int locateRift(CommandSourceStack source) {
-        TerrainEngine engine = engineFor(source);
-        if (engine == null) return 0;
-        BlockPos p = BlockPos.containing(source.getPosition());
-        int[] hit = engine.nearestRift(p.getX(), p.getZ(), 2);
-        if (hit == null) {
-            source.sendFailure(message("no_rift"));
-            return 0;
-        }
-        return sendFound(source, message("rift"), p, hit[0], hit[1] + 20, hit[2]);
-    }
-
-    private static int locateBiome(CommandSourceStack source, BiomeKind target, Component label) {
-        TerrainEngine engine = engineFor(source);
-        if (engine == null) return 0;
-        BlockPos p = BlockPos.containing(source.getPosition());
-        int step = 96;
-        for (int r = 0; r <= 140; r++) {
-            for (int dz = -r; dz <= r; dz++) {
-                for (int dx = -r; dx <= r; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
-                    int x = p.getX() + dx * step;
-                    int z = p.getZ() + dz * step;
-                    TerrainEngine.Column col = engine.sample(x, z);
-                    if (col.biome() == target) {
-                        return sendFound(source, label, p, x, col.height() + 10, z);
-                    }
-                }
-            }
-        }
-        source.sendFailure(message("no_biome", label));
-        return 0;
-    }
-
     private record SearchKey(net.minecraft.server.MinecraftServer server, Object sender) {
         static SearchKey of(CommandSourceStack source) {
             var entity = source.getEntity();
@@ -163,7 +132,160 @@ public final class StrataLocateCommand {
         }
     }
 
-    private enum Landmark { CLIFF, WATERFALL }
+    enum SearchTarget {
+        VOLCANO(null, null, null),
+        WATERFALL(null, null, null),
+        RIFT(null, null, null),
+        CHERRY_VALLEY(BiomeKind.CHERRY_GROVE, "cherry", null),
+        TSINGY(BiomeKind.TSINGY_SPIRES, "tsingy", null),
+        CLIFF(null, null, null),
+        TRENCH(null, null, null),
+        ATOLL(null, null, null),
+        PROVINCE_GRANITE(null, null, TerrainEngine.GeologicalProvince.ALPINE_GRANITE),
+        PROVINCE_DOLOMITE(null, null, TerrainEngine.GeologicalProvince.DOLOMITE_LIMESTONE),
+        PROVINCE_RED(null, null, TerrainEngine.GeologicalProvince.RED_OROGEN),
+        PROVINCE_BASALT(null, null, TerrainEngine.GeologicalProvince.BASALT_SHIELD),
+        PROVINCE_SLATE(null, null, TerrainEngine.GeologicalProvince.SLATE_HIGHLANDS);
+
+        final BiomeKind biome;
+        final String labelKey;
+        final TerrainEngine.GeologicalProvince province;
+
+        SearchTarget(BiomeKind biome, String labelKey, TerrainEngine.GeologicalProvince province) {
+            this.biome = biome;
+            this.labelKey = labelKey;
+            this.province = province;
+        }
+
+        Component startedMessage() {
+            return switch (this) {
+                case WATERFALL -> message("fall_search", MountainFallSearch.RADIUS);
+                case CLIFF -> message("search");
+                default -> message("locate_search");
+            };
+        }
+
+        Component errorMessage() {
+            return switch (this) {
+                case WATERFALL -> message("fall_error");
+                case CLIFF -> message("error");
+                default -> message("locate_error");
+            };
+        }
+    }
+
+    /**
+     * Rejects targets that are mathematically impossible under {@code settings} before touching
+     * {@link #ACTIVE}, queuing work, or allocating a {@link TerrainEngine}.
+     */
+    static Component earlyRejection(TerrainSettings settings, SearchTarget target) {
+        return switch (target) {
+            case VOLCANO -> (settings.mountains() <= 0.05 || settings.option(WorldOption.VOLCANO_FREQUENCY) <= 0.001)
+                ? message("no_volcano") : null;
+            case RIFT -> settings.mountains() <= 0.01 ? message("no_rift") : null;
+            case CHERRY_VALLEY, TSINGY -> settings.rule(target.biome).weight() <= 0
+                ? message("no_biome", message(target.labelKey)) : null;
+            case CLIFF -> (settings.option(WorldOption.COASTAL_PLATEAU_MAX) < 1
+                || (settings.rule(BiomeKind.SEA_CLIFFS).weight() <= 0 && settings.rule(BiomeKind.WHITE_CLIFFS).weight() <= 0))
+                ? message("no_cliff") : null;
+            case ATOLL -> (settings.option(WorldOption.OCEAN_RELIEF) <= 0.001 || settings.landscape().landFill() >= 0.999)
+                ? message("no_atoll") : null;
+            case PROVINCE_GRANITE, PROVINCE_DOLOMITE, PROVINCE_RED, PROVINCE_BASALT, PROVINCE_SLATE ->
+                settings.mountains() <= 0.001
+                    ? message("no_province", target.province.name().toLowerCase(Locale.ROOT)) : null;
+            case WATERFALL, TRENCH -> null;
+        };
+    }
+
+    static boolean withinHorizontalLimit(long x, long z) {
+        return x > -StrataHeightBypass.SAFE_HORIZONTAL_LIMIT && x < StrataHeightBypass.SAFE_HORIZONTAL_LIMIT
+            && z > -StrataHeightBypass.SAFE_HORIZONTAL_LIMIT && z < StrataHeightBypass.SAFE_HORIZONTAL_LIMIT;
+    }
+
+    private static boolean boxIntersectsHorizontalLimit(int originX, int originZ, long maxReach) {
+        long limit = StrataHeightBypass.SAFE_HORIZONTAL_LIMIT;
+        return (long) originX - maxReach < limit && (long) originX + maxReach > -limit
+            && (long) originZ - maxReach < limit && (long) originZ + maxReach > -limit;
+    }
+
+    /** Perimeter-only ring scan preserving exact (r, dz, dx) visit order and stopping cooperatively on cancel. */
+    static int[] findBiome(TerrainEngine engine, int originX, int originZ, BiomeKind target, BooleanSupplier cancelled) {
+        if (engine.settings().rule(target).weight() <= 0
+            || !boxIntersectsHorizontalLimit(originX, originZ, (long) BIOME_MAX_RING * BIOME_STEP)) {
+            return null;
+        }
+        for (int r = 0; r <= BIOME_MAX_RING; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) return null;
+                    long lx = (long) originX + (long) dx * BIOME_STEP;
+                    long lz = (long) originZ + (long) dz * BIOME_STEP;
+                    if (!withinHorizontalLimit(lx, lz)) continue;
+                    int x = (int) lx;
+                    int z = (int) lz;
+                    TerrainEngine.Column col = engine.sample(x, z);
+                    if (col.biome() == target) {
+                        return new int[]{x, col.height(), z};
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Perimeter-only deep-ocean trench scan preserving exact (r, dz, dx) visit order. */
+    static int[] findTrench(TerrainEngine engine, int originX, int originZ, BooleanSupplier cancelled) {
+        if (!boxIntersectsHorizontalLimit(originX, originZ, (long) TRENCH_MAX_RING * TRENCH_STEP)) {
+            return null;
+        }
+        for (int r = 0; r <= TRENCH_MAX_RING; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) return null;
+                    long lx = (long) originX + (long) dx * TRENCH_STEP;
+                    long lz = (long) originZ + (long) dz * TRENCH_STEP;
+                    if (!withinHorizontalLimit(lx, lz)) continue;
+                    int x = (int) lx;
+                    int z = (int) lz;
+                    if (engine.inlandAt(x, z) > -0.10) continue;
+                    TerrainEngine.Column col = engine.sample(x, z);
+                    if (col.height() <= -50) {
+                        return new int[]{x, col.height(), z};
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Perimeter-only geological province scan preserving exact (r, dz, dx) visit order. */
+    static int[] findProvince(TerrainEngine engine, int originX, int originZ,
+                              TerrainEngine.GeologicalProvince target, BooleanSupplier cancelled) {
+        if (engine.settings().mountains() <= 0.001
+            || !boxIntersectsHorizontalLimit(originX, originZ, (long) PROVINCE_MAX_RING * PROVINCE_STEP)) {
+            return null;
+        }
+        for (int r = 0; r <= PROVINCE_MAX_RING; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) return null;
+                    long lx = (long) originX + (long) dx * PROVINCE_STEP;
+                    long lz = (long) originZ + (long) dz * PROVINCE_STEP;
+                    if (!withinHorizontalLimit(lx, lz)) continue;
+                    int x = (int) lx;
+                    int z = (int) lz;
+                    if (engine.geologicalProvinceAt(x, z) == target && engine.mountainUpliftAt(x, z) > 60.0) {
+                        TerrainEngine.Column col = engine.sample(x, z);
+                        return new int[]{x, col.height(), z};
+                    }
+                }
+            }
+        }
+        return null;
+    }
 
     private static final ConcurrentHashMap<SearchKey, Search> ACTIVE = new ConcurrentHashMap<>();
     private static final ThreadPoolExecutor SEARCHES = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
@@ -176,13 +298,18 @@ public final class StrataLocateCommand {
         return job != null ? 1 : 0;
     }
 
-    private static int startSearch(CommandSourceStack source, Landmark landmark) {
+    private static int startSearch(CommandSourceStack source, SearchTarget target) {
         var level = source.getLevel();
         if (level == null || !(level.getChunkSource().getGenerator() instanceof StrataGenerator generator)) {
             source.sendFailure(message("wrong_world"));
             return 0;
         }
-        var job = new Search(source, landmark, generator, level.getSeed());
+        Component rejected = earlyRejection(generator.settings(), target);
+        if (rejected != null) {
+            source.sendFailure(rejected);
+            return 0;
+        }
+        var job = new Search(source, target, generator, level.getSeed());
         if (ACTIVE.putIfAbsent(job.key, job) != null) {
             source.sendFailure(message("busy"));
             return 0;
@@ -194,25 +321,24 @@ public final class StrataLocateCommand {
             source.sendFailure(message("full"));
             return 0;
         }
-        source.sendSuccess(() -> landmark == Landmark.WATERFALL
-            ? message("fall_search", MountainFallSearch.RADIUS) : message("search"), false);
+        source.sendSuccess(target::startedMessage, false);
         return 1;
     }
 
-    /** The job itself is the identity token. Keep it active until delivery, even on failure. */
+    /** The job itself is the identity token. Keep it active until delivery, even on failure or Error. */
     private static final class Search implements Runnable {
         private final SearchKey key;
         private final CommandSourceStack source;
         private final BlockPos from;
-        private final Landmark landmark;
+        private final SearchTarget target;
         private final StrataGenerator generator;
         private final long seed;
 
-        Search(CommandSourceStack source, Landmark landmark, StrataGenerator generator, long seed) {
+        Search(CommandSourceStack source, SearchTarget target, StrataGenerator generator, long seed) {
             this.key = SearchKey.of(source);
             this.source = source;
-            this.from = BlockPos.containing(source.getPosition());
-            this.landmark = landmark;
+            this.from = BlockPos.containing(source.getPosition()).immutable();
+            this.target = target;
             this.generator = generator;
             this.seed = seed;
         }
@@ -226,103 +352,124 @@ public final class StrataLocateCommand {
                 ACTIVE.remove(key, this);
                 return;
             }
-            Runnable reply;
+            boolean handedOff = false;
             try {
-                reply = lookup();
-            } catch (RuntimeException error) {
-                System.getLogger("StrataFront").log(System.Logger.Level.ERROR, landmark + " search failed", error);
-                reply = () -> source.sendFailure(message(landmark == Landmark.WATERFALL ? "fall_error" : "error"));
+                Runnable reply;
+                try {
+                    reply = lookup();
+                } catch (RuntimeException error) {
+                    System.getLogger("StrataFront").log(System.Logger.Level.ERROR, target + " search failed", error);
+                    reply = () -> source.sendFailure(target.errorMessage());
+                }
+                if (reply != null) {
+                    handedOff = deliver(reply);
+                }
+            } finally {
+                if (!handedOff) {
+                    ACTIVE.remove(key, this);
+                }
             }
-            deliver(reply);
         }
 
-        // Worker: no live level, chunk, entity or chat access. Build the actual messages on the server.
+        // Worker: no live level, chunk, entity, registry or chat access. Build all messages on the server thread.
         private Runnable lookup() {
             var engine = generator.terrain(seed);
-            if (landmark == Landmark.WATERFALL) {
-                var hit = MountainFallSearch.find(engine, seed, from.getX(), from.getZ(),
-                    MountainFallSearch.RADIUS, this::cancelled);
-                return () -> hit.ifPresentOrElse(h -> sendWaterfall(source, from, h),
-                    () -> source.sendFailure(message("no_falls", MountainFallSearch.RADIUS)));
-            }
-            var hit = CliffSearch.find(engine, from.getX(), from.getZ(), 13_440, this::cancelled);
-            return () -> hit.ifPresentOrElse(h -> sendFound(source, h.biome() == BiomeKind.WHITE_CLIFFS
-                    ? message("white") : message("sea"), from, h.x(), h.y() + 12, h.z()),
-                () -> source.sendFailure(message("no_cliff")));
+            int fx = from.getX(), fz = from.getZ();
+            return switch (target) {
+                case VOLCANO -> {
+                    int[] hit = engine.nearestVolcano(fx, fz, VOLCANO_CELL_RADIUS, this::cancelled);
+                    yield () -> {
+                        if (hit == null) {
+                            source.sendFailure(message("no_volcano"));
+                        } else {
+                            Component kind = hit[3] == 1 ? message("active") : message("dormant");
+                            sendFound(source, kind, from, hit[0], hit[1] + 24, hit[2]);
+                        }
+                    };
+                }
+                case WATERFALL -> {
+                    var hit = MountainFallSearch.find(engine, seed, fx, fz,
+                        MountainFallSearch.RADIUS, this::cancelled);
+                    yield () -> hit.ifPresentOrElse(h -> sendWaterfall(source, from, h),
+                        () -> source.sendFailure(message("no_falls", MountainFallSearch.RADIUS)));
+                }
+                case RIFT -> {
+                    int[] hit = engine.nearestRift(fx, fz, RIFT_CELL_RADIUS, this::cancelled);
+                    yield () -> {
+                        if (hit == null) {
+                            source.sendFailure(message("no_rift"));
+                        } else {
+                            sendFound(source, message("rift"), from, hit[0], hit[1] + 20, hit[2]);
+                        }
+                    };
+                }
+                case CHERRY_VALLEY, TSINGY -> {
+                    int[] hit = findBiome(engine, fx, fz, target.biome, this::cancelled);
+                    yield () -> {
+                        Component label = message(target.labelKey);
+                        if (hit == null) {
+                            source.sendFailure(message("no_biome", label));
+                        } else {
+                            sendFound(source, label, from, hit[0], hit[1] + 10, hit[2]);
+                        }
+                    };
+                }
+                case CLIFF -> {
+                    var hit = CliffSearch.find(engine, fx, fz, CLIFF_RADIUS, this::cancelled);
+                    yield () -> hit.ifPresentOrElse(h -> sendFound(source, h.biome() == BiomeKind.WHITE_CLIFFS
+                            ? message("white") : message("sea"), from, h.x(), h.y() + 12, h.z()),
+                        () -> source.sendFailure(message("no_cliff")));
+                }
+                case TRENCH -> {
+                    int[] hit = findTrench(engine, fx, fz, this::cancelled);
+                    yield () -> {
+                        if (hit == null) {
+                            source.sendFailure(message("no_trench"));
+                        } else {
+                            sendFound(source, message("trench", hit[1]), from, hit[0], TerrainEngine.SEA_LEVEL + 4, hit[2]);
+                        }
+                    };
+                }
+                case ATOLL -> {
+                    var hit = engine.nearestAtoll(fx, fz, ATOLL_RADIUS, this::cancelled);
+                    yield () -> hit.ifPresentOrElse(atoll -> sendFound(source, message("atoll"), from,
+                            atoll.x(), TerrainEngine.SEA_LEVEL + 4, atoll.z()),
+                        () -> source.sendFailure(message("no_atoll")));
+                }
+                case PROVINCE_GRANITE, PROVINCE_DOLOMITE, PROVINCE_RED, PROVINCE_BASALT, PROVINCE_SLATE -> {
+                    int[] hit = findProvince(engine, fx, fz, target.province, this::cancelled);
+                    yield () -> {
+                        String name = target.province.name().toLowerCase(Locale.ROOT);
+                        if (hit == null) {
+                            source.sendFailure(message("no_province", name));
+                        } else {
+                            sendFound(source, message("province", name), from, hit[0], hit[1] + 16, hit[2]);
+                        }
+                    };
+                }
+            };
         }
 
-        private void deliver(Runnable reply) {
+        private boolean deliver(Runnable reply) {
             if (cancelled()) {
                 ACTIVE.remove(key, this);
-                return;
+                return false;
             }
             try {
                 key.server.execute(() -> {
                     if (!ACTIVE.remove(key, this) || !key.server.isRunning()) return;
                     var level = source.getLevel();
-                    if (key.server.getLevel(level.dimension()) != level) return;
+                    if (level == null || key.server.getLevel(level.dimension()) != level) return;
                     var entity = source.getEntity();
                     if (entity != null && (entity.isRemoved() || entity.level() != level)) return;
                     reply.run();
                 });
+                return true;
             } catch (RejectedExecutionException stopped) {
                 ACTIVE.remove(key, this);
+                return false;
             }
         }
-    }
-
-    private static int locateOceanFeature(CommandSourceStack source, boolean trench) {
-        TerrainEngine engine = engineFor(source);
-        if (engine == null) return 0;
-        BlockPos p = BlockPos.containing(source.getPosition());
-        if (!trench) {
-            var hit = engine.nearestAtoll(p.getX(), p.getZ(), 15_360);
-            if (hit.isEmpty()) {
-                source.sendFailure(message("no_atoll"));
-                return 0;
-            }
-            var atoll = hit.get();
-            return sendFound(source, message("atoll"), p, atoll.x(), TerrainEngine.SEA_LEVEL + 4, atoll.z());
-        }
-        int step = 128;
-        for (int r = 0; r <= 120; r++) {
-            for (int dz = -r; dz <= r; dz++) {
-                for (int dx = -r; dx <= r; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
-                    int x = p.getX() + dx * step;
-                    int z = p.getZ() + dz * step;
-                    if (engine.inlandAt(x, z) > -0.10) continue;
-                    TerrainEngine.Column col = engine.sample(x, z);
-                    if (col.height() <= -50) {
-                        return sendFound(source, message("trench", col.height()), p, x, TerrainEngine.SEA_LEVEL + 4, z);
-                    }
-                }
-            }
-        }
-        source.sendFailure(message("no_trench"));
-        return 0;
-    }
-
-    private static int locateProvince(CommandSourceStack source, TerrainEngine.GeologicalProvince target) {
-        TerrainEngine engine = engineFor(source);
-        if (engine == null) return 0;
-        BlockPos p = BlockPos.containing(source.getPosition());
-        int step = 192;
-        for (int r = 0; r <= 100; r++) {
-            for (int dz = -r; dz <= r; dz++) {
-                for (int dx = -r; dx <= r; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
-                    int x = p.getX() + dx * step;
-                    int z = p.getZ() + dz * step;
-                    if (engine.geologicalProvinceAt(x, z) == target && engine.mountainUpliftAt(x, z) > 60.0) {
-                        TerrainEngine.Column col = engine.sample(x, z);
-                        return sendFound(source, message("province", target.name().toLowerCase(java.util.Locale.ROOT)), p, x, col.height() + 16, z);
-                    }
-                }
-            }
-        }
-        source.sendFailure(message("no_province", target.name().toLowerCase(java.util.Locale.ROOT)));
-        return 0;
     }
 
     /** Called only by Search.deliver, after cancellation, server, level and sender checks. */

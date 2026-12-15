@@ -56,8 +56,9 @@ final class LocalBouldersTest {
 
     @Test
     void measuredDryBouldersButNoRiverbankOrAridAndMossySites() {
-        var engine = new TerrainEngine(SEED, TerrainSettings.defaults());
-        var on = new TerrainEngine(SEED, TerrainSettings.defaults().withOption(LOCAL_BOULDERS, 1));
+        var v1 = TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V1_ALGORITHM_VERSION);
+        var engine = new TerrainEngine(SEED, v1);
+        var on = new TerrainEngine(SEED, v1.withOption(LOCAL_BOULDERS, 1));
         for (var site : new int[][]{{437, -11208}, {-1621, -7078}, {-3995, -3495}}) {
             for (int x = -4; x <= 4; x++) for (int z = -4; z <= 4; z++) {
                 if (x*x + z*z > 20) continue;

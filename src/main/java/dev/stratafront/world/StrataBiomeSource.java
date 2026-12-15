@@ -103,6 +103,13 @@ public final class StrataBiomeSource extends BiomeSource {
     }
 
     public TerrainEngine terrain(long seed) {
+        if (settings.isFutureAlgorithmVersion()) {
+            throw new IllegalStateException(
+                "Unsupported StrataFront algorithm_version " + settings.algorithmVersion()
+                    + " (max supported: v" + TerrainSettings.CURRENT_ALGORITHM_VERSION
+                    + "). Please upgrade StrataFront to load this world."
+            );
+        }
         resolvePendingDimension();
         SeededTerrain cached = cachedTerrain;
         if (cached != null && cached.seed() == seed) {
@@ -114,8 +121,8 @@ public final class StrataBiomeSource extends BiomeSource {
             if (cached == null || cached.seed() != seed) {
                 if (settings.isLegacyAlgorithmVersion()) {
                     Stratafront.LOGGER.info(
-                        "Loaded legacy StrataFront world without algorithm_version; existing chunks are preserved unchanged and newly generated chunks use algorithm v{}.",
-                        TerrainSettings.CURRENT_ALGORITHM_VERSION
+                        "Loaded legacy StrataFront world without algorithm_version; existing chunks are preserved unchanged and newly generated chunks run in v{} compatibility mode.",
+                        TerrainSettings.V1_ALGORITHM_VERSION
                     );
                 }
                 cached = new SeededTerrain(seed, new TerrainEngine(seed, settings, bounds));

@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class RiverOxbowTest {
     private static final long SECOND = 2236296070635946539L;
+    private static final TerrainSettings V1 = TerrainSettings.defaults()
+        .withAlgorithmVersion(TerrainSettings.V1_ALGORITHM_VERSION);
 
     @Test
     void abandonedChannelsAreEnclosedAndSeparateFromTheActiveRiver() {
@@ -16,7 +18,7 @@ final class RiverOxbowTest {
     }
 
     private static void checkBasin(long seed, int x, int z, int level) {
-        var terrain = new TerrainEngine(seed, TerrainSettings.defaults());
+        var terrain = new TerrainEngine(seed, V1);
         var wet = new HashSet<Integer>();
         int river = 0, shelf = 0, maxDepth = 0;
         for (int dz = -120; dz <= 120; dz++) {
@@ -57,7 +59,7 @@ final class RiverOxbowTest {
 
     @Test
     void surveyUsesFlowAndProtectsSteepTerrain() {
-        var settings = TerrainSettings.defaults();
+        var settings = V1;
         var island = new Island(42, 0, 1, settings);
         var sites = new Drainage(island, settings).oxbows();
         assertTrue(sites.size() >= 2);
@@ -76,8 +78,8 @@ final class RiverOxbowTest {
     void canyonControlsPreserveExistingTerrainAndWater() {
         // Hash height, fluid level and type on the original 160x160 beta.21 controls.
         // The second canyon already contained a natural lake (119 columns).
-        var first = new TerrainEngine(42, TerrainSettings.defaults());
-        var second = new TerrainEngine(SECOND, TerrainSettings.defaults());
+        var first = new TerrainEngine(42, V1);
+        var second = new TerrainEngine(SECOND, V1);
         assertEquals(0xfc78c2ea, fingerprint(first, -1380, -33018));
         assertEquals(0xc11e4df0, fingerprint(first, 26027, 23543));
         assertEquals(0xe784f36f, fingerprint(second, 37108, 30488));

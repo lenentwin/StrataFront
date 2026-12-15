@@ -1,6 +1,7 @@
 package dev.stratafront.clutter;
 
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.OreProspecting;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.WoodlandBiomes;
@@ -75,6 +76,7 @@ public final class AmbientClutterDecorator {
         double meadowFlowerDensity = terrain.settings().option(WorldOption.MEADOW_FLOWERS);
         double gapsOption = terrain.settings().option(WorldOption.FOREST_GAPS);
         boolean woodlandBiomes = terrain.settings().woodlandBiomesEnabled();
+        boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
 
         // 1. Macro micro-terrain features (rare per chunk): fallen logs, old stumps, and boulders.
         placeChunkMicroFeatures(chunk, terrain, seed, x0, z0, structureBoxes, pos);
@@ -128,7 +130,8 @@ public final class AmbientClutterDecorator {
                     } else if (col.river() || col.riverInfluence() > 0.15 || col.lake() || col.lakeShoreline() > 0.05) {
                         if (cluster > 0.38 && roll < 0.17) {
                             int cnt = 2 + (int) (unit(mix(h + 3)) * 6.8);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, true));
+                            GroundClutterBlock pebble = riverPebbleBlock(terrain, col, seed, bx, bz, waterWindTraces);
+                            chunk.setBlockState(pos.set(bx, y, bz), pebble.withCount(cnt, true));
                         } else if (isSwamp(biome) && waterDepth == 1 && cluster > 0.62 && roll < 0.22) {
                             int cnt = 1 + (int) (unit(mix(h + 23)) * 2.6);
                             chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.DRIFTWOOD_ROOTS.withCount(cnt, true));
@@ -210,7 +213,8 @@ public final class AmbientClutterDecorator {
                     if (below.is(Blocks.GRAVEL) || below.is(Blocks.SAND) || below.is(Blocks.CLAY) || below.is(Blocks.MUD)) {
                         if (cluster > 0.36 && roll < 0.16) {
                             int cnt = 2 + (int) (unit(mix(h + 7)) * 6.8);
-                            chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, false));
+                            GroundClutterBlock pebble = riverPebbleBlock(terrain, col, seed, bx, bz, waterWindTraces);
+                            chunk.setBlockState(pos.set(bx, y, bz), pebble.withCount(cnt, false));
                             continue;
                         }
                         if (cluster > 0.52 && roll < 0.21) {
@@ -402,6 +406,25 @@ public final class AmbientClutterDecorator {
             }
         }
         connectSandDrifts(chunk, terrain, x0, z0, pos);
+    }
+
+    private static GroundClutterBlock riverPebbleBlock(TerrainEngine terrain, TerrainEngine.Column col,
+                                                       long seed, int bx, int bz, boolean waterWindTraces) {
+        if (!waterWindTraces || (!col.river() && col.riverInfluence() <= 0.15)) {
+            return ClutterBlocks.RIVER_PEBBLES;
+        }
+        OreProspecting.RockMix mix = terrain.upstreamRockMixAt(bx, bz);
+        return pebbleBlockFor(mix.pickPebble(seed, bx, bz));
+    }
+
+    static GroundClutterBlock pebbleBlockFor(OreProspecting.PebbleClass pebbleClass) {
+        return switch (pebbleClass) {
+            case PALE_DIORITE -> ClutterBlocks.STONE_PEBBLES;
+            case WARM_GRANITE -> ClutterBlocks.SANDSTONE_PEBBLES;
+            case DARK_ANDESITE_TUFF -> ClutterBlocks.DEEPSLATE_PEBBLES;
+            case MOSSY_STONE -> ClutterBlocks.MOSSY_PEBBLES;
+            case MIXED -> ClutterBlocks.RIVER_PEBBLES;
+        };
     }
 
     private static boolean hasNearbySand(ChunkAccess chunk, int lx, int surfaceY, int lz, int x0, int z0,

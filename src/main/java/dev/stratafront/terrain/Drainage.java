@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.PriorityQueue;
+import java.util.function.DoubleBinaryOperator;
 
 import static dev.stratafront.terrain.TerrainNoise.*;
 import static dev.stratafront.terrain.WorldOption.*;
@@ -15,6 +16,12 @@ final class Drainage {
     static final double MIN_WATER_BLEND = 108;
     private static final double OUTER_BANK = 1.55;
     private static final double CORE_BANK = 1.04;
+    private static final double TWI_MIN = 0.0;
+    private static final double TWI_MAX = 14.0;
+    private static final double TWI_MIN_SLOPE = 0.01;
+    private static final double DIVIDE_ELEVATION_LIMIT = 28.0;
+    private static final double OROG_FACTOR_MIN = 0.8;
+    private static final double OROG_FACTOR_MAX = 1.2;
 
     static final Channel NO_CHANNEL = new Channel(0, OUTER_BANK, SEA, 0, 0, 0, 0, 0, 0, 0, false, false);
     private static final ThreadLocal<Match> MATCH = ThreadLocal.withInitial(Match::new);
@@ -26,6 +33,7 @@ final class Drainage {
     private final List<RiverOxbow> oxbows;
     private final List<RiverChute> chutes;
     private final RiverChute.SurveyStats chuteStats;
+    private final HydroFields hydroFields;
 
     List<RiverOxbow> oxbows() {
         return oxbows;
@@ -86,10 +94,15 @@ final class Drainage {
     private final double cavePockets;
 
     Drainage(Island island, TerrainSettings settings) {
-        this(island, settings, new LakeBasins(island.worldSeed, settings));
+        this(island, settings, new LakeBasins(island.worldSeed, settings), null);
     }
 
     Drainage(Island island, TerrainSettings settings, LakeBasins lakeSurvey) {
+        this(island, settings, lakeSurvey, null);
+    }
+
+    Drainage(Island island, TerrainSettings settings, LakeBasins lakeSurvey,
+             DoubleBinaryOperator orographicMoisture) {
         this.island = island;
         TerrainSettings.Landscape landscape = settings.landscape();
         scale = settings.effectiveScale();
@@ -122,6 +135,7 @@ final class Drainage {
             index = null;
             lakes = lakeSurvey.index(island, lakeSurvey.survey(island));
             undergroundSources = List.of();
+            hydroFields = null;
             return;
         }
         double[] x = new double[cells];
@@ -179,6 +193,11 @@ final class Drainage {
         double minLength = settings.option(RIVER_MIN_LENGTH);
         if (maxLength > 0) minLength = Math.min(minLength, maxLength);
         if (minLength > 0) extendMainStem(x, z, raw, floor, order, visited, downstream, minLength);
+
+        boolean hydroEnabled = settings.waterWindTracesEnabled();
+        double[] gridX = hydroEnabled ? x.clone() : null;
+        double[] gridZ = hydroEnabled ? z.clone() : null;
+        double[] basePrecip = hydroEnabled ? flow.clone() : null;
 
         for (int k = visited - 1; k >= 0; k--) {
             int current = order[k];
@@ -320,13 +339,16 @@ final class Drainage {
             }
         }
         undergroundSources = List.copyOf(buried);
-        if (settings.waterWindTracesEnabled()) {
+        if (hydroEnabled) {
             var chuteSurvey = RiverChute.survey(island, indexedSegments, this, scale, oxbows);
             chutes = chuteSurvey.chutes();
             chuteStats = chuteSurvey.stats();
+            hydroFields = buildHydroFields(spacing, gridX, gridZ, raw, downstream, order, visited,
+                segments, basePrecip, flow, settings, orographicMoisture);
         } else {
             chutes = List.of();
             chuteStats = RiverChute.SurveyStats.EMPTY;
+            hydroFields = null;
         }
     }
 
@@ -948,6 +970,415 @@ final class Drainage {
             Direction blended = between(0, 0, lerp(chord.x, x, weight), lerp(chord.z, z, weight));
             double tributaryHandle = tributary ? lerp(0.41, 1, smooth(-0.48, 0.7, alignment)) : 1;
             return new Direction(blended.x, blended.z, Math.min(chord.length, length) * tributaryHandle);
+        }
+    }
+
+    HydroFields hydroFields() {
+        return hydroFields;
+    }
+
+    /**
+     * Height Above Nearest Drainage (Nobre et al., 2011; water-surface approximation) at island-world
+     * coordinates {@code (worldX, worldZ)} using {@code localSurfaceY} as the surface elevation.
+     * Returns {@code Double.NaN} when Water &amp; Wind Traces is disabled or the column drains to an
+     * isolated closed basin with no connected drainage receiver.
+     */
+    double handAt(double worldX, double worldZ, double localSurfaceY) {
+        if (hydroFields == null) return Double.NaN;
+        return hydroFields.handAt(worldX - island.originX, worldZ - island.originZ, localSurfaceY);
+    }
+
+    double handAt(double worldX, double worldZ) {
+        if (hydroFields == null) return Double.NaN;
+        return hydroFields.handAt(worldX - island.originX, worldZ - island.originZ, island.height(worldX, worldZ));
+    }
+
+    /**
+     * Topographic Wetness Index (Beven &amp; Kirkby) clamped to {@code [0.0, 14.0]}.
+     * Returns {@code Double.NaN} when Water &amp; Wind Traces is disabled or on sea / lake surfaces.
+     */
+    double twiAt(double worldX, double worldZ) {
+        if (hydroFields == null) return Double.NaN;
+        double raw = island.height(worldX, worldZ);
+        if (raw <= SEA || isInsideOwnLake(worldX, worldZ, raw)) return Double.NaN;
+        return hydroFields.twiAt(worldX - island.originX, worldZ - island.originZ);
+    }
+
+    /**
+     * Direct grid TWI query used by {@link TerrainEngine} after verifying sea, lake, and oxbow surfaces.
+     */
+    double twiGridAt(double worldX, double worldZ) {
+        if (hydroFields == null) return Double.NaN;
+        return hydroFields.twiAt(worldX - island.originX, worldZ - island.originZ);
+    }
+
+    /**
+     * Accumulated orographic runoff factor in {@code [0.8, 1.2]} relative to base drainage flow.
+     * Returns {@code 1.0} when Water &amp; Wind Traces is disabled or {@code orographic_moisture == 0}.
+     */
+    double orographicRunoffFactorAt(double worldX, double worldZ) {
+        if (hydroFields == null) return 1.0;
+        return hydroFields.orographicRunoffFactorAt(worldX - island.originX, worldZ - island.originZ);
+    }
+
+    private boolean isInsideOwnLake(double worldX, double worldZ, double rawY) {
+        List<List<LakeBasins.Basin>> buckets = lakes.buckets();
+        if (buckets.isEmpty()) return false;
+        int bucketSide = (int) Math.round(Math.sqrt(buckets.size()));
+        double bucketSize = (double) Island.SIZE / bucketSide;
+        int bi = Math.clamp((int) Math.floor((worldX - island.originX) / bucketSize), 0, bucketSide - 1);
+        int bj = Math.clamp((int) Math.floor((worldZ - island.originZ) / bucketSize), 0, bucketSide - 1);
+        List<LakeBasins.Basin> cellBasins = buckets.get(bj * bucketSide + bi);
+        for (int i = 0; i < cellBasins.size(); i++) {
+            if (cellBasins.get(i).sample(worldX, worldZ, rawY).interior()) return true;
+        }
+        return false;
+    }
+
+    private HydroFields buildHydroFields(double spacing, double[] gridX, double[] gridZ, double[] raw,
+                                         int[] downstream, int[] order, int visited,
+                                         RiverReach[] segments, double[] basePrecip, double[] baseFlow,
+                                         TerrainSettings settings, DoubleBinaryOperator orographicMoisture) {
+        double moistureStrength = clamp(settings.option(OROGRAPHIC_MOISTURE), 0.0, 1.0);
+        boolean modulateOrographic = orographicMoisture != null && moistureStrength > 0.0;
+        double[] orogFlow = new double[cells];
+        if (modulateOrographic) {
+            for (int idx = 0; idx < cells; idx++) {
+                double rawM = orographicMoisture.applyAsDouble(island.originX + gridX[idx], island.originZ + gridZ[idx]);
+                orogFlow[idx] = basePrecip[idx] * orographicPrecipFactor(rawM, moistureStrength);
+            }
+            for (int k = visited - 1; k >= 0; k--) {
+                int current = order[k];
+                int drain = downstream[current];
+                if (drain >= 0) {
+                    orogFlow[drain] += orogFlow[current];
+                }
+            }
+        } else {
+            System.arraycopy(baseFlow, 0, orogFlow, 0, cells);
+        }
+
+        double[] channelWater = new double[cells];
+        boolean[] isLake = new boolean[cells];
+        Arrays.fill(channelWater, Double.NaN);
+        List<List<LakeBasins.Basin>> buckets = lakes.buckets();
+        int bucketSide = buckets.isEmpty() ? 0 : (int) Math.round(Math.sqrt(buckets.size()));
+        double bucketSize = bucketSide > 0 ? (double) Island.SIZE / bucketSide : 0.0;
+
+        for (int c = 0; c < cells; c++) {
+            if (segments[c] != null) {
+                channelWater[c] = segments[c].water(0);
+            } else if (raw[c] <= SEA) {
+                channelWater[c] = SEA;
+            }
+            if (raw[c] <= SEA) {
+                isLake[c] = true;
+            } else if (bucketSide > 0) {
+                double wx = island.originX + gridX[c];
+                double wz = island.originZ + gridZ[c];
+                int bi = Math.clamp((int) Math.floor(gridX[c] / bucketSize), 0, bucketSide - 1);
+                int bj = Math.clamp((int) Math.floor(gridZ[c] / bucketSize), 0, bucketSide - 1);
+                List<LakeBasins.Basin> cellBasins = buckets.get(bj * bucketSide + bi);
+                for (int b = 0; b < cellBasins.size(); b++) {
+                    if (cellBasins.get(b).sample(wx, wz, raw[c]).interior()) {
+                        isLake[c] = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        return computeHydroFields(side, spacing, scale, gridX, gridZ, raw, downstream, order, visited,
+            channelWater, isLake, orogFlow, baseFlow);
+    }
+
+    /**
+     * Converts a raw {@link RegionalClimate#moisture(double, double)} value and user-configured
+     * {@link WorldOption#OROGRAPHIC_MOISTURE} strength into a bounded local precipitation multiplier
+     * in {@code [0.8, 1.2]}.
+     */
+    static double orographicPrecipFactor(double rawMoisture, double moistureStrength) {
+        double strength = clamp(moistureStrength, 0.0, 1.0);
+        if (strength <= 0.0 || !Double.isFinite(rawMoisture)) return 1.0;
+        double normM = clamp(rawMoisture * strength / 0.25, -1.0, 1.0);
+        return clamp(1.0 + 0.2 * normM, OROG_FACTOR_MIN, OROG_FACTOR_MAX);
+    }
+
+    /**
+     * Pure hydro-topographic field solver operating on the drainage grid:
+     * <ul>
+     *   <li>Geometric catchment area {@code A} (world blocks^2), accumulated separately from noisy rainfall flow.</li>
+     *   <li>HAND (Height Above Nearest Drainage, Nobre et al., 2011) using a water-surface approximation:
+     *       propagated strictly upstream along the drainage tree from direct channel / sea receivers
+     *       ({@code Double.isFinite(channelWater[c])}) without ever searching across watershed divides.
+     *       Isolated closed depressions with {@code downstream[bottom] == -1} and {@code Double.isNaN(channelWater)}
+     *       retain {@code Float.NaN}.</li>
+     *   <li>TWI (Topographic Wetness Index, Beven &amp; Kirkby) {@code ln(max(1, a) / max(tanBeta, 0.01))}
+     *       clamped to {@code [0.0, 14.0]}, set to {@code Float.NaN} on sea and lake cells.</li>
+     *   <li>Orographic runoff modulation factor {@code clamp(orogFlow / baseFlow, 0.8, 1.2)}.</li>
+     * </ul>
+     */
+    static HydroFields computeHydroFields(int side, double spacing, double scale,
+                                          double[] x, double[] z, double[] raw,
+                                          int[] downstream, int[] order, int visited,
+                                          double[] channelWater, boolean[] isLake,
+                                          double[] orogFlow, double[] baseFlow) {
+        int cells = side * side;
+        double contourWidth = Math.max(1.0, spacing * scale);
+        double cellArea = contourWidth * contourWidth;
+
+        // Geometric catchment area (world blocks^2), strictly separate from noisy rainfall flow.
+        double[] area = new double[cells];
+        Arrays.fill(area, cellArea);
+        for (int k = visited - 1; k >= 0; k--) {
+            int current = order[k];
+            int drain = downstream[current];
+            if (drain >= 0) {
+                area[drain] += area[current];
+            }
+        }
+
+        // Reverse-graph HAND propagation (water-surface approximation, Nobre et al., 2011).
+        double[] channelZ = new double[cells];
+        int[] receiver = new int[cells];
+        Arrays.fill(channelZ, Double.NaN);
+        Arrays.fill(receiver, -1);
+        for (int c = 0; c < cells; c++) {
+            if (Double.isFinite(channelWater[c])) {
+                channelZ[c] = channelWater[c];
+                receiver[c] = c;
+            }
+        }
+        for (int k = 0; k < visited; k++) {
+            int c = order[k];
+            if (receiver[c] >= 0) continue;
+            int d = downstream[c];
+            if (d >= 0 && receiver[d] >= 0) {
+                receiver[c] = receiver[d];
+                channelZ[c] = channelZ[d];
+            }
+        }
+
+        float[] gridX = new float[cells];
+        float[] gridZ = new float[cells];
+        float[] rawGrid = new float[cells];
+        float[] channelZGrid = new float[cells];
+        float[] handGrid = new float[cells];
+        float[] twiGrid = new float[cells];
+        float[] runoffFactorGrid = new float[cells];
+        boolean anyRunoffModulation = false;
+
+        for (int c = 0; c < cells; c++) {
+            gridX[c] = (float) x[c];
+            gridZ[c] = (float) z[c];
+            rawGrid[c] = (float) raw[c];
+
+            if (Double.isFinite(channelZ[c])) {
+                channelZGrid[c] = (float) channelZ[c];
+                handGrid[c] = (float) Math.max(0.0, raw[c] - channelZ[c]);
+            } else {
+                channelZGrid[c] = Float.NaN;
+                handGrid[c] = Float.NaN;
+            }
+
+            if ((isLake != null && isLake[c]) || raw[c] <= SEA) {
+                twiGrid[c] = Float.NaN;
+            } else {
+                double specificArea = area[c] / contourWidth;
+                double tanBeta = 0.0;
+                int d = downstream[c];
+                if (d >= 0) {
+                    double dist = Math.max(1.0, Math.hypot(x[c] - x[d], z[c] - z[d]) * scale);
+                    tanBeta = Math.max(0.0, (raw[c] - raw[d]) / dist);
+                }
+                double rawTwi = Math.log(Math.max(1.0, specificArea) / Math.max(tanBeta, TWI_MIN_SLOPE));
+                twiGrid[c] = (float) clamp(rawTwi, TWI_MIN, TWI_MAX);
+            }
+
+            float factor = 1.0f;
+            if (orogFlow != null && baseFlow != null && baseFlow[c] > 0.0 && Double.isFinite(orogFlow[c])) {
+                if (orogFlow[c] != baseFlow[c]) {
+                    factor = (float) clamp(orogFlow[c] / Math.max(1e-6, baseFlow[c]), OROG_FACTOR_MIN, OROG_FACTOR_MAX);
+                    if (factor != 1.0f) anyRunoffModulation = true;
+                }
+            }
+            runoffFactorGrid[c] = factor;
+        }
+
+        return new HydroFields(side, spacing, scale, gridX, gridZ, rawGrid, channelZGrid,
+            handGrid, twiGrid, runoffFactorGrid, receiver, anyRunoffModulation);
+    }
+
+    /**
+     * Compact, immutable, thread-safe hydro-topographic fields (HAND, TWI, and orographic runoff factor)
+     * with divide-safe 4-corner spatial lookup.
+     */
+    static final class HydroFields {
+        private final int side;
+        private final double spacing;
+        private final double scale;
+        private final float[] gridX;
+        private final float[] gridZ;
+        private final float[] rawGrid;
+        private final float[] channelZGrid;
+        private final float[] handGrid;
+        private final float[] twiGrid;
+        private final float[] runoffFactorGrid;
+        private final int[] receiverGrid;
+        private final boolean anyRunoffModulation;
+
+        HydroFields(int side, double spacing, double scale,
+                    float[] gridX, float[] gridZ, float[] rawGrid, float[] channelZGrid,
+                    float[] handGrid, float[] twiGrid, float[] runoffFactorGrid,
+                    int[] receiverGrid, boolean anyRunoffModulation) {
+            this.side = side;
+            this.spacing = spacing;
+            this.scale = scale;
+            this.gridX = gridX;
+            this.gridZ = gridZ;
+            this.rawGrid = rawGrid;
+            this.channelZGrid = channelZGrid;
+            this.handGrid = handGrid;
+            this.twiGrid = twiGrid;
+            this.runoffFactorGrid = runoffFactorGrid;
+            this.receiverGrid = receiverGrid;
+            this.anyRunoffModulation = anyRunoffModulation;
+        }
+
+        int side() {
+            return side;
+        }
+
+        double spacing() {
+            return spacing;
+        }
+
+        double scale() {
+            return scale;
+        }
+
+        float handNode(int idx) {
+            return handGrid[idx];
+        }
+
+        float twiNode(int idx) {
+            return twiGrid[idx];
+        }
+
+        float runoffFactorNode(int idx) {
+            return runoffFactorGrid[idx];
+        }
+
+        int receiverNode(int idx) {
+            return receiverGrid[idx];
+        }
+
+        /**
+         * Divide-safe HAND (water-surface approximation, Nobre et al., 2011) computed as
+         * {@code max(0, localSurfaceY - connectedReceiverChannelZ)} at local island coordinates {@code (lx, lz)}.
+         */
+        double handAt(double lx, double lz, double localSurfaceY) {
+            if (!Double.isFinite(localSurfaceY)) return handAt(lx, lz);
+            double localChannelZ = channelZAt(lx, lz);
+            if (!Double.isFinite(localChannelZ)) return Double.NaN;
+            return Math.max(0.0, localSurfaceY - localChannelZ);
+        }
+
+        double handAt(double lx, double lz) {
+            return blendGrid(handGrid, lx, lz, true, 0.0, Double.POSITIVE_INFINITY, Double.NaN);
+        }
+
+        double channelZAt(double lx, double lz) {
+            return blendGrid(channelZGrid, lx, lz, true, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NaN);
+        }
+
+        double twiAt(double lx, double lz) {
+            return blendGrid(twiGrid, lx, lz, false, TWI_MIN, TWI_MAX, Double.NaN);
+        }
+
+        double orographicRunoffFactorAt(double lx, double lz) {
+            if (!anyRunoffModulation) return 1.0;
+            return blendGrid(runoffFactorGrid, lx, lz, false, OROG_FACTOR_MIN, OROG_FACTOR_MAX, 1.0);
+        }
+
+        private double blendGrid(float[] grid, double lx, double lz, boolean requireSameReceiver,
+                                 double minVal, double maxVal, double fallback) {
+            if (side <= 0) return fallback;
+            if (side == 1) {
+                float v = grid[0];
+                if (!Float.isFinite(v) || (requireSameReceiver && receiverGrid[0] < 0)) return fallback;
+                return v;
+            }
+            int i0 = Math.clamp((int) Math.floor(lx / spacing), 0, side - 2);
+            int j0 = Math.clamp((int) Math.floor(lz / spacing), 0, side - 2);
+            int c00 = i0 + j0 * side;
+            int c10 = c00 + 1;
+            int c01 = c00 + side;
+            int c11 = c01 + 1;
+            double d0 = distSq(lx, lz, c00);
+            double d1 = distSq(lx, lz, c10);
+            double d2 = distSq(lx, lz, c01);
+            double d3 = distSq(lx, lz, c11);
+
+            // Always pick the true nearest corner first so queries inside a closed basin or lake
+            // never jump across a watershed divide to steal values from a neighboring basin.
+            int anchor = c00;
+            double bestD = d0;
+            if (d1 < bestD) { bestD = d1; anchor = c10; }
+            if (d2 < bestD) { bestD = d2; anchor = c01; }
+            if (d3 < bestD) { bestD = d3; anchor = c11; }
+
+            int anchorRecv = receiverGrid[anchor];
+            float anchorVal = grid[anchor];
+            if (!Float.isFinite(anchorVal) || (requireSameReceiver && anchorRecv < 0)) return fallback;
+            if (bestD <= 1e-9) return anchorVal;
+
+            float anchorRaw = rawGrid[anchor];
+            boolean anchorClosed = anchorRecv < 0;
+            double wSum = 0.0;
+            double vSum = 0.0;
+            boolean allSame = true;
+
+            if (eligible(grid, c00, anchorRecv, anchorRaw, anchorClosed, requireSameReceiver)) {
+                double w = 1.0 / d0;
+                wSum += w;
+                vSum += w * grid[c00];
+                if (grid[c00] != anchorVal) allSame = false;
+            }
+            if (eligible(grid, c10, anchorRecv, anchorRaw, anchorClosed, requireSameReceiver)) {
+                double w = 1.0 / d1;
+                wSum += w;
+                vSum += w * grid[c10];
+                if (grid[c10] != anchorVal) allSame = false;
+            }
+            if (eligible(grid, c01, anchorRecv, anchorRaw, anchorClosed, requireSameReceiver)) {
+                double w = 1.0 / d2;
+                wSum += w;
+                vSum += w * grid[c01];
+                if (grid[c01] != anchorVal) allSame = false;
+            }
+            if (eligible(grid, c11, anchorRecv, anchorRaw, anchorClosed, requireSameReceiver)) {
+                double w = 1.0 / d3;
+                wSum += w;
+                vSum += w * grid[c11];
+                if (grid[c11] != anchorVal) allSame = false;
+            }
+            if (allSame || wSum <= 0.0) return anchorVal;
+            return clamp(vSum / wSum, minVal, maxVal);
+        }
+
+        private boolean eligible(float[] grid, int corner, int anchorRecv, float anchorRaw,
+                                 boolean anchorClosed, boolean requireSameReceiver) {
+            if (!Float.isFinite(grid[corner])) return false;
+            if (Math.abs(rawGrid[corner] - anchorRaw) > DIVIDE_ELEVATION_LIMIT) return false;
+            return requireSameReceiver ? receiverGrid[corner] == anchorRecv
+                : (receiverGrid[corner] < 0) == anchorClosed;
+        }
+
+        private double distSq(double lx, double lz, int idx) {
+            double dx = lx - gridX[idx];
+            double dz = lz - gridZ[idx];
+            return dx * dx + dz * dz;
         }
     }
 }

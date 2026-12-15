@@ -7,6 +7,7 @@ import dev.stratafront.terrain.CaveEntrances;
 import java.util.List;
 import java.util.BitSet;
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.TectonicCaveGenerator;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.GlowLichenBlock;
@@ -19,36 +20,44 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
 
 public final class ColumnBlocks {
-    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
-    private static final BlockState WATER = Blocks.WATER.defaultBlockState();
-    private static final BlockState RIVER_SOURCE = WATER.setValue(RiverWater.GENERATED, true);
-    private static final BlockState[] SLOPED_RIVER = new BlockState[8];
-    private static final BlockState FALLING_WATER = Fluids.WATER.getFlowing(8, true).createLegacyBlock();
-    private static final BlockState SPILLING_WATER = Fluids.WATER.getFlowing(7, false).createLegacyBlock();
-    private static final BlockState BEDROCK = Blocks.BEDROCK.defaultBlockState();
-    private static final BlockState[] ROCK = new BlockState[Rock.values().length];
+    private static final double RIB_SECTOR_SIZE = 256.0;
+    private static final double RIB_ALONG_WAVELENGTH = 52.0;
+    private static final double RIB_ACROSS_WAVELENGTH = 18.0;
+    private static final double RIB_ANISOTROPY = RIB_ALONG_WAVELENGTH / RIB_ACROSS_WAVELENGTH;
 
-    static {
-        SLOPED_RIVER[0] = RIVER_SOURCE;
-        for (int level = 1; level <= 7; level++) {
-            SLOPED_RIVER[level] = Fluids.WATER.getFlowing(8 - level, false).createLegacyBlock()
-                .setValue(RiverWater.GENERATED, true)
-                .setValue(CaveLiquids.STATIC, true);
-        }
-        for (Rock rock : Rock.values()) {
-            ROCK[rock.ordinal()] = switch (rock.name()) {
-                case "ANDESITE" -> Blocks.ANDESITE.defaultBlockState();
-                case "DIORITE" -> Blocks.DIORITE.defaultBlockState();
-                case "GRANITE" -> Blocks.GRANITE.defaultBlockState();
-                case "TUFF" -> Blocks.TUFF.defaultBlockState();
-                case "CALCITE" -> Blocks.CALCITE.defaultBlockState();
-                case "TERRACOTTA" -> Blocks.TERRACOTTA.defaultBlockState();
-                case "SANDSTONE" -> Blocks.SANDSTONE.defaultBlockState();
-                case "RED_SANDSTONE" -> Blocks.RED_SANDSTONE.defaultBlockState();
-                case "COBBLESTONE" -> Blocks.COBBLESTONE.defaultBlockState();
-                case "DEEPSLATE" -> Blocks.DEEPSLATE.defaultBlockState();
-                default -> Blocks.STONE.defaultBlockState();
-            };
+    /** Lazy block-state holder so pure terrain helpers run without initializing Minecraft Blocks. */
+    private static final class Palette {
+        static final BlockState AIR = Blocks.AIR.defaultBlockState();
+        static final BlockState WATER = Blocks.WATER.defaultBlockState();
+        static final BlockState RIVER_SOURCE = WATER.setValue(RiverWater.GENERATED, true);
+        static final BlockState[] SLOPED_RIVER = new BlockState[8];
+        static final BlockState FALLING_WATER = Fluids.WATER.getFlowing(8, true).createLegacyBlock();
+        static final BlockState SPILLING_WATER = Fluids.WATER.getFlowing(7, false).createLegacyBlock();
+        static final BlockState BEDROCK = Blocks.BEDROCK.defaultBlockState();
+        static final BlockState[] ROCK = new BlockState[Rock.values().length];
+
+        static {
+            SLOPED_RIVER[0] = RIVER_SOURCE;
+            for (int level = 1; level <= 7; level++) {
+                SLOPED_RIVER[level] = Fluids.WATER.getFlowing(8 - level, false).createLegacyBlock()
+                    .setValue(RiverWater.GENERATED, true)
+                    .setValue(CaveLiquids.STATIC, true);
+            }
+            for (Rock rock : Rock.values()) {
+                ROCK[rock.ordinal()] = switch (rock.name()) {
+                    case "ANDESITE" -> Blocks.ANDESITE.defaultBlockState();
+                    case "DIORITE" -> Blocks.DIORITE.defaultBlockState();
+                    case "GRANITE" -> Blocks.GRANITE.defaultBlockState();
+                    case "TUFF" -> Blocks.TUFF.defaultBlockState();
+                    case "CALCITE" -> Blocks.CALCITE.defaultBlockState();
+                    case "TERRACOTTA" -> Blocks.TERRACOTTA.defaultBlockState();
+                    case "SANDSTONE" -> Blocks.SANDSTONE.defaultBlockState();
+                    case "RED_SANDSTONE" -> Blocks.RED_SANDSTONE.defaultBlockState();
+                    case "COBBLESTONE" -> Blocks.COBBLESTONE.defaultBlockState();
+                    case "DEEPSLATE" -> Blocks.DEEPSLATE.defaultBlockState();
+                    default -> Blocks.STONE.defaultBlockState();
+                };
+            }
         }
     }
 
@@ -92,7 +101,7 @@ public final class ColumnBlocks {
         boolean submerged = column.waterLevel() > height;
         waterfallFoot = column.waterfall() ? Math.max(height + 1, column.waterLevel() - column.waterfallDrop()) :
             column.waterLevel();
-        waterCap = column.waterfall() && suppliedByLip() ? SPILLING_WATER : slopedRiverCap();
+        waterCap = column.waterfall() && suppliedByLip() ? Palette.SPILLING_WATER : slopedRiverCap();
         boolean checkCrater = column.biome() == BiomeKind.VOLCANIC_CALDERA
             || (!submerged && terrain.settings().rule(BiomeKind.VOLCANIC_CALDERA).weight() == 0);
         volcanoLavaLevel = checkCrater ? terrain.volcanoActiveLavaY(x, z) : TerrainEngine.NO_WATER;
@@ -130,13 +139,13 @@ public final class ColumnBlocks {
                 } else if (pick > 1 - 0.075 * terrain.settings().option(CAVE_DRIPSTONE)) {
                     caveHanging = Blocks.POINTED_DRIPSTONE.defaultBlockState().setValue(PointedDripstoneBlock.TIP_DIRECTION, Direction.DOWN);
                 } else {
-                    caveHanging = AIR;
+                    caveHanging = Palette.AIR;
                 }
             } else {
-                caveHanging = AIR;
+                caveHanging = Palette.AIR;
             }
         } else {
-            caveHanging = AIR;
+            caveHanging = Palette.AIR;
             caveMoss = false;
         }
     }
@@ -312,7 +321,7 @@ public final class ColumnBlocks {
         }
         double frac = Math.clamp(column.hydraulicHead() - column.waterLevel(), 0.0, 0.999999);
         int step = Math.clamp((int) Math.floor((1.0 - frac) * 8.0), 0, 7);
-        return SLOPED_RIVER[step];
+        return Palette.SLOPED_RIVER[step];
     }
 
     int top() {
@@ -325,27 +334,27 @@ public final class ColumnBlocks {
             if (volcanoLavaLevel > column.height() && y <= volcanoLavaLevel) {
                 return CaveLiquids.lava();
             }
-            if (y > column.waterLevel()) return AIR;
+            if (y > column.waterLevel()) return Palette.AIR;
             if (y == column.waterLevel()) return waterCap;
-            return y >= waterfallFoot ? FALLING_WATER : waterSource();
+            return y >= waterfallFoot ? Palette.FALLING_WATER : waterSource();
         }
-        if (y < terrain.bounds().minY() + bedrockThickness) return BEDROCK;
+        if (y < terrain.bounds().minY() + bedrockThickness) return Palette.BEDROCK;
         TerrainEngine.UndergroundRiver river = column.underground();
         if (river.present() && y > river.bed() && y <= river.ceiling()) {
             if (y <= river.water()) {
                 if (y < river.water() && river.waterfallDrop() > 0 && y > river.water() - river.waterfallDrop()) {
-                    return FALLING_WATER;
+                    return Palette.FALLING_WATER;
                 }
-                return RIVER_SOURCE;
+                return Palette.RIVER_SOURCE;
             }
-            return y == river.ceiling() && y - river.water() >= 3 ? caveHanging : AIR;
+            return y == river.ceiling() && y - river.water() >= 3 ? caveHanging : Palette.AIR;
         }
-        if (entrance != null && entrance.contains(y)) return AIR;
+        if (entrance != null && entrance.contains(y)) return Palette.AIR;
         if (river.present() && caveMoss && (y == river.bed() || y == river.ceiling() + 1)) {
             return Blocks.MOSSY_COBBLESTONE.defaultBlockState();
         }
         switch (tectonic.at(y)) {
-            case TectonicCaveGenerator.AIR: return AIR;
+            case TectonicCaveGenerator.AIR: return Palette.AIR;
             case TectonicCaveGenerator.WATER:
                 return (glacialCave || tectonic.hasKind(TectonicCaveGenerator.KIND_GLACIAL)) && y == tectonic.waterSurfaceAt(y)
                     ? Blocks.ICE.defaultBlockState() : CaveLiquids.water();
@@ -414,7 +423,7 @@ public final class ColumnBlocks {
     }
 
     private BlockState waterSource() {
-        return column.river() ? RIVER_SOURCE : WATER;
+        return column.river() ? Palette.RIVER_SOURCE : Palette.WATER;
     }
 
     int waterfallFoot() {
@@ -678,7 +687,7 @@ public final class ColumnBlocks {
                 };
             }
         }
-        return ROCK[terrain.rock(x, y, z, column).ordinal()];
+        return Palette.ROCK[terrain.rock(x, y, z, column).ordinal()];
     }
 
     public record SurfaceLayer(BlockState surface, BlockState subsoil, int soilDepth) {}
@@ -974,6 +983,10 @@ public final class ColumnBlocks {
             double windScour = (1.0 - incision) * Math.clamp((outcrop - 0.56) * 1.35, 0.0, 0.50);
             double snowSlope = Math.clamp((0.80 + 0.16 * incision - outcrop) / 0.28, 0.0, 1.0);
             double snowChance = snowAlt * snowSlope - windScour + 0.14 * blendPatch + 0.10 * dither;
+            if (terrain.settings().waterWindTracesEnabled()) {
+                double ribSignal = splitSnowRibSignal(terrain, seed, column, x, z);
+                snowChance -= ribSignal * 0.42;
+            }
             if (snowChance > 0.50) {
                 return new SurfaceLayer(Blocks.SNOW_BLOCK.defaultBlockState(), bedrockMaterial(terrain, x, height - 1, z, column), 0);
             }
@@ -1088,6 +1101,99 @@ public final class ColumnBlocks {
         }
         BlockState surf = computeSurfaceLayer(terrain, seed, column, x, z).surface();
         return isPlantableSoilBlock(surf, column.slope(), mangrove);
+    }
+
+    /**
+     * V07 Split Snow Hollow modulation signal (pure terrain/geometry query; returns 0.0 when
+     * {@code water_wind_traces} is disabled, below {@code SEA_LEVEL + 65}, or submerged).
+     *
+     * <p>Returns positive exposure in {@code [0, 1]} on already-exposed convex rock ribs
+     * ({@code convexity > 1.8}, {@code slope in [0.22, 0.92]}) to scour thin surface snow off the dark
+     * rock spine, and negative pooling in {@code [-0.65, 0]} in adjacent slightly unequal concave flanking
+     * snow tongues ({@code convexity < -1.0}, {@code slope <= 0.58}) without ever altering global
+     * {@code SNOW_LINE_Y}.
+     */
+    public static double splitSnowRibSignal(TerrainEngine terrain, long seed, TerrainEngine.Column column,
+                                            int x, int z) {
+        if (!terrain.settings().waterWindTracesEnabled()) return 0.0;
+        int centerH = column.height();
+        if (centerH < TerrainEngine.SEA_LEVEL + 65 || column.waterLevel() > centerH) return 0.0;
+        double slope = column.slope();
+        if (slope > 0.92) return 0.0;
+
+        double altMask = smoothRange(TerrainEngine.SEA_LEVEL + 65.0, TerrainEngine.SEA_LEVEL + 80.0, centerH);
+        if (altMask <= 0.0) return 0.0;
+
+        double avg4 = 0.25 * (
+            terrain.sample(x + 8, z).height()
+            + terrain.sample(x - 8, z).height()
+            + terrain.sample(x, z + 8).height()
+            + terrain.sample(x, z - 8).height()
+        );
+        double convexity = centerH - avg4;
+        if (convexity > 1.8) {
+            if (slope < 0.22) return 0.0;
+            double convFactor = smoothRange(1.8, 4.2, convexity);
+            double slopeWindow = smoothRange(0.22, 0.30, slope) * (1.0 - smoothRange(0.84, 0.92, slope));
+            double ribField = anisotropicRibField(seed, x, z);
+            double ribAlign = 0.22 + 0.78 * smoothRange(-0.45, 0.45, ribField);
+            return Math.clamp(altMask * convFactor * slopeWindow * ribAlign, 0.0, 1.0);
+        }
+        if (convexity < -1.0 && slope <= 0.58) {
+            double hollowFactor = smoothRange(1.0, 3.2, -convexity);
+            double slopeWindow = 1.0 - smoothRange(0.48, 0.58, slope);
+            double ribField = anisotropicRibField(seed, x, z);
+            double asym = TerrainNoise.simplex(seed ^ 0x510a7f31L, x, z, 88.0);
+            double tongueBias = 0.55 + 0.45 * smoothRange(-0.65, 0.55, -ribField + 0.22 * asym);
+            return -Math.clamp(0.65 * altMask * hollowFactor * slopeWindow * tongueBias, 0.0, 0.65);
+        }
+        return 0.0;
+    }
+
+    private static double anisotropicRibField(long seed, int x, int z) {
+        double sx = x / RIB_SECTOR_SIZE;
+        double sz = z / RIB_SECTOR_SIZE;
+        long ix = (long) Math.floor(sx);
+        long iz = (long) Math.floor(sz);
+        double fx = sx - ix;
+        double fz = sz - iz;
+        double ux = fx * fx * (3.0 - 2.0 * fx);
+        double uz = fz * fz * (3.0 - 2.0 * fz);
+
+        double w00 = (1.0 - ux) * (1.0 - uz);
+        double w10 = ux * (1.0 - uz);
+        double w01 = (1.0 - ux) * uz;
+        double w11 = ux * uz;
+
+        double n00 = sectorRibNoise(seed, ix, iz, x, z);
+        double n10 = sectorRibNoise(seed, ix + 1L, iz, x, z);
+        double n01 = sectorRibNoise(seed, ix, iz + 1L, x, z);
+        double n11 = sectorRibNoise(seed, ix + 1L, iz + 1L, x, z);
+
+        double norm = Math.sqrt(w00 * w00 + w10 * w10 + w01 * w01 + w11 * w11);
+        return Math.clamp((w00 * n00 + w10 * n10 + w01 * n01 + w11 * n11) / norm, -1.0, 1.0);
+    }
+
+    private static double sectorRibNoise(long seed, long ix, long iz, int x, int z) {
+        double ox = ix * RIB_SECTOR_SIZE;
+        double oz = iz * RIB_SECTOR_SIZE;
+        double angle = TerrainNoise.simplex(seed ^ 0x51a70b11L, ox, oz, 640.0) * Math.PI;
+        double cosA = Math.cos(angle);
+        double sinA = Math.sin(angle);
+        double dx = x - ox;
+        double dz = z - oz;
+        double u = dx * cosA + dz * sinA;
+        double v = -dx * sinA + dz * cosA;
+        long sectorSalt = TerrainNoise.hash(seed ^ 0x51a70b29L, ix, iz);
+        double primary = TerrainNoise.simplex(sectorSalt, u / RIB_ANISOTROPY, v, RIB_ACROSS_WAVELENGTH);
+        double secondary = TerrainNoise.simplex(sectorSalt ^ 0x9e3779b97f4a7c15L,
+            u / (RIB_ANISOTROPY * 0.85), v * 1.35, RIB_ACROSS_WAVELENGTH * 0.65);
+        return primary * 0.78 + secondary * 0.22;
+    }
+
+    private static double smoothRange(double min, double max, double value) {
+        double t = Math.clamp((value - min) / (max - min), 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
     }
 
     /** True strictly when this column's natural top surface block is {@link Blocks#SNOW_BLOCK}. */

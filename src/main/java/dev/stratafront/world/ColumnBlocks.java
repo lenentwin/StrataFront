@@ -880,6 +880,18 @@ public final class ColumnBlocks {
                     Blocks.DIRT.defaultBlockState(), 3);
             }
         }
+        if (kind == BiomeKind.WOODED_BADLANDS && height > TerrainEngine.SEA_LEVEL + 14 && column.slope() <= 0.42) {
+            double mesaSoil = patches + (coherent - 0.5) * 0.35 + (0.36 - column.slope()) * 0.45;
+            if (mesaSoil > 0.72 && column.slope() <= 0.28) {
+                return new SurfaceLayer(Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.DIRT.defaultBlockState(), 3);
+            }
+            if (mesaSoil > 0.36) {
+                BlockState top = (grains + blendPatch * 0.35 > 0.32)
+                    ? Blocks.ROOTED_DIRT.defaultBlockState()
+                    : Blocks.COARSE_DIRT.defaultBlockState();
+                return new SurfaceLayer(top, Blocks.TERRACOTTA.defaultBlockState(), 3);
+            }
+        }
         if (dryness > 0.62) {
             boolean redAllowed = kind == BiomeKind.BADLANDS || kind == BiomeKind.WOODED_BADLANDS
                 || kind == BiomeKind.BRYCE_HOODOOS || (kind == BiomeKind.DESERT && height > TerrainEngine.SEA_LEVEL + 18);
@@ -1025,7 +1037,7 @@ public final class ColumnBlocks {
             return slope <= 0.46;
         }
         if (state.is(Blocks.COARSE_DIRT)) {
-            return slope <= 0.36;
+            return slope <= 0.44;
         }
         if (mangrove && (state.is(Blocks.CLAY) || state.is(Blocks.SAND))) {
             return slope <= 0.45;

@@ -1,6 +1,6 @@
 # StrataFront — Полная архитектура и карта проекта
 
-**Версия:** `0.17.0-dev.7`
+**Версия:** `0.17.0-dev.8`
 **Платформа:** Minecraft Java `26.3` · Fabric Loader `>=0.19.5` · Fabric API `0.168.0+26.3` · Java `25`
 
 ---
@@ -27,27 +27,23 @@
 
 ---
 
-## 2. Поселения, аванпосты и ориентиры `0.17.0` (`SettlementLayouts`, `MeadowMill`, `HillHome`, `LandmarkPlacer`, `JungleSettlement`)
+## 2. Поселения, аванпосты и ориентиры `0.17.0` (`SettlementLayouts`, `CustomStructureLocator`, `StructureStudioGenerator`, `MeadowMill`, `HillHome`, `LandmarkPlacer`, `JungleSettlement`)
 
-Все **16 из 16** структур каталога `0.17.0` **включены по умолчанию** в новых мирах StrataFront (`overworld.json`: `meadow_mills: true`, `stone_mills: true`, `settlement_layouts: true`; `village_frequency = 1.0`, `outpost_frequency = 1.0`, `landmark_frequency = 1.0`), при этом старые миры `0.16.0-beta.59` сохраняют обратную совместимость (`false` fallback в `StrataGenerator.CODEC`) и все постройки уважают `generate-structures=false`.
+Все **16 из 16** структур каталога `0.17.0` **включены по умолчанию** в новых мирах StrataFront (`overworld.json`: `meadow_mills: true`, `stone_mills: true`, `settlement_layouts: true`; `village_frequency = 1.0`, `outpost_frequency = 1.0`, `landmark_frequency = 1.0`). Все ванильные деревни и аванпосты во всех биомах (включая `yosemite_valley` и кастомные геобиомы) заменяются кастомными схемами. Старые миры `0.16.0-beta.59` сохраняют обратную совместимость (`false` fallback в `StrataGenerator.CODEC`), а все постройки уважают `generate-structures=false`.
 
-- **Деревни (`SettlementLayouts` + `StructureTerrainIntegration`, регулируются `village_frequency`):**
-  - **№01 `market_green`** (равнины, `69×10×45`, `6` жителей, голем, `2` кота, `8` станков, `10` фонарей, оросительный канал);
-  - **№02 `terrace_village`** (луга и склоны равнин, `27×13×25`, 2 террасы `Y=0/+4` с каменной опорной кладкой, разворот вверх по склону, `4` жителя, голем, `2` кота);
-  - **№03 `desert_well`** (пустыня, `30×7×43`, колодец, `6` жителей);
-  - **№04 `savanna_square`** (саванна, `50×9×29`, павильон, `4` жителя);
-  - **№05 `taiga_yard`** (тайга, `36×10×32`, мастерской двор, `4` жителя);
-  - **№06 `snowy_lane`** (снежные биомы, `31×13×32`, `4` жителя);
-  - **№07 `jungle_crowns`** (`13×21×31`, помост вокруг живого 3×3 тропического ствола с кроной, `2` жителя джунглей, голем, кот) и **№08 `jungle_tiers`** (`16×17×30`, колодец, две лестницы, `4` жителя джунглей, голем, `2` кота) — строго в `minecraft:jungle`, **никогда в `bamboo_jungle`** (`JungleSettlement`).
-- **Аванпосты разбойников (`SettlementLayouts`, регулируются `outpost_frequency`, живой спавн разбойников и капитанов):**
-  - **№09 `plains_watch`** (`17×15×25`, равнины, загоны, повозка, сундук `pillager_outpost`);
-  - **№10 `slope_watch`** (`19×9×24`, склоны и умеренные/снежные биомы, 2 уровня с каменным основанием, склад с сундуком `pillager_outpost`);
-  - **№11 `arid_outpost`** (`23×9×20`, пустыня/саванна/бесплодные земли, сундук `pillager_outpost`).
-- **Отдельные ориентиры (`MeadowMill`, `HillHome`, `LandmarkSite`/`LandmarkPlacer`, регулируются `landmark_frequency`, O(1) 3×3 резервирование без far-chunk записей):**
-  - **№12 `mill12` (деревянная мельница)** и **№13 `mill13` (каменная мельница)** на лугах;
-  - **№14 `old_ferry`** (`8×7×8`, сухая пристань у открытой речной воды, бочки и фонари);
-  - **№15 `caravanserai`** (`17×8×23`, засушливый караван-сарай с арками, галереями, кроватями и сундуком `village_desert_house`);
-  - **№16 `hill_home`** (`16×10×15`, землянка с дерновой крышей на склоне).
+- **Нативный `/locate structure stratafront_wgo:...` (`CustomStructureLocator` + `StrataGenerator.findNearestMapStructure`):** зарегистрированы все 16 структур и 6 тегов (`#stratafront_wgo:village`, `#stratafront_wgo:village_type`, `#stratafront_wgo:outpost`, `#stratafront_wgo:mill`, `#stratafront_wgo:landmark`, `#stratafront_wgo:all`).
+- **Тестовая витрина `StrataFront · Витрина построек` (`stratafront_wgo:structure_studio`, `StructureStudioGenerator`) + команда `/stratatest`:** плоский мир-галерея с автопостройкой всех 16 структур и мгновенным телепортом/спавном любой структуры (`/stratatest <имя>`, `/stratatest spawn <имя>`, `/stratatest gallery`).
+- **Деревни (все дома переработаны с фахверком, крышами, дымоходами, ставнями, цветочными ящиками и уютными интерьерами):**
+  - **№01 `market_green`** (`69×16×45`), **№02 `terrace_village`** (`27×17×25`, монолитная каменная подпорная стена с арками и крытым павильоном колокола), **№03 `desert_well`** (`30×14×43`, купольные террасы), **№04 `savanna_square`** (`50×15×29`, пагода и саманные виллы), **№05 `taiga_yard`** (`36×16×32`, северные шале), **№06 `snowy_lane`** (`31×16×32`, горные шале со снежными коньками), **№07 `jungle_crowns`** (`13×21×31`) и **№08 `jungle_tiers`** (`16×17×30`, строго в `minecraft:jungle`).
+- **Аванпосты разбойников (полностью переработанные многоярусные крепости с бойницами, знамёнами, шатрами, клетками и мишенями):**
+  - **№09 `plains_watch`** (`17×24×25`, 4-ярусная башня с машикулями, барбаканом и шпилем);
+  - **№10 `slope_watch`** (`19×20×24`, склоновый бастион с казармой, рампой, сигнальной жаровней и 3-ярусной башней);
+  - **№11 `arid_outpost`** (`23×19×20`, пустынная касба-крепость с зубчатыми стенами, клетками и 3-ярусной башней с куполом).
+- **Отдельные ориентиры (`MeadowMill`, `HillHome`, `LandmarkSite`/`LandmarkPlacer`, сбалансированные сетки `CARAVANSERAI_GRID=20`, `FERRY_GRID=10`, `JungleSettlement.GRID=14`):**
+  - **№12 `meadow_mill`** и **№13 `stone_mill`** на лугах;
+  - **№14 `old_ferry`** (`8×7×8`, сухая пристань у открытой речной воды);
+  - **№15 `caravanserai`** (`17×8×23`, засушливый караван-сарай);
+  - **№16 `hill_home`** (`16×10×15`, землянка в склоне).
 
 ---
 
@@ -67,7 +63,8 @@
   - Раздельные частоты `village_frequency`, `outpost_frequency`, `landmark_frequency` (`N079`), сводка профиля в подсказке пресетов (`AtlasEditorTools.summarize`, `N081`), потабный сброс к значениям по умолчанию (`AtlasEditorTools.resetTab`, `N083`).
 - **Полевой Атлас (`FieldAtlasScreen`, `FieldBlocks`, `FieldPath`, `FieldRouteProfile`):**
   - Режимы прогноза и «Блоки» (только загруженные чанки рядом с игроком), поиск сухого пешего пути `A → [C] → B`, профиль высот с набором/спуском/максимальным уклоном (`N095`) и разбиением разрывов без выдуманных мостов (`N097`), а также подсветка наблюдаемых ориентиров (`колокол`, `сундук`, `кровать`, `фонарь`) строго из текущего загруженного кадра (`N092`).
+  - **Стартовый экран и панорама (`StrataWelcomeScreen`, `TitleScreenMixin`):** восстановлена кастомная 360°-панорама главного меню (`panorama_0..5.png`) и экран со списком рекомендуемых (Оптимизация и LOD / Полное погружение) и несовместимых модов без иконок со ссылками на Modrinth и CurseForge.
 - **Сборка и тестирование:**
   - Требуется JDK 25 (`JAVA_HOME`);
-  - Полная сборка и JUnit 5: `.\gradlew.bat --offline --no-daemon --max-workers=2 test build` (**73 набора, 404 теста** в `0.17.0-dev.7`);
-  - Единый прогонщик живых серверных регрессий (вне JAR мода): `qa/neon-dev7/run_all_regressions.py` (`N119`).
+  - Полная сборка и JUnit 5: `.\gradlew.bat --offline --no-daemon --max-workers=2 test build` (**73 набора, 406 тестов** в `0.17.0-dev.8`);
+  - Живой серверный QA: `qa/neon-dev7/run_all_regressions.py` и `qa/neon-dev8/verify_dev8_live.py`.

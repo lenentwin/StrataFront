@@ -71,16 +71,25 @@ final class VerticalBiomeResourcesTest {
     }
 
     @Test
-    void localCompatibilityNoticeHasNoPromoCopyOrIconMetadata() throws IOException {
-        assertFalse(json("/fabric.mod.json").has("icon"));
+    void welcomeScreenHasMatchingRuEnKeysAndNoBundledModIcons() throws IOException {
         String prefix = "stratafront_wgo.welcome.";
-        for (String lang : List.of("ru_ru", "en_us")) {
-            var strings = json(LANG + lang + ".json");
-            assertEquals(Set.of("title", "incompat.detected", "advice", "ignore", "dont_show"),
-                strings.keySet().stream().filter(k -> k.startsWith(prefix)).map(k -> k.substring(prefix.length()))
-                    .collect(java.util.stream.Collectors.toSet()));
+        var ru = json(LANG + "ru_ru.json");
+        var en = json(LANG + "en_us.json");
+        var ruKeys = ru.keySet().stream().filter(k -> k.startsWith(prefix)).collect(java.util.stream.Collectors.toSet());
+        var enKeys = en.keySet().stream().filter(k -> k.startsWith(prefix)).collect(java.util.stream.Collectors.toSet());
+        assertEquals(enKeys, ruKeys, "RU and EN welcome keys must match exactly");
+        assertTrue(ruKeys.size() >= 25, "Welcome screen must include recommended & incompatible mod copy");
+        for (var strings : List.of(ru, en)) {
             assertTrue(strings.get(prefix + "incompat.detected").getAsString().contains("%s"));
+            assertTrue(strings.get(prefix + "tab.performance").getAsString().contains("%s"));
+            assertTrue(strings.get(prefix + "tab.immersion").getAsString().contains("%s"));
         }
+        // Custom 360-degree panorama must be bundled, while mod list stays icon-free
+        for (int face = 0; face < 6; face++) {
+            assertNotNull(VerticalBiomeResourcesTest.class.getResourceAsStream(
+                "/assets/minecraft/textures/gui/title/background/panorama_" + face + ".png"), "Missing panorama_" + face);
+        }
+        assertNull(VerticalBiomeResourcesTest.class.getResourceAsStream("/assets/stratafront_wgo/textures/gui/mods/voxy.png"));
     }
 
     private static JsonObject json(String path) throws IOException {

@@ -116,6 +116,17 @@ final class MeadowMill {
         return survey(x, z, c.turn, terrain, boxes, design);
     }
 
+    static Site findAtCell(long seed, int gi, int gj, TerrainEngine terrain, boolean stoneMills) {
+        Candidate c = candidate(seed, gi * 6, gj * 6);
+        if (!SettlementLayouts.passesFrequency(terrain.settings().landmarkFrequency(), seed, c.cx, c.cz, SettlementLayouts.MILL_SALT)) {
+            return null;
+        }
+        int x = c.cx * 16 + 8, z = c.cz * 16 + 8;
+        if (terrain.surfaceBiome(x, z) != BiomeKind.MEADOW) return null;
+        Design design = stoneMills && c.variant == 0 ? Design.STONE : Design.TIMBER;
+        return survey(x, z, c.turn, terrain, List.of(), design);
+    }
+
     private static Site survey(int x, int z, int turn, TerrainEngine terrain, List<BoundingBox> boxes, Design design) {
         int margin = design.radius + 1;
         for (var box : boxes) if (box.intersects(x - margin, z - margin, x + margin, z + margin)) return null;
@@ -179,6 +190,14 @@ final class MeadowMill {
         for (var top : grassTops) region.setBlock(top, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
         for (Write write : writes) {
             region.setBlock(write.pos, write.state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        }
+    }
+
+    static void placeForStudio(net.minecraft.server.level.ServerLevel level, BlockPos origin, Design design) {
+        for (Cell cell : design.cells) {
+            if (cell.state == null) continue;
+            BlockPos pos = origin.offset(cell.offset);
+            level.setBlock(pos, cell.state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
         }
     }
 

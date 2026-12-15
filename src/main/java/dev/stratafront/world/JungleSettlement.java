@@ -26,7 +26,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlac
  * №07 Jungle Crowns (canopy ring around a rooted 3x3 living jungle tree) and №08 Jungle Tiers (two-tier village with well).
  */
 final class JungleSettlement {
-    static final int GRID = 7;
+    static final int GRID = 14;
 
     private JungleSettlement() {}
 
@@ -75,6 +75,19 @@ final class JungleSettlement {
         int cz = gj * GRID + 1 + random.nextInt(GRID - 2);
         int turn = random.nextInt(4);
         if (Math.abs(cx - chunk.x()) > 1 || Math.abs(cz - chunk.z()) > 1) return null;
+        if (!SettlementLayouts.passesFrequency(terrain.settings().villageFrequency(), seed, cx, cz,
+                SettlementLayouts.JUNGLE_SALT)) {
+            return null;
+        }
+        Kind kind = ((gi + gj) & 1) == 0 ? Kind.CROWNS : Kind.TIERS;
+        return findAt(kind, cx, cz, turn, terrain);
+    }
+
+    static Site findAtCell(long seed, int gi, int gj, TerrainEngine terrain) {
+        Random random = new Random(seed + gi * 341873128712L + gj * 132897987541L + 9472613L);
+        int cx = gi * GRID + 1 + random.nextInt(GRID - 2);
+        int cz = gj * GRID + 1 + random.nextInt(GRID - 2);
+        int turn = random.nextInt(4);
         if (!SettlementLayouts.passesFrequency(terrain.settings().villageFrequency(), seed, cx, cz,
                 SettlementLayouts.JUNGLE_SALT)) {
             return null;

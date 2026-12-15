@@ -26,10 +26,13 @@ final class AtlasParameterTest {
         for (String query : new String[]{"Ольха и лиственница", "лиственница", "Alder and larch", "larch", "woodland_mix"}) {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
+        assertFalse(TerrainSettings.defaults().woodlandMixEnabled());
         for (var preset : AtlasPreset.values()) {
             var base = preset.settings();
-            assertFalse(base.woodlandMixEnabled(), preset.name());
-            assertEquals(base, toggle.write(base, null, base.woodlandMixEnabled() ? 1 : 0));
+            assertTrue(base.woodlandMixEnabled(), preset.name());
+            var off = toggle.write(base, null, 0);
+            assertFalse(off.woodlandMixEnabled());
+            assertEquals(base, toggle.write(off, null, 1));
         }
     }
 
@@ -56,8 +59,9 @@ final class AtlasParameterTest {
         for (String query : new String[]{"Реалистичные кроны", "Natural tree silhouettes", "tree_silhouettes"}) {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
+        assertFalse(TerrainSettings.defaults().treeSilhouettesEnabled());
         for (var preset : AtlasPreset.values()) {
-            assertFalse(preset.settings().treeSilhouettesEnabled(), preset.name());
+            assertTrue(preset.settings().treeSilhouettesEnabled(), preset.name());
             var base = toggle.write(preset.settings(), null, 0);
             assertFalse(base.treeSilhouettesEnabled());
             var enabled = toggle.write(base, null, 1);
@@ -78,8 +82,9 @@ final class AtlasParameterTest {
         for (String query : new String[]{"Пласты водопада", "Waterfall strata", "waterfall_strata"}) {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
+        assertFalse(TerrainSettings.defaults().waterfallStrataEnabled());
         for (var preset : AtlasPreset.values()) {
-            assertFalse(preset.settings().waterfallStrataEnabled(), preset.name());
+            assertTrue(preset.settings().waterfallStrataEnabled(), preset.name());
             var base = toggle.write(preset.settings(), null, 0);
             assertFalse(base.waterfallStrataEnabled());
             var active = toggle.write(base, null, 1);
@@ -98,8 +103,9 @@ final class AtlasParameterTest {
         for (String query : new String[]{"Кроны на опушках", "Edge crowns", "edge_crowns"}) {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
+        assertFalse(TerrainSettings.defaults().edgeCrownsEnabled());
         for (var preset : AtlasPreset.values()) {
-            assertFalse(preset.settings().edgeCrownsEnabled(), preset.name());
+            assertTrue(preset.settings().edgeCrownsEnabled(), preset.name());
             var base = toggle.write(preset.settings(), null, 0);
             assertFalse(base.edgeCrownsEnabled());
             var active = toggle.write(base, null, 1);
@@ -118,8 +124,9 @@ final class AtlasParameterTest {
         for (String query : new String[]{"Горные отмели", "Alpine shallows", "alpine_shallows"}) {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
+        assertFalse(TerrainSettings.defaults().alpineShallowsEnabled());
         for (var preset : AtlasPreset.values()) {
-            assertFalse(preset.settings().alpineShallowsEnabled(), preset.name());
+            assertTrue(preset.settings().alpineShallowsEnabled(), preset.name());
             var base = toggle.write(preset.settings(), null, 0);
             assertFalse(base.alpineShallowsEnabled());
             var active = toggle.write(base, null, 1);
@@ -140,8 +147,9 @@ final class AtlasParameterTest {
         for (String query : new String[]{"Живописный рельеф", "Scenic detail", "scenic_detail"}) {
             assertEquals(toggle, AtlasParameterSearch.search(query).getFirst());
         }
+        assertFalse(TerrainSettings.defaults().scenicDetailEnabled());
         for (var preset : AtlasPreset.values()) {
-            assertFalse(preset.settings().scenicDetailEnabled(), preset.name());
+            assertTrue(preset.settings().scenicDetailEnabled(), preset.name());
             var base = toggle.write(preset.settings(), null, 0);
             assertFalse(base.scenicDetailEnabled());
             var active = toggle.write(base, null, 1);
@@ -163,9 +171,11 @@ final class AtlasParameterTest {
         assertEquals(toggle, AtlasParameterSearch.search("Биомы пещер").getFirst());
         assertEquals(toggle, AtlasParameterSearch.search("Cave biomes").getFirst());
         assertEquals(toggle, AtlasParameterSearch.search("vertical_biomes").getFirst());
+        assertFalse(TerrainSettings.defaults().verticalBiomesEnabled());
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
-            assertFalse(base.verticalBiomesEnabled(), preset.name());
+            assertTrue(preset.settings().verticalBiomesEnabled(), preset.name());
+            var base = toggle.write(preset.settings(), null, 0);
+            assertFalse(base.verticalBiomesEnabled());
             var enabled = toggle.write(base, null, 1);
             assertTrue(enabled.verticalBiomesEnabled());
             var diffs = AtlasCompare.diff(base, enabled);
@@ -305,7 +315,25 @@ final class AtlasParameterTest {
             "stratafront_wgo.editor.compare_pinned",
             "stratafront_wgo.editor.compare_delta",
             "stratafront_wgo.editor.compare_prev",
-            "stratafront_wgo.editor.compare_next"
+            "stratafront_wgo.editor.compare_next",
+            "stratafront_wgo.editor.springs_enabled.help",
+            "stratafront_wgo.editor.springs_enabled.search_alias",
+            "stratafront_wgo.editor.springs_frequency.help",
+            "stratafront_wgo.editor.springs_frequency.search_alias",
+            "stratafront_wgo.editor.springs_scale.help",
+            "stratafront_wgo.editor.springs_scale.search_alias",
+            "stratafront_wgo.editor.gullies_enabled.help",
+            "stratafront_wgo.editor.gullies_enabled.search_alias",
+            "stratafront_wgo.editor.gullies_frequency.help",
+            "stratafront_wgo.editor.gullies_frequency.search_alias",
+            "stratafront_wgo.editor.gullies_scale.help",
+            "stratafront_wgo.editor.gullies_scale.search_alias",
+            "stratafront_wgo.editor.dry_streams_enabled.help",
+            "stratafront_wgo.editor.dry_streams_enabled.search_alias",
+            "stratafront_wgo.editor.dry_streams_frequency.help",
+            "stratafront_wgo.editor.dry_streams_frequency.search_alias",
+            "stratafront_wgo.editor.dry_streams_scale.help",
+            "stratafront_wgo.editor.dry_streams_scale.search_alias"
         }) {
             assertTrue(en.has(extraKey), "Missing en_us translation for " + extraKey);
             assertTrue(ru.has(extraKey), "Missing ru_ru translation for " + extraKey);
@@ -321,9 +349,10 @@ final class AtlasParameterTest {
                 "Подлесок джунглей", "Understory patches")) {
             assertEquals(flag, AtlasParameterSearch.search(query).getFirst());
         }
+        assertFalse(TerrainSettings.defaults().options().containsKey("jungle_ferns"));
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
-            assertFalse(base.options().containsKey("jungle_ferns"), preset.name());
+            assertEquals(1.0, flag.read(preset.settings(), null), preset.name());
+            var base = AtlasParameter.JUNGLE_SOIL.write(flag.write(preset.settings(), null, 0), null, 0);
             var living = new AtlasLivingEffects(base, true);
             assertFalse(living.locks(flag));
             assertEquals(0, flag.read(living.effective(), null));
@@ -347,9 +376,10 @@ final class AtlasParameterTest {
                 "Грунт тропического леса", "Tropical forest floor")) {
             assertEquals(flag, AtlasParameterSearch.search(query).getFirst());
         }
+        assertFalse(TerrainSettings.defaults().options().containsKey("jungle_soil"));
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
-            assertFalse(base.options().containsKey("jungle_soil"), preset.name());
+            assertEquals(1.0, flag.read(preset.settings(), null), preset.name());
+            var base = flag.write(preset.settings(), null, 0);
             var living = new AtlasLivingEffects(base, true);
             assertFalse(living.locks(flag));
             assertEquals(0, flag.read(living.effective(), null));
@@ -369,8 +399,10 @@ final class AtlasParameterTest {
                 "Гранит и диорит валунов", "Granite and diorite boulders")) {
             assertEquals(flag, AtlasParameterSearch.search(query).getFirst());
         }
+        assertFalse(TerrainSettings.defaults().options().containsKey("local_boulders"));
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
+            assertEquals(1.0, flag.read(preset.settings(), null), preset.name());
+            var base = flag.write(preset.settings(), null, 0);
             assertFalse(base.options().containsKey("local_boulders"));
             var on = flag.write(base, null, 1);
             for (boolean active : new boolean[]{true, false}) {
@@ -395,9 +427,10 @@ final class AtlasParameterTest {
                 "Песчаник и терракота в пустыне", "Desert sandstone and terracotta")) {
             assertEquals(flag, AtlasParameterSearch.search(query).getFirst());
         }
+        assertFalse(TerrainSettings.defaults().options().containsKey("dry_hollows"));
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
-            assertFalse(base.options().containsKey("dry_hollows"), preset.name());
+            assertEquals(1.0, flag.read(preset.settings(), null), preset.name());
+            var base = flag.write(preset.settings(), null, 0);
             var living = new AtlasLivingEffects(base, true);
             assertFalse(living.locks(flag));
             assertEquals(0, flag.read(living.effective(), null));
@@ -431,8 +464,10 @@ final class AtlasParameterTest {
         }
         assertEquals(density, AtlasParameterSearch.search("Луговые цветы").getFirst());
         assertEquals(density, AtlasParameterSearch.search("Meadow flowers").getFirst());
+        assertFalse(TerrainSettings.defaults().naturalMeadowsEnabled());
         for (var preset : AtlasPreset.values()) {
-            var base = preset.settings();
+            assertTrue(preset.settings().naturalMeadowsEnabled(), preset.name());
+            var base = drifts.write(preset.settings(), null, 0);
             assertFalse(base.naturalMeadowsEnabled(), preset.name());
             assertFalse(base.options().containsKey("natural_meadows"), preset.name());
             var on = drifts.write(base, null, 1);
@@ -440,6 +475,41 @@ final class AtlasParameterTest {
             assertEquals(density.read(base, null), density.read(on, null));
             assertEquals(List.of(new AtlasCompare.Difference(drifts, null, 0, 1)), AtlasCompare.diff(base, on));
             assertEquals(base, drifts.write(on, null, 0));
+        }
+    }
+
+    @Test
+    void microgeomorphologyParametersAreSearchableInBothLanguagesAndConfiguredInAllPresets() {
+        var details = AtlasParameter.Tab.DETAILS.parameters();
+        for (var p : new AtlasParameter[]{
+            AtlasParameter.SPRINGS_ENABLED, AtlasParameter.SPRINGS_FREQUENCY, AtlasParameter.SPRINGS_SCALE,
+            AtlasParameter.GULLIES_ENABLED, AtlasParameter.GULLIES_FREQUENCY, AtlasParameter.GULLIES_SCALE,
+            AtlasParameter.DRY_STREAMS_ENABLED, AtlasParameter.DRY_STREAMS_FREQUENCY, AtlasParameter.DRY_STREAMS_SCALE
+        }) {
+            assertTrue(details.contains(p), p.name() + " must be in DETAILS tab");
+        }
+        assertTrue(AtlasParameter.SPRINGS_ENABLED.isToggle());
+        assertTrue(AtlasParameter.GULLIES_ENABLED.isToggle());
+        assertTrue(AtlasParameter.DRY_STREAMS_ENABLED.isToggle());
+        assertFalse(AtlasParameter.SPRINGS_FREQUENCY.isToggle());
+        assertFalse(AtlasParameter.SPRINGS_SCALE.isToggle());
+
+        assertEquals(AtlasParameter.SPRINGS_ENABLED, AtlasParameterSearch.search("Родники").getFirst());
+        assertEquals(AtlasParameter.SPRINGS_ENABLED, AtlasParameterSearch.search("Natural springs").getFirst());
+        assertEquals(AtlasParameter.GULLIES_ENABLED, AtlasParameterSearch.search("Эрозионные канавки").getFirst());
+        assertEquals(AtlasParameter.GULLIES_ENABLED, AtlasParameterSearch.search("Erosion gullies").getFirst());
+        assertEquals(AtlasParameter.DRY_STREAMS_ENABLED, AtlasParameterSearch.search("Высохшие ручьи").getFirst());
+        assertEquals(AtlasParameter.DRY_STREAMS_ENABLED, AtlasParameterSearch.search("Dry streams").getFirst());
+
+        assertFalse(TerrainSettings.defaults().microgeomorphologyEnabled());
+        for (var preset : AtlasPreset.values()) {
+            var s = preset.settings();
+            assertTrue(s.springsEnabled(), preset.name());
+            assertTrue(s.gulliesEnabled(), preset.name());
+            assertTrue(s.dryStreamsEnabled(), preset.name());
+            assertTrue(s.springsFrequency() > 0.0 && s.springsScale() > 0.0, preset.name());
+            assertTrue(s.gulliesFrequency() > 0.0 && s.gulliesScale() > 0.0, preset.name());
+            assertTrue(s.dryStreamsFrequency() > 0.0 && s.dryStreamsScale() > 0.0, preset.name());
         }
     }
 

@@ -24,7 +24,6 @@
     "WoodPickingMixin"
   ],
   "client": [
-    "FieldPathChangeMixin",
     "TitleScreenMixin",
     "WorldCreationUiMixin"
   ],

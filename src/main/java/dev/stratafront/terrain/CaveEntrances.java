@@ -84,8 +84,10 @@ public final class CaveEntrances {
             result.add(site.passage());
         }
 
-        // 1. Giant mountain rift-caverns: guarantee EXACTLY ONE wide monumental entrance from the exterior mountainside.
+        // 1. Giant mountain rift-caverns: only a sparse subset (~32%) punches a grand exterior portal
+        //    so mountains stay monolithic instead of turning into Swiss cheese; the rest stay deep interior halls.
         for (var rift : terrain.caves().mountainRiftsIn(tileMinX, tileMinZ, tileMinX + TILE, tileMinZ + TILE)) {
+            if (unit(mix(rift.bits() + 907L)) >= 0.32) continue;
             Passage grand = surveyedMountainRiftPortal(rift);
             if (grand != null) {
                 if (result == null) result = new ArrayList<>(2);
@@ -93,8 +95,9 @@ public final class CaveEntrances {
             }
         }
 
-        // 1b. Giant high-altitude glacial ice cathedrals: ONE wide icy portal through the snowy peak wall.
+        // 1b. Giant high-altitude glacial ice cathedrals: only ~28% open a wide icy exterior portal.
         for (var glacial : terrain.caves().glacialCavernsIn(tileMinX, tileMinZ, tileMinX + TILE, tileMinZ + TILE)) {
+            if (unit(mix(glacial.bits() + 911L)) >= 0.28) continue;
             Passage icePortal = surveyedGlacialPortal(glacial);
             if (icePortal != null) {
                 if (result == null) result = new ArrayList<>(2);
@@ -127,9 +130,15 @@ public final class CaveEntrances {
         long bits = hash(seed + 319, gx, gz);
         int x0 = tileMinX + 8 + (int) (bits & 7);
         int z0 = tileMinZ + 8 + (int) ((bits >>> 4) & 7);
-        boolean mega = unit(mix(bits)) < config.megaChance();
+        // Gate mountainside entrances to at most one tile per 2x2 macro-tile (256x256) so faces never become Swiss cheese.
+        long macroPick = hash(seed + 709, Math.floorDiv(gx, 2), Math.floorDiv(gz, 2));
+        boolean mountainSlot = (Math.floorMod(gx, 2) == (int) (macroPick & 1L))
+            && (Math.floorMod(gz, 2) == (int) ((macroPick >>> 1) & 1L));
+        boolean mega = mountainSlot && unit(mix(bits)) < config.megaChance();
         double karstEntranceChance = clamp(terrain.settings().option(WorldOption.KARST_ENTRANCE_CHANCE), 0, 1);
         boolean karstHill = unit(mix(bits + 17)) < karstEntranceChance;
+        boolean sideRiverExitAllowed = unit(mix(bits + 53)) < 0.25;
+        boolean mountainRiverPortalAllowed = mountainSlot && unit(mix(bits + 71)) < 0.35;
         Passage riverPortal = null;
         Passage hillsidePortal = null;
         Passage large = null;
@@ -139,11 +148,16 @@ public final class CaveEntrances {
                 if (riverPortal == null && (column.underground().present() || column.river() && !column.lake())) {
                     int water = column.underground().present() ? column.underground().water() : column.waterLevel();
                     if (water > terrain.bounds().seaLevel()) {
+                        boolean mountainWall = column.height() > terrain.bounds().seaLevel() + 85
+                            || terrain.mountainUpliftAt(x, z) > 32.0;
                         int relief = column.underground().present() || nearCoveredWater(x, z, water)
                             ? Math.max(10, config.riverRelief() - 6)
                             : Math.max(14, config.riverRelief() - 2);
-                        Passage portal = surveyedMouth(x, z, water + 3, 6, relief, false);
-                        if (portal == null && column.underground().present()) {
+                        Passage portal = (!mountainWall || mountainRiverPortalAllowed)
+                            ? surveyedMouth(x, z, water + 3, 6, relief, false)
+                            : null;
+                        if (portal == null && sideRiverExitAllowed && column.underground().present()
+                            && (!mountainWall || mountainSlot)) {
                             portal = surveyedSurfaceExit(x, z, water, 5, 0, 0);
                         }
                         if (portal == null && column.underground().present()) {
@@ -162,7 +176,11 @@ public final class CaveEntrances {
                     && column.slope() >= 0.26 && column.waterLevel() <= column.height() && !column.lake()
                     && column.height() > terrain.bounds().seaLevel() + 10
                     && !terrain.caves().nearMountainRift(x, z)) {
-                    hillsidePortal = surveyedMouth(x, z, column.height() - 1, 6, 12, false);
+                    boolean mountainSlope = column.height() > terrain.bounds().seaLevel() + 85
+                        || terrain.mountainUpliftAt(x, z) > 32.0;
+                    if (!mountainSlope || (mountainSlot && column.height() <= terrain.bounds().seaLevel() + 220)) {
+                        hillsidePortal = surveyedMouth(x, z, column.height() - 1, 6, 12, false);
+                    }
                 } else if (hillsidePortal == null && riverPortal == null && large == null
                     && column.slope() >= 0.25 && !column.lake()
                     && column.height() >= terrain.bounds().seaLevel() + 1

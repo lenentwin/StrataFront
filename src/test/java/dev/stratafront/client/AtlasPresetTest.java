@@ -59,13 +59,12 @@ final class AtlasPresetTest {
     }
 
     @Test
-    void packagedNewWorldIsStandardPlusSevenLockedEffectsAndAutomaticBoulders() throws IOException {
+    void packagedNewWorldMatchesStratafrontPresetWithAllExperimentalAndMicrogeomorphologyEnabled() throws IOException {
         var preset = resource("/data/stratafront_wgo/worldgen/world_preset/overworld.json");
         var overworld = preset.getAsJsonObject("dimensions").getAsJsonObject("minecraft:overworld");
         var generator = overworld.getAsJsonObject("generator");
         assertEquals("stratafront_wgo:terrain", generator.get("type").getAsString());
         var raw = generator.getAsJsonObject("biome_source").getAsJsonObject("settings");
-        assertEquals(Set.of("algorithm_version", "world_options"), raw.keySet());
         var decoded = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow();
         var tier = AtlasPreset.STRATAFRONT.heightTier();
         assertEquals(AtlasHeightTier.STANDARD, tier);
@@ -77,28 +76,42 @@ final class AtlasPresetTest {
         assertEquals(tier.height(), dimension.get("logical_height").getAsInt());
 
         var standard = AtlasPreset.STRATAFRONT.settings();
+        assertEquals(standard, decoded, "overworld.json must match AtlasPreset.STRATAFRONT.settings() 1:1");
         var living = AtlasLivingEffects.initial(decoded, true);
         assertTrue(living.enabled());
         assertEquals(decoded, living.effective());
         assertEquals(standard, living.toggle().effective());
-        assertEquals(TerrainSettings.defaults(), standard);
-        var stripped = decoded;
-        for (var flag : new WorldOption[]{WorldOption.SCENIC_DETAIL, WorldOption.ALPINE_SHALLOWS,
-            WorldOption.EDGE_CROWNS, WorldOption.WATERFALL_STRATA, WorldOption.TREE_SILHOUETTES,
-            WorldOption.WOODLAND_MIX, WorldOption.WOODLAND_BIOMES, WorldOption.LOCAL_BOULDERS}) {
-            assertEquals(1, decoded.option(flag));
-            stripped = stripped.withOption(flag, 0);
-        }
-        assertEquals(standard, stripped); // the entire record, including algorithm, spawn, caves and biome rules
-        assertEquals(8, decoded.options().size());
-        assertTrue(living.automaticBoulders());
         assertEquals(new AtlasLivingEffects(decoded, false), AtlasLivingEffects.initial(decoded, false));
-        assertEquals(new AtlasLivingEffects(standard, false), AtlasLivingEffects.initial(standard, true));
 
-        raw.remove("world_options"); // original .34 new-world recipe
-        assertEquals(standard, TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow());
-        raw.remove("algorithm_version");
-        assertEquals(standard.withAlgorithmVersion(0), TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow());
+        // All 7 built-in presets must enable every experimental toggle + microgeomorphology out of the box
+        for (AtlasPreset p : AtlasPreset.values()) {
+            TerrainSettings ps = p.settings();
+            for (var flag : new WorldOption[]{
+                WorldOption.VERTICAL_BIOMES, WorldOption.SCENIC_DETAIL, WorldOption.ALPINE_SHALLOWS,
+                WorldOption.EDGE_CROWNS, WorldOption.WATERFALL_STRATA, WorldOption.TREE_SILHOUETTES,
+                WorldOption.WOODLAND_MIX, WorldOption.WOODLAND_BIOMES, WorldOption.NATURAL_MEADOWS,
+                WorldOption.DRY_HOLLOWS, WorldOption.JUNGLE_SOIL, WorldOption.JUNGLE_FERNS,
+                WorldOption.LOCAL_BOULDERS, WorldOption.SPRINGS_ENABLED,
+                WorldOption.GULLIES_ENABLED, WorldOption.DRY_STREAMS_ENABLED
+            }) {
+                assertEquals(1.0, ps.option(flag), 1e-9, p.name() + " must enable " + flag.key());
+            }
+            assertTrue(ps.option(WorldOption.OROGRAPHIC_MOISTURE) > 0.0, p.name() + " orographic_moisture");
+            assertTrue(ps.option(WorldOption.FJORD_FREQUENCY) > 0.0, p.name() + " fjord_frequency");
+        }
+
+        // Small World scales microgeomorphology frequency & scale down cleanly
+        TerrainSettings small = AtlasPreset.SMALL_WORLD.settings();
+        assertTrue(small.springsFrequency() < 1.0 && small.springsScale() < 1.0);
+        assertTrue(small.gulliesFrequency() < 1.0 && small.gulliesScale() < 1.0);
+        assertTrue(small.dryStreamsFrequency() < 1.0 && small.dryStreamsScale() < 1.0);
+
+        // Legacy empty JSON / minimal .34 world_gen_settings must still decode to TerrainSettings.defaults() (all opt-ins OFF)
+        var legacy34 = new JsonObject();
+        legacy34.addProperty("algorithm_version", 1);
+        assertEquals(TerrainSettings.defaults(), TerrainSettings.CODEC.parse(JsonOps.INSTANCE, legacy34).getOrThrow());
+        assertEquals(TerrainSettings.defaults().withAlgorithmVersion(0),
+            TerrainSettings.CODEC.parse(JsonOps.INSTANCE, new JsonObject()).getOrThrow());
     }
 
     private static JsonObject resource(String path) throws IOException {
@@ -110,6 +123,17 @@ final class AtlasPresetTest {
 
     @Test
     void overlayIsReversibleOnEveryPresetAndPreservesOrdinaryEdits() {
+        // Verify reversibility on clean base (TerrainSettings.defaults()) as well as all 7 presets
+        var clean = new AtlasLivingEffects(TerrainSettings.defaults(), true);
+        var cleanEff = clean.effective();
+        for (var flag : AtlasLivingEffects.FLAGS) {
+            assertEquals(1, cleanEff.option(flag));
+            cleanEff = cleanEff.withOption(flag, 0);
+        }
+        assertEquals(1, cleanEff.option(WorldOption.LOCAL_BOULDERS));
+        assertEquals(TerrainSettings.defaults(), cleanEff.withOption(WorldOption.LOCAL_BOULDERS, 0));
+        assertEquals(TerrainSettings.defaults(), clean.toggle().effective());
+
         var state = new AtlasLivingEffects(TerrainSettings.defaults(), true);
         for (var preset : AtlasPreset.values()) {
             state = state.withBase(preset.settings());
@@ -117,10 +141,8 @@ final class AtlasPresetTest {
             var actual = state.effective();
             for (var flag : AtlasLivingEffects.FLAGS) {
                 assertEquals(1, actual.option(flag), preset.name());
-                actual = actual.withOption(flag, 0);
             }
             assertEquals(1, actual.option(WorldOption.LOCAL_BOULDERS));
-            assertEquals(preset.settings(), actual.withOption(WorldOption.LOCAL_BOULDERS, 0));
             assertEquals(preset.settings(), state.toggle().effective());
         }
         for (var parameter : AtlasParameter.values()) {
@@ -144,17 +166,44 @@ final class AtlasPresetTest {
     }
 
     @Test
-    void defaultStratafrontPresetMatchesSkibidiCoreTuning() {
-        TerrainSettings s = TerrainSettings.defaults();
-        assertEquals(2.0, s.scale(), 1e-9);
-        assertEquals(1700.0 / 1500.0, s.mountains(), 1e-9);
-        assertEquals(6000.0, s.landscape().ridgeLength(), 1e-9);
-        assertEquals(3.0, s.landscape().peakSharpness(), 1e-9);
-        assertEquals(250.0, s.landscape().riverWidth(), 1e-9);
-        assertEquals(1500.0, s.landscape().lakeRadius(), 1e-9);
-        assertEquals(500.0, s.option(WorldOption.RIDGE_GAP_WIDTH), 1e-9);
-        assertEquals(10000.0, s.option(WorldOption.RIVER_MIN_LENGTH), 1e-9);
-        assertEquals(s, AtlasPreset.STRATAFRONT.settings());
+    void stratafrontPresetHasTallerAndGranderMountainsThanLegacyDefaults() {
+        TerrainSettings legacy = TerrainSettings.defaults();
+        assertEquals(2.0, legacy.scale(), 1e-9);
+        assertEquals(1700.0 / 1500.0, legacy.mountains(), 1e-9);
+        assertEquals(6000.0, legacy.landscape().ridgeLength(), 1e-9);
+        assertEquals(3.0, legacy.landscape().peakSharpness(), 1e-9);
+        assertEquals(250.0, legacy.landscape().riverWidth(), 1e-9);
+        assertEquals(1500.0, legacy.landscape().lakeRadius(), 1e-9);
+        assertEquals(500.0, legacy.option(WorldOption.RIDGE_GAP_WIDTH), 1e-9);
+        assertEquals(10000.0, legacy.option(WorldOption.RIVER_MIN_LENGTH), 1e-9);
+
+        TerrainSettings sf = AtlasPreset.STRATAFRONT.settings();
+        assertTrue(sf.mountains() > legacy.mountains(), "STRATAFRONT mountains must be higher than legacy defaults");
+        assertTrue(sf.option(WorldOption.VERTICAL_SCALE) > legacy.option(WorldOption.VERTICAL_SCALE), "STRATAFRONT verticalScale must be higher");
+        assertTrue(sf.landscape().ridgeLength() > legacy.landscape().ridgeLength(), "STRATAFRONT ridges must be longer/larger");
+        assertTrue(AtlasParameter.FOOTHILLS.read(sf, null) > AtlasParameter.FOOTHILLS.read(legacy, null));
+
+        // Real terrain height audit comparing STRATAFRONT vs legacy defaults on the same seed
+        var bounds = AtlasPreset.STRATAFRONT.heightTier().toWorldBounds();
+        TerrainEngine legacyEng = new TerrainEngine(20261215L, legacy, bounds);
+        TerrainEngine sfEng = new TerrainEngine(20261215L, sf, bounds);
+        int legacyMax = 0, sfMax = 0;
+        int legacyHigh = 0, sfHigh = 0;
+        for (int z = -7000; z <= 7000; z += 350) {
+            for (int x = -7000; x <= 7000; x += 350) {
+                int lh = legacyEng.sample(x, z).height();
+                int sh = sfEng.sample(x, z).height();
+                if (lh > legacyMax) legacyMax = lh;
+                if (sh > sfMax) sfMax = sh;
+                if (lh >= 600) legacyHigh++;
+                if (sh >= 600) sfHigh++;
+            }
+        }
+        System.out.printf("StrataFrontMountainAudit legacyMax=%d sfMax=%d legacyHigh600=%d sfHigh600=%d%n",
+            legacyMax, sfMax, legacyHigh, sfHigh);
+        assertTrue(sfMax >= legacyMax + 80, "STRATAFRONT max peak must be substantially taller: sf=" + sfMax + " legacy=" + legacyMax);
+        assertTrue(sfMax <= bounds.maxY() - 24, "STRATAFRONT peaks must stay safely under STANDARD maxY ceiling: " + sfMax);
+        assertTrue(sfHigh > legacyHigh, "STRATAFRONT must have more grand >=600 mountain massifs");
     }
 
     @Test

@@ -48,12 +48,36 @@ enum AtlasPreset {
 
     TerrainSettings settings() {
         return switch (this) {
-            // Base Stratafront preset (built on the user's Skibidi tuning: grand 2x scale, 1700m peaks,
-            // 6000m sharp ridges with 500m passes, 250m continental rivers >=10km, 1500m lakes, huge connected caves).
-            case STRATAFRONT -> TerrainSettings.defaults();
+            // Base Stratafront preset: grander, taller mountains (~1400-1650m peaks inside -64..1728),
+            // wider foothills & 7.4km multi-chain ridges, plus all experimental features & microgeomorphology enabled.
+            case STRATAFRONT -> withAllExperimental(profile(
+                at(VERTICAL_SCALE, 1.12),
+                at(AtlasParameter.MOUNTAINS, 2160),
+                at(RELIEF, 1.22),
+                at(RIDGE_LENGTH, 7400),
+                at(RIDGE_COUNT_MIN, 2),
+                at(RIDGE_COUNT_MAX, 4),
+                at(PEAK_SHARPNESS, 2.45),
+                at(FOOTHILLS, 1.30),
+                at(MASSIF_VARIATION, 1.25),
+                at(SPUR_STRENGTH, 1.25),
+                at(SLOPE_COMPLEXITY, 1.15),
+                at(CLIFF_FREQUENCY, 0.62),
+                at(CLIFF_HEIGHT, 118),
+                at(GORGE_DEPTH, 105),
+                at(GORGE_WIDTH, 1.15),
+                at(SNOW_LINE_Y, 620),
+                at(BIOME_PEAK_THRESHOLD, 590),
+                at(KARST_ENTRANCE_CHANCE, 0.16),
+                at(ENTRANCE_MEGA_CHANCE, 0.07),
+                at(MOUNTAIN_CAVE_MAX_Y, 1640),
+                at(MOUNTAIN_CAVE_PORTAL_SCALE, 1.0),
+                at(GLACIAL_CAVE_MAX_Y, 1680),
+                at(GLACIAL_CAVE_PORTAL_SCALE, 1.0)
+            ), 0.75, 0.65, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
 
             // Balanced, comfortable exploration world: smooth ~1100m mountains, scenic valleys, huge navigable caves.
-            case CHILL -> profile(
+            case CHILL -> withAllExperimental(profile(
                 at(SCALE, 1.25),
                 at(VERTICAL_SCALE, 1.0),
                 at(LAND_FILL, 0),
@@ -102,7 +126,8 @@ enum AtlasPreset {
                 at(ENTRANCE_RIVER_RELIEF, 36),
                 at(ENTRANCE_MEGA_RELIEF, 80),
                 at(ENTRANCE_MEGA_DIAMETER, 68),
-                at(ENTRANCE_MEGA_CHANCE, 0.18),
+                at(ENTRANCE_MEGA_CHANCE, 0.06),
+                at(KARST_ENTRANCE_CHANCE, 0.16),
                 // Large interconnected caves + rare sealed lava vaults
                 at(CAVE_ROOF_COVER, 11),
                 at(CAVE_WATER_BUFFER, 5),
@@ -121,10 +146,10 @@ enum AtlasPreset {
                 at(VADOSE_SHAFT_MAX_Y, 240),
                 at(MOUNTAIN_CAVE_SCALE, 1.35),
                 at(MOUNTAIN_CAVE_MAX_Y, 1060),
-                at(MOUNTAIN_CAVE_PORTAL_SCALE, 1.15),
+                at(MOUNTAIN_CAVE_PORTAL_SCALE, 0.95),
                 at(GLACIAL_CAVE_SCALE, 1.30),
                 at(GLACIAL_CAVE_MAX_Y, 1080),
-                at(GLACIAL_CAVE_PORTAL_SCALE, 1.15),
+                at(GLACIAL_CAVE_PORTAL_SCALE, 0.95),
                 at(MANTLE_CAVERN_SCALE, 1.35),
                 at(MANTLE_CAVERN_CHANCE, 0.30),
                 at(LAVA_LAKE_CHANCE, 0.34),
@@ -133,10 +158,10 @@ enum AtlasPreset {
                 at(WILLOW_DENSITY, 0.85),
                 at(LAKE_PLANT_DENSITY, 1.15),
                 at(FIELD_SHRUB_DENSITY, 0.90)
-            );
+            ), 0.65, 0.55, 1.15, 1.0, 0.75, 0.90, 0.85, 0.95);
 
             // Compact casual world (-64..704): cozy ~600m peaks, short travel distances, normal-sized connected caves.
-            case SMALL_WORLD -> profile(
+            case SMALL_WORLD -> withAllExperimental(profile(
                 at(SCALE, 0.48),
                 at(VERTICAL_SCALE, 1.0),
                 at(LAND_FILL, 0),
@@ -185,7 +210,8 @@ enum AtlasPreset {
                 at(ENTRANCE_RIVER_RELIEF, 18),
                 at(ENTRANCE_MEGA_RELIEF, 42),
                 at(ENTRANCE_MEGA_DIAMETER, 38),
-                at(ENTRANCE_MEGA_CHANCE, 0.14),
+                at(ENTRANCE_MEGA_CHANCE, 0.05),
+                at(KARST_ENTRANCE_CHANCE, 0.14),
                 // Normal-sized connected caves (the ONLY preset without giant caverns)
                 at(CAVE_ROOF_COVER, 9),
                 at(CAVE_WATER_BUFFER, 4),
@@ -206,11 +232,11 @@ enum AtlasPreset {
                 at(MOUNTAIN_CAVE_SCALE, 0.82),
                 at(MOUNTAIN_CAVE_MIN_Y, 72),
                 at(MOUNTAIN_CAVE_MAX_Y, 560),
-                at(MOUNTAIN_CAVE_PORTAL_SCALE, 0.85),
+                at(MOUNTAIN_CAVE_PORTAL_SCALE, 0.75),
                 at(GLACIAL_CAVE_SCALE, 0.80),
                 at(GLACIAL_CAVE_MIN_Y, 180),
                 at(GLACIAL_CAVE_MAX_Y, 590),
-                at(GLACIAL_CAVE_PORTAL_SCALE, 0.85),
+                at(GLACIAL_CAVE_PORTAL_SCALE, 0.75),
                 at(LAVA_TUBE_SCALE, 0.85),
                 at(MANTLE_CAVERN_SCALE, 0.85),
                 at(MANTLE_CAVERN_CHANCE, 0.28),
@@ -220,10 +246,10 @@ enum AtlasPreset {
                 at(FOREST_PATCH_SCALE, 0.72),
                 at(WILLOW_DENSITY, 0.65),
                 at(FIELD_SHRUB_DENSITY, 0.78)
-            );
+            ), 0.55, 0.45, 0.80, 0.78, 0.72, 0.75, 0.75, 0.78);
 
             // Extended ~2K world (-256..2032, height 2288): stepping stone toward Gigaphilia with deep megacaverns.
-            case EXTENDED -> profile(
+            case EXTENDED -> withAllExperimental(profile(
                 at(SCALE, 2.6),
                 at(VERTICAL_SCALE, 1.15),
                 at(LAND_FILL, 0),
@@ -274,7 +300,8 @@ enum AtlasPreset {
                 at(ENTRANCE_RIVER_RELIEF, 78),
                 at(ENTRANCE_MEGA_RELIEF, 140),
                 at(ENTRANCE_MEGA_DIAMETER, 104),
-                at(ENTRANCE_MEGA_CHANCE, 0.28),
+                at(ENTRANCE_MEGA_CHANCE, 0.08),
+                at(KARST_ENTRANCE_CHANCE, 0.16),
                 // Very large interconnected caves spanning -256..2032 + deep sealed lava vaults
                 at(CAVE_ROOF_COVER, 16),
                 at(CAVE_WATER_BUFFER, 8),
@@ -299,11 +326,11 @@ enum AtlasPreset {
                 at(MOUNTAIN_CAVE_SCALE, 1.95),
                 at(MOUNTAIN_CAVE_MIN_Y, 90),
                 at(MOUNTAIN_CAVE_MAX_Y, 1900),
-                at(MOUNTAIN_CAVE_PORTAL_SCALE, 1.45),
+                at(MOUNTAIN_CAVE_PORTAL_SCALE, 1.10),
                 at(GLACIAL_CAVE_SCALE, 1.90),
                 at(GLACIAL_CAVE_MIN_Y, 260),
                 at(GLACIAL_CAVE_MAX_Y, 1950),
-                at(GLACIAL_CAVE_PORTAL_SCALE, 1.45),
+                at(GLACIAL_CAVE_PORTAL_SCALE, 1.10),
                 at(LAVA_TUBE_SCALE, 1.60),
                 at(LAVA_TUBE_MIN_Y, -180),
                 at(LAVA_TUBE_MAX_Y, 80),
@@ -323,12 +350,12 @@ enum AtlasPreset {
                 at(FOREST_PATCH_SCALE, 1.35),
                 at(WILLOW_DENSITY, 0.72),
                 at(FIELD_SHRUB_DENSITY, 0.85)
-            );
+            ), 0.80, 0.70, 1.05, 1.12, 1.10, 1.12, 1.10, 1.15);
 
             // GIGAPHILIA 4K (-304..+3792, height 4096 — powered by StrataFront's Y=2032 bypass!):
             // Redirects ~1760 blocks of excessive underground void straight into the sky for colossal 2600..3550m alpine
             // massifs & stratovolcanoes while keeping deep, navigable -304m cave networks you can actually escape from!
-            case GIGAPHILIA -> profile(
+            case GIGAPHILIA -> withAllExperimental(profile(
                 at(SCALE, 3.5),
                 at(VERTICAL_SCALE, 1.85),
                 at(LAND_FILL, 0),
@@ -385,7 +412,8 @@ enum AtlasPreset {
                 at(ENTRANCE_RIVER_RELIEF, 118),
                 at(ENTRANCE_MEGA_RELIEF, 185),
                 at(ENTRANCE_MEGA_DIAMETER, 136),
-                at(ENTRANCE_MEGA_CHANCE, 0.34),
+                at(ENTRANCE_MEGA_CHANCE, 0.09),
+                at(KARST_ENTRANCE_CHANCE, 0.16),
                 // Playable -304m deep crust + colossal high-altitude alpine & glacial caverns up to Y=3550!
                 at(CAVE_ROOF_COVER, 22),
                 at(CAVE_WATER_BUFFER, 10),
@@ -412,12 +440,12 @@ enum AtlasPreset {
                 at(MOUNTAIN_CAVE_CHANCE, 0.86),
                 at(MOUNTAIN_CAVE_MIN_Y, 100),
                 at(MOUNTAIN_CAVE_MAX_Y, 3400),
-                at(MOUNTAIN_CAVE_PORTAL_SCALE, 1.85),
+                at(MOUNTAIN_CAVE_PORTAL_SCALE, 1.25),
                 at(GLACIAL_CAVE_SCALE, 2.45),
                 at(GLACIAL_CAVE_CHANCE, 0.82),
                 at(GLACIAL_CAVE_MIN_Y, 480),
                 at(GLACIAL_CAVE_MAX_Y, 3550),
-                at(GLACIAL_CAVE_PORTAL_SCALE, 1.80),
+                at(GLACIAL_CAVE_PORTAL_SCALE, 1.25),
                 at(LAVA_TUBE_SCALE, 1.85),
                 at(LAVA_TUBE_MIN_Y, -260),
                 at(LAVA_TUBE_MAX_Y, 120),
@@ -440,10 +468,10 @@ enum AtlasPreset {
                 at(BIOME_PATCH_SCALE, 1.45),
                 at(WILLOW_DENSITY, 0.70),
                 at(FIELD_SHRUB_DENSITY, 0.80)
-            );
+            ), 0.85, 0.80, 1.0, 1.22, 1.20, 1.25, 1.20, 1.25);
 
             // Razor-sharp dramatic alpine peaks, spires, cliffs, deep gorges & colossal alpine rift caverns.
-            case EXTREME_HILLS -> profile(
+            case EXTREME_HILLS -> withAllExperimental(profile(
                 at(SCALE, 1.45),
                 at(VERTICAL_SCALE, 1.22),
                 at(LAND_FILL, 0),
@@ -495,7 +523,8 @@ enum AtlasPreset {
                 at(ENTRANCE_RIVER_RELIEF, 74),
                 at(ENTRANCE_MEGA_RELIEF, 130),
                 at(ENTRANCE_MEGA_DIAMETER, 92),
-                at(ENTRANCE_MEGA_CHANCE, 0.32),
+                at(ENTRANCE_MEGA_CHANCE, 0.09),
+                at(KARST_ENTRANCE_CHANCE, 0.18),
                 // Colossal interconnected alpine rift & glacial cathedrals + sealed lava vaults
                 at(CAVE_ROOF_COVER, 12),
                 at(CAVE_WATER_BUFFER, 6),
@@ -516,12 +545,12 @@ enum AtlasPreset {
                 at(MOUNTAIN_CAVE_CHANCE, 0.88),
                 at(MOUNTAIN_CAVE_MIN_Y, 80),
                 at(MOUNTAIN_CAVE_MAX_Y, 1940),
-                at(MOUNTAIN_CAVE_PORTAL_SCALE, 1.55),
+                at(MOUNTAIN_CAVE_PORTAL_SCALE, 1.15),
                 at(GLACIAL_CAVE_SCALE, 2.10),
                 at(GLACIAL_CAVE_CHANCE, 0.85),
                 at(GLACIAL_CAVE_MIN_Y, 220),
                 at(GLACIAL_CAVE_MAX_Y, 1960),
-                at(GLACIAL_CAVE_PORTAL_SCALE, 1.50),
+                at(GLACIAL_CAVE_PORTAL_SCALE, 1.15),
                 at(MANTLE_CAVERN_SCALE, 1.50),
                 at(MANTLE_CAVERN_CHANCE, 0.30),
                 at(LAVA_LAKE_CHANCE, 0.34),
@@ -529,11 +558,53 @@ enum AtlasPreset {
                 at(FOREST_DENSITY, 0.44),
                 at(WILLOW_DENSITY, 0.45),
                 at(FIELD_SHRUB_DENSITY, 0.68)
-            );
+            ), 0.80, 0.75, 0.95, 0.95, 1.30, 1.15, 0.90, 1.0);
 
             // Endless gently rolling open plains with huge hidden interconnected caverns underneath.
-            case INFINITE_PLAINS -> plains();
+            case INFINITE_PLAINS -> withAllExperimental(plains(), 0.40, 0.35, 0.65, 0.90, 0.40, 0.75, 0.70, 0.90);
         };
+    }
+
+    private static TerrainSettings withAllExperimental(TerrainSettings base,
+                                                       double orographicMoisture,
+                                                       double fjordFrequency,
+                                                       double springsFrequency,
+                                                       double springsScale,
+                                                       double gulliesFrequency,
+                                                       double gulliesScale,
+                                                       double dryStreamsFrequency,
+                                                       double dryStreamsScale) {
+        Adjustment[] extras = {
+            at(VERTICAL_BIOMES, 1),
+            at(OROGRAPHIC_MOISTURE, orographicMoisture),
+            at(FJORD_FREQUENCY, fjordFrequency),
+            at(SCENIC_DETAIL, 1),
+            at(ALPINE_SHALLOWS, 1),
+            at(EDGE_CROWNS, 1),
+            at(WATERFALL_STRATA, 1),
+            at(TREE_SILHOUETTES, 1),
+            at(WOODLAND_MIX, 1),
+            at(WOODLAND_BIOMES, 1),
+            at(NATURAL_MEADOWS, 1),
+            at(DRY_HOLLOWS, 1),
+            at(JUNGLE_SOIL, 1),
+            at(JUNGLE_FERNS, 1),
+            at(LOCAL_BOULDERS, 1),
+            at(SPRINGS_ENABLED, 1),
+            at(SPRINGS_FREQUENCY, springsFrequency),
+            at(SPRINGS_SCALE, springsScale),
+            at(GULLIES_ENABLED, 1),
+            at(GULLIES_FREQUENCY, gulliesFrequency),
+            at(GULLIES_SCALE, gulliesScale),
+            at(DRY_STREAMS_ENABLED, 1),
+            at(DRY_STREAMS_FREQUENCY, dryStreamsFrequency),
+            at(DRY_STREAMS_SCALE, dryStreamsScale)
+        };
+        TerrainSettings settings = base;
+        for (Adjustment adjustment : extras) {
+            settings = adjustment.parameter().write(settings, BiomeKind.PLAINS, adjustment.value());
+        }
+        return settings;
     }
 
     private static TerrainSettings plains() {

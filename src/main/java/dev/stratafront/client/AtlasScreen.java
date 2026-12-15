@@ -1386,11 +1386,11 @@ public final class AtlasScreen extends Screen {
 
     private static AtlasPreset detectPreset(TerrainSettings current, AtlasHeightTier tier) {
         // This preference follows the draft across base picks, like the Living checkbox.
-        if (current.options().containsKey(AtlasParameter.LOCAL_BOULDERS.key())) {
-            current = current.withOption(dev.stratafront.terrain.WorldOption.LOCAL_BOULDERS, 0);
-        }
+        TerrainSettings normalized = current.options().containsKey(AtlasParameter.LOCAL_BOULDERS.key())
+            ? current.withOption(dev.stratafront.terrain.WorldOption.LOCAL_BOULDERS, 0) : current;
         for (AtlasPreset preset : AtlasPreset.values()) {
-            if (preset.heightTier() == tier && preset.settings().sameParametersAs(current)) {
+            if (preset.heightTier() == tier
+                && preset.settings().withOption(dev.stratafront.terrain.WorldOption.LOCAL_BOULDERS, 0).sameParametersAs(normalized)) {
                 return preset;
             }
         }

@@ -30,8 +30,9 @@ final class AtlasBoulderInheritanceTest {
 
     @Test void cyclingEveryPresetIncludesBothPinnedValuesAndAlwaysReturnsToAuto() {
         for (var preset : AtlasPreset.values()) {
+            var autoBase = preset.settings().withOption(LOCAL_BOULDERS, 0);
             for (boolean living : new boolean[]{true, false}) {
-                var state = new AtlasLivingEffects(preset.settings(), living);
+                var state = new AtlasLivingEffects(autoBase, living);
                 var first = state.cycleBoulders();
                 var second = first.cycleBoulders();
                 check(state, true, living);
@@ -47,9 +48,10 @@ final class AtlasBoulderInheritanceTest {
                     if (!auto) assertEquals(on ? 1d : 0d,
                         worldRestart(mode.effective()).options().get(LOCAL_BOULDERS.key()).doubleValue());
                     for (var other : AtlasPreset.values()) {
-                        var picked = mode.pickBase(other.settings());
+                        var otherAuto = other.settings().withOption(LOCAL_BOULDERS, 0);
+                        var picked = mode.pickBase(otherAuto);
                         check(picked, auto, on);
-                        assertEquals(other.settings(), picked.inheritBoulders().base());
+                        assertEquals(otherAuto, picked.inheritBoulders().base());
                     }
                 }
             }
@@ -76,7 +78,7 @@ final class AtlasBoulderInheritanceTest {
                 assertEquals(mode, disk.effects());
                 assertEquals(imported, disk);
                 for (boolean live : new boolean[]{true, false}) {
-                    var current = new AtlasLivingEffects(AtlasPreset.EXTENDED.settings(), live);
+                    var current = new AtlasLivingEffects(AtlasPreset.EXTENDED.settings().withOption(LOCAL_BOULDERS, 0), live);
                     var next = current.pickBase(disk.effects().base());
                     check(next, mode.automaticBoulders(),
                         mode.automaticBoulders() ? live : mode.effective().option(LOCAL_BOULDERS) == 1);

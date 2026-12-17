@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleBinaryOperator;
@@ -122,6 +123,8 @@ public final class TerrainEngine {
     private final AtomicLong cellClock = new AtomicLong();
     private final AtomicReferenceArray<TerrainEngine.CachedColumn> columnCache = new AtomicReferenceArray<>(65536);
     private final AtomicReferenceArray<TerrainEngine.CachedHabitat> habitatCache = new AtomicReferenceArray<>(4096);
+    final AtomicLongArray regionCache;
+    final AtomicLongArray regionRawCache;
     private final ThreadLocal<TerrainEngine.Cell> lastCell = new ThreadLocal<>();
     private final ThreadLocal<ReliefGrid> reliefGrid;
     private static final int[] FAN_X = new int[]{9, 6, 0, -6, -9, -6, 0, 6};
@@ -134,6 +137,9 @@ public final class TerrainEngine {
     public TerrainEngine(long seed, TerrainSettings settings, WorldBounds bounds) {
         this.bounds = bounds;
         this.settings = settings;
+        boolean regOn = settings.regionalIdentityEnabled();
+        this.regionCache = regOn ? new AtomicLongArray(16384) : null;
+        this.regionRawCache = regOn ? new AtomicLongArray(16384) : null;
         this.deepShore = settings.riverReworkEnabled() ? new RiverShoreTopology((x, z) -> this.shoreProposal(x, z, 2)) : null;
         this.riverShore = this.deepShore == null ? null : new RiverShoreTopology((x, z) -> this.shoreProposal(x, z, 1));
         this.scenicDetail = settings.scenicDetailEnabled();
@@ -875,7 +881,9 @@ public final class TerrainEngine {
                     probe.oldDepth = oldDepth;
                     probe.targetDepth = targetDepth;
                 } else if (oldDepth >= 2 && targetDepth < 2 && !this.deepShore.permit(x, z, head)) {
-                    riverCut = oldCut;
+                    // Keep minimum 2-block navigable channel depth without snapping straight back to a deep vertical wall.
+                    double keepTwoBlocks = (surface - (head - 2.0) + 0.05) / landApron;
+                    riverCut = Math.min(oldCut, Math.max(riverCut, keepTwoBlocks));
                 } else if (oldDepth > 0 && targetDepth <= 0 && !this.riverShore.permit(x, z, head)) {
                     riverCut = oldDepth == 1 ? oldCut : (surface - head + 0.5) / landApron;
                 }

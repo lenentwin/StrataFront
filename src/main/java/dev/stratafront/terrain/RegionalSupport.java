@@ -24,7 +24,6 @@ final class RegionalSupport {
             case BIRCH_FOREST, FLOWER_FOREST, CHERRY_GROVE, GROVE -> 0.6;
             case FOREST, DARK_FOREST, TAIGA, OLD_GROWTH_PINE_TAIGA, SNOWY_TAIGA, JUNGLE, BAMBOO_JUNGLE, MEADOW, SHIELD -> 0.85;
             case PLAINS, DESERT, SAVANNA, SNOWY_PLAINS, BADLANDS, WOODED_BADLANDS -> 1.0;
-            case TSINGY_SPIRES -> 0.74;
             default -> 0.0;
         };
     }
@@ -122,7 +121,7 @@ final class RegionalSupport {
                     }
                 }
 
-                if (agreement >= 5 && touchesWithoutCut(x, z, base, winner, probe)) {
+                if (agreement >= 6 || (agreement >= 5 && touchesWithoutCut(x, z, base, winner, probe))) {
                     return winner;
                 }
             }

@@ -1138,18 +1138,33 @@ final class Drainage {
         double t = segment.project(x, z);
         double height = segment.water(t);
         double width = segment.width(t);
-        if (segment.delta != null && height >= 63.0 && height < 64.0 && segment.tunnel(t) < 0.01) {
-            width *= segment.delta.flare(x, z);
+        double deltaFade = 0.0;
+        if (segment.delta != null && height >= 63.0 && segment.tunnel(t) < 0.01) {
+            if (this.riverRework) {
+                if (height < 64.55) {
+                    deltaFade = 1.0 - TerrainNoise.smoother(63.45, 64.55, height);
+                    width *= TerrainNoise.lerp(1.0, segment.delta.flare(x, z), deltaFade);
+                }
+            } else if (height < 64.0) {
+                deltaFade = 1.0;
+                width *= segment.delta.flare(x, z);
+            }
         }
 
         double offsetX = x - segment.x(t);
         double offsetZ = z - segment.z(t);
         double separation = Math.hypot(offsetX, offsetZ);
         double radius = separation / width;
-        double bankRun = Math.max(
-            width * (this.outer - 1.0),
-            (Double.isNaN(match.surface) ? 32.0 : TerrainNoise.lerp(32.0, 112.0, TerrainNoise.smoother(28.0, 230.0, match.surface - height))) / this.scale
-        );
+        double slopeRun = Double.isNaN(match.surface)
+            ? 32.0
+            : (this.riverRework
+                ? TerrainNoise.lerp(36.0, 112.0, TerrainNoise.smoother(12.0, 115.0, match.surface - height))
+                : TerrainNoise.lerp(32.0, 112.0, TerrainNoise.smoother(28.0, 230.0, match.surface - height)));
+        double bankRun = Math.max(width * (this.outer - 1.0), slopeRun / this.scale);
+        if (this.riverRework) {
+            double safeBound = Math.max(Math.max(segment.startWidth, segment.endWidth) * 1.32, 108.0 / this.scale) * this.outer;
+            bankRun = Math.min(bankRun, Math.max(width * (this.outer - 1.0), safeBound - width * 1.35 - 0.5));
+        }
         if (!(separation >= width * 1.35 + bankRun)) {
             if (!match.hasGrain) {
                 match.bankGrain = 0.68 * TerrainNoise.simplex(this.island.seed + 581L, x, z, 104.0)
@@ -1217,9 +1232,10 @@ final class Drainage {
                 }
 
                 boolean covers = segment.coversStation(t, x, z);
-                if (segment.delta != null && covers && tunnel == 0.0 && height >= 63.0 && height < 64.0 && bedOffset < 0.0) {
+                if (segment.delta != null && covers && tunnel == 0.0 && deltaFade > 0.0 && bedOffset < 0.0) {
                     double raised = segment.delta.deposit(x, z, bedOffset, distance);
-                    bedOffset = TerrainNoise.lerp(raised, bedOffset, TerrainNoise.smoother(0.92, 1.04, distance));
+                    double blended = TerrainNoise.lerp(raised, bedOffset, TerrainNoise.smoother(0.92, 1.04, distance));
+                    bedOffset = TerrainNoise.lerp(bedOffset, blended, deltaFade);
                     if (bedOffset >= 0.0) {
                         core = false;
                     }

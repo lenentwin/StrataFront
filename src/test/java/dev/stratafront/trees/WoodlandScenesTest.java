@@ -447,7 +447,9 @@ final class WoodlandScenesTest {
     @Test
     void waterWindTracesOffPreservesExistingBehaviorBitExact() throws Exception {
         assertFalse(TerrainSettings.defaults().waterWindTracesEnabled());
-        TerrainSettings presetOff = overworldSettings();
+        TerrainSettings presetOn = overworldSettings();
+        assertTrue(presetOn.waterWindTracesEnabled());
+        TerrainSettings presetOff = presetOn.withOption(WorldOption.WATER_WIND_TRACES, 0);
         assertFalse(presetOff.waterWindTracesEnabled());
         assertTrue(presetOff.withOption(WorldOption.WATER_WIND_TRACES, 1).waterWindTracesEnabled());
 

@@ -1,6 +1,7 @@
 package dev.stratafront.terrain;
 
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.function.DoubleBinaryOperator;
 
 final class DeferredRunoff {
@@ -17,8 +18,8 @@ final class DeferredRunoff {
     private final int[] first;
     private final int[] sibling;
     private final float[] ratio;
+    private final AtomicIntegerArray ready;
     private int[] work = new int[64];
-    private volatile int published = -1;
 
     DeferredRunoff(
         int side,
@@ -47,6 +48,7 @@ final class DeferredRunoff {
         this.first = new int[n];
         this.sibling = new int[n];
         this.ratio = new float[n];
+        this.ready = new AtomicIntegerArray(n);
         Arrays.fill(this.first, -1);
 
         for (int k = 0; k < visited; k++) {
@@ -61,14 +63,19 @@ final class DeferredRunoff {
 
     float[] corners(double x, double z, DoubleBinaryOperator moisture) {
         if (this.side == 1) {
-            this.prepare(0, moisture);
+            if (this.ready.getAcquire(0) == 0) {
+                this.prepare(0, moisture);
+            }
             return this.ratio;
         }
 
         int i = Math.clamp((int)Math.floor(x / this.spacing), 0, this.side - 2);
         int j = Math.clamp((int)Math.floor(z / this.spacing), 0, this.side - 2);
         int corner = i + j * this.side;
-        if (this.published != corner) {
+        if (this.ready.getAcquire(corner) == 0
+            || this.ready.getAcquire(corner + 1) == 0
+            || this.ready.getAcquire(corner + this.side) == 0
+            || this.ready.getAcquire(corner + this.side + 1) == 0) {
             this.prepare(corner, moisture);
         }
 
@@ -76,20 +83,16 @@ final class DeferredRunoff {
     }
 
     private synchronized void prepare(int corner, DoubleBinaryOperator moisture) {
-        if (this.published != corner) {
-            this.fill(corner, moisture);
-            if (this.side > 1) {
-                this.fill(corner + 1, moisture);
-                this.fill(corner + this.side, moisture);
-                this.fill(corner + this.side + 1, moisture);
-            }
-
-            this.published = corner;
+        this.fill(corner, moisture);
+        if (this.side > 1) {
+            this.fill(corner + 1, moisture);
+            this.fill(corner + this.side, moisture);
+            this.fill(corner + this.side + 1, moisture);
         }
     }
 
     private void fill(int root, DoubleBinaryOperator moisture) {
-        if (this.first[root] != -2) {
+        if (this.first[root] != COMPLETE) {
             this.work[0] = root;
             int count = 1;
 
@@ -97,7 +100,7 @@ final class DeferredRunoff {
                 int c = this.work[count - 1];
                 int child = this.first[c];
 
-                while (child >= 0 && this.first[child] == -2) {
+                while (child >= 0 && this.first[child] == COMPLETE) {
                     child = this.sibling[child];
                 }
 
@@ -121,7 +124,8 @@ final class DeferredRunoff {
 
                     this.totals[c] = flow;
                     this.ratio[c] = Drainage.runoffRatio(flow, this.baseFlow[c]);
-                    this.first[c] = -2;
+                    this.first[c] = COMPLETE;
+                    this.ready.setRelease(c, 1);
                     count--;
                 }
             }

@@ -1,5 +1,7 @@
 package dev.stratafront.client;
 
+import dev.stratafront.terrain.RegionalHabitat;
+import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.world.StrataGenerator;
 import java.util.Collections;
@@ -31,12 +33,55 @@ public final class RegionalAtmosphere {
     private RegionalAtmosphere() {
     }
 
+    private static volatile java.lang.reflect.Method irisInUseMethod;
+    private static volatile Object irisApiInstance;
+    private static volatile boolean irisProbed;
+    private static volatile TerrainEngine activeRegionalTerrain;
+
+    public static int tintGrassColor(double x, double z, int baseRgb) {
+        TerrainEngine terrain = activeRegionalTerrain;
+        if (terrain == null || !Double.isFinite(x) || !Double.isFinite(z)) {
+            return baseRgb;
+        }
+        double w = RegionalHabitat.steppeYellowing(terrain, terrain.seed(), (int)Math.floor(x), (int)Math.floor(z));
+        return w <= 0.001 ? baseRgb : RegionalAtmospherePalette.tintSteppeGrass(baseRgb, w);
+    }
+
+    public static void clearActiveTerrain() {
+        activeRegionalTerrain = null;
+    }
+
+    private static boolean isIrisShaderPackActive(FabricLoader loader) {
+        if (!loader.isModLoaded("iris")) {
+            return false;
+        }
+        if (!irisProbed) {
+            try {
+                Class<?> apiClass = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
+                irisApiInstance = apiClass.getMethod("getInstance").invoke(null);
+                irisInUseMethod = apiClass.getMethod("isShaderPackInUse");
+            } catch (Throwable ignored) {
+                irisApiInstance = null;
+                irisInUseMethod = null;
+            } finally {
+                irisProbed = true;
+            }
+        }
+        if (irisInUseMethod == null || irisApiInstance == null) {
+            // Conservative fallback if Iris API shape changes: yield to Iris.
+            return true;
+        }
+        try {
+            return Boolean.TRUE.equals(irisInUseMethod.invoke(irisApiInstance));
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
     public static RegionalAtmosphere.Context attach(ClientLevel level, ClientPacketListener listener, Builder layers) {
         if (layers != null && listener != null && listener.getConnection().isMemoryConnection() && Level.OVERWORLD.equals(level.dimension())) {
             FabricLoader loader = FabricLoader.getInstance();
-            if (loader.isModLoaded("iris")) {
-                return null;
-            }
+            boolean irisLoaded = loader.isModLoaded("iris");
 
             Minecraft minecraft = Minecraft.getInstance();
             IntegratedServer integrated = minecraft == null ? null : minecraft.getSingleplayerServer();
@@ -45,6 +90,7 @@ public final class RegionalAtmosphere {
                 TerrainSettings settings = generator.settings();
                 boolean regional = settings.regionalIdentityEnabled();
                 boolean ocean = settings.oceanReworkEnabled();
+                activeRegionalTerrain = regional ? generator.terrain(serverLevel.getSeed()) : null;
                 if (!RegionalAtmospherePalette.allows(true, regional, ocean, false)) {
                     return null;
                 }
@@ -61,31 +107,39 @@ public final class RegionalAtmosphere {
                 }
 
                 RegionalAtmosphere.Context ctx = new RegionalAtmosphere.Context(
-                    Collections.unmodifiableMap(climates), regional, ocean, !loader.isModLoaded("sodium")
+                    Collections.unmodifiableMap(climates), regional, ocean, !loader.isModLoaded("sodium") && !irisLoaded
                 );
                 if (regional) {
                     layers.addPositionalLayer(
                         EnvironmentAttributes.SKY_COLOR,
-                        (base, pos, lerp) -> RegionalAtmospherePalette.tint(base, RegionalAtmospherePalette.Surface.SKY, ctx.loadedClimate(level, pos))
+                        (base, pos, lerp) -> irisLoaded && isIrisShaderPackActive(loader)
+                            ? base
+                            : RegionalAtmospherePalette.tint(base, RegionalAtmospherePalette.Surface.SKY, ctx.loadedClimate(level, pos))
                     );
                     layers.addPositionalLayer(
                         EnvironmentAttributes.FOG_COLOR,
-                        (base, pos, lerp) -> RegionalAtmospherePalette.tint(base, RegionalAtmospherePalette.Surface.AIR_FOG, ctx.loadedClimate(level, pos))
+                        (base, pos, lerp) -> irisLoaded && isIrisShaderPackActive(loader)
+                            ? base
+                            : RegionalAtmospherePalette.tint(base, RegionalAtmospherePalette.Surface.AIR_FOG, ctx.loadedClimate(level, pos))
                     );
                 }
 
                 if (ocean) {
                     layers.addPositionalLayer(
                         EnvironmentAttributes.WATER_FOG_COLOR,
-                        (base, pos, lerp) -> RegionalAtmospherePalette.tint(base, RegionalAtmospherePalette.Surface.WATER_FOG, ctx.loadedClimate(level, pos))
+                        (base, pos, lerp) -> irisLoaded && isIrisShaderPackActive(loader)
+                            ? base
+                            : RegionalAtmospherePalette.tint(base, RegionalAtmospherePalette.Surface.WATER_FOG, ctx.loadedClimate(level, pos))
                     );
                 }
 
                 return ctx;
             } else {
+                activeRegionalTerrain = null;
                 return null;
             }
         } else {
+            activeRegionalTerrain = null;
             return null;
         }
     }

@@ -3,6 +3,7 @@ package dev.stratafront.world;
 import dev.stratafront.terrain.TerrainEngine;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
@@ -42,12 +43,25 @@ final class StructureTerrainIntegration {
             }
 
             if (!found.isEmpty()) {
-                Set<StructureStart> starts = Collections.newSetFromMap(new IdentityHashMap<>());
+                Set<StructureStart> seenStarts = Collections.newSetFromMap(new IdentityHashMap<>());
+                List<StructureStart> starts = new ArrayList<>(found.size());
 
                 for (StructureStart start : found) {
-                    if (start.isValid()) {
+                    if (start.isValid() && seenStarts.add(start)) {
                         starts.add(start);
                     }
+                }
+                if (starts.size() > 1) {
+                    starts.sort(
+                        Comparator.comparingInt((StructureStart s) -> s.getChunkPos().x())
+                            .thenComparingInt(s -> s.getChunkPos().z())
+                            .thenComparingInt(s -> s.getBoundingBox().minX())
+                            .thenComparingInt(s -> s.getBoundingBox().minY())
+                            .thenComparingInt(s -> s.getBoundingBox().minZ())
+                            .thenComparingInt(s -> s.getBoundingBox().maxX())
+                            .thenComparingInt(s -> s.getBoundingBox().maxY())
+                            .thenComparingInt(s -> s.getBoundingBox().maxZ())
+                    );
                 }
 
                 if (!starts.isEmpty()) {

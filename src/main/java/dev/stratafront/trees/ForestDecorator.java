@@ -131,6 +131,346 @@ public final class ForestDecorator {
         return profile != null && profile.density() >= 0.3;
     }
 
+    @FunctionalInterface
+    public interface LodTreeSink {
+        /**
+         * Receives a lightweight LOD tree proxy positioned on the exact same deterministic grid as real trees.
+         * {@code crownShape}: 0=ROUND, 1=COLUMN, 2=CONIFER, 3=EMERGENT, 4=UMBRELLA, 5=MANGROVE, 6=BLOSSOM, 7=WILLOW.
+         */
+        void accept(
+            int x,
+            int z,
+            int groundY,
+            BlockState log,
+            BlockState leaves,
+            int crownShape,
+            int totalHeight,
+            int crownRadius,
+            int crownBottomOffset
+        );
+    }
+
+    @FunctionalInterface
+    public interface LodCanopySink {
+        void accept(BlockState log, BlockState leaves, int crownBottomOffset, int totalHeight);
+    }
+
+    /**
+     * Read-only, chunk-free, deterministic tree proxy sampler for Distant Horizons {@code SURFACE_ONLY}
+     * and {@code SURFACE_THEN_CHUNKS} LOD generation. Reuses {@link ForestDecorator}'s exact placement
+     * grid, species palettes, and {@link RegionalTrees} rules without constructing 3D {@code Voxel[]} arrays.
+     */
+    public static final class LodForestSampler {
+        private final TerrainEngine terrain;
+        private final long seed;
+        private final double forestDensity;
+        private final double willowDensity;
+        private final double willowShoreReach;
+        private final int willowScale;
+        private final boolean regionalEnabled;
+        private final ForestDecorator.ForestGrowth growth;
+
+        private LodForestSampler(TerrainEngine terrain) {
+            this.terrain = terrain;
+            this.seed = terrain.seed();
+            TerrainSettings.Landscape landscape = terrain.settings().landscape();
+            this.forestDensity = Math.max(0.0, landscape.forestDensity());
+            this.willowDensity = Math.max(0.0, landscape.willowDensity());
+            this.willowShoreReach = terrain.settings().option(WorldOption.WILLOW_SHORE_REACH);
+            this.willowScale = TreeShapes.willowScale(landscape.willowSize());
+            this.regionalEnabled = terrain.settings().regionalIdentityEnabled();
+            this.growth = this.forestDensity > 0.0 ? new ForestDecorator.ForestGrowth(terrain) : null;
+        }
+
+        public static LodForestSampler create(TerrainEngine terrain) {
+            return new LodForestSampler(terrain);
+        }
+
+        public boolean hasTrees() {
+            return this.forestDensity > 0.0 || this.willowDensity > 0.0;
+        }
+
+        public void sampleTileTrees(int minX, int minZ, int maxX, int maxZ, LodTreeSink sink) {
+            if (this.forestDensity > 0.0) {
+                int reach = 10;
+                int firstX = Math.floorDiv(minX - reach, FOREST_GRID);
+                int firstZ = Math.floorDiv(minZ - reach, FOREST_GRID);
+                int lastX = Math.floorDiv(maxX + reach, FOREST_GRID);
+                int lastZ = Math.floorDiv(maxZ + reach, FOREST_GRID);
+                for (int gz = firstZ; gz <= lastZ; gz++) {
+                    for (int gx = firstX; gx <= lastX; gx++) {
+                        long random = coordinateHash(this.seed, gx, gz);
+                        int x = gx * FOREST_GRID + 1 + index(random, FOREST_GRID - 2);
+                        int z = gz * FOREST_GRID + 1 + index(random >>> 12, FOREST_GRID - 2);
+                        TerrainEngine.Column col = this.terrain.sample(x, z);
+                        if (col.waterLevel() > col.height() + 1 || col.coastalDrop() > 0.0 || col.underground().present()) {
+                            continue;
+                        }
+                        emitForestLod(col, x, z, random, sink);
+                    }
+                }
+            }
+            if (this.willowDensity > 0.0 && this.willowShoreReach > 0.0) {
+                long wSeed = this.seed ^ WILLOW_SALT;
+                int reach = 8;
+                int firstX = Math.floorDiv(minX - reach, WILLOW_GRID);
+                int firstZ = Math.floorDiv(minZ - reach, WILLOW_GRID);
+                int lastX = Math.floorDiv(maxX + reach, WILLOW_GRID);
+                int lastZ = Math.floorDiv(maxZ + reach, WILLOW_GRID);
+                for (int gz = firstZ; gz <= lastZ; gz++) {
+                    for (int gx = firstX; gx <= lastX; gx++) {
+                        long random = coordinateHash(wSeed, gx, gz);
+                        int x = gx * WILLOW_GRID + 1 + index(random, WILLOW_GRID - 2);
+                        int z = gz * WILLOW_GRID + 1 + index(random >>> 12, WILLOW_GRID - 2);
+                        TerrainEngine.Column col = this.terrain.sample(x, z);
+                        if (col.riverInfluence() < 0.35
+                            || col.waterLevel() > col.height()
+                            || col.lake()
+                            || col.height() > 600
+                            || col.slope() > 0.45
+                            || col.temperature() < -0.53
+                            || col.humidity() < -0.52
+                            || !WILLOW_HABITATS.contains(col.biome().key())) {
+                            continue;
+                        }
+                        if (this.regionalEnabled && RegionalTrees.policy(this.terrain, this.seed, x, z, col) == RegionalTrees.Policy.OPEN) {
+                            continue;
+                        }
+                        double bank = 0.16 * (1.0 - 0.62 * col.slope());
+                        if (unit(TreeShapes.mix(random)) >= plantingProbability(bank, this.willowDensity)) {
+                            continue;
+                        }
+                        int sr = index(random >>> 24, 100);
+                        Size age = sr < 24 ? Size.SMALL : (sr < 52 ? Size.MEDIUM_SMALL : (sr < 78 ? Size.MEDIUM : (sr < 94 ? Size.MEDIUM_LARGE : Size.LARGE)));
+                        int h = Math.clamp((int) Math.round(9.0 * age.height * (0.85 + 0.01 * this.willowScale)), 6, 16);
+                        int r = Math.clamp((int) Math.round(4.6 * age.spread), 3, 7);
+                        sink.accept(x, z, col.height(), LOGS[Wood.OAK.ordinal()][1], LEAVES[Wood.OAK.ordinal() * 3][7], 7, h, r, Math.max(2, (h * 2) / 5));
+                    }
+                }
+            }
+        }
+
+        private void emitForestLod(TerrainEngine.Column col, int x, int z, long random, LodTreeSink sink) {
+            RegionalTrees.Policy regional = this.regionalEnabled
+                ? RegionalTrees.policy(this.terrain, this.seed, x, z, col)
+                : RegionalTrees.Policy.VANILLA;
+            if (regional == RegionalTrees.Policy.OPEN) {
+                return;
+            }
+            Wood wood;
+            Site site;
+            Size size;
+            int foliage = 0;
+            boolean willow = false;
+            boolean snowSpruce = false;
+
+            if (regional != RegionalTrees.Policy.VANILLA) {
+                RegionalTrees.LodPick pick = RegionalTrees.chooseLod(regional, this.terrain, col, this.forestDensity, this.seed, x, z, random);
+                if (pick == null) {
+                    return;
+                }
+                wood = pick.wood();
+                site = pick.site();
+                size = pick.size();
+                willow = pick.willow();
+            } else {
+                String biome = col.biome().key();
+                if (col.height() >= 138
+                    && col.waterLevel() <= col.height()
+                    && col.slope() <= 1.12
+                    && ColumnBlocks.isSnowSurface(this.terrain, this.seed, col, x, z)) {
+                    double snowPatch = noise(this.seed ^ 5312122L, x, z, 64);
+                    if (snowPatch < 0.12) {
+                        return;
+                    }
+                    double slope = col.slope();
+                    double baseRate = slope <= 0.48 ? 0.22 * (1.0 - slope * 0.45) : 0.09 * Math.clamp(1.0 - (slope - 0.48) * 1.15, 0.22, 1.0);
+                    if (unit(TreeShapes.mix(random)) >= plantingProbability(baseRate * (0.55 + 0.8 * snowPatch), this.forestDensity)) {
+                        return;
+                    }
+                    double sizeRoll = unit(TreeShapes.mix(random + 409L));
+                    wood = Wood.SPRUCE;
+                    site = Site.ALPINE;
+                    size = sizeRoll < 0.38 ? Size.SMALL : (sizeRoll < 0.8 ? Size.MEDIUM_SMALL : Size.MEDIUM);
+                    snowSpruce = true;
+                } else {
+                    ForestDecorator.Profile profile = FORESTS.get(biome);
+                    if (profile == null) {
+                        return;
+                    }
+                    wood = woodlandSpecies(profile, col, random);
+                    if (col.waterLevel() > col.height() + (wood == Wood.MANGROVE ? 1 : 0)) {
+                        return;
+                    }
+                    double suitability = NaturalTransitions.slopeTreeFactor(col.slope());
+                    if (suitability <= 0.0) {
+                        return;
+                    }
+                    double cover = this.growth.cover(this.seed, x, z);
+                    boolean woodland = profile.density() >= 0.3;
+                    boolean sparse = profile.density() < 0.055;
+                    boolean openPlains = NaturalTransitions.isOpenPlains(col.biome());
+                    double ecotone = col.ecotone();
+                    double glade = NaturalTransitions.meadowGlade(this.seed, x, z, col, this.growth.gapsOption);
+                    double pioneerFringe = 0.0;
+                    if (woodland && cover < this.growth.edge) {
+                        double fringeWidth = 0.058 * Math.clamp(this.growth.edgeWidthOption, 0.25, 2.0);
+                        if (cover < this.growth.edge - fringeWidth) {
+                            return;
+                        }
+                        double t = (cover - (this.growth.edge - fringeWidth)) / fringeWidth;
+                        pioneerFringe = t * t * (3.0 - 2.0 * t);
+                    } else if (sparse && cover < 0.58 - 0.06 * ecotone) {
+                        return;
+                    }
+                    double edge = NaturalTransitions.edgeBelt(cover, this.growth.edge, ecotone, glade, woodland, openPlains);
+                    double ecological = NaturalTransitions.treeDensityMultiplier(col, glade, edge, 0.0, woodland, openPlains);
+                    if (ecological <= 0.001) {
+                        return;
+                    }
+                    double localDensity = profile.density() * ecological;
+                    if (pioneerFringe > 0.0) {
+                        localDensity *= 0.42 * pioneerFringe;
+                    }
+                    if (woodland) {
+                        localDensity *= 1.0 - 0.12 * ecotone;
+                    }
+                    if (sparse) {
+                        localDensity += 0.022 * ecotone * (1.0 - 0.7 * glade);
+                    }
+                    if (this.growth.waterWindTraces) {
+                        if (woodland && glade >= 0.5 && col.slope() <= 0.22) {
+                            localDensity *= 1.0 - 0.85 * smoother(0.5, 0.7, glade);
+                        }
+                        if (col.biome() == BiomeKind.BIRCH_FOREST && glade < 0.35) {
+                            localDensity *= NaturalTransitions.birchIslandDensityFactor(this.seed, x, z, col);
+                        }
+                    }
+                    double canopy = sparse ? 0.15 + 1.65 * cover : 0.4 + 4.95 * cover * cover;
+                    double ageBoost = woodland ? 2.15 * (1.0 - 0.4 * edge) : 0.0;
+                    double odds = unit(TreeShapes.mix(random));
+                    if (odds >= plantingProbability(localDensity * suitability * (canopy + ageBoost), this.forestDensity)) {
+                        return;
+                    }
+                    boolean pioneer = pioneerFringe > 0.0;
+                    double approxDepth = pioneer ? 0.0 : Math.max(0.0, cover - this.growth.edge) * 140.0;
+                    double age = pioneer ? 0.06 * pioneerFringe : Math.pow(Math.min(1.0, approxDepth / this.growth.width), this.growth.agePower);
+                    if (odds >= plantingProbability(localDensity * suitability * (canopy + ageBoost * age * age), this.forestDensity)) {
+                        return;
+                    }
+                    foliage = wood == Wood.POPLAR ? index(random >>> 42, 3) : 0;
+                    double maturity = Math.max(0.0, age + NaturalTransitions.maturityShift(col, edge, 0.0, woodland));
+                    if (pioneerFringe > 0.0) {
+                        maturity = Math.min(maturity, 0.24);
+                    }
+                    size = forestSize(maturity, this.growth.oldShare, random);
+                    site = profile.site();
+                    if (this.growth.woodlandMix && woodland) {
+                        Wood alt = HabitatMix.choose(this.seed, x, z, col, wood);
+                        if (alt == Wood.ALDER || alt == Wood.LARCH) {
+                            wood = alt;
+                            foliage = 0;
+                        }
+                    }
+                }
+            }
+
+            boolean mangrove = wood == Wood.MANGROVE;
+            if (!snowSpruce && !ColumnBlocks.isTreePlantableSurface(this.terrain, this.seed, col, x, z, mangrove)) {
+                return;
+            }
+            if (col.biome() == BiomeKind.TSINGY_SPIRES && this.terrain.tsingyLiftAt(x, z, col) >= 1.1) {
+                return;
+            }
+            double jitter = 0.88 + 0.24 * unit(TreeShapes.mix(random + 911L));
+            int totalHeight = Math.clamp((int) Math.round(wood.height * site.height * size.height * jitter), 5, 34);
+            int crownRadius = Math.clamp((int) Math.round(wood.radius * site.radius * size.spread * 0.82), 2, 9);
+            int crownShape = willow ? 7 : wood.crown.ordinal();
+            int crownBottom = switch (crownShape) {
+                case 2 -> Math.max(2, totalHeight / 4);          // CONIFER
+                case 4 -> Math.max(3, (totalHeight * 2) / 3);    // UMBRELLA
+                case 3 -> Math.max(4, (totalHeight * 3) / 5);    // EMERGENT
+                case 1 -> Math.max(2, (totalHeight * 7) / 20);   // COLUMN
+                case 7 -> Math.max(2, (totalHeight * 2) / 5);    // WILLOW
+                default -> Math.max(2, (totalHeight * 5) / 12);  // ROUND / MANGROVE / BLOSSOM
+            };
+            sink.accept(x, z, col.height(), LOGS[wood.ordinal()][1], LEAVES[wood.ordinal() * 3 + foliage][7], crownShape, totalHeight, crownRadius, crownBottom);
+        }
+
+        /**
+         * Fast O(1) canopy proxy for coarse DH detail levels ({@code stepBlocks >= 4}) so distant mountain
+         * ranges and plains retain accurate forest coverage and species color without scanning the 7x7 grid.
+         */
+        public boolean sampleCoarseCanopy(int x, int z, int stepBlocks, BiomeKind biome, int topSolidY, boolean hasLiquid, double slope, LodCanopySink sink) {
+            if (this.growth == null || hasLiquid || slope > 0.72) {
+                return false;
+            }
+            String key = biome.key();
+            ForestDecorator.Profile profile = FORESTS.get(key);
+            if (profile == null) {
+                if (topSolidY >= 138 && slope <= 1.0 && (biome == BiomeKind.JAGGED_PEAKS || biome == BiomeKind.FROZEN_PEAKS || key.contains("snow"))) {
+                    double snowPatch = noise(this.seed ^ 5312122L, x, z, 64);
+                    if (snowPatch > 0.32) {
+                        long h = coordinateHash(this.seed ^ 0x51L, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks));
+                        if (unit(h) < 0.24 * this.forestDensity) {
+                            int th = 6 + index(h >>> 17, 6);
+                            sink.accept(LOGS[Wood.SPRUCE.ordinal()][1], LEAVES[Wood.SPRUCE.ordinal() * 3][7], 2, th);
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            double base = profile.density();
+            boolean woodland = base >= 0.3;
+            double cover = this.growth.cover(this.seed, x, z);
+            if (woodland && cover < this.growth.edge - 0.03) {
+                return false;
+            }
+            if (!woodland && base < 0.055 && cover < 0.56) {
+                return false;
+            }
+            TerrainEngine.Column col = this.terrain.sample(x, z);
+            Wood wood;
+            if (this.regionalEnabled) {
+                RegionalTrees.Policy p = RegionalTrees.policy(this.terrain, this.seed, x, z, col);
+                if (p == RegionalTrees.Policy.OPEN) {
+                    return false;
+                }
+                if (p != RegionalTrees.Policy.VANILLA) {
+                    base = RegionalTrees.lodCoarseDensity(p, this.terrain, this.seed, x, z);
+                    if (base <= 0.01) {
+                        return false;
+                    }
+                    wood = switch (p) {
+                        case DWARF_SPRUCE -> Wood.SPRUCE;
+                        case RARE_ACACIA, GROUP_ACACIA -> Wood.ACACIA;
+                        case COPSE -> ((coordinateHash(this.seed, x, z) & 3L) == 0L) ? Wood.BIRCH : Wood.OAK;
+                        default -> Wood.OAK;
+                    };
+                } else {
+                    wood = woodlandSpecies(profile, col, coordinateHash(this.seed, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks)));
+                }
+            } else {
+                wood = woodlandSpecies(profile, col, coordinateHash(this.seed, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks)));
+            }
+            double suitability = NaturalTransitions.slopeTreeFactor(slope);
+            if (suitability <= 0.05) {
+                return false;
+            }
+            double chance = Math.min(0.86, base * suitability * this.forestDensity * (woodland ? 0.55 + 1.1 * cover : 0.65 + cover));
+            long h = coordinateHash(this.seed ^ 0x3C6EF372FE94F82AL, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks));
+            if (unit(h) >= chance) {
+                return false;
+            }
+            int foliage = wood == Wood.POPLAR ? index(h >>> 24, 3) : 0;
+            int totalH = Math.clamp((int) Math.round(wood.height * profile.site().height * (0.55 + 0.55 * unit(h >>> 32))), 4, 22);
+            int bot = stepBlocks >= 8 ? 0 : Math.max(1, totalH / 3);
+            sink.accept(LOGS[wood.ordinal()][1], LEAVES[wood.ordinal() * 3 + foliage][7], bot, totalH);
+            return true;
+        }
+    }
+
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed) {
         place(chunk, terrain, seed, List.of());
     }
@@ -203,9 +543,11 @@ public final class ForestDecorator {
                     TerrainEngine.Column column = terrain.sample(x, z);
                     int y = column.height() + 1;
                     if (!blockedByStructure(structureBoxes, x, y, z)) {
-                        RegionalTrees.Policy regional = growth != null ? RegionalTrees.policy(terrain, seed, x, z, column) : RegionalTrees.Policy.VANILLA;
+                        RegionalTrees.Policy regional = RegionalTrees.policy(terrain, terrain.seed(), x, z, column);
                         ForestDecorator.Plant plant = growth == null
-                            ? willow(terrain, column, x, z, density, willowScale, random, terrain.settings().option(WorldOption.WILLOW_SHORE_REACH))
+                            ? (regional == RegionalTrees.Policy.OPEN
+                                ? null
+                                : willow(terrain, column, x, z, density, willowScale, random, terrain.settings().option(WorldOption.WILLOW_SHORE_REACH)))
                             : (
                                 regional == RegionalTrees.Policy.VANILLA
                                     ? forest(terrain, column, density, growth, seed, x, z, random)
@@ -213,20 +555,21 @@ public final class ForestDecorator {
                             );
                         if (plant != null) {
                             boolean mangrove = plant.wood() == Wood.MANGROVE;
+                            long worldSeed = terrain.seed();
                             boolean snowSpruce = plant.wood() == Wood.SPRUCE
                                 && column.height() >= 138
-                                && ColumnBlocks.isSnowSurface(terrain, seed, column, x, z);
-                            if ((snowSpruce || ColumnBlocks.isTreePlantableSurface(terrain, seed, column, x, z, mangrove))
+                                && ColumnBlocks.isSnowSurface(terrain, worldSeed, column, x, z);
+                            if ((snowSpruce || ColumnBlocks.isTreePlantableSurface(terrain, worldSeed, column, x, z, mangrove))
                                 && (column.biome() != BiomeKind.TSINGY_SPIRES || isClearTsingyCanyonFloor(terrain, x, z, column))
                                 && !isCutByCaveEntrance(terrain, column, x, z)
-                                && !MountainWaterfalls.carvesColumn(terrain, seed, x, z)
+                                && !MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
                                 && !terrain.microgeomorphology().blocksTreeAt(x, z)) {
                                 int rotation = plant.rotation(random);
                                 if (!terrain.settings().regionalIdentityEnabled()
-                                    || regional == RegionalTrees.Policy.VANILLA
+                                    || (growth == null || regional == RegionalTrees.Policy.VANILLA)
                                         && column.biome() != BiomeKind.TSINGY_SPIRES
                                         && column.biome() != BiomeKind.SHIELD
-                                    || RegionalTrees.fits(regional, terrain, terrain.seed(), x, y, z, rotation, plant)) {
+                                    || RegionalTrees.fits(growth == null ? RegionalTrees.Policy.VANILLA : regional, terrain, worldSeed, x, y, z, rotation, plant)) {
                                     if (x >= minX && x <= maxX && z >= minZ && z <= maxZ && !chunk.isOutsideBuildHeight(y - 1)) {
                                         BlockState ground = chunk.getBlockState(position.set(x, y - 1, z));
                                         if (!ColumnBlocks.isPlantableSoilBlock(ground, column.slope(), mangrove)

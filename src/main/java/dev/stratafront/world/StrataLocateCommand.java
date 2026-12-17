@@ -4,9 +4,13 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.CliffSearch;
+import dev.stratafront.terrain.MarineHabitat;
+import dev.stratafront.terrain.MarineRelief;
 import dev.stratafront.terrain.MountainFallSearch;
 import dev.stratafront.terrain.MountainFallView;
 import dev.stratafront.terrain.OceanAtolls;
+import dev.stratafront.terrain.RegionalHabitat;
+import dev.stratafront.terrain.RiverMorphology;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WorldBounds;
@@ -52,6 +56,10 @@ public final class StrataLocateCommand {
     static final int TRENCH_MAX_RING = 120;
     static final int PROVINCE_STEP = 192;
     static final int PROVINCE_MAX_RING = 100;
+    static final int REGION_STEP = 96;
+    static final int REGION_MAX_RING = 160;
+    static final int RIVER_STYLE_STEP = 64;
+    static final int RIVER_STYLE_MAX_RING = 180;
     private static final int CLIFF_RADIUS = 13440;
     private static final int ATOLL_RADIUS = 15360;
     private static final int VOLCANO_CELL_RADIUS = 3;
@@ -82,95 +90,53 @@ public final class StrataLocateCommand {
     }
 
     static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
+        LiteralArgumentBuilder<CommandSourceStack> locate = Commands.literal("locate")
+            .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+            .then(Commands.literal("volcano").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.VOLCANO)))
+            .then(Commands.literal("waterfall").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.WATERFALL)))
+            .then(Commands.literal("rift").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.RIFT)))
+            .then(Commands.literal("cherry_valley").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.CHERRY_VALLEY)))
+            .then(Commands.literal("tsingy").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.TSINGY)))
+            .then(Commands.literal("cancel").executes(ctx -> cancelSearch(ctx.getSource())))
+            .then(Commands.literal("cliff").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.CLIFF)))
+            .then(Commands.literal("trench").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.TRENCH)))
+            .then(Commands.literal("atoll").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.ATOLL)))
+            .then(
+                Commands.literal("province")
+                    .then(Commands.literal("granite").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_GRANITE)))
+                    .then(Commands.literal("dolomite").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_DOLOMITE)))
+                    .then(Commands.literal("red").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_RED)))
+                    .then(Commands.literal("basalt").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_BASALT)))
+                    .then(Commands.literal("slate").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_SLATE)))
+            );
+
+        LiteralArgumentBuilder<CommandSourceStack> regionBranch = Commands.literal("region");
+        for (RegionalHabitat.Region r : RegionalHabitat.Region.values()) {
+            if (r == RegionalHabitat.Region.OTHER) continue;
+            String id = r.name().toLowerCase(Locale.ROOT);
+            SearchTarget target = SearchTarget.forLandRegion(r);
+            regionBranch.then(Commands.literal(id).executes(ctx -> startSearch(ctx.getSource(), target)));
+        }
+        for (MarineHabitat.Region m : MarineHabitat.Region.values()) {
+            if (m == MarineHabitat.Region.EXCLUDED) continue;
+            String id = m.name().toLowerCase(Locale.ROOT);
+            SearchTarget target = SearchTarget.forMarineRegion(m);
+            regionBranch.then(Commands.literal(id).executes(ctx -> startSearch(ctx.getSource(), target)));
+        }
+        locate.then(regionBranch);
+
+        LiteralArgumentBuilder<CommandSourceStack> riverStyleBranch = Commands.literal("river_style");
+        for (RiverMorphology.Type t : RiverMorphology.Type.values()) {
+            String id = t.name().toLowerCase(Locale.ROOT);
+            SearchTarget target = SearchTarget.forRiverStyle(t);
+            riverStyleBranch.then(Commands.literal(id).executes(ctx -> startSearch(ctx.getSource(), target)));
+        }
+        locate.then(riverStyleBranch);
+
         dispatcher.register(
-            (LiteralArgumentBuilder)((LiteralArgumentBuilder)Commands.literal("strata")
-                    .then(Commands.literal("info").executes(ctx -> showInfo((CommandSourceStack)ctx.getSource()))))
-                .then(
-                    ((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)Commands.literal(
-                                                                    "locate"
-                                                                )
-                                                                .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)))
-                                                            .then(
-                                                                Commands.literal("volcano")
-                                                                    .executes(
-                                                                        ctx -> startSearch(
-                                                                            (CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.VOLCANO
-                                                                        )
-                                                                    )
-                                                            ))
-                                                        .then(
-                                                            Commands.literal("waterfall")
-                                                                .executes(
-                                                                    ctx -> startSearch(
-                                                                        (CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.WATERFALL
-                                                                    )
-                                                                )
-                                                        ))
-                                                    .then(
-                                                        Commands.literal("rift")
-                                                            .executes(
-                                                                ctx -> startSearch((CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.RIFT)
-                                                            )
-                                                    ))
-                                                .then(
-                                                    Commands.literal("cherry_valley")
-                                                        .executes(
-                                                            ctx -> startSearch(
-                                                                (CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.CHERRY_VALLEY
-                                                            )
-                                                        )
-                                                ))
-                                            .then(
-                                                Commands.literal("tsingy")
-                                                    .executes(ctx -> startSearch((CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.TSINGY))
-                                            ))
-                                        .then(Commands.literal("cancel").executes(ctx -> cancelSearch((CommandSourceStack)ctx.getSource()))))
-                                    .then(
-                                        Commands.literal("cliff")
-                                            .executes(ctx -> startSearch((CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.CLIFF))
-                                    ))
-                                .then(
-                                    Commands.literal("trench")
-                                        .executes(ctx -> startSearch((CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.TRENCH))
-                                ))
-                            .then(
-                                Commands.literal("atoll")
-                                    .executes(ctx -> startSearch((CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.ATOLL))
-                            ))
-                        .then(
-                            ((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)Commands.literal("province")
-                                                .then(
-                                                    Commands.literal("granite")
-                                                        .executes(
-                                                            ctx -> startSearch(
-                                                                (CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.PROVINCE_GRANITE
-                                                            )
-                                                        )
-                                                ))
-                                            .then(
-                                                Commands.literal("dolomite")
-                                                    .executes(
-                                                        ctx -> startSearch(
-                                                            (CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.PROVINCE_DOLOMITE
-                                                        )
-                                                    )
-                                            ))
-                                        .then(
-                                            Commands.literal("red")
-                                                .executes(
-                                                    ctx -> startSearch((CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.PROVINCE_RED)
-                                                )
-                                        ))
-                                    .then(
-                                        Commands.literal("basalt")
-                                            .executes(ctx -> startSearch((CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.PROVINCE_BASALT))
-                                    ))
-                                .then(
-                                    Commands.literal("slate")
-                                        .executes(ctx -> startSearch((CommandSourceStack)ctx.getSource(), StrataLocateCommand.SearchTarget.PROVINCE_SLATE))
-                                )
-                        )
-                )
+            Commands.literal("strata")
+                .then(Commands.literal("info").executes(ctx -> showInfo(ctx.getSource())))
+                .then(locate)
         );
     }
 
@@ -231,10 +197,70 @@ public final class StrataLocateCommand {
                 .withStyle(ChatFormatting.AQUA),
             false
         );
+        long seed = source.getLevel().getSeed();
+        TerrainSettings settings = engine.settings();
+        Component landRegionComp;
+        if (!settings.regionalIdentityEnabled()) {
+            landRegionComp = message("feature_off");
+        } else {
+            RegionalHabitat.Region lr = RegionalHabitat.classify(engine, seed, p.getX(), p.getZ(), col);
+            String lrKey = lr.name().toLowerCase(Locale.ROOT);
+            landRegionComp = lr == RegionalHabitat.Region.OTHER
+                ? Component.literal("—")
+                : Component.translatable("stratafront_wgo.editor.region." + lrKey).append(Component.literal(" (" + lrKey + ")"));
+        }
+        Component marineRegionComp;
+        if (!settings.oceanReworkEnabled()) {
+            marineRegionComp = message("feature_off");
+        } else if (!col.seaWater()) {
+            marineRegionComp = Component.literal("—");
+        } else {
+            MarineHabitat.Regional mr = MarineHabitat.regional(engine, seed, p.getX(), p.getZ(), col);
+            MarineRelief.Form sf = MarineRelief.region(engine, seed, p.getX(), p.getZ(), col);
+            String mrKey = mr.region().name().toLowerCase(Locale.ROOT);
+            String sfKey = sf.name().toLowerCase(Locale.ROOT);
+            MutableComponent mText = mr.region() == MarineHabitat.Region.EXCLUDED
+                ? Component.literal("—")
+                : Component.translatable("stratafront_wgo.editor.sea_region." + mrKey).append(Component.literal(" (" + mrKey + ")"));
+            if (sf != MarineRelief.Form.OUTSIDE) {
+                mText = mText.append(Component.literal(" / ")).append(Component.translatable("stratafront_wgo.editor.sea_form." + sfKey));
+            }
+            marineRegionComp = mText;
+        }
+        Component riverStyleComp;
+        if (!settings.riverReworkEnabled()) {
+            riverStyleComp = message("feature_off");
+        } else if (!col.river()) {
+            riverStyleComp = Component.literal("—");
+        } else {
+            RiverMorphology.Type rt = engine.riverTypeAt(p.getX(), p.getZ(), col);
+            if (rt == null) {
+                riverStyleComp = Component.literal("—");
+            } else {
+                String rtKey = rt.name().toLowerCase(Locale.ROOT);
+                riverStyleComp = Component.translatable("stratafront_wgo.editor.river_style." + rtKey).append(Component.literal(" (" + rtKey + ")"));
+            }
+        }
+        Component finalLand = landRegionComp;
+        Component finalMarine = marineRegionComp;
+        Component finalRiver = riverStyleComp;
+        source.sendSuccess(
+            () -> message("region_info", finalLand, finalMarine, finalRiver).withStyle(ChatFormatting.AQUA),
+            false
+        );
         return 1;
     }
 
     static Component earlyRejection(TerrainSettings settings, StrataLocateCommand.SearchTarget target) {
+        if (target.landRegion != null) {
+            return settings.regionalIdentityEnabled() ? null : message("regional_identity_off");
+        }
+        if (target.marineRegion != null) {
+            return settings.oceanReworkEnabled() ? null : message("ocean_rework_off");
+        }
+        if (target.riverStyle != null) {
+            return settings.riverReworkEnabled() ? null : message("river_rework_off");
+        }
         return switch (target) {
             case VOLCANO -> !(settings.mountains() <= 0.05) && !(settings.option(WorldOption.VOLCANO_FREQUENCY) <= 0.001) ? null : message("no_volcano");
             case WATERFALL, TRENCH -> null;
@@ -248,6 +274,7 @@ public final class StrataLocateCommand {
             case PROVINCE_GRANITE, PROVINCE_DOLOMITE, PROVINCE_RED, PROVINCE_BASALT, PROVINCE_SLATE -> settings.mountains() <= 0.001
                 ? message("no_province", target.province.name().toLowerCase(Locale.ROOT))
                 : null;
+            default -> null;
         };
     }
 
@@ -277,7 +304,7 @@ public final class StrataLocateCommand {
                             int x = (int)lx;
                             int z = (int)lz;
                             TerrainEngine.Column col = engine.sample(x, z);
-                            if (col.biome() == target) {
+                            if (engine.surfaceBiome(x, z, col) == target) {
                                 return new int[]{x, col.height(), z};
                             }
                         }
@@ -353,6 +380,105 @@ public final class StrataLocateCommand {
         } else {
             return null;
         }
+    }
+
+    static int[] findLandRegion(TerrainEngine engine, long seed, int originX, int originZ, RegionalHabitat.Region target, BooleanSupplier cancelled) {
+        if (!engine.settings().regionalIdentityEnabled() || target == RegionalHabitat.Region.OTHER
+            || !boxIntersectsHorizontalLimit(originX, originZ, (long) REGION_MAX_RING * REGION_STEP)) {
+            return null;
+        }
+        int[][] patch = new int[][]{{16, 0}, {-16, 0}, {0, 16}, {0, -16}};
+        for (int r = 0; r <= REGION_MAX_RING; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) return null;
+                    long lx = originX + (long) dx * REGION_STEP;
+                    long lz = originZ + (long) dz * REGION_STEP;
+                    if (!withinHorizontalLimit(lx, lz)) continue;
+                    int x = (int) lx;
+                    int z = (int) lz;
+                    TerrainEngine.Column col = engine.sample(x, z);
+                    if (RegionalHabitat.classify(engine, seed, x, z, col) != target) continue;
+                    // Verify a coherent multi-column region patch (not a stray single column).
+                    int matches = 0;
+                    for (int[] off : patch) {
+                        int nx = x + off[0];
+                        int nz = z + off[1];
+                        if (RegionalHabitat.classify(engine, seed, nx, nz, engine.sample(nx, nz)) == target) {
+                            matches++;
+                        }
+                    }
+                    if (matches >= 2) {
+                        return new int[]{x, col.height(), z};
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    static int[] findMarineRegion(TerrainEngine engine, long seed, int originX, int originZ, MarineHabitat.Region target, BooleanSupplier cancelled) {
+        if (!engine.settings().oceanReworkEnabled() || target == MarineHabitat.Region.EXCLUDED
+            || !boxIntersectsHorizontalLimit(originX, originZ, (long) REGION_MAX_RING * REGION_STEP)) {
+            return null;
+        }
+        int[][] patch = new int[][]{{16, 0}, {-16, 0}, {0, 16}, {0, -16}};
+        for (int r = 0; r <= REGION_MAX_RING; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) return null;
+                    long lx = originX + (long) dx * REGION_STEP;
+                    long lz = originZ + (long) dz * REGION_STEP;
+                    if (!withinHorizontalLimit(lx, lz)) continue;
+                    int x = (int) lx;
+                    int z = (int) lz;
+                    TerrainEngine.Column col = engine.sample(x, z);
+                    if (!MarineHabitat.openSea(col)) continue;
+                    if (MarineHabitat.regional(engine, seed, x, z, col).region() != target) continue;
+                    int matches = 0;
+                    for (int[] off : patch) {
+                        int nx = x + off[0];
+                        int nz = z + off[1];
+                        TerrainEngine.Column nc = engine.sample(nx, nz);
+                        if (MarineHabitat.openSea(nc) && MarineHabitat.regional(engine, seed, nx, nz, nc).region() == target) {
+                            matches++;
+                        }
+                    }
+                    if (matches >= 2) {
+                        return new int[]{x, Math.max(col.waterLevel(), col.height()), z};
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    static int[] findRiverStyle(TerrainEngine engine, int originX, int originZ, RiverMorphology.Type target, BooleanSupplier cancelled) {
+        if (!engine.settings().riverReworkEnabled() || target == null
+            || !boxIntersectsHorizontalLimit(originX, originZ, (long) RIVER_STYLE_MAX_RING * RIVER_STYLE_STEP)) {
+            return null;
+        }
+        for (int r = 0; r <= RIVER_STYLE_MAX_RING; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) return null;
+                    long lx = originX + (long) dx * RIVER_STYLE_STEP;
+                    long lz = originZ + (long) dz * RIVER_STYLE_STEP;
+                    if (!withinHorizontalLimit(lx, lz)) continue;
+                    int x = (int) lx;
+                    int z = (int) lz;
+                    TerrainEngine.Column col = engine.sample(x, z);
+                    if (!col.river() || col.waterLevel() <= col.height()) continue;
+                    if (engine.riverTypeAt(x, z, col) == target) {
+                        return new int[]{x, col.waterLevel(), z};
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private static int cancelSearch(CommandSourceStack source) {
@@ -628,6 +754,43 @@ public final class StrataLocateCommand {
                         }
                     };
                 }
+                default -> {
+                    if (this.target.landRegion != null) {
+                        int[] hit = StrataLocateCommand.findLandRegion(engine, this.seed, fx, fz, this.target.landRegion, this::cancelled);
+                        yield () -> {
+                            String id = this.target.landRegion.name().toLowerCase(Locale.ROOT);
+                            Component label = Component.translatable("stratafront_wgo.editor.region." + id);
+                            if (hit == null) {
+                                this.source.sendFailure(StrataLocateCommand.message("no_region", label));
+                            } else {
+                                StrataLocateCommand.sendFound(this.source, label, this.from, hit[0], hit[1] + 10, hit[2]);
+                            }
+                        };
+                    } else if (this.target.marineRegion != null) {
+                        int[] hit = StrataLocateCommand.findMarineRegion(engine, this.seed, fx, fz, this.target.marineRegion, this::cancelled);
+                        yield () -> {
+                            String id = this.target.marineRegion.name().toLowerCase(Locale.ROOT);
+                            Component label = Component.translatable("stratafront_wgo.editor.sea_region." + id);
+                            if (hit == null) {
+                                this.source.sendFailure(StrataLocateCommand.message("no_region", label));
+                            } else {
+                                StrataLocateCommand.sendFound(this.source, label, this.from, hit[0], hit[1] + 6, hit[2]);
+                            }
+                        };
+                    } else if (this.target.riverStyle != null) {
+                        int[] hit = StrataLocateCommand.findRiverStyle(engine, fx, fz, this.target.riverStyle, this::cancelled);
+                        yield () -> {
+                            String id = this.target.riverStyle.name().toLowerCase(Locale.ROOT);
+                            Component label = Component.translatable("stratafront_wgo.editor.river_style." + id);
+                            if (hit == null) {
+                                this.source.sendFailure(StrataLocateCommand.message("no_river_style", label));
+                            } else {
+                                StrataLocateCommand.sendFound(this.source, label, this.from, hit[0], hit[1] + 8, hit[2]);
+                            }
+                        };
+                    }
+                    yield () -> this.source.sendFailure(this.target.errorMessage());
+                }
             };
         }
 
@@ -665,28 +828,96 @@ public final class StrataLocateCommand {
     }
 
     enum SearchTarget {
-        VOLCANO(null, null, null),
-        WATERFALL(null, null, null),
-        RIFT(null, null, null),
-        CHERRY_VALLEY(BiomeKind.CHERRY_GROVE, "cherry", null),
-        TSINGY(BiomeKind.TSINGY_SPIRES, "tsingy", null),
-        CLIFF(null, null, null),
-        TRENCH(null, null, null),
-        ATOLL(null, null, null),
-        PROVINCE_GRANITE(null, null, TerrainEngine.GeologicalProvince.ALPINE_GRANITE),
-        PROVINCE_DOLOMITE(null, null, TerrainEngine.GeologicalProvince.DOLOMITE_LIMESTONE),
-        PROVINCE_RED(null, null, TerrainEngine.GeologicalProvince.RED_OROGEN),
-        PROVINCE_BASALT(null, null, TerrainEngine.GeologicalProvince.BASALT_SHIELD),
-        PROVINCE_SLATE(null, null, TerrainEngine.GeologicalProvince.SLATE_HIGHLANDS);
+        VOLCANO(null, null, null, null, null, null),
+        WATERFALL(null, null, null, null, null, null),
+        RIFT(null, null, null, null, null, null),
+        CHERRY_VALLEY(BiomeKind.CHERRY_GROVE, "cherry", null, null, null, null),
+        TSINGY(BiomeKind.TSINGY_SPIRES, "tsingy", null, null, null, null),
+        CLIFF(null, null, null, null, null, null),
+        TRENCH(null, null, null, null, null, null),
+        ATOLL(null, null, null, null, null, null),
+        PROVINCE_GRANITE(null, null, TerrainEngine.GeologicalProvince.ALPINE_GRANITE, null, null, null),
+        PROVINCE_DOLOMITE(null, null, TerrainEngine.GeologicalProvince.DOLOMITE_LIMESTONE, null, null, null),
+        PROVINCE_RED(null, null, TerrainEngine.GeologicalProvince.RED_OROGEN, null, null, null),
+        PROVINCE_BASALT(null, null, TerrainEngine.GeologicalProvince.BASALT_SHIELD, null, null, null),
+        PROVINCE_SLATE(null, null, TerrainEngine.GeologicalProvince.SLATE_HIGHLANDS, null, null, null),
+        REGION_TUNDRA(null, null, null, RegionalHabitat.Region.TUNDRA, null, null),
+        REGION_SUBARCTIC_WOODLAND(null, null, null, RegionalHabitat.Region.SUBARCTIC_WOODLAND, null, null),
+        REGION_FROSTLANDS(null, null, null, RegionalHabitat.Region.FROSTLANDS, null, null),
+        REGION_GLACIAL_VALLEYS(null, null, null, RegionalHabitat.Region.GLACIAL_VALLEYS, null, null),
+        REGION_THORNLANDS(null, null, null, RegionalHabitat.Region.THORNLANDS, null, null),
+        REGION_HAMADA(null, null, null, RegionalHabitat.Region.HAMADA, null, null),
+        REGION_SAND_SEA(null, null, null, RegionalHabitat.Region.SAND_SEA, null, null),
+        REGION_MEDITERRANEAN_SCRUBLAND(null, null, null, RegionalHabitat.Region.MEDITERRANEAN_SCRUBLAND, null, null),
+        REGION_TALLGRASS_SAVANNA(null, null, null, RegionalHabitat.Region.TALLGRASS_SAVANNA, null, null),
+        REGION_STEPPE(null, null, null, RegionalHabitat.Region.STEPPE, null, null),
+        REGION_PRAIRIE(null, null, null, RegionalHabitat.Region.PRAIRIE, null, null),
+        REGION_HEATHLANDS(null, null, null, RegionalHabitat.Region.HEATHLANDS, null, null),
+        REGION_FOREST_STEPPE(null, null, null, RegionalHabitat.Region.FOREST_STEPPE, null, null),
+        REGION_FLOODPLAIN_MEADOWS(null, null, null, RegionalHabitat.Region.FLOODPLAIN_MEADOWS, null, null),
+        REGION_LIMESTONE_GRASSLANDS(null, null, null, RegionalHabitat.Region.LIMESTONE_GRASSLANDS, null, null),
+        MARINE_CORAL_OCEAN(null, null, null, null, MarineHabitat.Region.CORAL_OCEAN, null),
+        MARINE_BARRIER_REEF(null, null, null, null, MarineHabitat.Region.BARRIER_REEF, null),
+        MARINE_CORAL_ATOLL(null, null, null, null, MarineHabitat.Region.CORAL_ATOLL, null),
+        MARINE_KELP_FOREST(null, null, null, null, MarineHabitat.Region.KELP_FOREST, null),
+        MARINE_SEAGRASS_MEADOW(null, null, null, null, MarineHabitat.Region.SEAGRASS_MEADOW, null),
+        MARINE_ROCKY_OCEAN(null, null, null, null, MarineHabitat.Region.ROCKY_OCEAN, null),
+        MARINE_SANDY_SHOALS(null, null, null, null, MarineHabitat.Region.SANDY_SHOALS, null),
+        MARINE_ABYSSAL_OCEAN(null, null, null, null, MarineHabitat.Region.ABYSSAL_OCEAN, null),
+        MARINE_POLAR_OCEAN(null, null, null, null, MarineHabitat.Region.POLAR_OCEAN, null),
+        MARINE_VOLCANIC_OCEAN(null, null, null, null, MarineHabitat.Region.VOLCANIC_OCEAN, null),
+        RIVER_MOUNTAIN(null, null, null, null, null, RiverMorphology.Type.MOUNTAIN),
+        RIVER_FOOTHILL(null, null, null, null, null, RiverMorphology.Type.FOOTHILL),
+        RIVER_LOWLAND(null, null, null, null, null, RiverMorphology.Type.LOWLAND),
+        RIVER_BRAIDED(null, null, null, null, null, RiverMorphology.Type.BRAIDED),
+        RIVER_ROCK(null, null, null, null, null, RiverMorphology.Type.ROCK),
+        RIVER_DRY(null, null, null, null, null, RiverMorphology.Type.DRY),
+        RIVER_WOODED(null, null, null, null, null, RiverMorphology.Type.WOODED),
+        RIVER_MOUTH(null, null, null, null, null, RiverMorphology.Type.MOUTH),
+        RIVER_QUIET(null, null, null, null, null, RiverMorphology.Type.QUIET);
 
         final BiomeKind biome;
         final String labelKey;
         final TerrainEngine.GeologicalProvince province;
+        final RegionalHabitat.Region landRegion;
+        final MarineHabitat.Region marineRegion;
+        final RiverMorphology.Type riverStyle;
 
-        SearchTarget(BiomeKind biome, String labelKey, TerrainEngine.GeologicalProvince province) {
+        SearchTarget(
+            BiomeKind biome,
+            String labelKey,
+            TerrainEngine.GeologicalProvince province,
+            RegionalHabitat.Region landRegion,
+            MarineHabitat.Region marineRegion,
+            RiverMorphology.Type riverStyle
+        ) {
             this.biome = biome;
             this.labelKey = labelKey;
             this.province = province;
+            this.landRegion = landRegion;
+            this.marineRegion = marineRegion;
+            this.riverStyle = riverStyle;
+        }
+
+        static SearchTarget forLandRegion(RegionalHabitat.Region r) {
+            for (SearchTarget t : values()) {
+                if (t.landRegion == r) return t;
+            }
+            throw new IllegalArgumentException("Unknown land region: " + r);
+        }
+
+        static SearchTarget forMarineRegion(MarineHabitat.Region m) {
+            for (SearchTarget t : values()) {
+                if (t.marineRegion == m) return t;
+            }
+            throw new IllegalArgumentException("Unknown marine region: " + m);
+        }
+
+        static SearchTarget forRiverStyle(RiverMorphology.Type s) {
+            for (SearchTarget t : values()) {
+                if (t.riverStyle == s) return t;
+            }
+            throw new IllegalArgumentException("Unknown river style: " + s);
         }
 
         Component startedMessage() {

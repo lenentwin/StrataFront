@@ -3,7 +3,8 @@
   "package": "dev.stratafront.client.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "RegionalAtmosphereClientLevelMixin"
+    "RegionalAtmosphereClientLevelMixin",
+    "RegionalAtmosphereBiomeMixin"
   ],
   "injectors": {
     "defaultRequire": 0

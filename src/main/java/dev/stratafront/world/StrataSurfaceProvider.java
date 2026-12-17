@@ -4,6 +4,7 @@ import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WorldBounds;
+import dev.stratafront.terrain.WorldOption;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,13 +43,24 @@ public interface StrataSurfaceProvider extends AutoCloseable {
 
     static long fingerprintSettings(TerrainSettings settings, WorldBounds bounds) {
         long h = -7046029254386353131L;
-        h = mix64(h ^ settings.hashCode());
         h = mix64(h ^ settings.algorithmVersion());
         h = mix64(h ^ Double.doubleToLongBits(settings.scale()));
         h = mix64(h ^ Double.doubleToLongBits(settings.mountains()));
         h = mix64(h ^ Double.doubleToLongBits(settings.temperature()));
         h = mix64(h ^ Double.doubleToLongBits(settings.humidity()));
         h = mix64(h ^ Double.doubleToLongBits(settings.erosion()));
+        h = mix64(h ^ settings.landscape().hashCode());
+        h = mix64(h ^ settings.natural().hashCode());
+        h = mix64(h ^ settings.caves().hashCode());
+        for (WorldOption opt : WorldOption.values()) {
+            h = mix64(h ^ (opt.ordinal() * 31L) ^ Double.doubleToLongBits(settings.option(opt)));
+        }
+        for (BiomeKind kind : BiomeKind.values()) {
+            TerrainSettings.BiomeRule r = settings.rule(kind);
+            h = mix64(h ^ (kind.ordinal() * 131L) ^ Double.doubleToLongBits(r.weight())
+                ^ Double.doubleToLongBits(r.stretchX()) ^ Double.doubleToLongBits(r.stretchZ()));
+            h = mix64(h ^ Double.doubleToLongBits(r.temperature()) ^ Double.doubleToLongBits(r.humidity()));
+        }
         h = mix64(h ^ bounds.minY());
         h = mix64(h ^ bounds.height());
         return mix64(h ^ bounds.seaLevel());
@@ -236,7 +248,8 @@ public interface StrataSurfaceProvider extends AutoCloseable {
             int minY = bounds.minY();
             int maxY = bounds.maxY();
             TerrainEngine.Column column = this.terrain.sample(x, z);
-            int rawHeight = column.height();
+            CoastalCliffDecorator.Top cliffTop = CoastalCliffDecorator.sampleTop(this.terrain, this.identity.seed(), x, z, column);
+            int rawHeight = cliffTop != null ? Math.max(column.height(), cliffTop.y()) : column.height();
             int topSolidY = Math.clamp(rawHeight, minY, maxY);
             boolean submergedWater = column.waterLevel() != Integer.MIN_VALUE && column.waterLevel() > rawHeight;
             boolean checkCrater = column.biome() == BiomeKind.VOLCANIC_CALDERA
@@ -280,7 +293,9 @@ public interface StrataSurfaceProvider extends AutoCloseable {
             }
 
             int firstAirY = Math.min(maxY + 1, (hasLiquid ? liquidTopY : topSolidY) + 1);
-            ColumnBlocks.SurfaceLayer layer = ColumnBlocks.computeSurfaceLayer(this.terrain, this.identity.seed(), column, x, z);
+            ColumnBlocks.SurfaceLayer layer = cliffTop != null && cliffTop.y() > column.height()
+                ? new ColumnBlocks.SurfaceLayer(cliffTop.block(), cliffTop.block(), 1)
+                : ColumnBlocks.computeSurfaceLayer(this.terrain, this.identity.seed(), column, x, z);
             if (this.terrain.settings().oceanReworkEnabled() && column.seaWater() && hasLiquid && !hasLava && column.waterLevel() - rawHeight >= 44) {
                 MarineKarst.Site site = MarineKarst.nearby(this.terrain, this.identity.seed(), x, z);
                 MarineKarst.Span span = MarineKarst.span(site, x, z, column);

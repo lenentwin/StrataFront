@@ -45,6 +45,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -62,9 +63,11 @@ public final class RegionalPlants {
             Properties props = Properties.of()
                 .setId(key)
                 .mapColor(MapColor.PLANT)
+                .replaceable()
                 .noCollision()
                 .noOcclusion()
                 .instabreak()
+                .pushReaction(PushReaction.POPPED)
                 .sound(kind.marine ? SoundType.WET_GRASS : SoundType.GRASS);
             Block plant = kind.marine ? new RegionalPlants.Aquatic(props, kind) : new RegionalPlants.Rooted(props, kind);
             BLOCKS.put(kind, (Block)Registry.register(BuiltInRegistries.BLOCK, key, plant));
@@ -167,7 +170,14 @@ public final class RegionalPlants {
                                             boolean lower = state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.LOWER;
                                             BlockState mate = chunk.getBlockState(lower ? pos.above() : pos.below());
                                             if (paired(state, mate)) {
-                                                continue;
+                                                BlockPos basePos = lower ? pos.below() : pos.below(2);
+                                                BlockState baseGround = chunk.getBlockState(basePos);
+                                                boolean supported = state.is(Blocks.TALL_SEAGRASS)
+                                                    ? (!baseGround.isAir() && baseGround.getFluidState().isEmpty() && state.getFluidState().is(Fluids.WATER))
+                                                    : (baseGround.is(BlockTags.DIRT) || baseGround.is(Blocks.GRASS_BLOCK) || baseGround.is(Blocks.MOSS_BLOCK) || baseGround.is(Blocks.PALE_MOSS_BLOCK));
+                                                if (supported) {
+                                                    continue;
+                                                }
                                             }
                                         }
 

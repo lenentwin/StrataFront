@@ -9,8 +9,11 @@ import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.VerticalBiomes;
 import dev.stratafront.terrain.WoodlandBiomes;
 import dev.stratafront.terrain.WorldBounds;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.stream.Stream;
@@ -56,7 +59,7 @@ public final class StrataBiomeSource extends BiomeSource {
             ResourceKey<Biome> key = ResourceKey.create(Registries.BIOME, Identifier.parse(biome.id()));
             found.put(biome, registry.getOrThrow(key));
         }
-        biomes = Map.copyOf(found);
+        biomes = Collections.unmodifiableMap(found);
         woodland = found.containsKey(BiomeKind.ALDER_CARR) || found.containsKey(BiomeKind.LARCH_WOODLAND);
     }
 
@@ -139,7 +142,7 @@ public final class StrataBiomeSource extends BiomeSource {
 
     @Override
     protected Stream<Holder<Biome>> collectPossibleBiomes() {
-        Stream<Holder<Biome>> surface = biomes.values().stream();
+        Stream<Holder<Biome>> surface = Arrays.stream(BiomeKind.values()).map(biomes::get).filter(Objects::nonNull);
         return vertical ? Stream.concat(surface, cavePalette().available()).distinct() : surface.distinct();
     }
 

@@ -32,22 +32,18 @@ final class MarineBenthic {
             MarineHabitat.Subzone zone = r.subzone();
 
             return switch (r.region()) {
-                case CORAL_OCEAN, BARRIER_REEF, CORAL_ATOLL -> r.reefCover() > 0.18 && pick < 0.023 * coral * r.reefCover()
-                    ? (variant > 0.38 ? MarineBenthic.Form.CORAL_RUBBLE : MarineBenthic.Form.ANEMONE)
+                case CORAL_OCEAN, BARRIER_REEF, CORAL_ATOLL -> zone == MarineHabitat.Subzone.GARDEN && pick < 0.012 && variant > 0.88
+                    ? MarineBenthic.Form.BOULDER
                     : (
-                        r.reefCover() > 0.32 && pick < 0.042 * coral * r.reefCover() && variant > 0.71
-                            ? MarineBenthic.Form.SPONGE
+                        r.reefCover() > 0.18 && pick < 0.023 * coral * r.reefCover()
+                            ? (variant > 0.38 ? MarineBenthic.Form.CORAL_RUBBLE : MarineBenthic.Form.ANEMONE)
                             : (
-                                r.plantCover() > 0.08 && pick < 0.17 * vegetation * r.plantCover()
-                                    ? (variant > 0.8 ? MarineBenthic.Form.TALL_GRASS : MarineBenthic.Form.LOW_GRASS)
+                                r.reefCover() > 0.32 && pick < 0.042 * coral * r.reefCover() && variant > 0.71
+                                    ? MarineBenthic.Form.SPONGE
                                     : (
-                                        pick < 0.029 && variant < 0.32
-                                            ? MarineBenthic.Form.SHELLS
-                                            : (
-                                                zone == MarineHabitat.Subzone.GARDEN && pick < 0.014 && variant > 0.82
-                                                    ? MarineBenthic.Form.BOULDER
-                                                    : MarineBenthic.Form.NONE
-                                            )
+                                        r.plantCover() > 0.08 && pick < 0.17 * vegetation * r.plantCover()
+                                            ? (variant > 0.8 ? MarineBenthic.Form.TALL_GRASS : MarineBenthic.Form.LOW_GRASS)
+                                            : (pick < 0.029 && variant < 0.32 ? MarineBenthic.Form.SHELLS : MarineBenthic.Form.NONE)
                                     )
                             )
                     );
@@ -296,7 +292,9 @@ final class MarineBenthic {
             : 1 + (int)(TerrainNoise.mix(bits) >>> 63);
         int high = Math.min(yCap, y + vertical - 1);
         Block floor = chunk.getBlockState(p.set(x, y - 1, z)).getBlock();
-        Block primary = volcanic ? Blocks.BASALT : (floor == Blocks.SAND ? Blocks.SANDSTONE : (floor == Blocks.CLAY ? Blocks.TUFF : floor));
+        Block primary = volcanic
+            ? Blocks.BASALT
+            : (floor == Blocks.SAND ? Blocks.SANDSTONE : (floor == Blocks.RED_SAND ? Blocks.RED_SANDSTONE : (floor == Blocks.CLAY ? Blocks.TUFF : floor)));
         Block peak = form == MarineBenthic.Form.MINERAL
             ? (volcanic ? Blocks.SMOOTH_BASALT : (TerrainNoise.unit(TerrainNoise.mix(bits + 1L)) > 0.5 ? Blocks.CALCITE : Blocks.TUFF))
             : primary;

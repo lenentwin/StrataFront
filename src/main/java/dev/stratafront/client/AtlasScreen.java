@@ -1096,6 +1096,9 @@ public final class AtlasScreen extends Screen {
         } else {
             for (int j = 0; j < entries.size(); j++) {
                 AtlasLayerPicker.Cell swatch = box.swatch(j);
+                if (swatch.y() + swatch.height() > box.closeButton().y() - 2) {
+                    break;
+                }
                 AtlasThematic.Entry entry = entries.get(j);
                 graphics.fill(swatch.x(), swatch.y() + 1, swatch.x() + 7, swatch.y() + 8, entry.opaque());
                 Component entryLabel = label(entry.key());

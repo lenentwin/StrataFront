@@ -48,8 +48,10 @@ public final class MarineDecorator {
             double veg = terrain.settings().option(WorldOption.MARINE_VEGETATION_DENSITY);
             double coral = terrain.settings().option(WorldOption.CORAL_REEF_DENSITY);
             List<MarineDecorator.Site> reef = new ArrayList<>();
+            List<MarineDecorator.Site> benthicCandidates = new ArrayList<>();
             MutableBlockPos scratch = new MutableBlockPos();
-            boolean deep = MarineHabitat.depth(terrain.sample(x0 + 8, z0 + 8)) > 34;
+            TerrainEngine.Column centerCol = terrain.sample(x0 + 8, z0 + 8);
+            boolean deep = MarineHabitat.openSea(centerCol) && MarineHabitat.depth(centerCol) > 34;
             if (!deep) {
                 for (int[] p : new int[][]{{0, 0}, {15, 0}, {0, 15}, {15, 15}}) {
                     TerrainEngine.Column c = terrain.sample(x0 + p[0], z0 + p[1]);
@@ -66,39 +68,38 @@ public final class MarineDecorator {
                         int x = x0 + dx;
                         int z = z0 + dz;
                         TerrainEngine.Column c = terrain.sample(x, z);
-                        if (MarineHabitat.openSea(c) && MarineHabitat.depth(c) > 42) {
-                            trimDeepPlants(chunk, c, x, z, protectedBoxes, scratch);
+                        if (MarineHabitat.openSea(c)) {
+                            if (MarineHabitat.depth(c) > 42) {
+                                trimDeepPlants(chunk, c, x, z, protectedBoxes, scratch);
+                            } else {
+                                MarineHabitat.Region mreg = MarineHabitat.regional(terrain, seed, x, z, c).region();
+                                if (mreg == MarineHabitat.Region.BARRIER_REEF
+                                    || mreg == MarineHabitat.Region.CORAL_OCEAN
+                                    || mreg == MarineHabitat.Region.CORAL_ATOLL) {
+                                    trimReefKelp(chunk, c, x, z, protectedBoxes, scratch);
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            int benthic = 0;
-
+            double pickLimit = Math.max(0.46, Math.min(0.85, 0.34 * coral));
             for (int dz = 1; dz < 15; dz++) {
                 for (int dx = 1; dx < 15; dx++) {
                     int x = x0 + dx;
                     int z = z0 + dz;
                     long bits = TerrainNoise.hash(seed ^ 9021017491733801241L, x, z);
                     double pick = TerrainNoise.unit(bits);
-                    if (!(pick > 0.46) && (!deep || !(pick > 0.18))) {
+                    if (!(pick > pickLimit) && (!deep || !(pick > 0.18))) {
                         TerrainEngine.Column column = terrain.sample(x, z);
                         if (MarineHabitat.openSea(column)) {
                             MarineHabitat.Regional h = MarineHabitat.regional(terrain, seed, x, z, column);
+                            MarineDecorator.Site site = new MarineDecorator.Site(x, z, column, h, bits);
                             if (h.reefCover() > 0.0 && !h.preserveWater() && pick < h.reefCover() * 0.34 * coral) {
-                                reef.add(new MarineDecorator.Site(x, z, column, h, bits));
+                                reef.add(site);
                             }
-
-                            if (benthic < 16) {
-                                long independent = TerrainNoise.mix(bits ^ 2847863547500617135L);
-                                MarineBenthic.Form form = MarineBenthic.plan(h, independent, coral, veg);
-                                if (MarineBenthic.place(form, chunk, terrain, seed, column, h, x, z, independent, protectedBoxes, scratch)) {
-                                    benthic++;
-                                    if (witness != null) {
-                                        witness.benthic(x, column.height() + 1, z, h.region(), form);
-                                    }
-                                }
-                            }
+                            benthicCandidates.add(site);
                         }
                     }
                 }
@@ -109,13 +110,16 @@ public final class MarineDecorator {
             int large = 0;
 
             for (MarineDecorator.Site site : reef) {
-                if (planted >= 7) {
+                boolean isCoralZone = site.habitat.region() == MarineHabitat.Region.BARRIER_REEF
+                    || site.habitat.region() == MarineHabitat.Region.CORAL_OCEAN
+                    || site.habitat.region() == MarineHabitat.Region.CORAL_ATOLL;
+                if (planted >= (isCoralZone ? 10 : 7)) {
                     break;
                 }
 
                 boolean garden = site.habitat.subzone() == MarineHabitat.Subzone.GARDEN
                     || site.habitat.subzone() == MarineHabitat.Subzone.RIM && site.habitat.reefCover() > 0.5;
-                MarineReefShapes.Shape kind = placeColony(chunk, terrain, seed, site, protectedBoxes, scratch, garden && large < 2);
+                MarineReefShapes.Shape kind = placeColony(chunk, terrain, seed, site, protectedBoxes, scratch, garden && large < (isCoralZone ? 4 : 2));
                 if (kind != null) {
                     planted++;
                     if (garden) {
@@ -124,6 +128,24 @@ public final class MarineDecorator {
 
                     if (witness != null) {
                         witness.colony(site.x, site.column.height() + 1, site.z, site.habitat.region(), kind, garden);
+                    }
+                }
+            }
+
+            // Hash-ordered benthic pass after coral placement avoids N->S striping and never self-blocks corals.
+            benthicCandidates.sort((a, b) -> Long.compareUnsigned(TerrainNoise.mix(a.bits ^ 2847863547500617135L),
+                TerrainNoise.mix(b.bits ^ 2847863547500617135L)));
+            int benthic = 0;
+            for (MarineDecorator.Site site : benthicCandidates) {
+                if (benthic >= 16) {
+                    break;
+                }
+                long independent = TerrainNoise.mix(site.bits ^ 2847863547500617135L);
+                MarineBenthic.Form form = MarineBenthic.plan(site.habitat, independent, coral, veg);
+                if (MarineBenthic.place(form, chunk, terrain, seed, site.column, site.habitat, site.x, site.z, independent, protectedBoxes, scratch)) {
+                    benthic++;
+                    if (witness != null) {
+                        witness.benthic(site.x, site.column.height() + 1, site.z, site.habitat.region(), form);
                     }
                 }
             }
@@ -313,6 +335,35 @@ public final class MarineDecorator {
             case 3 -> new MarineDecorator.Theme(Blocks.FIRE_CORAL_BLOCK, Blocks.FIRE_CORAL_FAN, Blocks.FIRE_CORAL_WALL_FAN, Blocks.FIRE_CORAL);
             default -> new MarineDecorator.Theme(Blocks.HORN_CORAL_BLOCK, Blocks.HORN_CORAL_FAN, Blocks.HORN_CORAL_WALL_FAN, Blocks.HORN_CORAL);
         };
+    }
+
+    private static void trimReefKelp(ChunkAccess chunk, TerrainEngine.Column c, int x, int z, List<BoundingBox> pb, MutableBlockPos p) {
+        int y = c.height() + 1;
+        if (y <= chunk.getMinY() || y >= chunk.getMaxY() - 2 || protectedAt(pb, p.set(x, y - 1, z))) {
+            return;
+        }
+        BlockState first = chunk.getBlockState(p.set(x, y, z));
+        if (!first.is(Blocks.KELP) && !first.is(Blocks.KELP_PLANT)) {
+            return;
+        }
+        int end = y + 1;
+        if (first.is(Blocks.KELP_PLANT)) {
+            while (end < c.waterLevel() && end < chunk.getMaxY() - 1 && chunk.getBlockState(p.set(x, end, z)).is(Blocks.KELP_PLANT)) {
+                end++;
+            }
+            if (!chunk.getBlockState(p.set(x, end, z)).is(Blocks.KELP)) {
+                return;
+            }
+            end++;
+        }
+        if (end <= c.waterLevel() && end < chunk.getMaxY() && sourceWater(chunk.getBlockState(p.set(x, end, z)))) {
+            for (int i = y; i < end; i++) {
+                if (protectedAt(pb, p.set(x, i, z))) return;
+            }
+            for (int i = y; i < end; i++) {
+                chunk.setBlockState(p.set(x, i, z), Blocks.WATER.defaultBlockState());
+            }
+        }
     }
 
     private static void trimDeepPlants(ChunkAccess chunk, TerrainEngine.Column c, int x, int z, List<BoundingBox> pb, MutableBlockPos p) {

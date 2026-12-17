@@ -134,6 +134,8 @@ final class OceanStructureGeology {
                     return false;
                 }
 
+                int total = 0;
+                int wet = 0;
                 for (StructurePiece part : start.getPieces()) {
                     BoundingBox b = part.getBoundingBox();
 
@@ -142,14 +144,15 @@ final class OceanStructureGeology {
 
                         for (int x0 = b.minX() & -16; x0 <= b.maxX(); x0 += 16) {
                             int x = Math.max(b.minX(), x0) + Math.min(b.maxX(), x0 + 15) >> 1;
-                            if (!clearance(terrain.sample(x, z), b)) {
-                                return false;
+                            total++;
+                            if (clearance(terrain.sample(x, z), b)) {
+                                wet++;
                             }
                         }
                     }
                 }
 
-                return true;
+                return total > 0 && (wet == total || total >= 4 && wet * 10 >= total * 7);
             } else {
                 return false;
             }
@@ -172,9 +175,16 @@ final class OceanStructureGeology {
     }
 
     private static boolean closeToOtherRoomSystem(ChunkGeneratorStructureState state, StructureStart start, boolean trial) {
-        int cx = start.getChunkPos().x();
-        int cz = start.getChunkPos().z();
-        int radius = 16;
+        BoundingBox box = start.getBoundingBox();
+        int padBlocks = trial ? 144 : 120;
+        int minBx = box.minX() - padBlocks;
+        int maxBx = box.maxX() + padBlocks;
+        int minBz = box.minZ() - padBlocks;
+        int maxBz = box.maxZ() + padBlocks;
+        int minCx = Math.floorDiv(minBx, 16);
+        int maxCx = Math.floorDiv(maxBx, 16);
+        int minCz = Math.floorDiv(minBz, 16);
+        int maxCz = Math.floorDiv(maxBz, 16);
         String other = trial ? "strongholds" : "trial_chambers";
 
         for (Holder<StructureSet> set : state.possibleStructureSets()) {
@@ -188,7 +198,9 @@ final class OceanStructureGeology {
                     }
 
                     for (ChunkPos pos : origins) {
-                        if (Math.abs((long)pos.x() - cx) <= 16L && Math.abs((long)pos.z() - cz) <= 16L) {
+                        int px = (pos.x() << 4) + 8;
+                        int pz = (pos.z() << 4) + 8;
+                        if (px >= minBx && px <= maxBx && pz >= minBz && pz <= maxBz) {
                             return true;
                         }
                     }
@@ -199,10 +211,12 @@ final class OceanStructureGeology {
 
                     int spacing = random.spacing();
 
-                    for (int j = Math.floorDiv(cz - 16, spacing); j <= Math.floorDiv(cz + 16, spacing); j++) {
-                        for (int i = Math.floorDiv(cx - 16, spacing); i <= Math.floorDiv(cx + 16, spacing); i++) {
+                    for (int j = Math.floorDiv(minCz, spacing); j <= Math.floorDiv(maxCz, spacing); j++) {
+                        for (int i = Math.floorDiv(minCx, spacing); i <= Math.floorDiv(maxCx, spacing); i++) {
                             ChunkPos pos = random.getPotentialStructureChunk(state.getLevelSeed(), i * spacing, j * spacing);
-                            if (Math.abs((long)pos.x() - cx) <= 16L && Math.abs((long)pos.z() - cz) <= 16L) {
+                            int px = (pos.x() << 4) + 8;
+                            int pz = (pos.z() << 4) + 8;
+                            if (px >= minBx && px <= maxBx && pz >= minBz && pz <= maxBz) {
                                 return true;
                             }
                         }
@@ -282,7 +296,7 @@ final class OceanStructureGeology {
 
         for (ColumnBlocks column : columns) {
             TerrainEngine.Column c = column.terrainColumn();
-            if (c.seaWater()) {
+            if (c.seaWater() || c.waterLevel() > c.height()) {
                 low = Math.min(low, c.height());
             }
         }
@@ -327,7 +341,7 @@ final class OceanStructureGeology {
                                     for (int x = left; x <= right; x++) {
                                         int i = (z - z0) * 16 + x - x0;
                                         TerrainEngine.Column c = columns[i].terrainColumn();
-                                        if (c.seaWater() && b.maxY() + 3 > c.height()) {
+                                        if ((c.seaWater() || c.waterLevel() > c.height()) && b.maxY() + 3 > c.height()) {
                                             int dx = Math.max(0, Math.max(x - b.maxX(), b.minX() - x));
                                             int y = crest(seed, x, z, c.height(), c.waterLevel(), b.maxY(), Math.sqrt(dx * dx + dz * dz));
                                             if (y > c.height()) {
@@ -374,11 +388,20 @@ final class OceanStructureGeology {
                         int x = x0 + (i & 15);
                         int z = z0 + (i >>> 4);
                         int bed = column.terrainColumn().height();
+                        int topY = bed + heights[i];
+                        int sealLo = Math.max(chunk.getMinY() + 4, bed - 3);
+                        for (int y = sealLo; y <= bed; y++) {
+                            BlockState state = chunk.getBlockState(pos.set(x, y, z));
+                            if (state.isAir() || state.is(Blocks.WATER)) {
+                                chunk.setBlockState(pos, column.rockAt(y), 0);
+                            }
+                        }
 
-                        for (int y = bed + 1; y <= bed + heights[i]; y++) {
+                        for (int y = bed + 1; y <= topY; y++) {
                             BlockState state = chunk.getBlockState(pos.set(x, y, z));
                             if (state.is(Blocks.WATER) && state.getFluidState().isSource()) {
-                                chunk.setBlockState(pos, column.rockAt(y), 0);
+                                BlockState fill = y == topY ? column.surfaceBlock() : column.rockAt(y);
+                                chunk.setBlockState(pos, fill, 0);
                             }
                         }
                     }

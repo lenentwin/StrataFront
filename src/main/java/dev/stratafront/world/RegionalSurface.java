@@ -112,13 +112,21 @@ public final class RegionalSurface {
                             }
 
                             return existing;
+                        case PRAIRIE:
+                            if (earth && !(slope > 0.28) && (top.is(Blocks.PODZOL) || top.is(Blocks.COARSE_DIRT))) {
+                                return replace(existing, Blocks.GRASS_BLOCK.defaultBlockState());
+                            }
+
+                            return existing;
                         case MEDITERRANEAN_SCRUBLAND:
                         case LIMESTONE_GRASSLANDS:
                             if (earth && !(c.lakeInfluence() > 0.083) && !(c.riverInfluence() > 0.1)) {
                                 double patch = texture(seed, x, z, 29.0);
-                                if (patch + 0.32 * c.weatheredSlope() > 0.42 && slope > 0.105) {
+                                double rockThreshold = region == RegionalHabitat.Region.LIMESTONE_GRASSLANDS ? 0.28 : 0.42;
+                                double minSlope = region == RegionalHabitat.Region.LIMESTONE_GRASSLANDS ? 0.075 : 0.105;
+                                if (patch + 0.32 * c.weatheredSlope() > rockThreshold && slope > minSlope) {
                                     Block rock = region == RegionalHabitat.Region.LIMESTONE_GRASSLANDS ? Blocks.CALCITE : Blocks.DIORITE;
-                                    return replace(existing, (patch > 0.52 ? rock : Blocks.GRAVEL).defaultBlockState());
+                                    return replace(existing, (patch > rockThreshold + 0.10 ? rock : Blocks.GRAVEL).defaultBlockState());
                                 }
 
                                 if (region == RegionalHabitat.Region.MEDITERRANEAN_SCRUBLAND && patch < -0.33) {

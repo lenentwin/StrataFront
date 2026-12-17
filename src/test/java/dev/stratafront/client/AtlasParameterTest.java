@@ -528,15 +528,15 @@ final class AtlasParameterTest {
         assertFalse(TerrainSettings.defaults().waterWindTracesEnabled());
         for (var preset : AtlasPreset.values()) {
             var base = preset.settings();
-            assertFalse(base.waterWindTracesEnabled(), preset.name());
+            assertTrue(base.waterWindTracesEnabled(), preset.name());
             var living = new AtlasLivingEffects(base, true);
             assertFalse(living.locks(flag));
-            assertEquals(0, flag.read(living.effective(), null));
-            var on = flag.write(base, null, 1);
-            assertTrue(on.waterWindTracesEnabled());
-            assertEquals(1, flag.read(living.withBase(on).effective(), null));
-            assertEquals(List.of(new AtlasCompare.Difference(flag, null, 0, 1)), AtlasCompare.diff(base, on));
-            assertEquals(base, flag.write(on, null, 0));
+            assertEquals(1, flag.read(living.effective(), null));
+            var off = flag.write(base, null, 0);
+            assertFalse(off.waterWindTracesEnabled());
+            assertEquals(0, flag.read(living.withBase(off).effective(), null));
+            assertEquals(List.of(new AtlasCompare.Difference(flag, null, 1, 0)), AtlasCompare.diff(base, off));
+            assertEquals(base, flag.write(off, null, 1));
         }
     }
 

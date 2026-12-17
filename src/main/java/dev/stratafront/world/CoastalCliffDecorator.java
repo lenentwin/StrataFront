@@ -26,9 +26,321 @@ final class CoastalCliffDecorator {
     private static final int SEA = TerrainEngine.SEA_LEVEL;
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
+    record Top(int y, BlockState block) {}
+
     private enum RockPalette { CHALK, SANDSTONE, COASTAL_STONE }
 
     private CoastalCliffDecorator() {}
+
+    /**
+     * Read-only predictor matching {@link #place} for a single column {@code (wx, wz)}.
+     * Fast-exits when coastal formations are disabled or the column is away from high coastal drops.
+     */
+    static Top sampleTop(TerrainEngine terrain, long seed, int wx, int wz, TerrainEngine.Column col) {
+        double freq = Math.clamp(terrain.settings().option(WorldOption.COASTAL_FORMATION_FREQUENCY), 0.0, 3.0);
+        if (freq <= 0.001 || col.coastalDrop() < 18.0) return null;
+        double heightMul = Math.clamp(terrain.settings().option(WorldOption.COASTAL_FORMATION_HEIGHT), 0.35, 3.0);
+        int grid = (int) Math.clamp(Math.round(124.0 / Math.sqrt(Math.max(0.25, freq))), 68, 196);
+        double spawnChance = Math.min(0.88, 0.58 * Math.sqrt(freq));
+
+        int gx0 = Math.floorDiv(wx - REACH, grid);
+        int gx1 = Math.floorDiv(wx + REACH, grid);
+        int gz0 = Math.floorDiv(wz - REACH, grid);
+        int gz1 = Math.floorDiv(wz + REACH, grid);
+        int minY = terrain.bounds().minY() + 2;
+        int maxY = terrain.bounds().maxY() - 4;
+        boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
+
+        int bestY = Integer.MIN_VALUE;
+        BlockState bestBlock = null;
+
+        for (int gz = gz0; gz <= gz1; gz++) {
+            for (int gx = gx0; gx <= gx1; gx++) {
+                long bits = TerrainNoise.hash(seed ^ 0x3e7a41c9L, gx, gz);
+                if (TerrainNoise.unit(bits) > spawnChance) continue;
+
+                int margin = Math.min(12, Math.max(6, grid / 7));
+                int rx = gx * grid + margin + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * Math.max(1, grid - margin * 2));
+                int rz = gz * grid + margin + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * Math.max(1, grid - margin * 2));
+                if (Math.abs(wx - rx) > REACH || Math.abs(wz - rz) > REACH) continue;
+
+                double drop = (rx == wx && rz == wz) ? col.coastalDrop() : terrain.coastalCliffDropAt(rx, rz);
+                if (drop < 26.0) continue;
+
+                double dInX = terrain.inlandAt(rx + 12, rz) - terrain.inlandAt(rx - 12, rz);
+                double dInZ = terrain.inlandAt(rx, rz + 12) - terrain.inlandAt(rx, rz - 12);
+                double grad = Math.hypot(dInX, dInZ);
+                if (grad < 1e-6) continue;
+                double seaX = -dInX / grad;
+                double seaZ = -dInZ / grad;
+                double tanX = -seaZ;
+                double tanZ = seaX;
+
+                TerrainEngine.Column start = terrain.sample(rx, rz);
+                boolean offshore = start.seaWater();
+                int dir = offshore ? -1 : 1;
+                int ax = rx, az = rz;
+                TerrainEngine.Column anchorCol = null;
+                for (int s = 1; s <= SNAP_MAX; s++) {
+                    int px = (int) Math.round(rx + seaX * dir * s);
+                    int pz = (int) Math.round(rz + seaZ * dir * s);
+                    TerrainEngine.Column probe = terrain.sample(px, pz);
+                    if (probe.seaWater() != offshore) {
+                        ax = px;
+                        az = pz;
+                        anchorCol = probe;
+                        break;
+                    }
+                }
+                if (anchorCol == null) continue;
+                if (!terrain.sample((int) Math.round(ax + seaX * 8), (int) Math.round(az + seaZ * 8)).seaWater()
+                    || !terrain.sample((int) Math.round(ax + seaX * 24), (int) Math.round(az + seaZ * 24)).seaWater()) continue;
+
+                TerrainEngine.Column wall = terrain.sample(
+                    (int) Math.round(ax - seaX * 32), (int) Math.round(az - seaZ * 32));
+                if (wall.height() < SEA + 16 || wall.waterLevel() > wall.height()
+                    || (wall.biome() != BiomeKind.SEA_CLIFFS && wall.biome() != BiomeKind.WHITE_CLIFFS)) continue;
+
+                RockPalette palette = pickPalette(wall);
+                int cliffH = (int) Math.clamp(Math.round(drop * (0.90 + 0.30 * TerrainNoise.unit(TerrainNoise.mix(bits + 3))) * heightMul), 26, 88);
+
+                int formation;
+                if (palette == RockPalette.CHALK) {
+                    formation = TerrainNoise.unit(TerrainNoise.mix(bits + 4)) < 0.58 ? 0 : 2;
+                } else {
+                    formation = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 4), 3L);
+                }
+
+                double archLength = 32.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 10)) * 12.0;
+                if (formation == 0 && (Math.abs(anchorCol.height() - SEA) > 8 || !rockFooting(terrain,
+                        ax + seaX * archLength, az + seaZ * archLength))) {
+                    formation = 2;
+                }
+                if (formation == 1 && !rockFooting(terrain, ax + seaX * SAIL_DISTANCE, az + seaZ * SAIL_DISTANCE)) {
+                    formation = 2;
+                }
+
+                Top hit = switch (formation) {
+                    case 0 -> sampleEtretatArchTop(terrain, col, wx, wz, ax, az, archLength, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, minY, maxY, waterWindTraces);
+                    case 1 -> sampleSailRockTop(terrain, col, wx, wz, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, minY, maxY, waterWindTraces);
+                    default -> sampleTwelveApostlesTop(terrain, col, wx, wz, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, minY, maxY, waterWindTraces);
+                };
+                if (hit != null && hit.y() > bestY) {
+                    bestY = hit.y();
+                    bestBlock = hit.block();
+                }
+                if (TerrainNoise.unit(TerrainNoise.mix(bits + 57)) < 0.85) {
+                    Top talus = sampleCliffFootTalusTop(terrain, col, wx, wz, ax, az, seaX, seaZ, tanX, tanZ, palette, bits, minY, maxY, waterWindTraces);
+                    if (talus != null && talus.y() > bestY) {
+                        bestY = talus.y();
+                        bestBlock = talus.block();
+                    }
+                }
+            }
+        }
+        return bestBlock == null ? null : new Top(bestY, bestBlock);
+    }
+
+    private static Top sampleEtretatArchTop(TerrainEngine terrain, TerrainEngine.Column col, int wx, int wz,
+                                            int ax, int az, double length, double seaX, double seaZ,
+                                            double tanX, double tanZ, int height, RockPalette palette, long bits,
+                                            int minY, int maxY, boolean waterWindTraces) {
+        double halfThick = 5.2 + TerrainNoise.unit(TerrainNoise.mix(bits + 11)) * 2.4;
+        double baseY = SEA - 12;
+        double topY = Math.min(maxY, SEA + height);
+        double archStart = length * 0.22;
+        double archEnd = length * 0.78;
+        double archMid = (archStart + archEnd) * 0.5;
+        double archHalfSpan = (archEnd - archStart) * 0.5;
+        double archVaultTop = SEA + height * 0.62;
+
+        double dx = wx - ax;
+        double dz = wz - az;
+        double along = dx * seaX + dz * seaZ;
+        if (along < -6.0 || along > length + 6.0) return null;
+        double across = dx * tanX + dz * tanZ;
+        if (Math.abs(across) > halfThick + 4.5) return null;
+
+        double normAlong = Math.clamp(along / length, 0.0, 1.0);
+        double roofSlope = topY - normAlong * (height * 0.16)
+            + TerrainNoise.simplex(bits + 12, wx, wz, 11.0) * 2.4;
+        double wallWarp = TerrainNoise.simplex(bits + 13, wx, wz, 9.0) * 1.9;
+        double pierBoost = (normAlong < 0.20 || normAlong > 0.80) ? 1.8 : 0.0;
+        double localHalfW = halfThick + pierBoost + wallWarp;
+        if (along < 0) localHalfW *= Math.max(0.0, 1.0 + along / 6.0);
+        if (along > length) localHalfW *= Math.max(0.0, 1.0 - (along - length) / 5.5);
+        if (Math.abs(across) > localHalfW + 1.4) return null;
+
+        int yHi = Math.min(maxY, (int) Math.floor(roofSlope));
+        int yLo = Math.max(minY, (int) Math.floor(baseY));
+        double u = (along - archMid) / archHalfSpan;
+        for (int y = yHi; y >= yLo; y--) {
+            double yT = (y - SEA) / (double) Math.max(1, height);
+            double waveUndercut = Math.abs(y - SEA) < 4 ? -0.9 * (1.0 - Math.abs(y - SEA) / 4.0) : 0.0;
+            double strata = Math.sin(y * 0.65 + (bits & 15)) * 0.45;
+            double taper = (1.0 - Math.max(0.0, yT) * 0.24) * localHalfW + waveUndercut + strata;
+            if (waterWindTraces && y >= SEA + 4 && y <= yHi - 3 && taper > 2.4) {
+                double recess = terrain.capLedgeRecessAt(wx, y, wz, col);
+                if (recess > 0.0) taper -= Math.min(recess, taper - 2.0);
+            }
+            if (Math.abs(across) > taper) continue;
+            if (along >= 3.5 && Math.abs(u) < 1.0) {
+                double holeTop = SEA - 2 + (archVaultTop - (SEA - 2)) * Math.pow(1.0 - u * u, 0.62)
+                    + TerrainNoise.simplex(bits + 14, wx + y * 0.2, wz - y * 0.2, 6.5) * 1.2;
+                if (y < holeTop) continue;
+            }
+            boolean cap = (y == yHi && y > SEA + 10);
+            return new Top(y, rockAt(terrain, col, palette, wx, y, wz, cap, bits, waterWindTraces));
+        }
+        return null;
+    }
+
+    private static Top sampleSailRockTop(TerrainEngine terrain, TerrainEngine.Column col, int wx, int wz,
+                                         int ax, int az, double seaX, double seaZ,
+                                         double tanX, double tanZ, int height, RockPalette palette, long bits,
+                                         int minY, int maxY, boolean waterWindTraces) {
+        double cx = ax + seaX * SAIL_DISTANCE;
+        double cz = az + seaZ * SAIL_DISTANCE;
+        double halfLen = 10.5 + TerrainNoise.unit(TerrainNoise.mix(bits + 21)) * 4.5;
+        double halfThick = 1.9 + TerrainNoise.unit(TerrainNoise.mix(bits + 22)) * 0.9;
+        int sailH = (int) Math.clamp(Math.round(height * 0.94), 24, 72);
+        double holeCenterAlong = (TerrainNoise.unit(TerrainNoise.mix(bits + 23)) - 0.5) * 4.0;
+        double holeCenterY = SEA + 3.5;
+
+        double dx = wx - cx;
+        double dz = wz - cz;
+        double along = dx * seaX + dz * seaZ;
+        double across = dx * tanX + dz * tanZ;
+        if (Math.abs(along) > halfLen + 3.0 || Math.abs(across) > halfThick + 3.5) return null;
+
+        double normA = along / halfLen;
+        double crestProfile = Math.pow(Math.max(0.0, 1.0 - normA * normA * 0.85), 0.35) * (1.0 - 0.18 * normA);
+        int yHi = Math.min(maxY, SEA + (int) Math.floor(sailH * crestProfile
+            + TerrainNoise.simplex(bits + 24, wx, wz, 7.0) * 1.6));
+        int yLo = Math.max(minY, SEA - 11);
+        for (int y = yHi; y >= yLo; y--) {
+            double yT = Math.max(0.0, (y - SEA) / (double) Math.max(1, sailH));
+            double sway = TerrainNoise.simplex(bits + 25, along * 0.2, y * 0.15, 4.0) * 0.65;
+            double baseFlare = y < SEA + 3 ? (SEA + 3 - y) * 0.18 : 0.0;
+            double localThick = Math.max(0.95, halfThick * (1.0 - yT * 0.42) + baseFlare + Math.sin(y * 0.85) * 0.25);
+            if (waterWindTraces && y >= SEA + 4 && y <= yHi - 3 && localThick > 1.55) {
+                double recess = terrain.capLedgeRecessAt(wx, y, wz, col) * 0.65;
+                if (recess > 0.0) localThick = Math.max(1.15, localThick - recess);
+            }
+            if (Math.abs(across - sway) > localThick) continue;
+            double hx = (along - holeCenterAlong) / 2.6;
+            double hy = (y - holeCenterY) / 3.2;
+            if (hx * hx + hy * hy < 1.0) continue;
+            boolean cap = (y == yHi && y > SEA + 12 && Math.abs(across) < 0.9);
+            return new Top(y, rockAt(terrain, col, palette, wx, y, wz, cap, bits, waterWindTraces));
+        }
+        return null;
+    }
+
+    private static Top sampleTwelveApostlesTop(TerrainEngine terrain, TerrainEngine.Column col, int wx, int wz,
+                                               int ax, int az, double seaX, double seaZ,
+                                               double tanX, double tanZ, int height, RockPalette palette, long bits,
+                                               int minY, int maxY, boolean waterWindTraces) {
+        int stackCount = 3 + (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 30), 3L);
+        int bestY = Integer.MIN_VALUE;
+        BlockState bestBlock = null;
+        for (int s = 0; s < stackCount; s++) {
+            long sb = TerrainNoise.mix(bits + 100L + s * 37L);
+            double alongSea = OFFSHORE_SHIFT + 8.0 + TerrainNoise.unit(sb) * 20.0;
+            double alongCoast = ((s - (stackCount - 1) * 0.5) * 11.5) + (TerrainNoise.unit(TerrainNoise.mix(sb + 1)) - 0.5) * 5.0;
+            double sx = ax + seaX * alongSea + tanX * alongCoast;
+            double sz = az + seaZ * alongSea + tanZ * alongCoast;
+            double rx = 3.2 + TerrainNoise.unit(TerrainNoise.mix(sb + 2)) * 3.6;
+            double rz = 2.8 + TerrainNoise.unit(TerrainNoise.mix(sb + 3)) * 3.2;
+            int maxR = (int) Math.ceil(Math.max(rx, rz) + 4.0);
+            if (waterWindTraces) {
+                if (Math.abs(wx - sx) > maxR + 9 || Math.abs(wz - sz) > maxR + 9) continue;
+                double adjustedAlong = adjustApostleGap(terrain, ax, az, seaX, seaZ, tanX, tanZ,
+                    alongSea, alongCoast, Math.max(rx, rz));
+                if (Double.isNaN(adjustedAlong)) continue;
+                sx = ax + seaX * adjustedAlong + tanX * alongCoast;
+                sz = az + seaZ * adjustedAlong + tanZ * alongCoast;
+            }
+            if (Math.abs(wx - sx) > maxR || Math.abs(wz - sz) > maxR) continue;
+            if (!rockFooting(terrain, sx, sz)) continue;
+            double dx = (wx - sx) / rx;
+            double dz = (wz - sz) / rz;
+            double rough = TerrainNoise.simplex(sb + 5, wx, wz, 6.5) * 0.24;
+            double d = Math.hypot(dx, dz) + rough;
+            if (d > 1.38) continue;
+
+            int stackH = (int) Math.clamp(Math.round(height * (0.56 + 0.44 * TerrainNoise.unit(TerrainNoise.mix(sb + 4)))), 18, 76);
+            double avgR = Math.max(2.8, (rx + rz) * 0.5);
+            double flatCrown = d < 0.72 ? 1.0 : Math.max(0.0, 1.0 - (d - 0.72) / 0.55);
+            int yHi = Math.min(maxY, SEA + (int) Math.floor(stackH * (0.88 + 0.12 * flatCrown)
+                + TerrainNoise.simplex(sb + 6, wx, wz, 5.0) * 1.4));
+            int yLo = Math.max(minY, SEA - 12);
+            for (int y = yHi; y >= yLo; y--) {
+                if (y <= bestY) break;
+                double yT = Math.max(0.0, (y - SEA) / (double) Math.max(1, stackH));
+                double notch = Math.abs(y - SEA) < 3 ? -0.18 * (1.0 - Math.abs(y - SEA) / 3.0) : 0.0;
+                double baseShelf = y < SEA - 2 ? 0.26 * Math.min(1.0, (SEA - 2 - y) / 6.0) : 0.0;
+                double strata = Math.sin(y * 0.58 + (sb & 7)) * 0.09;
+                double lim = 1.0 - yT * 0.22 + notch + baseShelf + strata;
+                if (waterWindTraces && y >= SEA + 4 && y <= yHi - 3) {
+                    double recess = terrain.capLedgeRecessAt(wx, y, wz, col);
+                    if (recess > 0.0) lim = Math.max(0.48, lim - recess / avgR);
+                }
+                if (d <= lim) {
+                    boolean cap = (y == yHi && y > SEA + 10);
+                    bestY = y;
+                    bestBlock = rockAt(terrain, col, palette, wx, y, wz, cap, sb, waterWindTraces);
+                    break;
+                }
+            }
+        }
+        return bestBlock == null ? null : new Top(bestY, bestBlock);
+    }
+
+    private static Top sampleCliffFootTalusTop(TerrainEngine terrain, TerrainEngine.Column col, int wx, int wz,
+                                               int ax, int az, double seaX, double seaZ,
+                                               double tanX, double tanZ, RockPalette palette, long bits,
+                                               int minY, int maxY, boolean waterWindTraces) {
+        int boulders = 4 + (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 61), 5L);
+        int bestY = Integer.MIN_VALUE;
+        BlockState bestBlock = null;
+        int colTop = col.height();
+        for (int b = 0; b < boulders; b++) {
+            long bb = TerrainNoise.mix(bits + 211L + b * 43L);
+            double alongSea = -8.0 + TerrainNoise.unit(bb) * 20.0;
+            double alongCoast = (TerrainNoise.unit(TerrainNoise.mix(bb + 1)) - 0.5) * 48.0;
+            double bx = ax + seaX * alongSea + tanX * alongCoast;
+            double bz = az + seaZ * alongSea + tanZ * alongCoast;
+            double rx = 2.8 + TerrainNoise.unit(TerrainNoise.mix(bb + 2)) * 5.2;
+            double rz = 2.6 + TerrainNoise.unit(TerrainNoise.mix(bb + 3)) * 4.6;
+            double ry = 2.2 + TerrainNoise.unit(TerrainNoise.mix(bb + 4)) * 4.0;
+            int maxR = (int) Math.ceil(Math.max(rx, rz) + 2.0);
+            if (Math.abs(wx - bx) > maxR || Math.abs(wz - bz) > maxR) continue;
+            double dx = (wx - bx) / rx;
+            double dz = (wz - bz) / rz;
+            if (dx * dx + dz * dz > 1.55) continue;
+            int groundY = terrain.sample((int) Math.round(bx), (int) Math.round(bz)).height();
+            if (groundY < SEA - 6 || groundY > SEA + 18) continue;
+            double cy = groundY + ry * 0.35;
+            int yLo = Math.max(minY, Math.max(groundY - 4, colTop - 2));
+            int yHi = Math.min(maxY, (int) Math.ceil(cy + ry + 1.5));
+            double rough = TerrainNoise.simplex(bb + 7, wx, wz, 5.5) * 0.28;
+            for (int y = yHi; y >= yLo; y--) {
+                if (y <= bestY) break;
+                double dy = (y - cy) / ry;
+                if (dx * dx + dy * dy + dz * dz <= 1.0 + rough) {
+                    BlockState mat = (y >= cy + ry * 0.45 && (TerrainNoise.hash(bb + 9, wx, wz) & 3L) == 0L)
+                        ? (palette == RockPalette.SANDSTONE ? Blocks.PACKED_MUD.defaultBlockState()
+                            : Blocks.MOSSY_COBBLESTONE.defaultBlockState())
+                        : rockAt(terrain, col, palette, wx, y, wz, false, bb, waterWindTraces);
+                    bestY = y;
+                    bestBlock = mat;
+                    break;
+                }
+            }
+        }
+        return bestBlock == null ? null : new Top(bestY, bestBlock);
+    }
 
     static void place(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns, long seed, int x0, int z0) {
         double freq = Math.clamp(terrain.settings().option(WorldOption.COASTAL_FORMATION_FREQUENCY), 0.0, 3.0);

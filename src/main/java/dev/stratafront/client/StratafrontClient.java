@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
@@ -65,6 +66,7 @@ public final class StratafrontClient implements ClientModInitializer {
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(StratafrontClient::onClientTick);
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> RegionalAtmosphere.clearActiveTerrain());
     }
 
     private static int startPanorama(FabricClientCommandSource source, int warmupTicks) {

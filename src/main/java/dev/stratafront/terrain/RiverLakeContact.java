@@ -15,30 +15,53 @@ final class RiverLakeContact {
                 && channel.wet()
                 && channel.span() >= 5.0
                 && channel.caveCeiling() >= 1.5
-                && channel.caveDepth() > 0.0
-                && basin.bed() >= Math.max(basin.waterLevel(), head)) {
-                double roofFloor = head + Math.floor(channel.caveCeiling()) + 7.0;
-                double safeFloor = Math.min(raw - channel.carve(), roofFloor);
-                if (safeFloor > basin.bed()) {
-                    return withProtectedBed(basin, safeFloor);
+                && channel.caveDepth() > 0.0) {
+                double roofTop = head + Math.floor(channel.caveCeiling());
+                if (basin.bed() >= Math.max(basin.waterLevel(), head)) {
+                    double roofFloor = roofTop + 7.0;
+                    double safeFloor = Math.min(raw - channel.carve(), roofFloor);
+                    if (safeFloor > basin.bed()) {
+                        return withProtectedBed(basin, safeFloor);
+                    }
+                } else if (basin.bed() < basin.waterLevel() && roofTop + 5.0 > basin.bed()) {
+                    // Protect submerged lake floor from breaching into an underlying river tunnel vault.
+                    double safeFloor = Math.min(basin.waterLevel() - 1.5, Math.min(raw - channel.carve(), roofTop + 5.5));
+                    if (safeFloor > basin.bed()) {
+                        return withProtectedBed(basin, safeFloor);
+                    }
                 }
             }
 
             double span = channel.span();
             boolean thin = span > 0.0 && span <= 1.5;
             double bankDistance = thin ? (channel.distance() - 1.0) * span * 0.5 : channel.distance();
-            double protectionEnd = thin ? 1.2 : 1.35;
             if (!basin.interior()
-                && !channel.wet()
-                && !channel.passageCore()
-                && channel.distance() >= 0.78
-                && bankDistance < protectionEnd
                 && head >= basin.waterLevel() + 3
-                && basin.bed() < head
-                && raw - channel.carve() >= head) {
-                double protection = 1.0 - TerrainNoise.smoother(thin ? 1.1 : 1.07, protectionEnd, bankDistance);
-                double guarded = Math.min(raw, head + 0.35);
-                return withProtectedBed(basin, basin.bed() + (guarded - basin.bed()) * protection);
+                && basin.bed() < head) {
+                double riverSurface = raw - channel.carve();
+                // Protect both the dry containment berm (keeping R10 leak-free) AND the shallow wetted
+                // river bank inside the lake's outer skirt so the bed follows the natural river slope
+                // instead of dropping vertically straight down to the lower lake floor.
+                double guarded = Math.min(raw, Math.min(riverSurface, head + 0.35));
+                double drop = guarded - basin.bed();
+                if (drop > 0.0) {
+                    double protectionStart = thin ? 1.1 : 1.07;
+                    // Spread the outer embankment gently across the river's outer valley (~0.45-0.6 vertical
+                    // per horizontal block) instead of forcing a steep 7-block berm drop down to basin.bed().
+                    double targetRun = thin
+                        ? Math.max(0.1, Math.min(36.0, drop * 2.4))
+                        : Math.max(0.28, Math.min(3.5, drop / Math.max(4.5, span * 0.38)));
+                    double protectionEnd = protectionStart + targetRun;
+                    if (bankDistance < protectionEnd) {
+                        double distFade = 1.0 - TerrainNoise.smoother(protectionStart, protectionEnd, bankDistance);
+                        double outerBlend = TerrainNoise.smoother(protectionStart, protectionStart + 0.15, bankDistance);
+                        double valleyFade = TerrainNoise.smoother(0.0, 0.72, channel.influence())
+                            * TerrainNoise.lerp(1.0, 1.0 - basin.interiorBlend(), outerBlend);
+                        double protection = distFade * valleyFade;
+                        return withProtectedBed(basin, basin.bed() + drop * protection);
+                    }
+                }
+                return basin;
             } else {
                 return basin;
             }

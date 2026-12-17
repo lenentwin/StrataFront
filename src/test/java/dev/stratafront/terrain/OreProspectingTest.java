@@ -404,9 +404,12 @@ final class OreProspectingTest {
             assertFalse(c.name().contains("ORE"), "Must never add ore-specific clue classes: " + c);
         }
 
-        TerrainSettings v2Default = overworldSettings();
-        TerrainSettings v2ExplicitOff = v2Default.withExplicitToggle(WorldOption.WATER_WIND_TRACES, false);
+        TerrainSettings presetOn = overworldSettings();
+        assertTrue(presetOn.waterWindTracesEnabled(), "Built-in overworld preset enables water_wind_traces by default");
+        TerrainSettings v2Default = presetOn.withOption(WorldOption.WATER_WIND_TRACES, 0);
+        TerrainSettings v2ExplicitOff = presetOn.withExplicitToggle(WorldOption.WATER_WIND_TRACES, false);
         TerrainSettings v1 = v2Default.withAlgorithmVersion(TerrainSettings.V1_ALGORITHM_VERSION);
+        assertFalse(TerrainSettings.defaults().waterWindTracesEnabled());
         assertFalse(v2Default.waterWindTracesEnabled());
         assertFalse(v2ExplicitOff.waterWindTracesEnabled());
         assertFalse(v1.waterWindTracesEnabled());

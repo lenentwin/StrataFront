@@ -138,8 +138,8 @@ final class WaterSnowScenesTest {
         assertEquals(9, selectedChunks, "Expected exactly 1 cluster chunk per 3x3 chunk macro-cell");
 
         // 4. Real lake margins around A04 (1160, -2320) and A06 (8840, -12400) on CONTROL_SEED.
-        TerrainSettings settingsOff = overworldSettings();
-        TerrainSettings settingsOn = settingsOff.withOption(WorldOption.WATER_WIND_TRACES, 1);
+        TerrainSettings settingsOn = overworldSettings().withOption(WorldOption.WATER_WIND_TRACES, 1);
+        TerrainSettings settingsOff = settingsOn.withOption(WorldOption.WATER_WIND_TRACES, 0);
         TerrainEngine terrainOff = new TerrainEngine(CONTROL_SEED, settingsOff);
         TerrainEngine terrainOn = new TerrainEngine(CONTROL_SEED, settingsOn);
 
@@ -217,8 +217,8 @@ final class WaterSnowScenesTest {
 
     @Test
     void v07SplitSnowRibModulatesExposedConvexRibsWithoutShiftingGlobalSnowline() throws Exception {
-        TerrainSettings settingsOff = overworldSettings();
-        TerrainSettings settingsOn = settingsOff.withOption(WorldOption.WATER_WIND_TRACES, 1);
+        TerrainSettings settingsOn = overworldSettings().withOption(WorldOption.WATER_WIND_TRACES, 1);
+        TerrainSettings settingsOff = settingsOn.withOption(WorldOption.WATER_WIND_TRACES, 0);
         assertEquals(settingsOff.option(WorldOption.SNOW_LINE_Y), settingsOn.option(WorldOption.SNOW_LINE_Y),
             "V07 must never alter global SNOW_LINE_Y");
 

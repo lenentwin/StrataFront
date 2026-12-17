@@ -92,7 +92,9 @@ final class AtlasPresetTest {
                 WorldOption.WOODLAND_MIX, WorldOption.WOODLAND_BIOMES, WorldOption.NATURAL_MEADOWS,
                 WorldOption.DRY_HOLLOWS, WorldOption.JUNGLE_SOIL, WorldOption.JUNGLE_FERNS,
                 WorldOption.LOCAL_BOULDERS, WorldOption.SPRINGS_ENABLED,
-                WorldOption.GULLIES_ENABLED, WorldOption.DRY_STREAMS_ENABLED
+                WorldOption.GULLIES_ENABLED, WorldOption.DRY_STREAMS_ENABLED,
+                WorldOption.WATER_WIND_TRACES, WorldOption.REGIONAL_IDENTITY,
+                WorldOption.RIVER_REWORK, WorldOption.OCEAN_REWORK
             }) {
                 assertEquals(1.0, ps.option(flag), 1e-9, p.name() + " must enable " + flag.key());
             }

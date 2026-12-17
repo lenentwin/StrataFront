@@ -26,6 +26,8 @@ public final class StrataDhDiagnostics {
     private final AtomicLong tilesCancelled = new AtomicLong();
     private final AtomicLong tileErrors = new AtomicLong();
     private final AtomicLong unloads = new AtomicLong();
+    private final AtomicLong treesPlaced = new AtomicLong();
+    private final AtomicLong structuresPlaced = new AtomicLong();
     private final AtomicInteger firstRequestLogs = new AtomicInteger();
 
     private final AtomicLongArray tileNanos = new AtomicLongArray(LATENCY_RING);
@@ -49,6 +51,8 @@ public final class StrataDhDiagnostics {
     public void recordTileCancelled() { tilesCancelled.incrementAndGet(); }
     public void recordTileError() { tileErrors.incrementAndGet(); }
     public void recordUnload() { unloads.incrementAndGet(); }
+    public void addTreesPlaced(long count) { if (count > 0) treesPlaced.addAndGet(count); }
+    public void addStructuresPlaced(long count) { if (count > 0) structuresPlaced.addAndGet(count); }
     public boolean shouldLogInitialRequest() { return firstRequestLogs.getAndIncrement() < 5; }
 
     public long registrations() { return registrations.get(); }
@@ -63,6 +67,8 @@ public final class StrataDhDiagnostics {
     public long tilesCancelled() { return tilesCancelled.get(); }
     public long tileErrors() { return tileErrors.get(); }
     public long unloads() { return unloads.get(); }
+    public long treesPlaced() { return treesPlaced.get(); }
+    public long structuresPlaced() { return structuresPlaced.get(); }
 
     public double p95TileMillis() {
         int n = latencyCount.get();
@@ -88,6 +94,8 @@ public final class StrataDhDiagnostics {
             + " skippedChunksOnly=" + skippedChunksOnly()
             + " skippedDisabled=" + skippedDisabled()
             + " unloads=" + unloads()
+            + " trees=" + treesPlaced()
+            + " structs=" + structuresPlaced()
             + String.format(java.util.Locale.ROOT, " p95TileMs=%.2f", p95TileMillis());
     }
 
@@ -104,6 +112,8 @@ public final class StrataDhDiagnostics {
         tilesCancelled.set(0);
         tileErrors.set(0);
         unloads.set(0);
+        treesPlaced.set(0);
+        structuresPlaced.set(0);
         firstRequestLogs.set(0);
         latencyCursor.set(0);
         latencyCount.set(0);

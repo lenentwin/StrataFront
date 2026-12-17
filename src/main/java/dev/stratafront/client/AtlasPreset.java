@@ -154,7 +154,7 @@ enum AtlasPreset {
                 at(MANTLE_CAVERN_CHANCE, 0.30),
                 at(LAVA_LAKE_CHANCE, 0.34),
                 // Forests & flora (<= 0.66)
-                at(FOREST_DENSITY, 0.54),
+                at(FOREST_DENSITY, 0.62),
                 at(WILLOW_DENSITY, 0.85),
                 at(LAKE_PLANT_DENSITY, 1.15),
                 at(FIELD_SHRUB_DENSITY, 0.90)
@@ -242,7 +242,7 @@ enum AtlasPreset {
                 at(MANTLE_CAVERN_CHANCE, 0.28),
                 at(LAVA_LAKE_CHANCE, 0.32),
                 // Forests & flora (<= 0.66)
-                at(FOREST_DENSITY, 0.50),
+                at(FOREST_DENSITY, 0.58),
                 at(FOREST_PATCH_SCALE, 0.72),
                 at(WILLOW_DENSITY, 0.65),
                 at(FIELD_SHRUB_DENSITY, 0.78)
@@ -346,7 +346,7 @@ enum AtlasPreset {
                 at(MEGACAVERN_PILLAR_CHANCE, 0.36),
                 at(MEGACAVERN_LAVA_OFFSET, 28),
                 // Forests & flora (<= 0.66)
-                at(FOREST_DENSITY, 0.58),
+                at(FOREST_DENSITY, 0.64),
                 at(FOREST_PATCH_SCALE, 1.35),
                 at(WILLOW_DENSITY, 0.72),
                 at(FIELD_SHRUB_DENSITY, 0.85)
@@ -463,7 +463,7 @@ enum AtlasPreset {
                 at(MEGACAVERN_PILLAR_CHANCE, 0.36),
                 at(MEGACAVERN_LAVA_OFFSET, 28),
                 // Forests & flora (<= 0.66)
-                at(FOREST_DENSITY, 0.58),
+                at(FOREST_DENSITY, 0.64),
                 at(FOREST_PATCH_SCALE, 1.85),
                 at(BIOME_PATCH_SCALE, 1.45),
                 at(WILLOW_DENSITY, 0.70),
@@ -598,7 +598,11 @@ enum AtlasPreset {
             at(GULLIES_SCALE, gulliesScale),
             at(DRY_STREAMS_ENABLED, 1),
             at(DRY_STREAMS_FREQUENCY, dryStreamsFrequency),
-            at(DRY_STREAMS_SCALE, dryStreamsScale)
+            at(DRY_STREAMS_SCALE, dryStreamsScale),
+            at(WATER_WIND_TRACES, 1),
+            at(REGIONAL_IDENTITY, 1),
+            at(RIVER_REWORK, 1),
+            at(OCEAN_REWORK, 1)
         };
         TerrainSettings settings = base;
         for (Adjustment adjustment : extras) {

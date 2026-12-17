@@ -83,6 +83,21 @@ final class RegionalAtmospherePalette {
         }
     }
 
+    static int tintSteppeGrass(int rgb, double weight) {
+        if (weight <= 0.001) {
+            return rgb;
+        }
+        double w = Math.clamp(weight, 0.0, 1.0);
+        double r = (rgb >>> 16 & 0xFF) / 255.0;
+        double g = (rgb >>> 8 & 0xFF) / 255.0;
+        double b = (rgb & 0xFF) / 255.0;
+        // Shift lush plains green slightly warmer/yellower (sunlit olive-straw) while keeping natural turf feel.
+        double nr = Math.clamp(r + 0.135 * w, 0.0, 1.0);
+        double ng = Math.clamp(g + 0.006 * w, 0.0, 1.0);
+        double nb = Math.clamp(b - 0.055 * w, 0.0, 1.0);
+        return (rgb & 0xFF000000) | (quantize(nr) << 16) | (quantize(ng) << 8) | quantize(nb);
+    }
+
     private static boolean valid(double c) {
         return Double.isFinite(c) && c >= 0.0 && c <= 1.0;
     }

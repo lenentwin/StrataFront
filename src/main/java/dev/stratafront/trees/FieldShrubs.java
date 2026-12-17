@@ -160,6 +160,10 @@ public final class FieldShrubs {
                     && terrain.tsingyLiftAt(x, z, anchor) >= 1.1) {
                     continue;
                 }
+                if (terrain.settings().regionalIdentityEnabled()
+                    && RegionalTrees.policy(terrain, seed, x, z, anchor) == RegionalTrees.Policy.OPEN) {
+                    continue;
+                }
                 boolean woodland = ForestDecorator.isWoodlandBiome(anchor.biome().key());
                 boolean openPlains = NaturalTransitions.isOpenPlains(anchor.biome());
                 double cover = NaturalTransitions.vegetationCover(seed, x, z, patchScale, gaps);

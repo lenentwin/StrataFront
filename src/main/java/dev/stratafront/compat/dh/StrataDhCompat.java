@@ -116,7 +116,9 @@ public final class StrataDhCompat {
         }
 
         StrataSurfaceProvider provider = StrataSurfaceProvider.forGenerator(serverLevel, strataGenerator);
-        StrataDhWorldGenerator generator = new StrataDhWorldGenerator(levelWrapper, serverLevel, provider, DIAGNOSTICS);
+        StrataDhWorldGenerator generator = new StrataDhWorldGenerator(
+            levelWrapper, serverLevel, strataGenerator.terrain(serverLevel.getSeed()), provider, DIAGNOSTICS
+        );
         DhApiResult<Void> result = DhApi.worldGenOverrides.registerWorldGeneratorOverride(levelWrapper, generator);
         if (!result.success) {
             DIAGNOSTICS.recordRejectedOccupied();

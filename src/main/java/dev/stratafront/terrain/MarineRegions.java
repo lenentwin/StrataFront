@@ -13,7 +13,7 @@ final class MarineRegions {
         double scale = settings.effectiveScale();
         double sx = x / scale + 6500.0;
         double sz = z / scale + 10400.0;
-        if (inland < -0.2 && settings.option(WorldOption.OCEAN_RELIEF) > 0.35) {
+        if (inland < -0.14 && settings.option(WorldOption.OCEAN_RELIEF) > 0.05) {
             OceanAtolls.Reef r = OceanAtolls.reef(seed, (int)Math.floor(sx / 2560.0), (int)Math.floor(sz / 2560.0));
             if (r != null) {
                 double dx = sx - r.x();
@@ -37,12 +37,17 @@ final class MarineRegions {
         int rz = Math.floorDiv(cellZ, 2);
         double coast = Math.clamp(settings.option(WorldOption.COAST_ROUGHNESS), 0.0, 2.5);
         double warp = Math.min(settings.natural().boundaryWarp(), 4.0);
+        double coverage = Math.clamp(settings.option(WorldOption.PROFILE_LAND_COVERAGE), 0.65, 1.35);
+        double spacing = Math.clamp(settings.option(WorldOption.LAND_SPACING), 0.75, 1.25);
         long coastBits = Double.doubleToLongBits(coast);
         long warpBits = Double.doubleToLongBits(warp);
+        long covBits = Double.doubleToLongBits(coverage);
+        long spBits = Double.doubleToLongBits(spacing);
         MarineRegions.Province p = LOCAL.get();
-        if (p == null || p.seed != seed || p.x != rx || p.z != rz || p.coast != coastBits || p.warp != warpBits) {
-            IslandProfiles g = new IslandProfiles(seed, 10, rx * 2, rz * 2, coast, warp);
-            p = new MarineRegions.Province(seed, rx, rz, coastBits, warpBits, List.copyOf(g.lagoons()));
+        if (p == null || p.seed != seed || p.x != rx || p.z != rz || p.coast != coastBits || p.warp != warpBits
+            || p.coverage != covBits || p.spacing != spBits) {
+            IslandProfiles g = new IslandProfiles(seed, 10, rx * 2, rz * 2, coast, warp, coverage, spacing);
+            p = new MarineRegions.Province(seed, rx, rz, coastBits, warpBits, covBits, spBits, List.copyOf(g.lagoons()));
             LOCAL.set(p);
         }
 
@@ -66,6 +71,6 @@ final class MarineRegions {
         }
     }
 
-    private record Province(long seed, int x, int z, long coast, long warp, List<IslandProfiles.Lagoon> lagoons) {
+    private record Province(long seed, int x, int z, long coast, long warp, long coverage, long spacing, List<IslandProfiles.Lagoon> lagoons) {
     }
 }

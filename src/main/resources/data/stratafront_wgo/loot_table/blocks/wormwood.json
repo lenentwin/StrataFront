@@ -2,14 +2,21 @@
   "type": "minecraft:block",
   "pools": [
     {
-      "rolls": 1,
+      "condition": {
+        "type": "minecraft:any_of",
+        "terms": [
+          "minecraft:tool/can_shear",
+          "minecraft:tool/can_silk_touch"
+        ]
+      },
       "entries": [
         {
           "type": "minecraft:item",
-          "name": "stratafront_wgo:wormwood",
-          "condition": "minecraft:tool/can_shear"
+          "name": "stratafront_wgo:wormwood"
         }
-      ]
+      ],
+      "rolls": 1
     }
-  ]
+  ],
+  "random_sequence": "stratafront_wgo:blocks/wormwood"
 }

@@ -94,7 +94,8 @@ public final class OceanAtolls {
                             double d2 = dx * dx + dz * dz;
                             if (!(d2 > limit) && !(terrain.inlandAt(cx, cz) > -0.2)) {
                                 TerrainEngine.Column lagoon = terrain.sample(cx, cz);
-                                if (lagoon.seaWater() && lagoon.height() <= 53) {
+                                if (lagoon.seaWater() && lagoon.height() <= 53
+                                    && (!terrain.settings().oceanReworkEnabled() || lagoon.temperature() > 0.05)) {
                                     int shallow = 0;
                                     int highest = Integer.MIN_VALUE;
 
@@ -116,7 +117,8 @@ public final class OceanAtolls {
                                         }
                                     }
 
-                                    if (shallow >= 10) {
+                                    int requiredRim = terrain.settings().oceanReworkEnabled() ? 8 : 10;
+                                    if (shallow >= requiredRim) {
                                         best = new OceanAtolls.Hit(cx, cz, lagoon.height(), highest);
                                         limit = d2;
                                     }
@@ -141,6 +143,8 @@ public final class OceanAtolls {
         TerrainSettings s = terrain.settings();
         double warp = Math.min(s.natural().boundaryWarp(), 4.0);
         double coast = TerrainNoise.clamp(s.option(WorldOption.COAST_ROUGHNESS), 0.0, 2.5);
+        double coverage = TerrainNoise.clamp(s.option(WorldOption.PROFILE_LAND_COVERAGE), 0.65, 1.35);
+        double spacing = TerrainNoise.clamp(s.option(WorldOption.LAND_SPACING), 0.75, 1.25);
 
         for (int ring = 0; (ring - 1.0) * span * scale <= Math.sqrt(limit); ring++) {
             for (int j = rz - ring; j <= rz + ring; j++) {
@@ -151,7 +155,7 @@ public final class OceanAtolls {
                         return Optional.empty();
                     }
 
-                    IslandProfiles province = new IslandProfiles(seed, 10, i * side, j * side, coast, warp);
+                    IslandProfiles province = new IslandProfiles(seed, 10, i * side, j * side, coast, warp, coverage, spacing);
 
                     for (IslandProfiles.Lagoon desc : province.lagoons()) {
                         long px = Math.round((desc.x() - 6500.0) * scale);

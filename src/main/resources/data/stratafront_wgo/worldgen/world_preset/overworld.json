@@ -56,7 +56,11 @@
               "local_boulders": 1,
               "springs_enabled": 1,
               "gullies_enabled": 1,
-              "dry_streams_enabled": 1
+              "dry_streams_enabled": 1,
+              "water_wind_traces": 1,
+              "regional_identity": 1,
+              "river_rework": 1,
+              "ocean_rework": 1
             }
           }
         }

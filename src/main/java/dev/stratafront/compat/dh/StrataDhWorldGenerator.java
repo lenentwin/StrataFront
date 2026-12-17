@@ -14,6 +14,7 @@ import com.seibel.distanthorizons.api.objects.data.DhApiTerrainDataPoint;
 import com.seibel.distanthorizons.api.objects.data.IDhApiFullDataSource;
 import dev.stratafront.Stratafront;
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.world.StrataSurfaceProvider;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -64,10 +65,15 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
     private static final BlockState DEEPSLATE = Blocks.DEEPSLATE.defaultBlockState();
     private static final BlockState STONE = Blocks.STONE.defaultBlockState();
     private static final BlockState ICE = Blocks.ICE.defaultBlockState();
+    private static final boolean PROXY_FEATURES_ENABLED =
+        !"false".equalsIgnoreCase(System.getProperty("stratafront.dh.proxyFeatures", "true"));
+    private static final ThreadLocal<StrataSurfaceProvider.SurfaceSample[]> SAMPLE_POOL =
+        ThreadLocal.withInitial(() -> new StrataSurfaceProvider.SurfaceSample[64 * 64]);
 
     private final IDhApiLevelWrapper levelWrapper;
     private final StrataSurfaceProvider provider;
     private final StrataDhDiagnostics diagnostics;
+    private final StrataDhSurfaceDecorator decorator;
     private final int levelMinY;
     private final int levelHeight;
     private final Map<BiomeKind, Holder<Biome>> biomeHolders;
@@ -80,6 +86,7 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
     public StrataDhWorldGenerator(
         IDhApiLevelWrapper levelWrapper,
         ServerLevel serverLevel,
+        TerrainEngine terrain,
         StrataSurfaceProvider provider,
         StrataDhDiagnostics diagnostics
     ) {
@@ -107,6 +114,9 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
             biomeRegistry.get(ResourceKey.create(Registries.BIOME, Identifier.withDefaultNamespace("plains")))
                 .orElseThrow()
         );
+        this.decorator = (PROXY_FEATURES_ENABLED && terrain != null)
+            ? new StrataDhSurfaceDecorator(serverLevel, terrain, this.biomeHolders, this.fallbackBiomeHolder)
+            : null;
     }
 
     public static boolean isHeightSupported(int height) {
@@ -190,33 +200,89 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
                 IDhApiBlockStateWrapper deepslateWrapper = wrapBlock(DEEPSLATE);
                 IDhApiBlockStateWrapper stoneWrapper = wrapBlock(STONE);
                 IDhApiBlockStateWrapper iceWrapper = wrapBlock(ICE);
-                List<DhApiTerrainDataPoint> column = new ArrayList<>(8);
+                List<DhApiTerrainDataPoint> column = new ArrayList<>(12);
+                int totalCols = width * width;
+                StrataSurfaceProvider.SurfaceSample[] samples = SAMPLE_POOL.get();
+                if (samples.length < totalCols) {
+                    samples = new StrataSurfaceProvider.SurfaceSample[totalCols];
+                    SAMPLE_POOL.set(samples);
+                }
+                final StrataSurfaceProvider.SurfaceSample[] tileSamples = samples;
 
                 boolean completed = provider.sampleTile(
                     originBlockX, originBlockZ, width, width, stepBlocks,
                     (lx, lz, bx, bz, sample) -> {
-                        if (closed.get() || Thread.currentThread().isInterrupted()) {
-                            return;
-                        }
-                        IDhApiBiomeWrapper biomeWrapper = wrapBiome(sample.biome());
-                        buildRelativeColumn(
-                            sample, levelMinY, levelHeight,
-                            biomeWrapper, airWrapper, bedrockWrapper, deepslateWrapper, stoneWrapper, iceWrapper,
-                            wrapBlock(sample.surfaceBlock()),
-                            wrapBlock(sample.subsurfaceBlock()),
-                            sample.hasLiquid() ? wrapBlock(sample.liquidBlock()) : airWrapper,
-                            sample.hasLiquid() && sample.liquidBlock().is(Blocks.LAVA) ? 15 : 0,
-                            column
-                        );
-                        pooledFullDataSource.setApiDataPointColumn(lx, lz, targetStep, column);
+                        tileSamples[lz * width + lx] = sample;
                     }
                 );
 
-                if (!completed || closed.get() || provider.isClosed()) {
+                if (!completed || closed.get() || provider.isClosed() || Thread.currentThread().isInterrupted()) {
                     diagnostics.recordTileCancelled();
                     return;
                 }
-                diagnostics.addSurfaceQueries((long) width * width);
+
+                StrataDhSurfaceDecorator.TileOverlay overlay = null;
+                if (this.decorator != null && dataDetailLevel <= 5) {
+                    overlay = this.decorator.decorateTile(
+                        originBlockX, originBlockZ, width, stepBlocks, dataDetailLevel, tileSamples
+                    );
+                    if (closed.get() || provider.isClosed() || Thread.currentThread().isInterrupted()) {
+                        diagnostics.recordTileCancelled();
+                        return;
+                    }
+                }
+
+                for (int lz = 0; lz < width; lz++) {
+                    if (closed.get() || Thread.currentThread().isInterrupted()) {
+                        diagnostics.recordTileCancelled();
+                        return;
+                    }
+                    int row = lz * width;
+                    for (int lx = 0; lx < width; lx++) {
+                        int idx = row + lx;
+                        StrataSurfaceProvider.SurfaceSample sample = tileSamples[idx];
+                        if (sample == null) {
+                            continue;
+                        }
+                        IDhApiBiomeWrapper biomeWrapper = wrapBiome(sample.biome());
+                        boolean hasLow = overlay != null && overlay.hasLower(idx);
+                        boolean hasHigh = overlay != null && overlay.hasUpper(idx);
+                        if (hasLow || hasHigh) {
+                            buildRelativeColumnWithOverlay(
+                                sample, levelMinY, levelHeight,
+                                biomeWrapper, airWrapper, bedrockWrapper, deepslateWrapper, stoneWrapper, iceWrapper,
+                                wrapBlock(sample.surfaceBlock()),
+                                wrapBlock(sample.subsurfaceBlock()),
+                                sample.hasLiquid() ? wrapBlock(sample.liquidBlock()) : airWrapper,
+                                sample.hasLiquid() && sample.liquidBlock().is(Blocks.LAVA) ? 15 : 0,
+                                hasLow ? overlay.lowerBot[idx] : Integer.MIN_VALUE,
+                                hasLow ? overlay.lowerTop[idx] : Integer.MIN_VALUE,
+                                hasLow ? wrapBlock(overlay.lowerBlock[idx]) : null,
+                                hasHigh ? overlay.upperBot[idx] : Integer.MIN_VALUE,
+                                hasHigh ? overlay.upperTop[idx] : Integer.MIN_VALUE,
+                                hasHigh ? wrapBlock(overlay.upperBlock[idx]) : null,
+                                column
+                            );
+                        } else {
+                            buildRelativeColumn(
+                                sample, levelMinY, levelHeight,
+                                biomeWrapper, airWrapper, bedrockWrapper, deepslateWrapper, stoneWrapper, iceWrapper,
+                                wrapBlock(sample.surfaceBlock()),
+                                wrapBlock(sample.subsurfaceBlock()),
+                                sample.hasLiquid() ? wrapBlock(sample.liquidBlock()) : airWrapper,
+                                sample.hasLiquid() && sample.liquidBlock().is(Blocks.LAVA) ? 15 : 0,
+                                column
+                            );
+                        }
+                        pooledFullDataSource.setApiDataPointColumn(lx, lz, targetStep, column);
+                    }
+                }
+
+                diagnostics.addSurfaceQueries(totalCols);
+                if (overlay != null) {
+                    diagnostics.addTreesPlaced(overlay.treesPlaced);
+                    diagnostics.addStructuresPlaced(overlay.structuresPlaced);
+                }
                 resultConsumer.accept(pooledFullDataSource);
                 diagnostics.recordTileFilled(System.nanoTime() - startNs);
             } catch (Throwable t) {
@@ -343,6 +409,153 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
         if (cursor < levelHeight) {
             out.add(DhApiTerrainDataPoint.create((byte) 0, 0, 15, cursor, levelHeight, air, biome));
         }
+    }
+
+    /**
+     * Variant of {@link #buildRelativeColumn} that splices up to two proxy feature spans (e.g. a tree
+     * trunk + canopy, a building wall + roof, or a submerged ocean monument tier) into the column while
+     * strictly maintaining gap-free, non-overlapping spans of height {@code <= MAX_DH_SINGLE_SPAN}.
+     */
+    static void buildRelativeColumnWithOverlay(
+        StrataSurfaceProvider.SurfaceSample sample,
+        int minY,
+        int levelHeight,
+        IDhApiBiomeWrapper biome,
+        IDhApiBlockStateWrapper air,
+        IDhApiBlockStateWrapper bedrock,
+        IDhApiBlockStateWrapper deepslate,
+        IDhApiBlockStateWrapper stone,
+        IDhApiBlockStateWrapper ice,
+        IDhApiBlockStateWrapper surface,
+        IDhApiBlockStateWrapper subsurface,
+        IDhApiBlockStateWrapper liquid,
+        int liquidBlockLight,
+        int lowerWorldBot,
+        int lowerWorldTop,
+        IDhApiBlockStateWrapper lowerBlock,
+        int upperWorldBot,
+        int upperWorldTop,
+        IDhApiBlockStateWrapper upperBlock,
+        List<DhApiTerrainDataPoint> out
+    ) {
+        buildRelativeColumn(
+            sample, minY, levelHeight,
+            biome, air, bedrock, deepslate, stone, ice, surface, subsurface, liquid, liquidBlockLight,
+            out
+        );
+        int relSolidTop = Math.clamp((sample.topSolidY() - minY) + 1, 1, levelHeight);
+        int relLiquidTop = sample.hasLiquid()
+            ? Math.clamp((sample.liquidTopY() - minY) + 1, relSolidTop, levelHeight)
+            : relSolidTop;
+
+        // Convert world-Y spans into clamped relative-Y [bot, top) within [relSolidTop, levelHeight].
+        int lBot = lowerBlock != null ? Math.clamp(lowerWorldBot - minY, relSolidTop, levelHeight) : 0;
+        int lTop = lowerBlock != null ? Math.clamp(lowerWorldTop - minY, lBot, levelHeight) : 0;
+        int uBot = upperBlock != null ? Math.clamp(upperWorldBot - minY, relSolidTop, levelHeight) : 0;
+        int uTop = upperBlock != null ? Math.clamp(upperWorldTop - minY, uBot, levelHeight) : 0;
+        boolean hasL = lowerBlock != null && lTop > lBot;
+        boolean hasU = upperBlock != null && uTop > uBot;
+        if (!hasL && !hasU) {
+            return;
+        }
+        // Ensure upper starts at or above lower if both exist (upper/roof takes precedence on overlap).
+        if (hasL && hasU && uBot < lTop) {
+            lTop = Math.min(lTop, uBot);
+            hasL = lTop > lBot;
+        }
+
+        // Strip trailing air span (and liquid/ice spans if an overlay enters the liquid column, e.g. monument).
+        boolean touchesLiquid = (hasL && lBot < relLiquidTop) || (hasU && uBot < relLiquidTop);
+        int trimTo = touchesLiquid ? relSolidTop : relLiquidTop;
+        while (!out.isEmpty() && out.getLast().bottomYBlockPos >= trimTo) {
+            out.removeLast();
+        }
+        int cursor = out.isEmpty() ? 0 : out.getLast().topYBlockPos;
+
+        if (hasL) {
+            cursor = fillGapWithLiquidOrAir(out, cursor, lBot, relLiquidTop, sample.frozenLiquidCap(), liquidBlockLight, liquid, ice, air, biome);
+            if (lTop > cursor) {
+                int sky = lTop <= relLiquidTop ? Math.max(0, 15 - (relLiquidTop - lTop)) : 12;
+                appendMergedOrNew(out, cursor, lTop, 0, sky, lowerBlock, biome);
+                cursor = lTop;
+            }
+        }
+        if (hasU) {
+            cursor = fillGapWithLiquidOrAir(out, cursor, uBot, relLiquidTop, sample.frozenLiquidCap(), liquidBlockLight, liquid, ice, air, biome);
+            if (uTop > cursor) {
+                int sky = uTop <= relLiquidTop ? Math.max(0, 15 - (relLiquidTop - uTop)) : 15;
+                appendMergedOrNew(out, cursor, uTop, 0, sky, upperBlock, biome);
+                cursor = uTop;
+            }
+        }
+        if (cursor < relLiquidTop) {
+            cursor = fillGapWithLiquidOrAir(out, cursor, relLiquidTop, relLiquidTop, sample.frozenLiquidCap(), liquidBlockLight, liquid, ice, air, biome);
+        }
+        if (cursor < levelHeight) {
+            appendCappedSpan(out, cursor, levelHeight, 0, 15, air, stone, biome);
+        }
+    }
+
+    private static int fillGapWithLiquidOrAir(
+        List<DhApiTerrainDataPoint> out,
+        int cursor,
+        int target,
+        int relLiquidTop,
+        boolean frozenCap,
+        int liquidBlockLight,
+        IDhApiBlockStateWrapper liquid,
+        IDhApiBlockStateWrapper ice,
+        IDhApiBlockStateWrapper air,
+        IDhApiBiomeWrapper biome
+    ) {
+        if (target <= cursor) {
+            return cursor;
+        }
+        int liqEnd = Math.min(target, relLiquidTop);
+        if (liqEnd > cursor) {
+            if (frozenCap && liquidBlockLight == 0 && liqEnd == relLiquidTop) {
+                if (liqEnd - cursor >= 2) {
+                    appendCappedSpan(out, cursor, liqEnd - 1, 0, 14, liquid, ice, biome);
+                    appendMergedOrNew(out, liqEnd - 1, liqEnd, 0, 15, ice, biome);
+                } else {
+                    appendMergedOrNew(out, cursor, liqEnd, 0, 15, ice, biome);
+                }
+            } else {
+                appendCappedSpan(out, cursor, liqEnd, liquidBlockLight, 15, liquid, ice, biome);
+            }
+            cursor = liqEnd;
+        }
+        if (target > cursor) {
+            appendCappedSpan(out, cursor, target, 0, 13, air, ice, biome);
+            cursor = target;
+        }
+        return cursor;
+    }
+
+    private static void appendMergedOrNew(
+        List<DhApiTerrainDataPoint> out,
+        int from,
+        int to,
+        int blockLight,
+        int skyLight,
+        IDhApiBlockStateWrapper block,
+        IDhApiBiomeWrapper biome
+    ) {
+        if (to <= from) {
+            return;
+        }
+        if (!out.isEmpty()) {
+            DhApiTerrainDataPoint prev = out.getLast();
+            if (prev.blockStateWrapper == block
+                && prev.topYBlockPos == from
+                && (to - prev.bottomYBlockPos) <= MAX_DH_SINGLE_SPAN) {
+                out.set(out.size() - 1, DhApiTerrainDataPoint.create(
+                    (byte) 0, Math.max(prev.blockLightLevel, blockLight), skyLight, prev.bottomYBlockPos, to, block, biome
+                ));
+                return;
+            }
+        }
+        out.add(DhApiTerrainDataPoint.create((byte) 0, blockLight, skyLight, from, to, block, biome));
     }
 
     /**

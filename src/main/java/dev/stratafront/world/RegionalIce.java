@@ -112,16 +112,24 @@ public final class RegionalIce {
                     int x = x0 + dx;
                     int z = z0 + dz;
                     TerrainEngine.Column c = terrain.sample(x, z);
-                    if (freshwater && c.lake() && c.temperature() < -0.67 || polar && c.biome() == BiomeKind.FROZEN_OCEAN && c.temperature() < -0.77) {
+                    boolean coldLake = freshwater && c.lake() && c.temperature() < -0.67;
+                    boolean polarSea = polar && c.biome() == BiomeKind.FROZEN_OCEAN && polarOpen(c, 21);
+                    if (coldLake || polarSea) {
                         int y = c.waterLevel();
                         if (y > c.height() && y > chunk.getMinY() && y + 1 < chunk.getMaxY()) {
                             BlockState base = chunk.getBlockState(pos.set(x, y, z));
-                            if (base.is(Blocks.WATER)
-                                && base.getFluidState().isSource()
-                                && chunk.getBlockState(pos.set(x, y + 1, z)).isAir()
-                                && !RegionalGroundCover.protectedBy(protectedStructures, x, y, z)
-                                && kind(terrain, seed, x, z, c) != RegionalIce.Kind.NONE) {
-                                chunk.setBlockState(pos.set(x, y, z), Blocks.ICE.defaultBlockState());
+                            if (chunk.getBlockState(pos.set(x, y + 1, z)).isAir()
+                                && !RegionalGroundCover.protectedBy(protectedStructures, x, y, z)) {
+                                RegionalIce.Kind iceKind = kind(terrain, seed, x, z, c);
+                                if (iceKind != RegionalIce.Kind.NONE) {
+                                    if (base.is(Blocks.WATER) && base.getFluidState().isSource()) {
+                                        chunk.setBlockState(pos.set(x, y, z), Blocks.ICE.defaultBlockState());
+                                    }
+                                } else if (polarSea && base.is(Blocks.ICE)) {
+                                    // Clear solid vanilla freeze_top_layer ice between deep open-sea floes so
+                                    // actual chunks show distinct polar floes and match DH/Voxy LOD prediction.
+                                    chunk.setBlockState(pos.set(x, y, z), Blocks.WATER.defaultBlockState());
+                                }
                             }
                         }
                     }

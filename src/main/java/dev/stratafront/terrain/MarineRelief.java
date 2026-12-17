@@ -187,9 +187,7 @@ public final class MarineRelief {
             }
 
             d = rescaleDepth(MarineShelf.depth(seed, sx, sz, d, relief), new MarineRelief.Config(settings));
-            if (c.waterLevel() - c.height() < 7 && d > 45.0) {
-                return MarineRelief.Form.SHOAL;
-            } else if (relief <= 0.001) {
+            if (relief <= 0.001) {
                 return d < 11.0
                     ? MarineRelief.Form.SHOAL
                     : (
@@ -198,7 +196,15 @@ public final class MarineRelief {
                             : (d < 78.0 ? MarineRelief.Form.SLOPE : (d < 102.0 ? MarineRelief.Form.APRON : MarineRelief.Form.ABYSS))
                     );
             } else {
-                return sample(seed, sx, sz, inland, 63.0 - d, relief, new MarineRelief.Config(settings)).form;
+                MarineRelief.Form sampled = sample(seed, sx, sz, inland, 63.0 - d, relief, new MarineRelief.Config(settings)).form;
+                if (c.waterLevel() - c.height() < 7 && d > 45.0
+                    && sampled != MarineRelief.Form.SEAMOUNT
+                    && sampled != MarineRelief.Form.GUYOT
+                    && sampled != MarineRelief.Form.SPIRE
+                    && sampled != MarineRelief.Form.VOLCANO) {
+                    return MarineRelief.Form.SHOAL;
+                }
+                return sampled;
             }
         } else {
             return MarineRelief.Form.OUTSIDE;

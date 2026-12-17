@@ -97,11 +97,14 @@ final class ExplorationSpawnAndMeadowTest {
 
     @Test
     void waterWindTracesOffMatchesLegacyOriginBitExact() throws Exception {
-        TerrainSettings defaultOff = overworldSettings();
-        TerrainSettings explicitOff = defaultOff.withExplicitToggle(WorldOption.WATER_WIND_TRACES, false);
+        TerrainSettings presetOn = overworldSettings();
+        assertTrue(presetOn.waterWindTracesEnabled());
+        TerrainSettings defaultOff = presetOn.withOption(WorldOption.WATER_WIND_TRACES, 0);
+        TerrainSettings explicitOff = presetOn.withExplicitToggle(WorldOption.WATER_WIND_TRACES, false);
         TerrainSettings enabled = defaultOff.withOption(WorldOption.WATER_WIND_TRACES, 1);
         TerrainSettings customManual = enabled.withOption(WorldOption.SPAWN_CUSTOM, 1);
 
+        assertFalse(TerrainSettings.defaults().waterWindTracesEnabled());
         assertFalse(defaultOff.waterWindTracesEnabled());
         assertFalse(explicitOff.waterWindTracesEnabled());
         assertFalse(ExplorationSpawnRanker.shouldRank(defaultOff),

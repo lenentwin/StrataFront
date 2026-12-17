@@ -31,6 +31,10 @@ public final class RiverMorphology {
         this.barCenter = 0.48 + 0.13 * TerrainNoise.signed(TerrainNoise.mix(this.seed + 79L));
         this.barLength = 0.22 + 0.042 * TerrainNoise.signed(TerrainNoise.mix(this.seed + 81L));
         double scale = settings.effectiveScale();
+        boolean climateInWorld = settings.regionalIdentityEnabled() && scale != 2.0;
+        double boundaryWarp = Math.min(settings.natural().boundaryWarp(), 4.0);
+        double humidityScale = Math.clamp(settings.option(WorldOption.HUMIDITY_NOISE_SCALE), 0.02, 100.0);
+        double regionalVar = settings.regionalIdentityEnabled() ? Math.clamp(settings.option(WorldOption.REGIONAL_CLIMATE_VARIATION), 0.0, 2.0) : 0.0;
         double[] w = new double[TYPES.length];
 
         for (int i = 0; i < 7; i++) {
@@ -51,8 +55,21 @@ public final class RiverMorphology {
             double raw = island.height(wx, wz);
             double banks = (island.height(wx + nx * halfIsland, wz + nz * halfIsland) + island.height(wx - nx * halfIsland, wz - nz * halfIsland)) * 0.5;
             double hard = island.resistance(wx, (int)head, wz, scale);
-            double humid = settings.humidity() + 0.86 * TerrainNoise.noise(island.worldSeed + 505L, wx, wz, 5600.0);
-            double landscape = TerrainNoise.simplex(island.worldSeed + 85131L, wx, wz, 5400.0);
+            double worldBlockX = (wx - 6500.0) * scale;
+            double worldBlockZ = (wz - 10400.0) * scale;
+            double regX = climateInWorld ? worldBlockX * 0.5 + 6500.0 : wx;
+            double regZ = climateInWorld ? worldBlockZ * 0.5 + 10400.0 : wz;
+            double climX = regX + boundaryWarp * (230.0 * TerrainNoise.simplex(island.worldSeed + 513L, regX, regZ, 2600.0)
+                + 62.0 * TerrainNoise.simplex(island.worldSeed + 514L, regX, regZ, 1090.0));
+            double climZ = regZ + boundaryWarp * (196.0 * TerrainNoise.simplex(island.worldSeed + 515L, regX, regZ, 2260.0)
+                + 56.0 * TerrainNoise.simplex(island.worldSeed + 516L, regX, regZ, 970.0));
+            double humid = TerrainNoise.clamp(
+                settings.humidity()
+                    + 0.91 * TerrainNoise.noise(island.worldSeed + 505L, climX, climZ, 5600.0 * humidityScale)
+                    + 0.21 * regionalVar * TerrainNoise.noise(island.worldSeed + 506L, climX, climZ, 1920.0 * humidityScale),
+                -1.5, 1.5
+            );
+            double landscape = TerrainNoise.simplex(island.worldSeed + 85131L, regX, regZ, 5400.0);
             double relief = Math.max(0.0, banks - head);
             double strong = TerrainNoise.smoother(0.017, 0.08, grade);
             double plain = 1.0 - TerrainNoise.smoother(0.012, 0.036, grade);
@@ -161,18 +178,37 @@ public final class RiverMorphology {
 
                     double margin = TerrainNoise.smoother(0.54, 0.87, b) * (1.0 - TerrainNoise.smoother(0.98, 1.1, b));
                     double lobe = TerrainNoise.smoother(-0.28, 0.65, 0.64 * grain + 0.36 * independent + 0.48 * bend);
-                    if (this.widthVariation > 0.0 && raw >= h0 + 1.0 && b > 0.54 && margin > 0.0) {
-                        double retreat = TerrainNoise.clamp(envelope * widthGate * this.widthVariation * strength * margin * lobe * 1.95, 0.0, 0.98);
+                    if (this.widthVariation > 0.0 && raw > h0 + 0.25 && b > 0.54 && margin > 0.0) {
+                        double rawGate = TerrainNoise.smoother(h0 + 0.25, h0 + 2.5, raw);
+                        double shallowGate = 1.0 - TerrainNoise.smoother(2.3, 4.9, h0 - old);
+                        double retreat = TerrainNoise.clamp(
+                            envelope * widthGate * rawGate * shallowGate * this.widthVariation * strength * margin * lobe * 1.95, 0.0, 0.98
+                        );
                         target = TerrainNoise.lerp(target, Math.max(target, h0 + 1.05), retreat);
                     }
 
                     double eligible = at(this.braid, u);
                     double odds = this.braidFrequency * 0.79 * eligible;
                     boolean chance = TerrainNoise.unit(TerrainNoise.mix(this.seed + 131L)) < odds;
-                    if (chance && halfWidth >= 13.0 && raw >= h0 + 1.1 && old < h0 - 1.55 && old >= h0 - 3.85 && signedDistance * this.barSign > 0.0) {
-                        double along = 1.0 - TerrainNoise.smoother(0.08, this.barLength, Math.abs(u - this.barCenter));
-                        double across = 1.0 - TerrainNoise.smoother(0.062, 0.194, Math.abs(signedDistance * this.barSign - 0.57));
-                        double bar = along * across * TerrainNoise.smoother(0.18, 0.61, eligible);
+                    double depthBelowHead = h0 - old;
+                    if (chance && halfWidth >= 13.0 && raw > h0 + 0.35 && depthBelowHead > 0.95 && depthBelowHead < 4.75) {
+                        double rawGate = TerrainNoise.smoother(h0 + 0.35, h0 + 2.1, raw);
+                        double depthGate = TerrainNoise.smoother(0.95, 1.95, depthBelowHead)
+                            * (1.0 - TerrainNoise.smoother(3.15, 4.75, depthBelowHead));
+                        double bar = 0.0;
+                        if (signedDistance * this.barSign > 0.0) {
+                            double along = 1.0 - TerrainNoise.smoother(0.08, this.barLength, Math.abs(u - this.barCenter));
+                            double across = 1.0 - TerrainNoise.smoother(0.055, 0.24, Math.abs(signedDistance * this.barSign - 0.57));
+                            bar = Math.max(bar, along * across * TerrainNoise.smoother(0.18, 0.61, eligible));
+                        } else if (halfWidth >= 20.0) {
+                            // Wide braided reaches can form a staggered secondary bar on the opposite half,
+                            // keeping the central deep boat thread (b < 0.32) clear.
+                            double secondCenter = this.barCenter < 0.5 ? this.barCenter + 0.26 : this.barCenter - 0.26;
+                            double along2 = 1.0 - TerrainNoise.smoother(0.07, this.barLength * 0.82, Math.abs(u - secondCenter));
+                            double across2 = 1.0 - TerrainNoise.smoother(0.055, 0.22, Math.abs(Math.abs(signedDistance) - 0.61));
+                            bar = Math.max(bar, along2 * across2 * TerrainNoise.smoother(0.28, 0.68, eligible));
+                        }
+                        bar *= rawGate * depthGate;
                         if (bar > 0.0) {
                             target = TerrainNoise.lerp(target, Math.max(target, h0 + 1.45), bar);
                         }

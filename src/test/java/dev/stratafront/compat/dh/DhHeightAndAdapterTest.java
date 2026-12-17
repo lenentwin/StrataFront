@@ -149,6 +149,96 @@ class DhHeightAndAdapterTest {
     }
 
     @Test
+    void overlayColumnsRemainContiguousAndDhEncodableAcrossTreesHousesAndMonuments() throws Exception {
+        int minY = -64;
+        int height = 4096;
+        IDhApiBiomeWrapper biome = fakeBiome("forest");
+        IDhApiBlockStateWrapper air = fakeBlock("air");
+        IDhApiBlockStateWrapper bedrock = fakeBlock("bedrock");
+        IDhApiBlockStateWrapper deepslate = fakeBlock("deepslate");
+        IDhApiBlockStateWrapper stone = fakeBlock("stone");
+        IDhApiBlockStateWrapper ice = fakeBlock("ice");
+        IDhApiBlockStateWrapper grass = fakeBlock("grass_block");
+        IDhApiBlockStateWrapper dirt = fakeBlock("dirt");
+        IDhApiBlockStateWrapper water = fakeBlock("water");
+        IDhApiBlockStateWrapper log = fakeBlock("oak_log");
+        IDhApiBlockStateWrapper leaves = fakeBlock("oak_leaves");
+        IDhApiBlockStateWrapper prismarine = fakeBlock("prismarine");
+
+        List<DhApiTerrainDataPoint> col = new ArrayList<>();
+        StrataSurfaceProvider.SurfaceSample land = new StrataSurfaceProvider.SurfaceSample(
+            100, 100, false, 101,
+            Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.DIRT.defaultBlockState(), 3,
+            Blocks.AIR.defaultBlockState(), false, BiomeKind.FOREST, 0.1
+        );
+        // 1. Tree trunk + overlapping canopy
+        StrataDhWorldGenerator.buildRelativeColumnWithOverlay(
+            land, minY, height, biome, air, bedrock, deepslate, stone, ice, grass, dirt, water, 0,
+            101, 108, log, 106, 114, leaves, col
+        );
+        verifyContiguousAndDhEncodable(col, height);
+        assertTrue(col.stream().anyMatch(dp -> dp.blockStateWrapper == log && dp.topYBlockPos > dp.bottomYBlockPos));
+        assertTrue(col.stream().anyMatch(dp -> dp.blockStateWrapper == leaves && dp.topYBlockPos > dp.bottomYBlockPos));
+
+        // 2. Floating canopy edge (air gap between grass and leaves)
+        StrataDhWorldGenerator.buildRelativeColumnWithOverlay(
+            land, minY, height, biome, air, bedrock, deepslate, stone, ice, grass, dirt, water, 0,
+            Integer.MIN_VALUE, Integer.MIN_VALUE, null, 107, 112, leaves, col
+        );
+        verifyContiguousAndDhEncodable(col, height);
+        assertTrue(col.stream().anyMatch(dp -> dp.blockStateWrapper == leaves));
+
+        // 3. Building foundation extending below local solid top (must clamp to surface, never drop below)
+        StrataDhWorldGenerator.buildRelativeColumnWithOverlay(
+            land, minY, height, biome, air, bedrock, deepslate, stone, ice, grass, dirt, water, 0,
+            92, 106, stone, 106, 109, log, col
+        );
+        verifyContiguousAndDhEncodable(col, height);
+
+        // 4. Submerged ocean monument below frozen cap on Abyss 4K
+        StrataSurfaceProvider.SurfaceSample frozenOcean = new StrataSurfaceProvider.SurfaceSample(
+            10, 63, true, 64,
+            Blocks.GRAVEL.defaultBlockState(), Blocks.STONE.defaultBlockState(), 2,
+            Blocks.WATER.defaultBlockState(), true, BiomeKind.FROZEN_OCEAN, 0.05
+        );
+        StrataDhWorldGenerator.buildRelativeColumnWithOverlay(
+            frozenOcean, minY, height, biome, air, bedrock, deepslate, stone, ice, grass, dirt, water, 0,
+            Integer.MIN_VALUE, Integer.MIN_VALUE, null, 11, 29, prismarine, col
+        );
+        verifyContiguousAndDhEncodable(col, height);
+        assertTrue(col.stream().anyMatch(dp -> dp.blockStateWrapper == prismarine));
+        assertTrue(col.stream().anyMatch(dp -> dp.blockStateWrapper == ice));
+
+        // 5. Tree at extreme top of Abyss 4K (must clamp cleanly to levelHeight)
+        StrataSurfaceProvider.SurfaceSample peak = new StrataSurfaceProvider.SurfaceSample(
+            minY + 4092, minY + 4092, false, minY + 4093,
+            Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.DIRT.defaultBlockState(), 1,
+            Blocks.AIR.defaultBlockState(), false, BiomeKind.TAIGA, 0.1
+        );
+        StrataDhWorldGenerator.buildRelativeColumnWithOverlay(
+            peak, minY, height, biome, air, bedrock, deepslate, stone, ice, grass, dirt, water, 0,
+            minY + 4093, minY + 4105, log, minY + 4100, minY + 4115, leaves, col
+        );
+        verifyContiguousAndDhEncodable(col, height);
+    }
+
+    @Test
+    void lodForestSamplerProducesTreesInWoodlandsAndZeroInDeepOcean() {
+        TerrainEngine engine = new TerrainEngine(-7282931717569368816L, TerrainSettings.defaults(), TerrainEngine.DEFAULT_BOUNDS);
+        dev.stratafront.trees.ForestDecorator.LodForestSampler sampler =
+            dev.stratafront.trees.ForestDecorator.LodForestSampler.create(engine);
+        assertTrue(sampler.hasTrees());
+        int[] landTrees = {0};
+        sampler.sampleTileTrees(-256, -256, 256, 256, (x, z, gy, log, leaves, shape, h, r, bot) -> {
+            assertNotNull(log);
+            assertNotNull(leaves);
+            assertTrue(h >= 5 && r >= 2 && bot >= 2 && bot < h);
+            landTrees[0]++;
+        });
+        assertTrue(landTrees[0] > 0, "Expected LOD proxy trees around spawn land area, got 0");
+    }
+
+    @Test
     void generationStepSelectionRespectsPlanAndRealChunkPriority() {
         assertEquals(EDhApiWorldGenerationStep.SURFACE,
             StrataDhWorldGenerator.resolveGenerationStep(EDhApiGeneratorPlan.SURFACE_ONLY, (byte) 0));

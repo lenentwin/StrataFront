@@ -304,6 +304,7 @@ public final class StrataGenerator extends ChunkGenerator {
             TerrainEngine terrain = this.source.terrain(structureState.getLevelSeed());
             Registry<Structure> structureRegistry = registries.lookupOrThrow(Registries.STRUCTURE);
             List<Structure> rejected = null;
+            List<Map.Entry<Structure, StructureStart>> updated = null;
 
             for (Entry<Structure, StructureStart> entry : starts.entrySet()) {
                 Structure structure = entry.getKey();
@@ -313,7 +314,10 @@ public final class StrataGenerator extends ChunkGenerator {
                     if (sealMarine && existing.get(structure) != start && OceanStructureGeology.target(id, structure.terrainAdaptation())) {
                         StructureStart protectedStart = OceanStructureGeology.prepare(terrain, structureState, id, start, chunk.getMinY());
                         if (protectedStart != start) {
-                            structures.setStartForStructure(structure, protectedStart, chunk);
+                            if (updated == null) {
+                                updated = new ArrayList<>(2);
+                            }
+                            updated.add(Map.entry(structure, protectedStart));
                         }
                     } else if (sealMarine && existing.get(structure) != start && OceanStructureGeology.emptyMarineMine(terrain, id, start)) {
                         if (rejected == null) {
@@ -323,7 +327,18 @@ public final class StrataGenerator extends ChunkGenerator {
                         rejected.add(structure);
                     } else if (structure.step() == Decoration.SURFACE_STRUCTURES) {
                         if (StructurePlacementRules.isVanillaOceanMonument(id)) {
-                            groundOceanMonument(terrain, start);
+                            StructureStart grounded = groundOceanMonument(terrain, start);
+                            if (grounded == null) {
+                                if (rejected == null) {
+                                    rejected = new ArrayList<>(2);
+                                }
+                                rejected.add(structure);
+                            } else if (grounded != start) {
+                                if (updated == null) {
+                                    updated = new ArrayList<>(2);
+                                }
+                                updated.add(Map.entry(structure, grounded));
+                            }
                         } else if (StructurePlacementRules.shouldFilterSurfaceTerrain(id)
                             && !StructurePlacementRules.isExemptSurfaceStructure(id)
                             && !fitsSurfaceTerrain(terrain, start, id)) {
@@ -334,6 +349,12 @@ public final class StrataGenerator extends ChunkGenerator {
                             rejected.add(structure);
                         }
                     }
+                }
+            }
+
+            if (updated != null) {
+                for (Map.Entry<Structure, StructureStart> u : updated) {
+                    structures.setStartForStructure(u.getKey(), u.getValue(), chunk);
                 }
             }
 
@@ -353,11 +374,11 @@ public final class StrataGenerator extends ChunkGenerator {
             || terrain.settings().riverReworkEnabled()
             || terrain.settings().oceanReworkEnabled();
         List<BoundingBox> portalHalos = protectPlants ? new ArrayList<>(1) : null;
-        List<BoundingBox> structureBoxes = collectStructureBoxes(level, chunk, structures, false, portalHalos);
+        List<BoundingBox> structureBoxes = collectStructureBoxes(level, chunk, structures, terrain, false, portalHalos);
         List<BoundingBox> plantBoxes = withPortalHalos(structureBoxes, portalHalos);
         ForestDecorator.place(chunk, terrain, seed, structureBoxes);
         boolean marine = terrain.settings().oceanReworkEnabled() && MarineDecorator.hasHabitat(chunk, terrain);
-        List<BoundingBox> wetBoxes = marine ? withPortalHalos(collectStructureBoxes(level, chunk, structures, true), portalHalos) : plantBoxes;
+        List<BoundingBox> wetBoxes = marine ? withPortalHalos(collectStructureBoxes(level, chunk, structures, terrain, true), portalHalos) : plantBoxes;
         if (marine) {
             MarineKarst.place(chunk, terrain, seed, wetBoxes);
             MarineDecorator.place(chunk, terrain, seed, wetBoxes);
@@ -369,7 +390,7 @@ public final class StrataGenerator extends ChunkGenerator {
         if (terrain.settings().regionalIdentityEnabled()
             && RegionalGlacialMelt.hasCandidate(terrain, seed, chunk.getPos().getMinBlockX(), chunk.getPos().getMinBlockZ())) {
             RegionalGlacialMelt.place(
-                chunk, terrain, seed, marine ? wetBoxes : withPortalHalos(collectStructureBoxes(level, chunk, structures, true), portalHalos)
+                chunk, terrain, seed, marine ? wetBoxes : withPortalHalos(collectStructureBoxes(level, chunk, structures, terrain, true), portalHalos)
             );
         }
 
@@ -466,42 +487,54 @@ public final class StrataGenerator extends ChunkGenerator {
         return null;
     }
 
-    private static void groundOceanMonument(TerrainEngine terrain, StructureStart start) {
+    private static StructureStart groundOceanMonument(TerrainEngine terrain, StructureStart start) {
         List<StructurePiece> pieces = start.getPieces();
-        if (!pieces.isEmpty()) {
-            BoundingBox box = pieces.get(0).getBoundingBox();
-            int cx = (box.minX() + box.maxX()) / 2;
-            int cz = (box.minZ() + box.maxZ()) / 2;
-            int[] xs = new int[]{box.minX() + 4, cx, box.maxX() - 4};
-            int[] zs = new int[]{box.minZ() + 4, cz, box.maxZ() - 4};
-            int sumH = 0;
-            int maxH = Integer.MIN_VALUE;
-            int samples = 0;
+        if (pieces.isEmpty()) {
+            return start;
+        }
+        BoundingBox box = pieces.get(0).getBoundingBox();
+        int cx = (box.minX() + box.maxX()) / 2;
+        int cz = (box.minZ() + box.maxZ()) / 2;
+        int[] xs = new int[]{box.minX() + 4, cx, box.maxX() - 4};
+        int[] zs = new int[]{box.minZ() + 4, cz, box.maxZ() - 4};
+        int sumH = 0;
+        int minH = Integer.MAX_VALUE;
+        int maxH = Integer.MIN_VALUE;
+        int samples = 0;
 
-            for (int pz : zs) {
-                for (int px : xs) {
-                    int h = terrain.sample(px, pz).height();
-                    sumH += h;
-                    if (h > maxH) {
-                        maxH = h;
-                    }
-
-                    samples++;
-                }
-            }
-
-            int avgFloor = sumH / Math.max(1, samples);
-            int desiredFloor = (avgFloor + maxH) / 2 + 1;
-            int minAllowed = terrain.bounds().minY() + 10;
-            int maxAllowed = 37;
-            int targetMinY = Math.clamp(desiredFloor, minAllowed, maxAllowed);
-            int dy = targetMinY - box.minY();
-            if (dy != 0) {
-                for (StructurePiece piece : pieces) {
-                    piece.move(0, dy, 0);
-                }
+        for (int pz : zs) {
+            for (int px : xs) {
+                TerrainEngine.Column c = terrain.sample(px, pz);
+                int h = c.height();
+                sumH += h;
+                if (h < minH) minH = h;
+                if (h > maxH) maxH = h;
+                samples++;
             }
         }
+
+        int avgFloor = sumH / Math.max(1, samples);
+        // Reject extreme trench/canyon walls where a monument would stand on >28m stilts or bury walls in cliffs.
+        if (terrain.settings().oceanReworkEnabled() && (maxH - minH > 28 || avgFloor > 42)) {
+            return null;
+        }
+        int desiredFloor = (avgFloor + maxH) / 2 + 1;
+        int minAllowed = terrain.bounds().minY() + 10;
+        int maxAllowed = 37;
+        int targetMinY = Math.clamp(desiredFloor, minAllowed, maxAllowed);
+        int dy = targetMinY - box.minY();
+        if (dy != 0) {
+            for (StructurePiece piece : pieces) {
+                piece.move(0, dy, 0);
+            }
+            return new StructureStart(
+                start.getStructure(),
+                start.getChunkPos(),
+                start.getReferences(),
+                new net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer(pieces)
+            );
+        }
+        return start;
     }
 
     static boolean fitsSurfaceTerrain(TerrainEngine terrain, StructureStart start, Identifier id) {
@@ -684,11 +717,17 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     private static List<BoundingBox> collectStructureBoxes(WorldGenLevel level, ChunkAccess chunk, StructureManager structures, boolean includeUnderground) {
-        return collectStructureBoxes(level, chunk, structures, includeUnderground, null);
+        return collectStructureBoxes(level, chunk, structures, null, includeUnderground, null);
     }
 
     private static List<BoundingBox> collectStructureBoxes(
-        WorldGenLevel level, ChunkAccess chunk, StructureManager structures, boolean includeUnderground, List<BoundingBox> portals
+        WorldGenLevel level, ChunkAccess chunk, StructureManager structures, TerrainEngine terrain, boolean includeUnderground
+    ) {
+        return collectStructureBoxes(level, chunk, structures, terrain, includeUnderground, null);
+    }
+
+    private static List<BoundingBox> collectStructureBoxes(
+        WorldGenLevel level, ChunkAccess chunk, StructureManager structures, TerrainEngine terrain, boolean includeUnderground, List<BoundingBox> portals
     ) {
         ChunkPos pos = chunk.getPos();
         Set<StructureStart> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -746,6 +785,16 @@ public final class StrataGenerator extends ChunkGenerator {
                                     boxes = new ArrayList<>(16);
                                 }
 
+                                // Shipwreck & Ocean Ruin pieces start at Y=90 before postProcess snaps them to seafloor;
+                                // deterministically include the seafloor band so neighbor decoration order never shifts protection.
+                                if (includeUnderground && b.minY() >= 85 && b.maxY() <= 115) {
+                                    TerrainEngine.Column c = terrain.sample((b.minX() + b.maxX()) >> 1, (b.minZ() + b.maxZ()) >> 1);
+                                    if (c.seaWater() && c.height() < 60) {
+                                        boxes.add(new BoundingBox(b.minX(), Math.min(b.minY(), c.height() - 2), b.minZ(),
+                                            b.maxX(), Math.max(b.maxY(), c.height() + 24), b.maxZ()));
+                                        continue;
+                                    }
+                                }
                                 boxes.add(b);
                             }
                         }

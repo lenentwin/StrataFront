@@ -288,13 +288,23 @@ public final class MarineKarst {
             int z0 = chunk.getPos().getMinBlockZ();
             MarineKarst.Site s = site(terrain, seed, Math.floorDiv(x0, 1536), Math.floorDiv(z0, 1536), x0 + 8, z0 + 8, 52);
             if (s != null) {
+                // If any structure overlaps this site's vertical span inside this chunk, skip overhanging
+                // roof spans whose pillar support could be masked out, preventing floating arch segments.
+                boolean siteProtected = false;
+                for (BoundingBox b : boxes) {
+                    if (b.maxX() >= s.x - 46 && b.minX() <= s.x + 46 && b.maxZ() >= s.z - 46 && b.minZ() <= s.z + 46
+                        && b.maxY() >= s.bed - 2 && b.minY() <= s.bed + s.rise + 2) {
+                        siteProtected = true;
+                        break;
+                    }
+                }
                 MutableBlockPos pos = new MutableBlockPos();
 
                 for (int z = z0; z < z0 + 16; z++) {
                     for (int x = x0; x < x0 + 16; x++) {
                         TerrainEngine.Column c = terrain.sample(x, z);
                         MarineKarst.Span span = span(s, x, z, c);
-                        if (span != null && c.height() > chunk.getMinY() && c.waterLevel() < chunk.getMaxY()) {
+                        if (span != null && (!siteProtected || span.low <= c.height() + 1) && c.height() > chunk.getMinY() && c.waterLevel() < chunk.getMaxY()) {
                             BlockState floor = chunk.getBlockState(pos.set(x, c.height(), z));
                             if (!floor.hasBlockEntity() && floor.getFluidState().isEmpty() && floor.isCollisionShapeFullBlock(chunk, pos)) {
                                 int end = span.high;

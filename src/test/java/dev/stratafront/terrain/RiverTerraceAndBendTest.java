@@ -59,11 +59,14 @@ final class RiverTerraceAndBendTest {
 
     @Test
     void disabledFlagSkipsSurveyAndKeepsControlSeedBitIdentical() throws Exception {
-        TerrainSettings v2Default = overworldSettings();
-        TerrainSettings v2ExplicitOff = v2Default.withExplicitToggle(WorldOption.WATER_WIND_TRACES, false);
+        TerrainSettings presetOn = overworldSettings();
+        assertTrue(presetOn.waterWindTracesEnabled());
+        TerrainSettings v2Default = presetOn.withOption(WorldOption.WATER_WIND_TRACES, 0);
+        TerrainSettings v2ExplicitOff = presetOn.withExplicitToggle(WorldOption.WATER_WIND_TRACES, false);
         TerrainSettings v1 = v2Default.withAlgorithmVersion(TerrainSettings.V1_ALGORITHM_VERSION);
         TerrainSettings v0 = v2Default.withAlgorithmVersion(TerrainSettings.LEGACY_ALGORITHM_VERSION);
 
+        assertFalse(TerrainSettings.defaults().waterWindTracesEnabled());
         assertFalse(v2Default.waterWindTracesEnabled());
         assertFalse(v2ExplicitOff.waterWindTracesEnabled());
 

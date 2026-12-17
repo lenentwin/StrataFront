@@ -1,0 +1,221 @@
+package dev.stratafront.terrain;
+
+public final class RiverMorphology {
+    private static final int KNOTS = 7;
+    private static final RiverMorphology.Type[] TYPES = RiverMorphology.Type.values();
+    private final float[] shelves = new float[7];
+    private final float[] bedEnergy = new float[7];
+    private final float[] roughBank = new float[7];
+    private final float[] drySide = new float[7];
+    private final float[] braid = new float[7];
+    private final float[] mouthMask = new float[7];
+    private final RiverMorphology.Type[] label = new RiverMorphology.Type[7];
+    private final long seed;
+    private final double widthVariation;
+    private final double bankVariation;
+    private final double braidFrequency;
+    private final double barSign;
+    private final double barCenter;
+    private final double barLength;
+    private final double start;
+    private final double reachLength;
+
+    RiverMorphology(RiverReach r, Island island, TerrainSettings settings) {
+        this.seed = r.morphologySeed();
+        this.start = r.start();
+        this.reachLength = r.approxLengthBlocks();
+        this.widthVariation = Math.clamp(settings.option(WorldOption.RIVER_WIDTH_VARIATION), 0.0, 2.0);
+        this.bankVariation = Math.clamp(settings.option(WorldOption.RIVER_BANK_IRREGULARITY), 0.0, 2.0);
+        this.braidFrequency = Math.clamp(settings.option(WorldOption.RIVER_BRAIDING_FREQUENCY), 0.0, 2.0);
+        this.barSign = TerrainNoise.signed(TerrainNoise.mix(this.seed + 83L)) < 0.0 ? -1.0 : 1.0;
+        this.barCenter = 0.48 + 0.13 * TerrainNoise.signed(TerrainNoise.mix(this.seed + 79L));
+        this.barLength = 0.22 + 0.042 * TerrainNoise.signed(TerrainNoise.mix(this.seed + 81L));
+        double scale = settings.effectiveScale();
+        double[] w = new double[TYPES.length];
+
+        for (int i = 0; i < 7; i++) {
+            double t = TerrainNoise.lerp(this.start, 1.0, i / 6.0);
+            double head = r.water(t);
+            double half = r.width(t) * scale;
+            double wx = island.originX + r.x(t);
+            double wz = island.originZ + r.z(t);
+            double a = Math.max(this.start, t - 0.075);
+            double b = Math.min(1.0, t + 0.075);
+            double dx = r.directionX(t);
+            double dz = r.directionZ(t);
+            double grade = (r.water(a) - r.water(b)) / Math.max(1.0, Math.hypot(dx, dz) * (b - a) * scale);
+            double inv = 1.0 / Math.max(1.0E-8, Math.hypot(dx, dz));
+            double nx = -dz * inv;
+            double nz = dx * inv;
+            double halfIsland = half / scale;
+            double raw = island.height(wx, wz);
+            double banks = (island.height(wx + nx * halfIsland, wz + nz * halfIsland) + island.height(wx - nx * halfIsland, wz - nz * halfIsland)) * 0.5;
+            double hard = island.resistance(wx, (int)head, wz, scale);
+            double humid = settings.humidity() + 0.86 * TerrainNoise.noise(island.worldSeed + 505L, wx, wz, 5600.0);
+            double landscape = TerrainNoise.simplex(island.worldSeed + 85131L, wx, wz, 5400.0);
+            double relief = Math.max(0.0, banks - head);
+            double strong = TerrainNoise.smoother(0.017, 0.08, grade);
+            double plain = 1.0 - TerrainNoise.smoother(0.012, 0.036, grade);
+            double foothill = TerrainNoise.smoother(0.006, 0.026, grade) * (1.0 - TerrainNoise.smoother(0.032, 0.086, grade));
+            double coldHigh = TerrainNoise.smoother(87.0, 190.0, head) * (1.0 - TerrainNoise.smoother(13.0, 40.0, half));
+            double rock = TerrainNoise.smoother(0.48, 0.78, hard) * (0.25 + 0.75 * TerrainNoise.smoother(7.0, 28.0, relief));
+            double dry = (1.0 - TerrainNoise.smoother(-0.41, -0.09, humid)) * (1.0 - 0.76 * strong);
+            double wooded = TerrainNoise.smoother(0.02, 0.38, humid) * TerrainNoise.smoother(-0.51, 0.18, landscape) * (1.0 - 0.64 * strong);
+            double low = plain * TerrainNoise.smoother(7.0, 26.0, half) * (1.0 - TerrainNoise.smoother(10.0, 32.0, relief));
+            double mouth = r.delta != null
+                ? 1.0
+                : (1.0 - TerrainNoise.smoother(63.15, 66.0, head)) * (1.0 - TerrainNoise.smoother(-0.005, 0.028, island.inlandAt(wx, wz)));
+            double mountain = strong * (0.42 + 0.58 * coldHigh) * (1.0 - 0.62 * mouth);
+            double sheltered = 1.0 - TerrainNoise.smoother(8.0, 21.0, relief);
+            double braided = plain
+                * TerrainNoise.smoother(12.0, 39.0, half)
+                * TerrainNoise.smoother(45.0, 180.0, r.flow)
+                * sheltered
+                * TerrainNoise.smoother(48.0, 180.0, this.reachLength)
+                * (1.0 - mouth)
+                * (1.0 - TerrainNoise.smoother(0.05, 0.35, r.tunnel(t)));
+            double quiet = (0.28 + 0.54 * (1.0 - TerrainNoise.smoother(0.009, 0.029, grade))) * (1.0 - 0.63 * low) * (1.0 - 0.39 * wooded);
+            w[0] = mountain;
+            w[1] = foothill * 0.92;
+            w[2] = low * 0.91;
+            w[3] = braided * 0.99;
+            w[4] = rock * 0.95;
+            w[5] = dry * 0.96;
+            w[6] = wooded * 0.96;
+            w[7] = mouth;
+            w[8] = quiet * 0.73;
+            int best = 0;
+
+            for (int j = 1; j < w.length; j++) {
+                if (w[j] > w[best]) {
+                    best = j;
+                }
+            }
+
+            this.label[i] = TYPES[best];
+            double divisor = 0.0;
+
+            for (double x : w) {
+                divisor += x;
+            }
+
+            this.shelves[i] = (float)((0.11 * w[0] + 0.61 * w[1] + 0.91 * w[2] + 0.83 * w[3] + 0.29 * w[4] + 0.72 * w[5] + 0.57 * w[6] + 0.46 * w[8]) / divisor);
+            this.bedEnergy[i] = (float)(
+                (0.88 * w[0] + 0.67 * w[1] + 0.47 * w[2] + 0.58 * w[3] + 0.83 * w[4] + 0.4 * w[5] + 0.47 * w[6] + 0.17 * w[8]) / divisor
+            );
+            this.roughBank[i] = (float)(
+                (0.68 * w[0] + 0.76 * w[1] + 0.48 * w[2] + 0.55 * w[3] + 0.92 * w[4] + 0.58 * w[5] + 0.33 * w[6] + 0.14 * w[8]) / divisor
+            );
+            this.drySide[i] = (float)(dry * plain * (1.0 - mouth));
+            this.braid[i] = (float)braided;
+            this.mouthMask[i] = (float)mouth;
+        }
+    }
+
+    private double normalized(double t) {
+        return TerrainNoise.clamp((t - this.start) / Math.max(1.0E-9, 1.0 - this.start), 0.0, 1.0);
+    }
+
+    private static double at(float[] f, double u) {
+        double q = u * 6.0;
+        int i = Math.min(5, (int)q);
+        return TerrainNoise.lerp(f[i], f[i + 1], q - i);
+    }
+
+    RiverMorphology.Type type(double t) {
+        return this.label[(int)Math.round(this.normalized(t) * 6.0)];
+    }
+
+    double adapt(double t, double x, double z, double signedDistance, double bend, double halfWidth, double head, double raw, double cut, boolean wet) {
+        double u = this.normalized(t);
+        double envelope = TerrainNoise.smoother(0.07, 0.2, u) * (1.0 - TerrainNoise.smoother(0.79, 0.94, u));
+        if (!(envelope <= 0.0) && !(halfWidth < 2.25) && !(head < 63.0) && !(raw - head > 30.0) && !(this.reachLength < 14.0) && !(cut < 0.0)) {
+            double b = Math.abs(signedDistance);
+            if (b > 1.82) {
+                return cut;
+            }
+
+            double old = raw - cut;
+            double h0 = Math.floor(head + 1.0E-8);
+            double mouth = at(this.mouthMask, u);
+            if (!(mouth > 0.45)) {
+                double widthGate = TerrainNoise.smoother(3.0, 14.0, halfWidth);
+                double wavelength = Math.clamp(halfWidth * 3.4, 22.0, 148.0);
+                double grain = 0.72 * TerrainNoise.simplex(this.seed + 101L, x, z, wavelength)
+                    + 0.28 * TerrainNoise.simplex(this.seed + 107L, x, z, wavelength * 0.43);
+                double independent = TerrainNoise.simplex(this.seed + (signedDistance < 0.0 ? 113 : 127), x, z, wavelength * 1.25);
+                double strength = at(this.shelves, u);
+                double rock = at(this.roughBank, u);
+                double energy = at(this.bedEnergy, u);
+                double target = old;
+                if (wet && old < h0) {
+                    double bedNoise = grain + 0.37 * TerrainNoise.clamp(bend, -0.7, 0.7);
+                    double core = 1.0 - TerrainNoise.smoother(0.39, 0.91, b);
+                    double imprint = 1.65 * envelope * this.bankVariation * energy * core * bedNoise;
+                    double minDepth = b < 0.32 ? 2.45 : 1.55;
+                    if (imprint > 0.0) {
+                        target += Math.min(imprint, Math.max(0.0, h0 - minDepth - target));
+                    } else {
+                        target += imprint;
+                    }
+
+                    double margin = TerrainNoise.smoother(0.54, 0.87, b) * (1.0 - TerrainNoise.smoother(0.98, 1.1, b));
+                    double lobe = TerrainNoise.smoother(-0.28, 0.65, 0.64 * grain + 0.36 * independent + 0.48 * bend);
+                    if (this.widthVariation > 0.0 && raw >= h0 + 1.0 && b > 0.54 && margin > 0.0) {
+                        double retreat = TerrainNoise.clamp(envelope * widthGate * this.widthVariation * strength * margin * lobe * 1.95, 0.0, 0.98);
+                        target = TerrainNoise.lerp(target, Math.max(target, h0 + 1.05), retreat);
+                    }
+
+                    double eligible = at(this.braid, u);
+                    double odds = this.braidFrequency * 0.79 * eligible;
+                    boolean chance = TerrainNoise.unit(TerrainNoise.mix(this.seed + 131L)) < odds;
+                    if (chance && halfWidth >= 13.0 && raw >= h0 + 1.1 && old < h0 - 1.55 && old >= h0 - 3.85 && signedDistance * this.barSign > 0.0) {
+                        double along = 1.0 - TerrainNoise.smoother(0.08, this.barLength, Math.abs(u - this.barCenter));
+                        double across = 1.0 - TerrainNoise.smoother(0.062, 0.194, Math.abs(signedDistance * this.barSign - 0.57));
+                        double bar = along * across * TerrainNoise.smoother(0.18, 0.61, eligible);
+                        if (bar > 0.0) {
+                            target = TerrainNoise.lerp(target, Math.max(target, h0 + 1.45), bar);
+                        }
+                    }
+                } else if (!wet && old >= h0 + 2.25 && b > 1.06) {
+                    double bank = TerrainNoise.smoother(1.06, 1.25, b) * (1.0 - TerrainNoise.smoother(1.49, 1.82, b));
+                    double indent = bank * envelope * widthGate * this.bankVariation * (0.27 + 1.08 * rock) * TerrainNoise.smoother(-0.16, 0.63, grain);
+                    double swale = 0.0;
+                    double dry = at(this.drySide, u);
+                    if (dry > 0.1 && halfWidth >= 6.0) {
+                        double axis = 1.36 + 0.1 * TerrainNoise.simplex(this.seed + 139L, x, z, wavelength * 2.7);
+                        double notch = (1.0 - TerrainNoise.smoother(0.027, 0.18, Math.abs(b - axis))) * TerrainNoise.smoother(-0.2, 0.58, independent);
+                        swale = 2.15 * this.bankVariation * dry * envelope * widthGate * notch;
+                    }
+
+                    target = Math.max(h0 + 2.15, target - indent - swale);
+                }
+
+                return target == old ? cut : Math.max(0.0, raw - Math.min(raw, TerrainNoise.clamp(target, old - 3.5, old + 4.25)));
+            } else if (wet && !(old > h0 - 1.6) && !(halfWidth < 8.0) && !(b < 0.58) && !(b > 0.98) && !(this.bankVariation <= 0.0)) {
+                double skirt = TerrainNoise.smoother(0.58, 0.73, b) * (1.0 - TerrainNoise.smoother(0.88, 0.98, b));
+                double grain = 0.7 * TerrainNoise.simplex(this.seed + (signedDistance < 0.0 ? 169 : 173), x, z, 58.0)
+                    + 0.3 * TerrainNoise.simplex(this.seed + 175L, x, z, 24.0);
+                double d = 2.2 * grain * skirt * envelope * this.bankVariation * TerrainNoise.smoother(0.45, 0.76, mouth);
+                double target = Math.min(h0 - 1.5, old + d);
+                return Math.max(0.0, raw - Math.min(raw, target));
+            } else {
+                return cut;
+            }
+        } else {
+            return cut;
+        }
+    }
+
+    public enum Type {
+        MOUNTAIN,
+        FOOTHILL,
+        LOWLAND,
+        BRAIDED,
+        ROCK,
+        DRY,
+        WOODED,
+        MOUTH,
+        QUIET;
+    }
+}

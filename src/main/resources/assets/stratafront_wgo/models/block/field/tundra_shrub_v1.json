@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cross",
+  "textures": {
+    "cross": "stratafront_wgo:block/field/tundra_shrub_v1",
+    "particle": "stratafront_wgo:block/field/tundra_shrub_v1"
+  }
+}

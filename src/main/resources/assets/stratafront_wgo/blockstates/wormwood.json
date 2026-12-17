@@ -1,0 +1,66 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v0",
+        "y": 0,
+        "weight": 3
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v0",
+        "y": 90,
+        "weight": 3
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v0",
+        "y": 180,
+        "weight": 3
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v0",
+        "y": 270,
+        "weight": 3
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v1",
+        "y": 0,
+        "weight": 2
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v1",
+        "y": 90,
+        "weight": 2
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v1",
+        "y": 180,
+        "weight": 2
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v1",
+        "y": 270,
+        "weight": 2
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v2",
+        "y": 0,
+        "weight": 2
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v2",
+        "y": 90,
+        "weight": 2
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v2",
+        "y": 180,
+        "weight": 2
+      },
+      {
+        "model": "stratafront_wgo:block/field/wormwood_v2",
+        "y": 270,
+        "weight": 2
+      }
+    ]
+  }
+}

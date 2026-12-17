@@ -24,7 +24,11 @@
     ]
   },
   "mixins": [
-    "stratafront.mixins.json"
+    "stratafront.mixins.json",
+    {
+      "config": "stratafront.atmosphere.mixins.json",
+      "environment": "client"
+    }
   ],
   "depends": {
     "fabricloader": ">=0.19.5",

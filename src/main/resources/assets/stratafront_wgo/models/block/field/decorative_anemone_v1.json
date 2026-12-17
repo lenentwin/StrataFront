@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cross",
+  "textures": {
+    "cross": "stratafront_wgo:block/field/decorative_anemone_v1",
+    "particle": "stratafront_wgo:block/field/decorative_anemone_v1"
+  }
+}

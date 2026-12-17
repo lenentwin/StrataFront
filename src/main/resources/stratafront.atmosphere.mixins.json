@@ -1,0 +1,11 @@
+{
+  "required": false,
+  "package": "dev.stratafront.client.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "RegionalAtmosphereClientLevelMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

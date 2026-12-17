@@ -1,13 +1,8 @@
 package dev.stratafront.terrain;
 
-import static dev.stratafront.terrain.TerrainNoise.*;
-import static dev.stratafront.terrain.WorldOption.*;
-
-/** A cubic centerline and a monotone downhill water profile between two drainage nodes. */
 final class RiverReach {
     private static final int CURVE_SAMPLES = 6;
-    private static final double SAMPLE_STEP = 1.0 / CURVE_SAMPLES;
-
+    private static final double SAMPLE_STEP = 0.16666666666666666;
     final double x;
     final double z;
     final double minX;
@@ -23,8 +18,8 @@ final class RiverReach {
     private final double az;
     private final double bz;
     private final double cz;
-    private final double[] polylineX = new double[CURVE_SAMPLES + 1];
-    private final double[] polylineZ = new double[CURVE_SAMPLES + 1];
+    private final double[] polylineX = new double[7];
+    private final double[] polylineZ = new double[7];
     private final double oneBlock;
     private final double slotWidth;
     private final double poolDepth;
@@ -34,9 +29,16 @@ final class RiverReach {
     private final double coverRequired;
     private final double vaultHeight;
     private final double scale;
-    private final double normalX, normalZ, waveAmplitude, phase, beat, overtone;
+    private final double normalX;
+    private final double normalZ;
+    private final double waveAmplitude;
+    private final double phase;
+    private final double beat;
+    private final double overtone;
     private final boolean source;
     private final RiverProfile profile;
+    private final long morphologySeed;
+    RiverMorphology morphology;
     private boolean waterfall;
     private double start;
     private double[] surface;
@@ -44,362 +46,472 @@ final class RiverReach {
     private boolean springPool;
     private int fallStation = -1;
     final double flow;
-    // Assigned once after the network solves the downstream water levels.
     RiverDelta delta;
 
-    RiverReach(double x, double z, double endX, double endZ, double startX, double startZ, double endTangentX,
-               double endTangentZ, double startWidth, double endWidth,
-               boolean source, Island island, TerrainSettings settings, double scale, double flow, long reachSeed,
-               double outlet, double outletBed, double depth, double sinuosity, double headCeiling) {
+    RiverReach(
+        double x,
+        double z,
+        double endX,
+        double endZ,
+        double startX,
+        double startZ,
+        double endTangentX,
+        double endTangentZ,
+        double startWidth,
+        double endWidth,
+        boolean source,
+        Island island,
+        TerrainSettings settings,
+        double scale,
+        double flow,
+        long reachSeed,
+        double outlet,
+        double outletBed,
+        double depth,
+        double sinuosity,
+        double headCeiling
+    ) {
         this.x = x;
+        this.morphologySeed = reachSeed;
         this.z = z;
         double dx = endX - x;
         double dz = endZ - z;
         double length = Math.hypot(dx, dz);
-        normalX = -dz / Math.max(1e-8, length);
-        normalZ = dx / Math.max(1e-8, length);
-        double drop = Math.max(0, island.height(island.originX + x, island.originZ + z) - outlet);
-        double grade = drop / Math.max(9, length * scale);
-        double meander = lerp(0.30, 1, 1 - smoother(0.032, 0.27, grade));
-        double resistance = island.resistance(island.originX + (x + endX) * 0.5, (int) outlet,
-            island.originZ + (z + endZ) * 0.5, scale);
-        double grain = noise(island.seed + 621, x, z, 510);
-        waveAmplitude = Math.min(length * 0.42, sinuosity * length * (0.13 + 0.08 * grain)
-            * meander * lerp(1, 0.68, resistance));
-        phase = 2 * Math.PI * unit(mix(reachSeed + 631)) + 1.45 * grain;
-        beat = 2 * Math.PI * lerp(0.43, 0.89, unit(mix(reachSeed + 633)));
-        overtone = signed(mix(reachSeed + 637)) * 0.31;
-        cx = startX;
-        cz = startZ;
-        bx = 3 * dx - 2 * startX - endTangentX;
-        bz = 3 * dz - 2 * startZ - endTangentZ;
-        ax = startX + endTangentX - 2 * dx;
-        az = startZ + endTangentZ - 2 * dz;
-        // A cubic lies inside the hull of its four Bézier control points.
-        minX = Math.min(Math.min(x, endX), Math.min(x + cx / 3, endX - endTangentX / 3)) - Math.abs(waveAmplitude * normalX);
-        maxX = Math.max(Math.max(x, endX), Math.max(x + cx / 3, endX - endTangentX / 3)) + Math.abs(waveAmplitude * normalX);
-        minZ = Math.min(Math.min(z, endZ), Math.min(z + cz / 3, endZ - endTangentZ / 3)) - Math.abs(waveAmplitude * normalZ);
-        maxZ = Math.max(Math.max(z, endZ), Math.max(z + cz / 3, endZ - endTangentZ / 3)) + Math.abs(waveAmplitude * normalZ);
-        for (int i = 0; i <= CURVE_SAMPLES; i++) {
-            double param = i * SAMPLE_STEP;
-            polylineX[i] = x(param);
-            polylineZ[i] = z(param);
+        this.normalX = -dz / Math.max(1.0E-8, length);
+        this.normalZ = dx / Math.max(1.0E-8, length);
+        double drop = Math.max(0.0, island.height(island.originX + x, island.originZ + z) - outlet);
+        double grade = drop / Math.max(9.0, length * scale);
+        double meander = TerrainNoise.lerp(0.3, 1.0, 1.0 - TerrainNoise.smoother(0.032, 0.27, grade));
+        double resistance = island.resistance(island.originX + (x + endX) * 0.5, (int)outlet, island.originZ + (z + endZ) * 0.5, scale);
+        double grain = TerrainNoise.noise(island.seed + 621L, x, z, 510.0);
+        this.waveAmplitude = Math.min(length * 0.42, sinuosity * length * (0.13 + 0.08 * grain) * meander * TerrainNoise.lerp(1.0, 0.68, resistance));
+        this.phase = (Math.PI * 2) * TerrainNoise.unit(TerrainNoise.mix(reachSeed + 631L)) + 1.45 * grain;
+        this.beat = (Math.PI * 2) * TerrainNoise.lerp(0.43, 0.89, TerrainNoise.unit(TerrainNoise.mix(reachSeed + 633L)));
+        this.overtone = TerrainNoise.signed(TerrainNoise.mix(reachSeed + 637L)) * 0.31;
+        this.cx = startX;
+        this.cz = startZ;
+        this.bx = 3.0 * dx - 2.0 * startX - endTangentX;
+        this.bz = 3.0 * dz - 2.0 * startZ - endTangentZ;
+        this.ax = startX + endTangentX - 2.0 * dx;
+        this.az = startZ + endTangentZ - 2.0 * dz;
+        this.minX = Math.min(Math.min(x, endX), Math.min(x + this.cx / 3.0, endX - endTangentX / 3.0)) - Math.abs(this.waveAmplitude * this.normalX);
+        this.maxX = Math.max(Math.max(x, endX), Math.max(x + this.cx / 3.0, endX - endTangentX / 3.0)) + Math.abs(this.waveAmplitude * this.normalX);
+        this.minZ = Math.min(Math.min(z, endZ), Math.min(z + this.cz / 3.0, endZ - endTangentZ / 3.0)) - Math.abs(this.waveAmplitude * this.normalZ);
+        this.maxZ = Math.max(Math.max(z, endZ), Math.max(z + this.cz / 3.0, endZ - endTangentZ / 3.0)) + Math.abs(this.waveAmplitude * this.normalZ);
+
+        for (int i = 0; i <= 6; i++) {
+            double param = i * 0.16666666666666666;
+            this.polylineX[i] = this.x(param);
+            this.polylineZ[i] = this.z(param);
         }
 
         this.startWidth = startWidth;
         this.endWidth = endWidth;
         this.source = source;
         this.flow = flow;
-        oneBlock = 1 / Math.max(12, length * scale);
+        this.oneBlock = 1.0 / Math.max(12.0, length * scale);
         this.scale = scale;
-        var falls = settings.waterfallSettings();
-        slotWidth = falls.width() * 0.5 / scale;
-        poolDepth = settings.waterfalls().isPresent() ? falls.poolDepth() / 5.2 : falls.poolDepth();
-        minimumFall = settings.waterfalls().isPresent() ? falls.minimumDrop() : 2;
-        poolRadius = falls.poolRadius();
-        caveWidth = clamp(settings.option(CAVE_RIVER_WIDTH), 0, 260);
-        coverRequired = clamp(settings.option(CAVE_RIVER_ROOF), 3, 140);
-        vaultHeight = clamp(settings.option(CAVE_RIVER_AIR), 3, 72);
-        double gradeShape = signed(mix(reachSeed + 47)) * clamp(settings.natural().riverGradeVariation(), 0, 3) * 0.17;
-        profile = RiverProfile.survey(this, island, settings, reachSeed, scale, outlet, outletBed, depth, source, gradeShape, headCeiling);
-        waterfall = profile != null && profile.lip() >= 0;
-        double bound = Math.max(Math.max(startWidth, endWidth) * Drainage.WIDTH_MARGIN, Drainage.MIN_WATER_BLEND / scale);
-        inverseWidthSquared = 1 / (bound * bound);
+        WaterfallSettings falls = settings.waterfallSettings();
+        this.slotWidth = falls.width() * 0.5 / scale;
+        this.poolDepth = settings.waterfalls().isPresent() ? falls.poolDepth() / 5.2 : falls.poolDepth();
+        this.minimumFall = settings.waterfalls().isPresent() ? falls.minimumDrop() : 2.0;
+        this.poolRadius = falls.poolRadius();
+        this.caveWidth = TerrainNoise.clamp(settings.option(WorldOption.CAVE_RIVER_WIDTH), 0.0, 260.0);
+        this.coverRequired = TerrainNoise.clamp(settings.option(WorldOption.CAVE_RIVER_ROOF), 3.0, 140.0);
+        this.vaultHeight = TerrainNoise.clamp(settings.option(WorldOption.CAVE_RIVER_AIR), 3.0, 72.0);
+        double gradeShape = TerrainNoise.signed(TerrainNoise.mix(reachSeed + 47L))
+            * TerrainNoise.clamp(settings.natural().riverGradeVariation(), 0.0, 3.0)
+            * 0.17;
+        this.profile = RiverProfile.survey(this, island, settings, reachSeed, scale, outlet, outletBed, depth, source, gradeShape, headCeiling);
+        this.waterfall = this.profile != null && this.profile.lip() >= 0.0;
+        double bound = Math.max(Math.max(startWidth, endWidth) * 1.32, 108.0 / scale);
+        this.inverseWidthSquared = 1.0 / (bound * bound);
+    }
+
+    long morphologySeed() {
+        return this.morphologySeed;
     }
 
     double start() {
-        return start;
+        return this.start;
     }
 
     boolean isHeadwater() {
-        return source || start > 0;
+        return this.source || this.start > 0.0;
     }
 
     boolean coversStation(double t, double x, double z) {
-        if (t > start + 1e-7 && t < 1 - 1e-7) return true;
-        if (t <= start + 1e-7 && (source || start > 0)) return true;
-        double along = (x - x(t)) * directionX(t) + (z - z(t)) * directionZ(t);
-        return t < 0.5 ? along >= 0 : along <= 0;
+        if (t > this.start + 1.0E-7 && t < 0.9999999) {
+            return true;
+        } else if (!(t <= this.start + 1.0E-7) || !this.source && !(this.start > 0.0)) {
+            double along = (x - this.x(t)) * this.directionX(t) + (z - this.z(t)) * this.directionZ(t);
+            return t < 0.5 ? along >= 0.0 : along <= 0.0;
+        } else {
+            return true;
+        }
     }
 
     double limitLength(double available, double scale) {
-        final int samples = 24;
-        double distance = 0;
-        double previousX = x(1);
-        double previousZ = z(1);
-        for (int i = samples - 1; i >= 0; i--) {
-            double t = (double) i / samples;
-            double px = x(t);
-            double pz = z(t);
+        int samples = 24;
+        double distance = 0.0;
+        double previousX = this.x(1.0);
+        double previousZ = this.z(1.0);
+
+        for (int i = 23; i >= 0; i--) {
+            double t = i / 24.0;
+            double px = this.x(t);
+            double pz = this.z(t);
             double piece = Math.hypot(previousX - px, previousZ - pz) * scale;
             if (distance + piece > available) {
-                start = Math.min(Math.nextDown(1.0), t + (1 - (available - distance) / piece) / samples);
-                if (waterfall && profile.lip() <= start + 3 * oneBlock) waterfall = false;
+                this.start = Math.min(Math.nextDown(1.0), t + (1.0 - (available - distance) / piece) / 24.0);
+                if (this.waterfall && this.profile.lip() <= this.start + 3.0 * this.oneBlock) {
+                    this.waterfall = false;
+                }
+
                 return available;
             }
+
             previousX = px;
             previousZ = pz;
             distance += piece;
         }
+
         return distance;
     }
 
     double approxLengthBlocks() {
-        return arcLengthBlocks(start, 1.0);
+        return this.arcLengthBlocks(this.start, 1.0);
     }
 
     double arcLengthBlocks(double fromT, double toT) {
-        double a = clamp(fromT, start, 1.0);
-        double b = clamp(toT, start, 1.0);
-        if (b <= a) return 0.0;
-        final int samples = 16;
+        double a = TerrainNoise.clamp(fromT, this.start, 1.0);
+        double b = TerrainNoise.clamp(toT, this.start, 1.0);
+        if (b <= a) {
+            return 0.0;
+        }
+
+        int samples = 16;
         double distance = 0.0;
-        double prevX = x(a);
-        double prevZ = z(a);
-        for (int i = 1; i <= samples; i++) {
-            double t = lerp(a, b, (double) i / samples);
-            double px = x(t);
-            double pz = z(t);
-            distance += Math.hypot(px - prevX, pz - prevZ) * scale;
+        double prevX = this.x(a);
+        double prevZ = this.z(a);
+
+        for (int i = 1; i <= 16; i++) {
+            double t = TerrainNoise.lerp(a, b, i / 16.0);
+            double px = this.x(t);
+            double pz = this.z(t);
+            distance += Math.hypot(px - prevX, pz - prevZ) * this.scale;
             prevX = px;
             prevZ = pz;
         }
+
         return distance;
     }
 
     boolean routed() {
-        return profile != null;
+        return this.profile != null;
     }
 
     void setSurface(double[] levels, byte[] anchored, double[] cover) {
-        surface = levels;
-        if (waterfall) {
-            double lip = profile.lip();
-            double at = surfaceIndex(lip);
-            int i = Math.max(0, Math.min(levels.length - 2, (int) Math.ceil(at) - 1));
-            if (anchored[i] != 0 || anchored[i + 1] != 0 || levels[i] - levels[i + 1] < minimumFall
-                || cover[i] - levels[i] > 32 || cover[i + 1] - levels[i + 1] > 32) {
-                waterfall = false;
+        this.surface = levels;
+        if (this.waterfall) {
+            double lip = this.profile.lip();
+            double at = this.surfaceIndex(lip);
+            int i = Math.max(0, Math.min(levels.length - 2, (int)Math.ceil(at) - 1));
+            if (anchored[i] == 0
+                && anchored[i + 1] == 0
+                && !(levels[i] - levels[i + 1] < this.minimumFall)
+                && !(cover[i] - levels[i] > 32.0)
+                && !(cover[i + 1] - levels[i + 1] > 32.0)) {
+                this.fallStation = i;
             } else {
-                fallStation = i;
+                this.waterfall = false;
             }
         }
-        if (!profile.caves) {
+
+        if (!this.profile.caves) {
             boolean anyMountain = false;
+
             for (int i = 0; i < levels.length; i++) {
-                if (cover[i] - levels[i] > 36) {
+                if (cover[i] - levels[i] > 36.0) {
                     anyMountain = true;
                     break;
                 }
             }
-            if (!anyMountain) return;
+
+            if (!anyMountain) {
+                return;
+            }
         }
-        bore = new double[levels.length];
-        // Re-evaluate the roof with the finished axial head across ALL stations (including endpoints)
-        // so consecutive underground reaches stay continuous and >50-block mountains are never sliced.
-        double corridor = Math.max(18, caveWidth * 0.95);
-        for (int i = 0; i < bore.length; i++) {
+
+        this.bore = new double[levels.length];
+        double corridor = Math.max(18.0, this.caveWidth * 0.95);
+
+        for (int i = 0; i < this.bore.length; i++) {
             double overburden = cover[i] - levels[i];
-            if (anchored[i] != 0 && overburden <= 48) continue;
-            double t = lerp(start, 1, (double) i / (bore.length - 1));
-            double forced = smoother(36, 48, overburden);
-            double clearance = overburden - vaultHeight;
-            double resurveyed = (1 - smooth(corridor, corridor + 24, width(t) * scale))
-                * smoother(coverRequired, coverRequired + 10, clearance)
-                * smoother(TerrainEngine.SEA_LEVEL, TerrainEngine.SEA_LEVEL + 2, levels[i]);
-            bore[i] = Math.max(forced, Math.max(resurveyed, profile.tunnel(t)));
-            if (source && start == 0 && i < bore.length * 0.38 && bore[i] > 0.25) springPool = true;
+            if (anchored[i] == 0 || !(overburden <= 48.0)) {
+                double t = TerrainNoise.lerp(this.start, 1.0, (double)i / (this.bore.length - 1));
+                double forced = TerrainNoise.smoother(36.0, 48.0, overburden);
+                double clearance = overburden - this.vaultHeight;
+                double resurveyed = (1.0 - TerrainNoise.smooth(corridor, corridor + 24.0, this.width(t) * this.scale))
+                    * TerrainNoise.smoother(this.coverRequired, this.coverRequired + 10.0, clearance)
+                    * TerrainNoise.smoother(63.0, 65.0, levels[i]);
+                this.bore[i] = Math.max(forced, Math.max(resurveyed, this.profile.tunnel(t)));
+                if (this.source && this.start == 0.0 && i < this.bore.length * 0.38 && this.bore[i] > 0.25) {
+                    this.springPool = true;
+                }
+            }
         }
-        for (int i = 1; i < bore.length - 1; i++) {
-            if (cover[i] - levels[i] > coverRequired + vaultHeight * 0.6) {
-                bore[i] = Math.max(bore[i], Math.min(bore[i - 1], bore[i + 1]) * 0.92);
+
+        for (int i = 1; i < this.bore.length - 1; i++) {
+            if (cover[i] - levels[i] > this.coverRequired + this.vaultHeight * 0.6) {
+                this.bore[i] = Math.max(this.bore[i], Math.min(this.bore[i - 1], this.bore[i + 1]) * 0.92);
             }
         }
     }
 
     private double surfaceIndex(double t) {
-        return clamp((t - start) / (1 - start), 0, 1) * (surface.length - 1);
+        return TerrainNoise.clamp((t - this.start) / (1.0 - this.start), 0.0, 1.0) * (this.surface.length - 1);
     }
 
     double water(double t) {
-        if (surface == null) return profile.water(t, waterfall);
-        double station = surfaceIndex(t);
-        int i = Math.min(surface.length - 2, (int) station);
-        double u = station - i;
-        if (waterfall && i == fallStation) {
-            double lip = surfaceIndex(profile.lip()) - i;
-            double run = Math.min(0.28, 0.85 * oneBlock * surface.length);
-            u = smooth(Math.max(0, lip - run), Math.min(1, lip + run), u);
+        if (this.surface == null) {
+            return this.profile.water(t, this.waterfall);
         }
-        return lerp(surface[i], surface[i + 1], u);
+
+        double station = this.surfaceIndex(t);
+        int i = Math.min(this.surface.length - 2, (int)station);
+        double u = station - i;
+        if (this.waterfall && i == this.fallStation) {
+            double lip = this.surfaceIndex(this.profile.lip()) - i;
+            double run = Math.min(0.28, 0.85 * this.oneBlock * this.surface.length);
+            u = TerrainNoise.smooth(Math.max(0.0, lip - run), Math.min(1.0, lip + run), u);
+        }
+
+        return TerrainNoise.lerp(this.surface[i], this.surface[i + 1], u);
     }
 
     double bed(double t) {
-        if (surface == null) return profile.bed(t, waterfall);
-        double depth = profile.water(t, waterfall) - profile.bed(t, waterfall);
-        return water(t) - Math.max(1.35, depth) - 2 * springPool(t);
+        if (this.surface == null) {
+            return this.profile.bed(t, this.waterfall);
+        }
+
+        double depth = this.profile.water(t, this.waterfall) - this.profile.bed(t, this.waterfall);
+        return this.water(t) - Math.max(1.35, depth) - 2.0 * this.springPool(t);
     }
 
     double tunnel(double t) {
-        if (bore == null) return surface == null ? profile.tunnel(t) : 0;
-        double at = surfaceIndex(t);
-        int i = Math.min(bore.length - 2, (int) at);
-        return lerp(bore[i], bore[i + 1], at - i);
+        if (this.bore == null) {
+            return this.surface == null ? this.profile.tunnel(t) : 0.0;
+        }
+
+        double at = this.surfaceIndex(t);
+        int i = Math.min(this.bore.length - 2, (int)at);
+        return TerrainNoise.lerp(this.bore[i], this.bore[i + 1], at - i);
     }
 
     double proposedFallDrop() {
-        return profile.drop();
+        return this.profile.drop();
     }
 
     double waterfallSite() {
-        return waterfall ? profile.lip() : -1;
+        return this.waterfall ? this.profile.lip() : -1.0;
     }
 
     void convertToRapids() {
-        waterfall = false;
+        this.waterfall = false;
     }
 
     double width(double t) {
-        double width = lerp(startWidth, endWidth, t);
-        if (waterfall) {
-            double constriction = 1 - smooth(2 * oneBlock, Math.min(0.17, 15 * oneBlock), Math.abs(t - profile.lip()));
-            width = lerp(width, Math.min(slotWidth, width * 0.84), constriction);
-            width *= 1 + 0.13 * plunge(t);
+        double width = TerrainNoise.lerp(this.startWidth, this.endWidth, t);
+        if (this.waterfall) {
+            double constriction = 1.0 - TerrainNoise.smooth(2.0 * this.oneBlock, Math.min(0.17, 15.0 * this.oneBlock), Math.abs(t - this.profile.lip()));
+            width = TerrainNoise.lerp(width, Math.min(this.slotWidth, width * 0.84), constriction);
+            width *= 1.0 + 0.13 * this.plunge(t);
         }
-        if (start > 0) return width * lerp(0.10, 1, smooth(start, start + Math.min(0.23, (1 - start) * 0.82), t));
-        return source ? width * Math.min(1, lerp(0.54, 1, smooth(0, 0.23, t)) + 0.30 * springPool(t)) : width;
+
+        if (this.start > 0.0) {
+            return width * TerrainNoise.lerp(0.1, 1.0, TerrainNoise.smooth(this.start, this.start + Math.min(0.23, (1.0 - this.start) * 0.82), t));
+        } else {
+            return this.source ? width * Math.min(1.0, TerrainNoise.lerp(0.54, 1.0, TerrainNoise.smooth(0.0, 0.23, t)) + 0.3 * this.springPool(t)) : width;
+        }
     }
 
     private double springPool(double t) {
-        return springPool ? 1 - smoother(0.05, 0.18, t) : 0;
+        return this.springPool ? 1.0 - TerrainNoise.smoother(0.05, 0.18, t) : 0.0;
     }
 
     double bankBend(double t, double width, double directionX, double directionZ) {
-        double speed = Math.max(1.0e-6, Math.hypot(directionX, directionZ));
-        double acceleration = waveAcceleration(t);
-        double curvature = (directionX * (6 * az * t + 2 * bz + normalZ * acceleration)
-            - directionZ * (6 * ax * t + 2 * bx + normalX * acceleration))
+        double speed = Math.max(1.0E-6, Math.hypot(directionX, directionZ));
+        double acceleration = this.waveAcceleration(t);
+        double curvature = (
+                directionX * (6.0 * this.az * t + 2.0 * this.bz + this.normalZ * acceleration)
+                    - directionZ * (6.0 * this.ax * t + 2.0 * this.bx + this.normalX * acceleration)
+            )
             / (speed * speed * speed);
-        double junction = smooth(0, 0.15, t) * (1 - smooth(0.86, 1, t));
-        return clamp(curvature * width, -0.75, 0.75) * junction;
+        double junction = TerrainNoise.smooth(0.0, 0.15, t) * (1.0 - TerrainNoise.smooth(0.86, 1.0, t));
+        return TerrainNoise.clamp(curvature * width, -0.75, 0.75) * junction;
     }
 
     double plunge(double t) {
-        if (!waterfall) return 0;
-        double pool = profile.lip() + Math.min(0.12, poolRadius * 0.62 * oneBlock);
-        return (1 - smooth(2 * oneBlock, Math.min(0.35, poolRadius * oneBlock), Math.abs(t - pool))) * poolDepth;
+        if (!this.waterfall) {
+            return 0.0;
+        }
+
+        double pool = this.profile.lip() + Math.min(0.12, this.poolRadius * 0.62 * this.oneBlock);
+        return (1.0 - TerrainNoise.smooth(2.0 * this.oneBlock, Math.min(0.35, this.poolRadius * this.oneBlock), Math.abs(t - pool))) * this.poolDepth;
     }
 
     double curtainDrop(double t, double distance) {
-        if (!waterfall || distance > 0.74) return 0;
-        double lip = profile.lip();
-        double edge = smooth(lip - 2.8 * oneBlock, lip - 1.3 * oneBlock, t)
-            * (1 - smooth(lip - 0.30 * oneBlock, lip + 0.55 * oneBlock, t));
-        double drop = fallStation < 0 ? profile.drop() : surface[fallStation] - surface[fallStation + 1];
-        return Math.max(0, Math.min(water(t) - bed(t) - 0.9, drop * edge
-            * (1 - smooth(0.39, 0.74, distance))));
+        if (this.waterfall && !(distance > 0.74)) {
+            double lip = this.profile.lip();
+            double edge = TerrainNoise.smooth(lip - 2.8 * this.oneBlock, lip - 1.3 * this.oneBlock, t)
+                * (1.0 - TerrainNoise.smooth(lip - 0.3 * this.oneBlock, lip + 0.55 * this.oneBlock, t));
+            double drop = this.fallStation < 0 ? this.profile.drop() : this.surface[this.fallStation] - this.surface[this.fallStation + 1];
+            return Math.max(0.0, Math.min(this.water(t) - this.bed(t) - 0.9, drop * edge * (1.0 - TerrainNoise.smooth(0.39, 0.74, distance))));
+        } else {
+            return 0.0;
+        }
     }
 
     double lowerBound(double px, double pz) {
-        double dx = Math.max(0, Math.max(minX - px, px - maxX));
-        double dz = Math.max(0, Math.max(minZ - pz, pz - maxZ));
-        return (dx * dx + dz * dz) * inverseWidthSquared;
+        double dx = Math.max(0.0, Math.max(this.minX - px, px - this.maxX));
+        double dz = Math.max(0.0, Math.max(this.minZ - pz, pz - this.maxZ));
+        return (dx * dx + dz * dz) * this.inverseWidthSquared;
+    }
+
+    double overlapRadius(double margin) {
+        double base = Math.max(this.startWidth, this.endWidth);
+        if (this.waterfall) {
+            base *= 1.0 + 0.13 * Math.max(0.0, this.poolDepth);
+        }
+
+        return base * 1.32 + margin + 0.001;
     }
 
     double project(double px, double pz) {
         double closest = Double.POSITIVE_INFINITY;
-        double t = 0;
-        for (int i = 0; i < CURVE_SAMPLES; i++) {
-            double offsetX = px - polylineX[i];
-            double offsetZ = pz - polylineZ[i];
-            double dx = polylineX[i + 1] - polylineX[i];
-            double dz = polylineZ[i + 1] - polylineZ[i];
-            double projection = clamp((offsetX * dx + offsetZ * dz) / Math.max(1e-12, dx * dx + dz * dz), 0, 1);
+        double t = 0.0;
+
+        for (int i = 0; i < 6; i++) {
+            double offsetX = px - this.polylineX[i];
+            double offsetZ = pz - this.polylineZ[i];
+            double dx = this.polylineX[i + 1] - this.polylineX[i];
+            double dz = this.polylineZ[i + 1] - this.polylineZ[i];
+            double projection = TerrainNoise.clamp((offsetX * dx + offsetZ * dz) / Math.max(1.0E-12, dx * dx + dz * dz), 0.0, 1.0);
             double u = offsetX - projection * dx;
             double v = offsetZ - projection * dz;
             double error = u * u + v * v;
             if (error < closest) {
                 closest = error;
-                t = (i + projection) * SAMPLE_STEP;
+                t = (i + projection) * 0.16666666666666666;
             }
         }
-        t = Math.max(start, t);
+
+        t = Math.max(this.start, t);
 
         for (int iteration = 0; iteration < 4; iteration++) {
-            double offsetX = x(t) - px;
-            double offsetZ = z(t) - pz;
-            double directionX = directionX(t);
-            double directionZ = directionZ(t);
+            double displacement = 0.0;
+            double velocity = 0.0;
+            double acceleration = 0.0;
+            if (this.waveAmplitude != 0.0) {
+                double u = t * (1.0 - t);
+                double du = 1.0 - 2.0 * t;
+                double arg = this.phase + this.beat * t;
+                double arg2 = this.phase * 0.67 + this.beat * t * 1.83;
+                double a = Math.sin(arg);
+                double b = Math.sin(arg2);
+                double o = 0.69 * a + this.overtone * b;
+                double v = this.beat * (0.69 * Math.cos(arg) + 1.83 * this.overtone * Math.cos(arg2));
+                double q = -this.beat * this.beat * (0.69 * a + this.overtone * 1.83 * 1.83 * b);
+                displacement = 16.0 * this.waveAmplitude * u * u * o;
+                velocity = 16.0 * this.waveAmplitude * (2.0 * u * du * o + u * u * v);
+                acceleration = 16.0 * this.waveAmplitude * ((2.0 * du * du - 4.0 * u) * o + 4.0 * u * du * v + u * u * q);
+            }
+
+            double offsetX = ((this.ax * t + this.bx) * t + this.cx) * t + this.x + this.normalX * displacement - px;
+            double offsetZ = ((this.az * t + this.bz) * t + this.cz) * t + this.z + this.normalZ * displacement - pz;
+            double directionX = (3.0 * this.ax * t + 2.0 * this.bx) * t + this.cx + this.normalX * velocity;
+            double directionZ = (3.0 * this.az * t + 2.0 * this.bz) * t + this.cz + this.normalZ * velocity;
             double gradient = offsetX * directionX + offsetZ * directionZ;
-            double acceleration = waveAcceleration(t);
-            double curvature = directionX * directionX + directionZ * directionZ
-                + offsetX * (6 * ax * t + 2 * bx + normalX * acceleration)
-                + offsetZ * (6 * az * t + 2 * bz + normalZ * acceleration);
-            if (curvature <= 0) {
+            double curvature = directionX * directionX
+                + directionZ * directionZ
+                + offsetX * (6.0 * this.ax * t + 2.0 * this.bx + this.normalX * acceleration)
+                + offsetZ * (6.0 * this.az * t + 2.0 * this.bz + this.normalZ * acceleration);
+            if (curvature <= 0.0) {
                 break;
             }
-            double candidate = clamp(t - gradient / curvature, start, 1);
-            if (Math.abs(candidate - t) < 1e-10) break;
-            if (distanceSquared(px, pz, candidate) > offsetX * offsetX + offsetZ * offsetZ) {
+
+            double candidate = TerrainNoise.clamp(t - gradient / curvature, this.start, 1.0);
+            if (Math.abs(candidate - t) < 1.0E-10 || this.distanceSquared(px, pz, candidate) > offsetX * offsetX + offsetZ * offsetZ) {
                 break;
             }
+
             t = candidate;
         }
+
         return t;
     }
 
     double x(double t) {
-        return ((ax * t + bx) * t + cx) * t + x + normalX * wave(t);
+        return ((this.ax * t + this.bx) * t + this.cx) * t + this.x + this.normalX * this.wave(t);
     }
 
     double z(double t) {
-        return ((az * t + bz) * t + cz) * t + z + normalZ * wave(t);
+        return ((this.az * t + this.bz) * t + this.cz) * t + this.z + this.normalZ * this.wave(t);
     }
 
     double directionX(double t) {
-        return (3 * ax * t + 2 * bx) * t + cx + normalX * waveVelocity(t);
+        return (3.0 * this.ax * t + 2.0 * this.bx) * t + this.cx + this.normalX * this.waveVelocity(t);
     }
 
     double directionZ(double t) {
-        return (3 * az * t + 2 * bz) * t + cz + normalZ * waveVelocity(t);
+        return (3.0 * this.az * t + 2.0 * this.bz) * t + this.cz + this.normalZ * this.waveVelocity(t);
     }
 
-    // The bell envelope has zero value and zero tangent at a confluence.
-    // Basin noise chooses wavelength and displacement; each reach adds a seeded second harmonic.
     private double wave(double t) {
-        if (waveAmplitude == 0) return 0;
-        double u = t * (1 - t);
-        return 16 * waveAmplitude * u * u * oscillation(t);
+        if (this.waveAmplitude == 0.0) {
+            return 0.0;
+        }
+
+        double u = t * (1.0 - t);
+        return 16.0 * this.waveAmplitude * u * u * this.oscillation(t);
     }
 
     private double waveVelocity(double t) {
-        if (waveAmplitude == 0) return 0;
-        double u = t * (1 - t);
-        return 16 * waveAmplitude * (2 * u * (1 - 2 * t) * oscillation(t) + u * u * oscillationVelocity(t));
+        if (this.waveAmplitude == 0.0) {
+            return 0.0;
+        }
+
+        double u = t * (1.0 - t);
+        return 16.0 * this.waveAmplitude * (2.0 * u * (1.0 - 2.0 * t) * this.oscillation(t) + u * u * this.oscillationVelocity(t));
     }
 
     private double waveAcceleration(double t) {
-        if (waveAmplitude == 0) return 0;
-        double u = t * (1 - t);
-        double du = 1 - 2 * t;
-        double angle = phase + beat * t;
-        double secondAngle = phase * 0.67 + beat * t * 1.83;
-        double acceleration = -beat * beat * (0.69 * Math.sin(angle) + overtone * 1.83 * 1.83 * Math.sin(secondAngle));
-        return 16 * waveAmplitude * ((2 * du * du - 4 * u) * oscillation(t)
-            + 4 * u * du * oscillationVelocity(t) + u * u * acceleration);
+        if (this.waveAmplitude == 0.0) {
+            return 0.0;
+        }
+
+        double u = t * (1.0 - t);
+        double du = 1.0 - 2.0 * t;
+        double angle = this.phase + this.beat * t;
+        double secondAngle = this.phase * 0.67 + this.beat * t * 1.83;
+        double acceleration = -this.beat * this.beat * (0.69 * Math.sin(angle) + this.overtone * 1.83 * 1.83 * Math.sin(secondAngle));
+        return 16.0
+            * this.waveAmplitude
+            * ((2.0 * du * du - 4.0 * u) * this.oscillation(t) + 4.0 * u * du * this.oscillationVelocity(t) + u * u * acceleration);
     }
 
     private double oscillation(double t) {
-        return 0.69 * Math.sin(phase + beat * t) + overtone * Math.sin(phase * 0.67 + beat * t * 1.83);
+        return 0.69 * Math.sin(this.phase + this.beat * t) + this.overtone * Math.sin(this.phase * 0.67 + this.beat * t * 1.83);
     }
 
     private double oscillationVelocity(double t) {
-        return beat * (0.69 * Math.cos(phase + beat * t) + 1.83 * overtone * Math.cos(phase * 0.67 + beat * t * 1.83));
+        return this.beat * (0.69 * Math.cos(this.phase + this.beat * t) + 1.83 * this.overtone * Math.cos(this.phase * 0.67 + this.beat * t * 1.83));
     }
 
     double distanceSquared(double px, double pz, double t) {
-        double dx = px - x(t);
-        double dz = pz - z(t);
+        double dx = px - this.x(t);
+        double dz = pz - this.z(t);
         return dx * dx + dz * dz;
     }
 }

@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "stratafront_wgo:branched_seaweed",
+          "condition": "minecraft:tool/can_shear"
+        }
+      ]
+    }
+  ]
+}

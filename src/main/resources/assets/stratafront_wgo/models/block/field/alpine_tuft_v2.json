@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cross",
+  "textures": {
+    "cross": "stratafront_wgo:block/field/alpine_tuft_v2",
+    "particle": "stratafront_wgo:block/field/alpine_tuft_v2"
+  }
+}

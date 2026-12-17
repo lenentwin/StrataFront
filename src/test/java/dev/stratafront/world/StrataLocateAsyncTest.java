@@ -3,6 +3,8 @@ package dev.stratafront.world;
 import com.mojang.brigadier.CommandDispatcher;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.CliffSearch;
+import dev.stratafront.terrain.MarineHabitat;
+import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WorldOption;
@@ -103,6 +105,23 @@ class StrataLocateAsyncTest {
             return true;
         }).isEmpty());
         assertEquals(1, checks.get(), "nearestAtoll must stop on first cancellation check");
+
+        TerrainEngine regEngine = new TerrainEngine(42L, TerrainSettings.defaults()
+            .withOption(WorldOption.REGIONAL_IDENTITY, 1)
+            .withOption(WorldOption.OCEAN_REWORK, 1));
+        checks.set(0);
+        assertNull(StrataLocateCommand.findLandRegion(regEngine, 42L, 0, 0, RegionalHabitat.Region.HAMADA, () -> {
+            checks.incrementAndGet();
+            return true;
+        }));
+        assertEquals(1, checks.get(), "findLandRegion must stop on first cancellation check");
+
+        checks.set(0);
+        assertNull(StrataLocateCommand.findMarineRegion(regEngine, 42L, 0, 0, MarineHabitat.Region.CORAL_OCEAN, () -> {
+            checks.incrementAndGet();
+            return true;
+        }));
+        assertEquals(1, checks.get(), "findMarineRegion must stop on first cancellation check");
     }
 
     @Test
@@ -172,6 +191,11 @@ class StrataLocateAsyncTest {
         assertNull(engine.nearestRift(farOutside, farOutside, 2, () -> false));
         assertTrue(engine.nearestAtoll(farOutside, farOutside, 15_360, () -> false).isEmpty());
         assertTrue(CliffSearch.find(engine, farOutside, farOutside, 13_440, () -> false).isEmpty());
+        TerrainEngine regEngine = new TerrainEngine(42L, TerrainSettings.defaults()
+            .withOption(WorldOption.REGIONAL_IDENTITY, 1)
+            .withOption(WorldOption.OCEAN_REWORK, 1));
+        assertNull(StrataLocateCommand.findLandRegion(regEngine, 42L, farOutside, 0, RegionalHabitat.Region.STEPPE, () -> false));
+        assertNull(StrataLocateCommand.findMarineRegion(regEngine, 42L, farOutside, 0, MarineHabitat.Region.KELP_FOREST, () -> false));
     }
 
     @Test

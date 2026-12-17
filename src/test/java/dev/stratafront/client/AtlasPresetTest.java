@@ -190,9 +190,9 @@ final class AtlasPresetTest {
         assertTrue(sf.landscape().ridgeLength() > legacy.landscape().ridgeLength(), "STRATAFRONT ridges must be longer/larger");
         assertTrue(AtlasParameter.FOOTHILLS.read(sf, null) > AtlasParameter.FOOTHILLS.read(legacy, null));
 
-        // Real terrain height audit comparing STRATAFRONT vs legacy defaults on the same seed
+        // Real terrain height audit comparing STRATAFRONT vs legacy defaults on the same landmass profile & seed
         var bounds = AtlasPreset.STRATAFRONT.heightTier().toWorldBounds();
-        TerrainEngine legacyEng = new TerrainEngine(20261215L, legacy, bounds);
+        TerrainEngine legacyEng = new TerrainEngine(20261215L, legacy.withOption(WorldOption.ISLAND_PROFILE, sf.islandProfile()), bounds);
         TerrainEngine sfEng = new TerrainEngine(20261215L, sf, bounds);
         int legacyMax = 0, sfMax = 0;
         int legacyHigh = 0, sfHigh = 0;

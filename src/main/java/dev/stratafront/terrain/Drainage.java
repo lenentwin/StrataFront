@@ -209,9 +209,7 @@ final class Drainage {
             int[] downstream = new int[this.cells];
             int[] order = new int[this.cells];
             RiverReach[] segments = new RiverReach[this.cells];
-            Arrays.fill(floor, Double.POSITIVE_INFINITY);
             Arrays.fill(downstream, -1);
-            PriorityQueue<Integer> open = new PriorityQueue<>(Comparator.<Integer>comparingDouble(index -> floor[index]).thenComparingInt(Integer::intValue));
 
             for (int j = 0; j < this.side; j++) {
                 for (int i = 0; i < this.side; i++) {
@@ -220,10 +218,6 @@ final class Drainage {
                     x[index] = i * spacing + TerrainNoise.signed(TerrainNoise.mix(location + 413L)) * spacing * 0.25;
                     z[index] = j * spacing + TerrainNoise.signed(TerrainNoise.mix(location + 417L)) * spacing * 0.25;
                     raw[index] = island.height(island.originX + x[index], island.originZ + z[index]);
-                    if (raw[index] <= 62.0) {
-                        floor[index] = raw[index];
-                        open.add(index);
-                    }
 
                     double rainfall = 0.94 + humidity * 0.22 + 0.36 * TerrainNoise.noise(island.seed + 420L, x[index], z[index], 1130.0);
                     flow[index] = Math.max(0.24, rainfall);
@@ -231,21 +225,32 @@ final class Drainage {
             }
 
             int visited = 0;
+            if (this.riverRework) {
+                visited = floodDendritic(island.seed, this.side, spacing, x, z, raw, floor, downstream, order);
+            } else {
+                Arrays.fill(floor, Double.POSITIVE_INFINITY);
+                PriorityQueue<Integer> open = new PriorityQueue<>(Comparator.<Integer>comparingDouble(index -> floor[index]).thenComparingInt(Integer::intValue));
+                for (int index = 0; index < this.cells; index++) {
+                    if (raw[index] <= 62.0) {
+                        floor[index] = raw[index];
+                        open.add(index);
+                    }
+                }
+                while (!open.isEmpty()) {
+                    int current = open.remove();
+                    order[visited++] = current;
+                    int i = current % this.side;
+                    int j = current / this.side;
 
-            while (!open.isEmpty()) {
-                int current = open.remove();
-                order[visited++] = current;
-                int i = current % this.side;
-                int j = current / this.side;
-
-                for (int dz = -1; dz <= 1; dz++) {
-                    for (int dx = -1; dx <= 1; dx++) {
-                        if ((dx != 0 || dz != 0) && i + dx >= 0 && i + dx < this.side && j + dz >= 0 && j + dz < this.side) {
-                            int next = this.index(i + dx, j + dz);
-                            if (floor[next] == Double.POSITIVE_INFINITY) {
-                                floor[next] = Math.max(raw[next], floor[current] + 0.04);
-                                downstream[next] = current;
-                                open.add(next);
+                    for (int dz = -1; dz <= 1; dz++) {
+                        for (int dx = -1; dx <= 1; dx++) {
+                            if ((dx != 0 || dz != 0) && i + dx >= 0 && i + dx < this.side && j + dz >= 0 && j + dz < this.side) {
+                                int next = this.index(i + dx, j + dz);
+                                if (floor[next] == Double.POSITIVE_INFINITY) {
+                                    floor[next] = Math.max(raw[next], floor[current] + 0.04);
+                                    downstream[next] = current;
+                                    open.add(next);
+                                }
                             }
                         }
                     }
@@ -579,6 +584,192 @@ final class Drainage {
             this.reachRockMix = null;
             this.confluences = List.of();
         }
+    }
+
+    /**
+     * Dendritic Priority-Flood (Barnes spill ordering + First-Passage Percolation inside closed
+     * depressions + steepest-descent relaxation on slopes). Eliminates the parallel 45-degree
+     * diagonal comb artifact caused by unweighted +0.04 D8 flooding with row-major tie-breaks,
+     * while preserving strict monotonicity of {@code floor} and deterministic topological {@code order}.
+     */
+    private static int floodDendritic(
+        long seed, int side, double spacing, double[] x, double[] z, double[] raw,
+        double[] floor, int[] downstream, int[] order
+    ) {
+        int cells = side * side;
+        double invSpacing = 1.0 / Math.max(1.0, spacing);
+        double[] routingRaw = new double[cells];
+        double[] costWeight = new double[cells];
+        long[] tie = new long[cells];
+        double[] bestSpill = new double[cells];
+        double[] bestDist = new double[cells];
+        boolean[] settled = new boolean[cells];
+        Arrays.fill(floor, Double.POSITIVE_INFINITY);
+        Arrays.fill(bestSpill, Double.POSITIVE_INFINITY);
+        Arrays.fill(bestDist, Double.POSITIVE_INFINITY);
+
+        int cap = Math.max(64, cells * 2);
+        int[] heapNode = new int[cap];
+        double[] heapSpill = new double[cap];
+        double[] heapDist = new double[cap];
+        int heapSize = 0;
+
+        for (int idx = 0; idx < cells; idx++) {
+            double wx = x[idx];
+            double wz = z[idx];
+            double r = raw[idx];
+            tie[idx] = TerrainNoise.mix(seed + 457L ^ (long) idx * 0x9E3779B97F4A7C15L);
+            if (r <= 62.0) {
+                routingRaw[idx] = r;
+                costWeight[idx] = 1.0;
+                bestSpill[idx] = r;
+                bestDist[idx] = 0.0;
+                int p = heapSize++;
+                if (heapSize > heapNode.length) {
+                    int nextCap = heapNode.length << 1;
+                    heapNode = Arrays.copyOf(heapNode, nextCap);
+                    heapSpill = Arrays.copyOf(heapSpill, nextCap);
+                    heapDist = Arrays.copyOf(heapDist, nextCap);
+                }
+                heapNode[p] = idx;
+                heapSpill[p] = r;
+                heapDist[p] = 0.0;
+                while (p > 0) {
+                    int parent = (p - 1) >>> 1;
+                    if (heapLess(heapSpill[p], heapDist[p], tie[heapNode[p]], heapSpill[parent], heapDist[parent], tie[heapNode[parent]])) {
+                        int tn = heapNode[p]; heapNode[p] = heapNode[parent]; heapNode[parent] = tn;
+                        double ts = heapSpill[p]; heapSpill[p] = heapSpill[parent]; heapSpill[parent] = ts;
+                        double td = heapDist[p]; heapDist[p] = heapDist[parent]; heapDist[parent] = td;
+                        p = parent;
+                    } else {
+                        break;
+                    }
+                }
+            } else {
+                // Coherent zero-contour valley filaments steer flooded depressions into single curving trunks
+                // with perpendicular converging tributaries instead of parallel comb lines.
+                double valley = Math.abs(TerrainNoise.simplex(seed + 431L, wx, wz, spacing * 5.8));
+                double valley2 = Math.abs(TerrainNoise.simplex(seed + 439L, wx, wz, spacing * 2.9));
+                double detail = 0.5 + 0.5 * TerrainNoise.simplex(seed + 437L, wx, wz, spacing * 1.9);
+                double relief = Math.min(1.6, Math.max(0.0, r - 62.0) * 0.012);
+                double v = 0.72 * valley + 0.28 * valley2;
+                costWeight[idx] = 0.12 + 2.1 * v * v + 0.45 * detail + relief;
+                // Gentle perturbation of the routing key breaks parallel flow on nearly planar slopes without
+                // moving rivers across real ridges/mountains (raw elevation is unchanged).
+                double perturb = 3.5 * TerrainNoise.simplex(seed + 449L, wx, wz, spacing * 4.8);
+                routingRaw[idx] = Math.max(62.05, r + perturb);
+            }
+        }
+
+        int visited = 0;
+        while (heapSize > 0) {
+            int current = heapNode[0];
+            double curSpill = heapSpill[0];
+            double curDist = heapDist[0];
+            heapSize--;
+            if (heapSize > 0) {
+                heapNode[0] = heapNode[heapSize];
+                heapSpill[0] = heapSpill[heapSize];
+                heapDist[0] = heapDist[heapSize];
+                int p = 0;
+                while (true) {
+                    int left = (p << 1) + 1;
+                    if (left >= heapSize) break;
+                    int right = left + 1;
+                    int best = (right < heapSize && heapLess(
+                        heapSpill[right], heapDist[right], tie[heapNode[right]],
+                        heapSpill[left], heapDist[left], tie[heapNode[left]])) ? right : left;
+                    if (heapLess(heapSpill[best], heapDist[best], tie[heapNode[best]], heapSpill[p], heapDist[p], tie[heapNode[p]])) {
+                        int tn = heapNode[p]; heapNode[p] = heapNode[best]; heapNode[best] = tn;
+                        double ts = heapSpill[p]; heapSpill[p] = heapSpill[best]; heapSpill[best] = ts;
+                        double td = heapDist[p]; heapDist[p] = heapDist[best]; heapDist[best] = td;
+                        p = best;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            if (settled[current] || curSpill != bestSpill[current] || curDist != bestDist[current]) {
+                continue;
+            }
+            settled[current] = true;
+            order[visited++] = current;
+            int drain = downstream[current];
+            floor[current] = drain < 0 ? raw[current] : Math.max(raw[current], floor[drain] + 0.04);
+
+            int i = current % side;
+            int j = current / side;
+            double cx = x[current];
+            double cz = z[current];
+            for (int dz = -1; dz <= 1; dz++) {
+                int nj = j + dz;
+                if (nj < 0 || nj >= side) continue;
+                for (int dx = -1; dx <= 1; dx++) {
+                    if (dx == 0 && dz == 0) continue;
+                    int ni = i + dx;
+                    if (ni < 0 || ni >= side) continue;
+                    int next = nj * side + ni;
+                    if (settled[next]) continue;
+
+                    double stepDist = Math.max(0.25, Math.hypot(x[next] - cx, z[next] - cz) * invSpacing);
+                    double nr = routingRaw[next];
+                    double candSpill;
+                    double candDist;
+                    if (nr > curSpill) {
+                        // Unfilled slope: keep spill at nr and pick steepest-descent neighbor via inverse slope.
+                        candSpill = nr;
+                        double dh = Math.max(0.05, nr - Math.min(curSpill, routingRaw[current]));
+                        candDist = stepDist / dh;
+                    } else {
+                        // Closed depression: advance via jittered Euclidean First-Passage Percolation so
+                        // flow converges along winding low-cost valley filaments instead of L-inf comb lines.
+                        candSpill = curSpill;
+                        double edgeCost = stepDist * costWeight[next];
+                        double baseDist = curDist;
+                        // When entering a depression from a saddle (curSpill > routingRaw[current] is false),
+                        // reset base distance to 0 so the spill saddle itself is the FPP root.
+                        if (routingRaw[current] >= curSpill) {
+                            baseDist = 0.0;
+                        }
+                        candDist = baseDist + Math.max(1.0E-4, edgeCost);
+                    }
+
+                    if (candSpill < bestSpill[next] || (candSpill == bestSpill[next] && candDist < bestDist[next])) {
+                        bestSpill[next] = candSpill;
+                        bestDist[next] = candDist;
+                        downstream[next] = current;
+                        if (heapSize == heapNode.length) {
+                            int nextCap = heapNode.length << 1;
+                            heapNode = Arrays.copyOf(heapNode, nextCap);
+                            heapSpill = Arrays.copyOf(heapSpill, nextCap);
+                            heapDist = Arrays.copyOf(heapDist, nextCap);
+                        }
+                        int p = heapSize++;
+                        heapNode[p] = next;
+                        heapSpill[p] = candSpill;
+                        heapDist[p] = candDist;
+                        while (p > 0) {
+                            int parent = (p - 1) >>> 1;
+                            if (heapLess(heapSpill[p], heapDist[p], tie[heapNode[p]], heapSpill[parent], heapDist[parent], tie[heapNode[parent]])) {
+                                int tn = heapNode[p]; heapNode[p] = heapNode[parent]; heapNode[parent] = tn;
+                                double ts = heapSpill[p]; heapSpill[p] = heapSpill[parent]; heapSpill[parent] = ts;
+                                double td = heapDist[p]; heapDist[p] = heapDist[parent]; heapDist[parent] = td;
+                                p = parent;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return visited;
+    }
+
+    private static boolean heapLess(double s1, double d1, long t1, double s2, double d2, long t2) {
+        if (s1 != s2) return s1 < s2;
+        if (d1 != d2) return d1 < d2;
+        return Long.compareUnsigned(t1, t2) < 0;
     }
 
     private void extendMainStem(double[] x, double[] z, double[] raw, double[] floor, int[] order, int visited, int[] downstream, double minimum) {

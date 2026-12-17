@@ -51,6 +51,7 @@ enum AtlasPreset {
             // Base Stratafront preset: grander, taller mountains (~1400-1650m peaks inside -64..1728),
             // wider foothills & 7.4km multi-chain ridges, plus all experimental features & microgeomorphology enabled.
             case STRATAFRONT -> withAllExperimental(profile(
+                at(ISLAND_PROFILE, 5), // Pangaea
                 at(VERTICAL_SCALE, 1.12),
                 at(AtlasParameter.MOUNTAINS, 2160),
                 at(RELIEF, 1.22),
@@ -78,6 +79,7 @@ enum AtlasPreset {
 
             // Balanced, comfortable exploration world: smooth ~1100m mountains, scenic valleys, huge navigable caves.
             case CHILL -> withAllExperimental(profile(
+                at(ISLAND_PROFILE, 6), // Inland Seas
                 at(SCALE, 1.25),
                 at(VERTICAL_SCALE, 1.0),
                 at(LAND_FILL, 0),
@@ -162,6 +164,7 @@ enum AtlasPreset {
 
             // Compact casual world (-64..704): cozy ~600m peaks, short travel distances, normal-sized connected caves.
             case SMALL_WORLD -> withAllExperimental(profile(
+                at(ISLAND_PROFILE, 3), // Mixed
                 at(SCALE, 0.48),
                 at(VERTICAL_SCALE, 1.0),
                 at(LAND_FILL, 0),
@@ -250,6 +253,7 @@ enum AtlasPreset {
 
             // Extended ~2K world (-256..2032, height 2288): stepping stone toward Gigaphilia with deep megacaverns.
             case EXTENDED -> withAllExperimental(profile(
+                at(ISLAND_PROFILE, 1), // Continental
                 at(SCALE, 2.6),
                 at(VERTICAL_SCALE, 1.15),
                 at(LAND_FILL, 0),
@@ -356,6 +360,7 @@ enum AtlasPreset {
             // Redirects ~1760 blocks of excessive underground void straight into the sky for colossal 2600..3550m alpine
             // massifs & stratovolcanoes while keeping deep, navigable -304m cave networks you can actually escape from!
             case GIGAPHILIA -> withAllExperimental(profile(
+                at(ISLAND_PROFILE, 11), // Rift
                 at(SCALE, 3.5),
                 at(VERTICAL_SCALE, 1.85),
                 at(LAND_FILL, 0),
@@ -472,6 +477,7 @@ enum AtlasPreset {
 
             // Razor-sharp dramatic alpine peaks, spires, cliffs, deep gorges & colossal alpine rift caverns.
             case EXTREME_HILLS -> withAllExperimental(profile(
+                at(ISLAND_PROFILE, 12), // Fjord Coast
                 at(SCALE, 1.45),
                 at(VERTICAL_SCALE, 1.22),
                 at(LAND_FILL, 0),

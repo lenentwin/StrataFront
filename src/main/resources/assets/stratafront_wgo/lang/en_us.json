@@ -726,7 +726,7 @@
   "stratafront_wgo.command.regional_identity_off": "[StrataFront] Regional Identity is disabled in this world's settings.",
   "stratafront_wgo.command.ocean_rework_off": "[StrataFront] Ocean Rework is disabled in this world's settings.",
   "stratafront_wgo.command.river_rework_off": "[StrataFront] River Rework is disabled in this world's settings.",
-  "stratafront_wgo.command.no_region": "[StrataFront] Region \"%s\" not found within 15 km.",
+  "stratafront_wgo.command.no_region": "[StrataFront] Region \"%s\" not found within 60 km.",
   "stratafront_wgo.command.no_river_style": "[StrataFront] River style \"%s\" not found within 11 km.",
   "stratafront_wgo.editor.preset_rename": "Rename preset",
   "stratafront_wgo.editor.preset_rename_apply": "Rename",

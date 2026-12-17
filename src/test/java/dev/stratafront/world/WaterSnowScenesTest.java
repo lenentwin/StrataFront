@@ -38,7 +38,9 @@ final class WaterSnowScenesTest {
                 .getAsJsonObject("generator")
                 .getAsJsonObject("biome_source")
                 .getAsJsonObject("settings");
-            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow();
+            // Pin RC1 landmass profile (0) so legacy anchor coordinates A04/A06/A07/R5 stay on their verified landforms.
+            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow()
+                .withOption(WorldOption.ISLAND_PROFILE, 0);
         }
     }
 

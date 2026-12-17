@@ -174,7 +174,11 @@ final class RiverTerraceAndBendTest {
 
     @Test
     void acceptedBendsPreserveRiverWaterCapDeltaAndStayWalkableWithDiscontinuousGravel() throws Exception {
-        TerrainSettings base = overworldSettings();
+        // Use single-cell RC1 profile (0) so standalone new Island(seed, 0, cz, ...) matches traceEngine's 15360 catchment,
+        // and explicitly toggle WATER_WIND_TRACES 0 vs 1.
+        TerrainSettings base = overworldSettings()
+            .withOption(WorldOption.ISLAND_PROFILE, 0)
+            .withOption(WorldOption.WATER_WIND_TRACES, 0);
         TerrainSettings enabled = base.withOption(WorldOption.WATER_WIND_TRACES, 1);
         double scale = enabled.effectiveScale();
 

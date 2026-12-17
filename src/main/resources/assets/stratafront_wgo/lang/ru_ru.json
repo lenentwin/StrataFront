@@ -726,7 +726,7 @@
   "stratafront_wgo.command.regional_identity_off": "[StrataFront] «Природные регионы» выключены в настройках этого мира.",
   "stratafront_wgo.command.ocean_rework_off": "[StrataFront] «Новые океаны» выключены в настройках этого мира.",
   "stratafront_wgo.command.river_rework_off": "[StrataFront] «Новые реки» выключены в настройках этого мира.",
-  "stratafront_wgo.command.no_region": "[StrataFront] Регион «%s» не найден в радиусе 15 км.",
+  "stratafront_wgo.command.no_region": "[StrataFront] Регион «%s» не найден в радиусе 60 км.",
   "stratafront_wgo.command.no_river_style": "[StrataFront] Тип реки «%s» не найден в радиусе 11 км.",
   "stratafront_wgo.editor.preset_rename": "Переименовать пресет",
   "stratafront_wgo.editor.preset_rename_apply": "Переименовать",

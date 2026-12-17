@@ -58,6 +58,19 @@ public final class StrataLocateCommand {
     static final int PROVINCE_MAX_RING = 100;
     static final int REGION_STEP = 96;
     static final int REGION_MAX_RING = 160;
+    static final int REGION_MID_STEP = 240;
+    static final int REGION_MID_MIN_RING = 65;   // 15,600
+    static final int REGION_MID_MAX_RING = 145;  // 34,800
+    static final int REGION_FAR_STEP = 480;
+    static final int REGION_FAR_MIN_RING = 73;   // 35,040
+    static final int REGION_FAR_MAX_RING = 125;  // 60,000
+    static final int REGION_MAX_RADIUS = REGION_FAR_STEP * REGION_FAR_MAX_RING;
+    private static final int[][] REGION_STAGES = new int[][]{
+        {REGION_STEP, 0, REGION_MAX_RING},
+        {REGION_MID_STEP, REGION_MID_MIN_RING, REGION_MID_MAX_RING},
+        {REGION_FAR_STEP, REGION_FAR_MIN_RING, REGION_FAR_MAX_RING}
+    };
+    private static final int[][] REGION_PATCH_OFFSETS = new int[][]{{16, 0}, {-16, 0}, {0, 16}, {0, -16}};
     static final int RIVER_STYLE_STEP = 64;
     static final int RIVER_STYLE_MAX_RING = 180;
     private static final int CLIFF_RADIUS = 13440;
@@ -382,35 +395,29 @@ public final class StrataLocateCommand {
         }
     }
 
-    static int[] findLandRegion(TerrainEngine engine, long seed, int originX, int originZ, RegionalHabitat.Region target, BooleanSupplier cancelled) {
-        if (!engine.settings().regionalIdentityEnabled() || target == RegionalHabitat.Region.OTHER
-            || !boxIntersectsHorizontalLimit(originX, originZ, (long) REGION_MAX_RING * REGION_STEP)) {
+    @FunctionalInterface
+    private interface RegionProbe {
+        int[] test(int x, int z);
+    }
+
+    private static int[] searchRegionRings(int originX, int originZ, BooleanSupplier cancelled, RegionProbe probe) {
+        if (!boxIntersectsHorizontalLimit(originX, originZ, REGION_MAX_RADIUS)) {
             return null;
         }
-        int[][] patch = new int[][]{{16, 0}, {-16, 0}, {0, 16}, {0, -16}};
-        for (int r = 0; r <= REGION_MAX_RING; r++) {
-            for (int dz = -r; dz <= r; dz++) {
-                int stride = Math.abs(dz) == r ? 1 : 2 * r;
-                for (int dx = -r; dx <= r; dx += stride) {
-                    if (cancelled.getAsBoolean()) return null;
-                    long lx = originX + (long) dx * REGION_STEP;
-                    long lz = originZ + (long) dz * REGION_STEP;
-                    if (!withinHorizontalLimit(lx, lz)) continue;
-                    int x = (int) lx;
-                    int z = (int) lz;
-                    TerrainEngine.Column col = engine.sample(x, z);
-                    if (RegionalHabitat.classify(engine, seed, x, z, col) != target) continue;
-                    // Verify a coherent multi-column region patch (not a stray single column).
-                    int matches = 0;
-                    for (int[] off : patch) {
-                        int nx = x + off[0];
-                        int nz = z + off[1];
-                        if (RegionalHabitat.classify(engine, seed, nx, nz, engine.sample(nx, nz)) == target) {
-                            matches++;
-                        }
-                    }
-                    if (matches >= 2) {
-                        return new int[]{x, col.height(), z};
+        for (int[] stage : REGION_STAGES) {
+            int step = stage[0];
+            int minRing = stage[1];
+            int maxRing = stage[2];
+            for (int r = minRing; r <= maxRing; r++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                    for (int dx = -r; dx <= r; dx += stride) {
+                        if (cancelled.getAsBoolean()) return null;
+                        long lx = originX + (long) dx * step;
+                        long lz = originZ + (long) dz * step;
+                        if (!withinHorizontalLimit(lx, lz)) continue;
+                        int[] hit = probe.test((int) lx, (int) lz);
+                        if (hit != null) return hit;
                     }
                 }
             }
@@ -418,41 +425,47 @@ public final class StrataLocateCommand {
         return null;
     }
 
-    static int[] findMarineRegion(TerrainEngine engine, long seed, int originX, int originZ, MarineHabitat.Region target, BooleanSupplier cancelled) {
-        if (!engine.settings().oceanReworkEnabled() || target == MarineHabitat.Region.EXCLUDED
-            || !boxIntersectsHorizontalLimit(originX, originZ, (long) REGION_MAX_RING * REGION_STEP)) {
+    static int[] findLandRegion(TerrainEngine engine, long seed, int originX, int originZ, RegionalHabitat.Region target, BooleanSupplier cancelled) {
+        if (!engine.settings().regionalIdentityEnabled() || target == RegionalHabitat.Region.OTHER) {
             return null;
         }
-        int[][] patch = new int[][]{{16, 0}, {-16, 0}, {0, 16}, {0, -16}};
-        for (int r = 0; r <= REGION_MAX_RING; r++) {
-            for (int dz = -r; dz <= r; dz++) {
-                int stride = Math.abs(dz) == r ? 1 : 2 * r;
-                for (int dx = -r; dx <= r; dx += stride) {
-                    if (cancelled.getAsBoolean()) return null;
-                    long lx = originX + (long) dx * REGION_STEP;
-                    long lz = originZ + (long) dz * REGION_STEP;
-                    if (!withinHorizontalLimit(lx, lz)) continue;
-                    int x = (int) lx;
-                    int z = (int) lz;
-                    TerrainEngine.Column col = engine.sample(x, z);
-                    if (!MarineHabitat.openSea(col)) continue;
-                    if (MarineHabitat.regional(engine, seed, x, z, col).region() != target) continue;
-                    int matches = 0;
-                    for (int[] off : patch) {
-                        int nx = x + off[0];
-                        int nz = z + off[1];
-                        TerrainEngine.Column nc = engine.sample(nx, nz);
-                        if (MarineHabitat.openSea(nc) && MarineHabitat.regional(engine, seed, nx, nz, nc).region() == target) {
-                            matches++;
-                        }
-                    }
-                    if (matches >= 2) {
-                        return new int[]{x, Math.max(col.waterLevel(), col.height()), z};
-                    }
+        return searchRegionRings(originX, originZ, cancelled, (x, z) -> {
+            TerrainEngine.Column col = engine.sample(x, z);
+            if (RegionalHabitat.classify(engine, seed, x, z, col) != target) return null;
+            // Verify a coherent multi-column region patch (not a stray single column).
+            int matches = 0;
+            for (int[] off : REGION_PATCH_OFFSETS) {
+                long nx = (long) x + off[0];
+                long nz = (long) z + off[1];
+                if (withinHorizontalLimit(nx, nz)
+                    && RegionalHabitat.classify(engine, seed, (int) nx, (int) nz, engine.sample((int) nx, (int) nz)) == target) {
+                    matches++;
                 }
             }
+            return matches >= 2 ? new int[]{x, col.height(), z} : null;
+        });
+    }
+
+    static int[] findMarineRegion(TerrainEngine engine, long seed, int originX, int originZ, MarineHabitat.Region target, BooleanSupplier cancelled) {
+        if (!engine.settings().oceanReworkEnabled() || target == MarineHabitat.Region.EXCLUDED) {
+            return null;
         }
-        return null;
+        return searchRegionRings(originX, originZ, cancelled, (x, z) -> {
+            TerrainEngine.Column col = engine.sample(x, z);
+            if (!MarineHabitat.openSea(col)) return null;
+            if (MarineHabitat.regional(engine, seed, x, z, col).region() != target) return null;
+            int matches = 0;
+            for (int[] off : REGION_PATCH_OFFSETS) {
+                long nx = (long) x + off[0];
+                long nz = (long) z + off[1];
+                if (!withinHorizontalLimit(nx, nz)) continue;
+                TerrainEngine.Column nc = engine.sample((int) nx, (int) nz);
+                if (MarineHabitat.openSea(nc) && MarineHabitat.regional(engine, seed, (int) nx, (int) nz, nc).region() == target) {
+                    matches++;
+                }
+            }
+            return matches >= 2 ? new int[]{x, Math.max(col.waterLevel(), col.height()), z} : null;
+        });
     }
 
     static int[] findRiverStyle(TerrainEngine engine, int originX, int originZ, RiverMorphology.Type target, BooleanSupplier cancelled) {

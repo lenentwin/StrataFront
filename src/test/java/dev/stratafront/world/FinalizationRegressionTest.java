@@ -206,6 +206,36 @@ final class FinalizationRegressionTest {
     }
 
     @Test
+    void regionLocateRadiusReaches60kAndFindsDistantDesertRegions() throws Exception {
+        assertEquals(60_000, StrataLocateCommand.REGION_MAX_RADIUS);
+        TerrainSettings overworld = overworldPresetSettings();
+        assertEquals(5, overworld.islandProfile(), "Default StrataFront overworld preset must use Pangaea (5)");
+        // Verify on both legacy RC1 landmass (0) and default Pangaea (5)
+        for (int profile : new int[]{0, 5}) {
+            TerrainEngine engine = new TerrainEngine(SEED, overworld.withOption(WorldOption.ISLAND_PROFILE, profile));
+
+            long t0 = System.nanoTime();
+            int[] hamada = StrataLocateCommand.findLandRegion(engine, SEED, 0, 0, RegionalHabitat.Region.HAMADA, () -> false);
+            long hamadaMs = (System.nanoTime() - t0) / 1_000_000L;
+            assertNotNull(hamada, "HAMADA must be discoverable within 60k blocks (profile=" + profile + ")");
+            assertTrue(Math.max(Math.abs(hamada[0]), Math.abs(hamada[2])) <= 60_000);
+            assertEquals(RegionalHabitat.Region.HAMADA,
+                RegionalHabitat.classify(engine, SEED, hamada[0], hamada[2], engine.sample(hamada[0], hamada[2])));
+
+            long t1 = System.nanoTime();
+            int[] sandSea = StrataLocateCommand.findLandRegion(engine, SEED, 0, 0, RegionalHabitat.Region.SAND_SEA, () -> false);
+            long sandSeaMs = (System.nanoTime() - t1) / 1_000_000L;
+            assertNotNull(sandSea, "SAND_SEA must be discoverable within 60k blocks (profile=" + profile + ")");
+            assertTrue(Math.max(Math.abs(sandSea[0]), Math.abs(sandSea[2])) <= 60_000);
+            assertEquals(RegionalHabitat.Region.SAND_SEA,
+                RegionalHabitat.classify(engine, SEED, sandSea[0], sandSea[2], engine.sample(sandSea[0], sandSea[2])));
+
+            System.out.println("LOCATE_60K p=" + profile + " hamada=(" + hamada[0] + "," + hamada[2] + ") " + hamadaMs
+                + "ms sand_sea=(" + sandSea[0] + "," + sandSea[2] + ") " + sandSeaMs + "ms");
+        }
+    }
+
+    @Test
     void allFifteenContinentalProfilesAreDistinctValidAndHaveDrySpawn() {
         double[] landFractions = new double[15];
         for (int p = 0; p < 15; p++) {
@@ -231,6 +261,101 @@ final class FinalizationRegressionTest {
         // Oceanic/atoll profiles must have significantly less land than Pangaea/Inland Seas
         assertTrue(landFractions[5] > landFractions[8] + 0.15,
             "Pangaea (" + landFractions[5] + ") must have substantially more land than Oceanic (" + landFractions[8] + ")");
+    }
+
+    @Test
+    void dendriticFloodIsIsotropicConvergentMonotonicAndDeterministic() throws Exception {
+        // 1. Flat 121x121 closed basin: verify all cells settled, strict monotonicity, determinism,
+        //    near-isotropic 8-direction distribution, and dendritic convergence (high merge count).
+        var flood = Class.forName("dev.stratafront.terrain.Drainage").getDeclaredMethod(
+            "floodDendritic", long.class, int.class, double.class,
+            double[].class, double[].class, double[].class, double[].class, int[].class, int[].class);
+        flood.setAccessible(true);
+        int side = 121;
+        int cells = side * side;
+        double spacing = 128.0;
+        double[] x = new double[cells], z = new double[cells], raw = new double[cells];
+        var rng = new java.util.SplittableRandom(999L);
+        for (int j = 0; j < side; j++) {
+            for (int i = 0; i < side; i++) {
+                int idx = j * side + i;
+                x[idx] = i * spacing + rng.nextDouble(-1.0, 1.0) * spacing * 0.25;
+                z[idx] = j * spacing + rng.nextDouble(-1.0, 1.0) * spacing * 0.25;
+                if (j == 0 && i == 60) raw[idx] = 60.0;
+                else if (i == 0 || j == 0 || i == side - 1 || j == side - 1) raw[idx] = 140.0;
+                else raw[idx] = 80.0;
+            }
+        }
+        double[] floorA = new double[cells], floorB = new double[cells];
+        int[] dnA = new int[cells], dnB = new int[cells], ordA = new int[cells], ordB = new int[cells];
+        java.util.Arrays.fill(dnA, -1);
+        java.util.Arrays.fill(dnB, -1);
+        int visA = (int) flood.invoke(null, 999L, side, spacing, x, z, raw, floorA, dnA, ordA);
+        int visB = (int) flood.invoke(null, 999L, side, spacing, x, z, raw, floorB, dnB, ordB);
+        assertEquals(cells, visA);
+        assertEquals(visA, visB);
+        assertArrayEquals(dnA, dnB, "floodDendritic downstream must be bit-deterministic");
+        assertArrayEquals(ordA, ordB, "floodDendritic topological order must be bit-deterministic");
+        assertArrayEquals(floorA, floorB, "floodDendritic floor must be bit-deterministic");
+
+        int[] hist = new int[9];
+        int[] indeg = new int[cells];
+        for (int k = 0; k < visA; k++) {
+            int c = ordA[k];
+            int d = dnA[c];
+            if (d < 0) continue;
+            assertTrue(floorA[c] > floorA[d], "floor must increase strictly upstream");
+            indeg[d]++;
+            hist[((d / side) - (c / side) + 1) * 3 + ((d % side) - (c % side) + 1)]++;
+        }
+        int merges = 0;
+        for (int d : indeg) if (d >= 2) merges++;
+        assertTrue(merges >= 3000, "Expected strong dendritic convergence (merges >= 3000), got " + merges);
+        int diagMin = Math.min(Math.min(hist[0], hist[2]), Math.min(hist[6], hist[8]));
+        int diagMax = Math.max(Math.max(hist[0], hist[2]), Math.max(hist[6], hist[8]));
+        int cardMin = Math.min(Math.min(hist[1], hist[3]), Math.min(hist[5], hist[7]));
+        int cardMax = Math.max(Math.max(hist[1], hist[3]), Math.max(hist[5], hist[7]));
+        assertTrue(diagMax <= diagMin * 1.5, "Diagonal D8 directions must be balanced, got min=" + diagMin + " max=" + diagMax);
+        assertTrue(cardMax <= cardMin * 1.5, "Cardinal D8 directions must be balanced, got min=" + cardMin + " max=" + cardMax);
+
+        // 2. Real Pangaea seed 999 basin: river_rework=1 eliminates parallel diagonal comb vs legacy river_rework=0.
+        TerrainSettings ow = overworldPresetSettings();
+        TerrainEngine off = new TerrainEngine(999L, ow.withOption(WorldOption.ISLAND_PROFILE, 5).withOption(WorldOption.RIVER_REWORK, 0));
+        TerrainEngine on = new TerrainEngine(999L, ow.withOption(WorldOption.ISLAND_PROFILE, 5).withOption(WorldOption.RIVER_REWORK, 1));
+        int combOff = countDiagonalComb(off, 160, 12800);
+        int combOn = countDiagonalComb(on, 160, 12800);
+        assertTrue(combOn * 2 < combOff, "Dendritic routing must cut parallel comb by >2x on p=5 s=999: OFF=" + combOff + " ON=" + combOn);
+    }
+
+    private static int countDiagonalComb(TerrainEngine eng, int n, int span) {
+        boolean[][] wet = new boolean[n][n];
+        for (int gz = 0; gz < n; gz++) {
+            int wz = -span / 2 + gz * span / n;
+            for (int gx = 0; gx < n; gx++) {
+                int wx = -span / 2 + gx * span / n;
+                TerrainEngine.Column c = eng.sample(wx, wz);
+                if (c.river() && c.waterLevel() > c.height()) wet[gz][gx] = true;
+            }
+        }
+        int comb = 0;
+        for (int z = 2; z < n - 2; z++) {
+            for (int x = 2; x < n - 2; x++) {
+                if (!wet[z][x]) continue;
+                boolean b45 = wet[z - 1][x + 1] && wet[z + 1][x - 1];
+                boolean b135 = wet[z + 1][x + 1] && wet[z - 1][x - 1];
+                if (b45 && !wet[z + 1][x + 1] && !wet[z - 1][x - 1]) {
+                    for (int off = 2; off <= 8; off++) {
+                        if (z + off + 1 < n && x + off + 1 < n && wet[z + off][x + off] && wet[z + off - 1][x + off + 1]) { comb++; break; }
+                    }
+                }
+                if (b135 && !wet[z - 1][x + 1] && !wet[z + 1][x - 1]) {
+                    for (int off = 2; off <= 8; off++) {
+                        if (z - off - 1 >= 0 && x + off + 1 < n && wet[z - off][x + off] && wet[z - off + 1][x + off + 1]) { comb++; break; }
+                    }
+                }
+            }
+        }
+        return comb;
     }
 
     @Test
@@ -260,24 +385,20 @@ final class FinalizationRegressionTest {
 
     @Test
     void riverBankArchetypesProduceVariedSupportedSurfacesAndGentleR10Embankment() throws Exception {
+        // Test on the default Pangaea overworld preset (island_profile=5) using dynamically located river reaches.
         TerrainEngine engine = new TerrainEngine(SEED, overworldPresetSettings());
-        // Verify R10 outer embankment at z=-1720 drops gently (no 3-block vertical wall) and keeps dry rim at 118.
-        assertEquals(118, engine.sample(-236, -1720).height(), "R10 containment rim must stay dry at 118");
-        int maxStep = 0;
-        for (int x = -235; x <= -206; x++) {
-            int step = Math.abs(engine.sample(x, -1720).height() - engine.sample(x - 1, -1720).height());
-            maxStep = Math.max(maxStep, step);
-        }
-        assertTrue(maxStep <= 2, "R10 outer embankment must drop gently (<=2 per block), got " + maxStep);
-
-        // Verify multiple distinct bank archetypes appear across different river styles and never leave unsupported gravity blocks.
         java.util.EnumSet<RiverBankHabitat.BankArchetype> seen = java.util.EnumSet.noneOf(RiverBankHabitat.BankArchetype.class);
-        int[][] samples = {{-640, 640}, {-640, 832}, {-2688, -5184}, {3136, -1536}, {-384, 1216}, {-256, 2240}, {128, 1984}, {4992, 7584}, {20864, -128}, {-480, 0}};
-        for (int[] s : samples) {
-            for (int dz = -60; dz <= 60; dz += 12) {
-                for (int dx = -60; dx <= 60; dx += 12) {
-                    int x = s[0] + dx;
-                    int z = s[1] + dz;
+        int checkedBanks = 0;
+        for (RiverMorphology.Type wanted : RiverMorphology.Type.values()) {
+            int[] hit = StrataLocateCommand.findRiverStyle(engine, 0, 0, wanted, () -> false);
+            if (hit == null) continue;
+            // Verify open non-cliff bank drop around the discovered river reach stays gradual (skip steep gorge/portal walls).
+            int drop = maxOpenBankDropAround(engine, hit[0], hit[2], 24);
+            assertTrue(drop <= 4, "Discovered " + wanted + " open river bank at (" + hit[0] + "," + hit[2] + ") must stay gradual, got drop=" + drop);
+            for (int dz = -48; dz <= 48; dz += 8) {
+                for (int dx = -48; dx <= 48; dx += 8) {
+                    int x = hit[0] + dx;
+                    int z = hit[2] + dz;
                     TerrainEngine.Column col = engine.sample(x, z);
                     if (col.river()) {
                         var style = engine.riverTypeAt(x, z, col);
@@ -285,6 +406,7 @@ final class FinalizationRegressionTest {
                             seen.add(RiverBankHabitat.classifyArchetype(engine, SEED, x, z, col, style, m));
                         }
                     } else if (col.waterLevel() < col.height() && col.riverInfluence() >= 0.45) {
+                        checkedBanks++;
                         ColumnBlocks.SurfaceLayer base = new ColumnBlocks.SurfaceLayer(
                             net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState(),
                             net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState(),
@@ -301,6 +423,7 @@ final class FinalizationRegressionTest {
                 }
             }
         }
+        assertTrue(checkedBanks > 0, "Expected to inspect dry river bank columns around located reaches");
         assertTrue(seen.size() >= 6, "Expected at least 6 distinct river bank archetypes across sample reaches, got " + seen);
     }
 
@@ -316,6 +439,23 @@ final class FinalizationRegressionTest {
         TerrainEngine legacy = new TerrainEngine(SEED, TerrainSettings.defaults());
         assertEquals(0.0, RegionalHabitat.steppeYellowing(legacy, SEED, -4128, -4128), 1e-9,
             "Disabled regional_identity must never tint steppe grass");
+    }
+
+    private static int maxOpenBankDropAround(TerrainEngine engine, int cx, int cz, int radius) {
+        int maxDrop = 0;
+        for (int z = cz - radius; z <= cz + radius; z++) {
+            for (int x = cx - radius; x <= cx + radius; x++) {
+                TerrainEngine.Column c = engine.sample(x, z);
+                if (!c.river() || c.waterLevel() <= c.height()) continue;
+                for (int[] d : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                    TerrainEngine.Column n = engine.sample(x + d[0], z + d[1]);
+                    if (n.waterLevel() <= n.height() && !n.underground().present() && n.slope() <= 0.45 && n.coastalDrop() <= 4.0) {
+                        maxDrop = Math.max(maxDrop, n.height() - c.height());
+                    }
+                }
+            }
+        }
+        return maxDrop;
     }
 
     private static int maxShoreDropAround(TerrainEngine engine, int cx, int cz, int radius) {

@@ -282,12 +282,14 @@ final class AtlasRaster {
         double vertPixels = height * 0.44;
         double groundTop = height * 0.24;
         double groundSpan = height * 0.76;
+        boolean regionalTint = terrain.settings().regionalIdentityEnabled();
 
         for (int z = 0; z < height; z++) {
             double depthT = (double)z / Math.max(1, height - 1);
             double haze = Math.pow(1.0 - depthT, 1.8) * 0.52;
             int baseRow = (int)Math.round(groundTop + depthT * groundSpan);
             int rowFloor = Math.min(height - 1, baseRow + 2);
+            int bz = regionalTint ? view.blockZ(z + 0.5) : 0;
 
             for (int x = 0; x < width; x++) {
                 TerrainEngine.Column c = columns[z * stride + x];
@@ -300,7 +302,11 @@ final class AtlasRaster {
                 int topColor;
                 int sideColor;
                 if (!wet) {
-                    int base = (surfaceBiomes == null ? c.biome() : surfaceBiomes[z * stride + x]).color();
+                    BiomeKind biome = surfaceBiomes == null ? c.biome() : surfaceBiomes[z * stride + x];
+                    RegionalHabitat.Region reg = regionalTint
+                        ? RegionalHabitat.classify(terrain, terrain.seed(), view.blockX(x + 0.5), bz, c)
+                        : null;
+                    int base = AtlasThematic.biomeSubregionColor(biome, reg);
                     if (y > 460) {
                         base = blend(base, 15790315, Math.clamp((y - 460.0) / 360.0, 0.0, 0.92));
                     } else if (c.slope() > 0.42) {

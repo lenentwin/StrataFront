@@ -610,6 +610,35 @@ final class FinalizationRegressionTest {
         }
         assertTrue(checkedPairs > 1000, "Expected >1000 checked dry bank pairs, got " + checkedPairs);
         assertTrue(maxDryJump <= 2, "Pie-slice river bank discontinuity detected: max 1-block jump=" + maxDryJump);
+
+        // Also guard representative meander/mouth/braided corridors across additional seeds.
+        long[] extraSeeds = {-7282931717569368816L, 42L};
+        int[][][] extraSpots = {
+            {{-214, -1626}, {-640, 640}, {128, 1984}, {-256, 2240}},
+            {{3706, 28431}, {3976, 5979}}
+        };
+        int extraPairs = 0;
+        int extraMaxJump = 0;
+        for (int s = 0; s < extraSeeds.length; s++) {
+            TerrainEngine extraEngine = new TerrainEngine(extraSeeds[s], ow);
+            for (int[] spot : extraSpots[s]) {
+                for (int dz = -6; dz <= 6; dz++) {
+                    for (int dx = -6; dx <= 6; dx++) {
+                        int wx = spot[0] + dx, wz = spot[1] + dz;
+                        TerrainEngine.Column c0 = extraEngine.sample(wx, wz);
+                        if (c0.waterLevel() > c0.height() || c0.underground().present() || c0.slope() >= 0.6) continue;
+                        for (int[] d : new int[][]{{1, 0}, {0, 1}}) {
+                            TerrainEngine.Column c1 = extraEngine.sample(wx + d[0], wz + d[1]);
+                            if (c1.waterLevel() > c1.height() || c1.underground().present() || c1.slope() >= 0.6) continue;
+                            extraPairs++;
+                            extraMaxJump = Math.max(extraMaxJump, Math.abs(c0.height() - c1.height()));
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(extraPairs > 200, "Expected >200 extra multi-seed dry bank pairs, got " + extraPairs);
+        assertTrue(extraMaxJump <= 2, "Multi-seed river bank discontinuity detected: max 1-block jump=" + extraMaxJump);
     }
 
     private static boolean isInvalidClimateJump(BiomeKind a, BiomeKind b) {

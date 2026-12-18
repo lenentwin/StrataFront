@@ -1,5 +1,6 @@
 package dev.stratafront.client;
 
+import dev.stratafront.Stratafront;
 import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
@@ -36,6 +37,7 @@ public final class RegionalAtmosphere {
     private static volatile java.lang.reflect.Method irisInUseMethod;
     private static volatile Object irisApiInstance;
     private static volatile boolean irisProbed;
+    private static volatile boolean irisWarnedInvoke;
     private static volatile TerrainEngine activeRegionalTerrain;
 
     public static int tintGrassColor(double x, double z, int baseRgb) {
@@ -60,9 +62,10 @@ public final class RegionalAtmosphere {
                 Class<?> apiClass = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
                 irisApiInstance = apiClass.getMethod("getInstance").invoke(null);
                 irisInUseMethod = apiClass.getMethod("isShaderPackInUse");
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
                 irisApiInstance = null;
                 irisInUseMethod = null;
+                Stratafront.LOGGER.warn("[StrataFront] Failed to probe Iris shaderpack API; yielding atmosphere fallback to Iris.", t);
             } finally {
                 irisProbed = true;
             }
@@ -73,7 +76,11 @@ public final class RegionalAtmosphere {
         }
         try {
             return Boolean.TRUE.equals(irisInUseMethod.invoke(irisApiInstance));
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            if (!irisWarnedInvoke) {
+                irisWarnedInvoke = true;
+                Stratafront.LOGGER.warn("[StrataFront] IrisApi.isShaderPackInUse() failed; yielding atmosphere fallback to Iris.", t);
+            }
             return true;
         }
     }

@@ -492,6 +492,7 @@ final class RiverReach {
         }
 
         // Golden-section refinement around bestT: always monotonic, never stalls when curvature <= 0.
+        // 10 iterations narrow the bracket to ~0.0014 in t (<0.4 blocks on a 256-block curved reach).
         double a = Math.max(this.start, bestT - this.sampleStep);
         double b = Math.min(1.0, bestT + this.sampleStep);
         double invPhi = 0.6180339887498949;
@@ -499,7 +500,7 @@ final class RiverReach {
         double d = a + (b - a) * invPhi;
         double fc = this.bankSdf(px, pz, c);
         double fd = this.bankSdf(px, pz, d);
-        for (int iter = 0; iter < 6; iter++) {
+        for (int iter = 0; iter < 10; iter++) {
             if (fc < fd) {
                 b = d;
                 d = c;

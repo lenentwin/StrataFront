@@ -79,6 +79,8 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
     private final Map<BiomeKind, Holder<Biome>> biomeHolders;
     private final Holder<Biome> fallbackBiomeHolder;
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final AtomicBoolean warnedBlockFallback = new AtomicBoolean(false);
+    private final AtomicBoolean warnedBiomeFallback = new AtomicBoolean(false);
 
     private final ConcurrentHashMap<BlockState, IDhApiBlockStateWrapper> blockCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<BiomeKind, IDhApiBiomeWrapper> biomeCache = new ConcurrentHashMap<>();
@@ -591,9 +593,12 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
             try {
                 return DhApi.Delayed.wrapperFactory.getBlockStateWrapper(new Object[]{ s }, levelWrapper);
             } catch (Throwable t) {
+                if (warnedBlockFallback.compareAndSet(false, true)) {
+                    Stratafront.LOGGER.warn("[StrataFront DH] BlockState wrapper lookup failed for {}; falling back to stone/air (further warnings suppressed).", s, t);
+                }
                 try {
                     return DhApi.Delayed.wrapperFactory.getDefaultBlockStateWrapper("minecraft:stone", levelWrapper);
-                } catch (Throwable ignored) {
+                } catch (Throwable fallbackErr) {
                     return DhApi.Delayed.wrapperFactory.getAirBlockStateWrapper();
                 }
             }
@@ -606,9 +611,12 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
             try {
                 return DhApi.Delayed.wrapperFactory.getBiomeWrapper(new Object[]{ holder }, levelWrapper);
             } catch (Throwable t) {
+                if (warnedBiomeFallback.compareAndSet(false, true)) {
+                    Stratafront.LOGGER.warn("[StrataFront DH] Biome wrapper lookup failed for {}; falling back to plains (further warnings suppressed).", k, t);
+                }
                 try {
                     return DhApi.Delayed.wrapperFactory.getBiomeWrapper("minecraft:plains", levelWrapper);
-                } catch (Throwable ignored) {
+                } catch (Throwable fallbackErr) {
                     return null;
                 }
             }

@@ -679,7 +679,7 @@
   "stratafront_wgo.command.fall_search": "Searching for a mountain waterfall within %s blocks… Use /strata locate cancel to stop.",
   "stratafront_wgo.command.fall_error": "Mountain waterfall search failed.",
   "stratafront_wgo.command.busy": "Search in progress. Use /strata locate cancel to stop.",
-  "stratafront_wgo.command.no_cliff": "No coastal cliffs found within 13 km.",
+  "stratafront_wgo.command.no_cliff": "[StrataFront] No coastal cliffs found within 13 km.",
   "stratafront_wgo.command.error": "Cliff search failed.",
   "stratafront_wgo.command.full": "The search queue is full. Try again later.",
   "stratafront_wgo.command.search": "Searching for cliffs… Use /strata locate cancel to stop.",

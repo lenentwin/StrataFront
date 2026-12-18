@@ -1,7 +1,7 @@
 # StrataFront — Полная архитектура и карта проекта
 
-**Версия:** `0.17.0-dev.10`
-**Платформа:** Minecraft Java `26.3` · Fabric Loader `>=0.19.5` · Fabric API `0.168.0+26.3` · Java `25`
+**Версия:** `1.0.1-26.3`
+**Платформа:** Minecraft Java `26.3` · Fabric Loader `>=0.19.5` (сборка `0.20.1`) · Fabric API `0.168.0+26.3` · Java `25`
 
 ---
 
@@ -61,5 +61,16 @@
   - **Стартовый экран, иконка и панорама (`StrataWelcomeScreen`, `TitleScreenMixin`, `assets/stratafront_wgo/icon.png`):** иконка мода 1:1 (`546×546` PNG), кастомная 360°-панорама (`panorama_0..5.png`) и экран со списком рекомендуемых и несовместимых модов без иконок со ссылками на Modrinth и CurseForge.
 - **Сборка и тестирование:**
   - Требуется JDK 25 (`JAVA_HOME`);
-  - Полная сборка и JUnit 5: `.\gradlew.bat test build --no-daemon` (**72 набора, 390 тестов** в `0.17.0-dev.10`);
-  - Живой серверный QA: `qa/neon-dev10/verify_dev10_live.py` (детерминизм `cf==nf`, аудит воды `0` утечек, замер `OFF` vs `ON`, `Small World`, переоткрытие `beta.59 → dev.10` и `dev.9 → dev.10`).
+  - Автоматический цикл: `.\NEON_TEST.ps1` (точечные классы) и `.\NEON_TEST.ps1 -Release` (`test --rerun build`, **91 набор, 491 JUnit-тест** в `1.0.1-26.3`, изоляция XML и проверка JAR);
+  - Серверный и клиентский QA: `qa/final-qa/` (`server-gate.init.gradle`, `client-gate.init.gradle`, `visual-kit/`).
+
+---
+
+## 5. Изменения линейки `1.0.0` → `1.0.1`
+
+- **Continental Diversity (`IslandProfiles`):** 15 профилей суши (`Pangaea` по умолчанию для `StrataFront`, подобранные профили для остальных 6 встроенных пресетов; `TerrainSettings.defaults()` оставляет старые дефолты `0` для RC1).
+- **Regional Identity (`RegionalHabitat`, `RegionalAtmosphere*`):** 15 экологических подрегионов без новых registry biome ID, lock-free кэш связности `AtomicLongArray(16384)`, 10 растений с лут-таблицами MC 26.3, пожелтение степной травы/дёрна (`Biome.getGrassColor`), singleplayer fallback атмосферы (уступает Iris/Photon), окраска подрегионов в 2D `BIOMES` и 3D `RELIEF_3D` слоях Атласа.
+- **Oceanic Overhaul (`MarineRegions`, `OceanAtolls`, `OceanStructureGeology`):** 10 морских регионов, 6 форм кораллов, защита `Stronghold`, `Trial Chambers` и отбраковка затопленных шахт.
+- **River Morphology & Dendritic Routing (`Drainage.floodDendritic`, `RiverReach.projectBank`, `RiverBankHabitat`):** изотропный дендритный сток (устраняет 45° «расчёску»), 9 стилей рек, 9 зональных 3-зонных архетипов берегов, 1-Lipschitz SDF-проекция берегов (в т. ч. на верхних частях дельтовых сегментов, 10 итераций golden-section) и удаление сломанного `RiverShoreTopology`.
+- **LOD-совместимость (`compat/dh/`, `compat/voxy/`):** Distant Horizons `3.3.4` (`SURFACE_ONLY` с прокси-деревьями/структурами, `SURFACE_THEN_CHUNKS`, `CHUNKS_ONLY`) и Voxy `0.2.20-beta` + Voxy SeedGen `0.3.1` до `4096` блоков (`Abyss 4K`); `Olympus 6K` штатно отклоняется из-за 12-битного лимита самих LOD-модов.
+- **Асинхронные команды (`StrataLocateCommand`):** `/strata info` (модельные регионы), `/strata locate region <id>` (до `60 000` бл.) и `/strata locate river_style <id>`.

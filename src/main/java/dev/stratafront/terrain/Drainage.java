@@ -1328,7 +1328,7 @@ final class Drainage {
     }
 
     private void accumulate(RiverReach segment, Drainage.Match match, double x, double z) {
-        double t = this.riverRework && segment.delta == null ? segment.projectBank(x, z) : segment.project(x, z);
+        double t = this.riverRework ? segment.projectBank(x, z) : segment.project(x, z);
         double height = segment.water(t);
         double width = segment.width(t);
         double deltaFade = 0.0;

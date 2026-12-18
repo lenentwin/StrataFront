@@ -1,5 +1,6 @@
 package dev.stratafront.compat.dh;
 
+import dev.stratafront.Stratafront;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.trees.ForestDecorator;
@@ -52,7 +53,7 @@ final class StrataDhSurfaceDecorator {
     private static final BlockState OBSIDIAN = Blocks.OBSIDIAN.defaultBlockState();
     private static final BlockState PRISMARINE = Blocks.PRISMARINE.defaultBlockState();
     private static final BlockState PRISMARINE_BRICKS = Blocks.PRISMARINE_BRICKS.defaultBlockState();
-    private static final BlockState WHITE_WOOL = Blocks.CALCITE.defaultBlockState();
+    private static final BlockState CALCITE = Blocks.CALCITE.defaultBlockState();
     private static final BlockState STONE_BRICKS = Blocks.STONE_BRICKS.defaultBlockState();
 
     private static final ThreadLocal<TileOverlay> OVERLAY_POOL = ThreadLocal.withInitial(() -> new TileOverlay(64 * 64));
@@ -106,7 +107,8 @@ final class StrataDhSurfaceDecorator {
                     out.add(new SurfaceSetEntry(set.placement(), List.copyOf(candidates), maxDetail));
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Stratafront.LOGGER.warn("[StrataFront DH] Failed to collect surface structure sets for proxy overlays; continuing without structure proxies.", t);
             return List.of();
         }
         return List.copyOf(out);
@@ -276,10 +278,32 @@ final class StrataDhSurfaceDecorator {
 
     private boolean fitsProxySite(StructureCandidate candidate, int bx, int bz, TerrainEngine.Column center) {
         if (candidate.kind == StructureKind.MONUMENT) {
-            return center.seaWater() && center.waterLevel() - center.height() >= 18;
+            return center.seaWater() && center.waterLevel() > center.height() && center.waterLevel() - center.height() >= 18;
         }
         if (candidate.kind == StructureKind.SWAMP_HUT) {
-            return center.waterLevel() - center.height() <= 3 && center.slope() <= 0.50;
+            if (center.seaWater() || center.river() || center.lake()) {
+                return false;
+            }
+            int depth = center.waterLevel() > center.height() ? center.waterLevel() - center.height() : 0;
+            if (depth > 2 || center.slope() > 0.35 || center.height() > 74) {
+                return false;
+            }
+            int minH = center.height();
+            int maxH = center.height();
+            int[][] probes = {{6, 0}, {-6, 0}, {0, 6}, {0, -6}};
+            for (int[] off : probes) {
+                TerrainEngine.Column n = this.terrain.sample(bx + off[0], bz + off[1]);
+                if (n.seaWater() || n.river()) {
+                    return false;
+                }
+                int nd = n.waterLevel() > n.height() ? n.waterLevel() - n.height() : 0;
+                if (nd > 3) {
+                    return false;
+                }
+                if (n.height() < minH) minH = n.height();
+                if (n.height() > maxH) maxH = n.height();
+            }
+            return (maxH - minH) <= 6;
         }
         if (center.waterLevel() > center.height() || center.river() || center.lake()) {
             return false;
@@ -335,8 +359,8 @@ final class StrataDhSurfaceDecorator {
             case WINDMILL -> {
                 paintGabledBox(ov, ox, oz, width, step, cx, cz, baseY, 3, 3, 15, 3, STONE_BRICKS, DARK_OAK_PLANKS, false);
                 // Sails bar on one face
-                paintColumnBox(ov, ox, oz, width, step, cx - 7, cz + 4, cx + 7, cz + 4, baseY + 12, baseY + 15, WHITE_WOOL, false);
-                paintColumnBox(ov, ox, oz, width, step, cx - 1, cz + 4, cx + 1, cz + 4, baseY + 7, baseY + 21, WHITE_WOOL, false);
+                paintColumnBox(ov, ox, oz, width, step, cx - 7, cz + 4, cx + 7, cz + 4, baseY + 12, baseY + 15, CALCITE, false);
+                paintColumnBox(ov, ox, oz, width, step, cx - 1, cz + 4, cx + 1, cz + 4, baseY + 7, baseY + 21, CALCITE, false);
                 markStructureExclusion(ov, ox, oz, width, step, cx, cz, 9);
             }
             case MANSION -> {

@@ -173,5 +173,18 @@ final class AtlasRasterTest {
         assertEquals(dev.stratafront.terrain.BiomeKind.PLAINS.color(),
             AtlasThematic.biomeSubregionColor(dev.stratafront.terrain.BiomeKind.PLAINS,
                 dev.stratafront.terrain.RegionalHabitat.Region.OTHER));
+
+        // Verify 3D relief layer also applies subregion tinting when regional_identity=1 and matches recolor
+        var view3d = new AtlasRaster.View(0, 0, 24000, 48, 36, AtlasRaster.Layer.RELIEF_3D);
+        var on3d = AtlasRaster.render(onEngine, view3d, () -> false);
+        var recolor3d = AtlasRaster.recolor(onRaster, onEngine, AtlasRaster.Layer.RELIEF_3D);
+        assertNotNull(on3d);
+        assertNotNull(recolor3d);
+        assertArrayEquals(on3d.pixels(), recolor3d.pixels(), "Recolor to RELIEF_3D must match direct render");
+
+        var offView3d = AtlasRaster.render(offEngine, view3d, () -> false);
+        assertNotNull(offView3d);
+        assertFalse(java.util.Arrays.equals(on3d.pixels(), offView3d.pixels()),
+            "RELIEF_3D should reflect ecological subregion tinting when regional_identity=1");
     }
 }

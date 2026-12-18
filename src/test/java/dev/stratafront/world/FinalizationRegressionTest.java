@@ -531,6 +531,58 @@ final class FinalizationRegressionTest {
         assertEquals(0, bad, "Unexpected unphysical hot-dry <-> snowy biome transitions: " + bad);
     }
 
+    @Test
+    void riverBarsAndBanksHaveNoCheckerboardPillarShreddingAndStayNavigable() throws Exception {
+        TerrainSettings ow = overworldPresetSettings();
+        TerrainEngine engine = new TerrainEngine(-1350236664383810917L, ow);
+        // Exact locations where the removed 2x2 phase-thinning RiverShoreTopology shredded banks/bars into 1x1 pillars:
+        int[][] spots = {{3328, 2128}, {2816, 2192}, {1152, 2384}, {1424, 2384}, {1120, 2400}};
+        int isolatedPillars = 0;
+        int grid2x2Hits = 0;
+        int solidBarCells = 0;
+        int navigableWaterCells = 0;
+
+        for (int[] spot : spots) {
+            int r = 24;
+            int size = 2 * r + 1;
+            boolean[][] dry = new boolean[size][size];
+            boolean[][] wet = new boolean[size][size];
+            boolean[][] inRiver = new boolean[size][size];
+            for (int dz = -r; dz <= r; dz++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    TerrainEngine.Column c = engine.sample(spot[0] + dx, spot[2 - 1] + dz);
+                    int iz = dz + r, ix = dx + r;
+                    boolean isWet = c.waterLevel() > c.height();
+                    wet[iz][ix] = isWet;
+                    dry[iz][ix] = !isWet;
+                    inRiver[iz][ix] = c.riverInfluence() > 0.25;
+                    if (isWet && c.river() && c.waterLevel() - c.height() >= 2) {
+                        navigableWaterCells++;
+                    }
+                }
+            }
+            for (int iz = 1; iz < size - 2; iz++) {
+                for (int ix = 1; ix < size - 2; ix++) {
+                    if (!inRiver[iz][ix] || !dry[iz][ix]) continue;
+                    boolean allFourWet = wet[iz - 1][ix] && wet[iz + 1][ix] && wet[iz][ix - 1] && wet[iz][ix + 1];
+                    if (allFourWet) isolatedPillars++;
+                    // Exact signature of 2x2 phase thinning: dry at (0,0), (2,0), (0,2) with wet gaps at (1,0), (0,1), (1,1)
+                    if (dry[iz][ix + 2] && dry[iz + 2][ix] && wet[iz][ix + 1] && wet[iz + 1][ix] && wet[iz + 1][ix + 1]) {
+                        grid2x2Hits++;
+                    }
+                    int dryNbrs = (dry[iz - 1][ix] ? 1 : 0) + (dry[iz + 1][ix] ? 1 : 0)
+                        + (dry[iz][ix - 1] ? 1 : 0) + (dry[iz][ix + 1] ? 1 : 0);
+                    if (dryNbrs >= 2) solidBarCells++;
+                }
+            }
+        }
+        assertEquals(0, grid2x2Hits, "2x2 pillar shredding grid detected on river banks/bars: hits=" + grid2x2Hits
+            + " isolatedPillars=" + isolatedPillars);
+        assertTrue(isolatedPillars <= 2, "Too many isolated 1x1 dry pillars inside river water: " + isolatedPillars);
+        assertTrue(solidBarCells > 200, "Expected solid smooth bank/bar terrain alongside rivers, got " + solidBarCells);
+        assertTrue(navigableWaterCells > 200, "Expected open >=2-block deep navigable river channel, got " + navigableWaterCells);
+    }
+
     private static boolean isInvalidClimateJump(BiomeKind a, BiomeKind b) {
         boolean aHot = a == BiomeKind.DESERT || a == BiomeKind.BADLANDS || a == BiomeKind.WOODED_BADLANDS;
         boolean bHot = b == BiomeKind.DESERT || b == BiomeKind.BADLANDS || b == BiomeKind.WOODED_BADLANDS;

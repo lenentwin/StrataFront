@@ -104,8 +104,6 @@ public final class TerrainEngine {
     private final TectonicCaveGenerator caves;
     private final CaveEntrances entrances;
     private final TerrainSettings settings;
-    private final RiverShoreTopology riverShore;
-    private final RiverShoreTopology deepShore;
     private final boolean scenicDetail;
     private final boolean waterWindTraces;
     private final boolean regionalIdentity;
@@ -169,8 +167,6 @@ public final class TerrainEngine {
         this.regionalIdentity = regOn;
         this.regionCache = regOn ? new AtomicLongArray(16384) : null;
         this.regionRawCache = regOn ? new AtomicLongArray(16384) : null;
-        this.deepShore = settings.riverReworkEnabled() ? new RiverShoreTopology((x, z) -> this.shoreProposal(x, z, 2)) : null;
-        this.riverShore = this.deepShore == null ? null : new RiverShoreTopology((x, z) -> this.shoreProposal(x, z, 1));
         this.scenicDetail = settings.scenicDetailEnabled();
         this.waterWindTraces = settings.waterWindTracesEnabled();
         this.alderCarr = settings.woodlandBiomeEnabled(BiomeKind.ALDER_CARR);
@@ -742,26 +738,6 @@ public final class TerrainEngine {
     }
 
     private TerrainEngine.Column computeColumn(int x, int z, boolean classifyShore, boolean refine) {
-        return this.computeColumn(x, z, classifyShore, refine, null);
-    }
-
-    private int shoreProposal(int x, int z, int depth) {
-        RiverShoreTopology.Proposal p = new RiverShoreTopology.Proposal();
-        TerrainEngine.Column c = this.computeColumn(x, z, false, false, p);
-        if (p.head > 0) {
-            if (p.oldDepth < depth) {
-                return 0;
-            } else if (p.targetDepth >= depth) {
-                return p.head;
-            } else {
-                return depth == 1 && p.oldDepth >= 2 && !this.deepShore.permit(x, z, p.head) ? p.head : -p.head;
-            }
-        } else {
-            return c.river() && (long)c.waterLevel() - c.height() >= depth ? c.waterLevel() : 0;
-        }
-    }
-
-    private TerrainEngine.Column computeColumn(int x, int z, boolean classifyShore, boolean refine, RiverShoreTopology.Proposal probe) {
         double sampleX = x / this.scale + 6500.0;
         double sampleZ = z / this.scale + 10400.0;
         TerrainEngine.Cell cell = this.cell(sampleX, sampleZ);
@@ -901,30 +877,6 @@ public final class TerrainEngine {
             double landApron = TerrainNoise.smoother(54.0, 65.0, raw);
             double lakeCut = lakeInfluence == 0.0 ? 0.0 : raw - basin.bed();
             double riverCut = channel.carve() * (1.0 - basin.interiorBlend());
-            if (this.riverShore != null
-                && channel.wet()
-                && raw > 63.0
-                && head >= 63
-                && channelInfluence > 0.0
-                && channel.caveCeiling() <= 0.0
-                && basin.influence() <= 0.0
-                && surface - landApron * Math.max(riverCut, lakeCut) >= head - 1) {
-                double oldCut = drainage.channel(sampleX, sampleZ, raw, false).carve() * (1.0 - basin.interiorBlend());
-                int oldDepth = head - (int)Math.floor(surface - landApron * Math.max(oldCut, lakeCut));
-                int targetDepth = head - (int)Math.floor(surface - landApron * Math.max(riverCut, lakeCut));
-                if (probe != null) {
-                    probe.head = head;
-                    probe.oldDepth = oldDepth;
-                    probe.targetDepth = targetDepth;
-                } else if (oldDepth >= 2 && targetDepth < 2 && !this.deepShore.permit(x, z, head)) {
-                    // Keep minimum 2-block navigable channel depth without snapping straight back to a deep vertical wall.
-                    double keepTwoBlocks = (surface - (head - 2.0) + 0.05) / landApron;
-                    riverCut = Math.min(oldCut, Math.max(riverCut, keepTwoBlocks));
-                } else if (oldDepth > 0 && targetDepth <= 0 && !this.riverShore.permit(x, z, head)) {
-                    riverCut = oldDepth == 1 ? oldCut : (surface - head + 0.5) / landApron;
-                }
-            }
-
             surface -= landApron * Math.max(riverCut, lakeCut);
             if (channel.caveCeiling() >= 1.5 && channel.caveDepth() > 0.0) {
                 double lipJitter = TerrainNoise.simplex(this.seed + 733L, x, z, 9.5) * 1.65 + TerrainNoise.simplex(this.seed + 739L, x, z, 3.8) * 0.65;

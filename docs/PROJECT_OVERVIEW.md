@@ -1,6 +1,6 @@
 # StrataFront — Полная архитектура и карта проекта
 
-**Версия:** `1.0.1-26.3`
+**Версия:** `1.1.0-26.3`
 **Платформа:** Minecraft Java `26.3` · Fabric Loader `>=0.19.5` (сборка `0.20.1`) · Fabric API `0.168.0+26.3` · Java `25`
 
 ---
@@ -61,13 +61,20 @@
   - **Стартовый экран, иконка и панорама (`StrataWelcomeScreen`, `TitleScreenMixin`, `assets/stratafront_wgo/icon.png`):** иконка мода 1:1 (`546×546` PNG), кастомная 360°-панорама (`panorama_0..5.png`) и экран со списком рекомендуемых и несовместимых модов без иконок со ссылками на Modrinth и CurseForge.
 - **Сборка и тестирование:**
   - Требуется JDK 25 (`JAVA_HOME`);
-  - Автоматический цикл: `.\NEON_TEST.ps1` (точечные классы) и `.\NEON_TEST.ps1 -Release` (`test --rerun build`, **91 набор, 491 JUnit-тест** в `1.0.1-26.3`, изоляция XML и проверка JAR);
+  - Автоматический цикл: `.\NEON_TEST.ps1` (точечные классы) и `.\NEON_TEST.ps1 -Release` (`test --rerun build`, **96 наборов, 515 JUnit-тестов** в `1.1.0-26.3`, `maxParallelForks` до `12` с флагом `-PstrataTestForks=<N>` / `--forks <N>`, изоляция XML и проверка JAR);
+  - `sources.jar` включает `LICENSE`, `build.gradle` и `gradle/**`; устаревший бинарный архив `src/main.rar` удалён из репозитория.
   - Серверный и клиентский QA: `qa/final-qa/` (`server-gate.init.gradle`, `client-gate.init.gradle`, `visual-kit/`).
 
 ---
 
-## 5. Изменения линейки `1.0.0` → `1.0.1`
+## 5. Изменения линейки `1.0.0` → `1.1.0`
 
+- **Вулканические кальдеры (критический фикс `1.1.0`):** общий расчёт `heightCeiling()` / `applyHeightCap()` в `Island.java`, учет `baseElev` и потолка при размещении вулкана, проверка `volcanoRimMarginClear()` и жёсткий кламп `fluidY <= minRimCapped - 6.0` — полностью устраняет торчащие вверх вертикальные цилиндры лавы/воды при сжатии вершины к лимиту высоты (`GIGAPHILIA`, высокий `vertical_scale`, низкие `maxY`).
+- **Берега и устья рек (`1.1.0`):** непрерывный 2-фазный евклидов поиск кромки воды в `RiverBankHabitat` до `8.6` бл. (без порога `0.62` и ступеней `{1,2,4,7}`), 4-поясный переход с микро-детализацией, наклонённая доменно-искривлённая слоистость обрывов, мягкий мезо/микро-warp береговой линии (`Drainage`), изогнутые песчаные косы (`RiverMorphology`) и органическая каплевидная форма дельтовых островов (`RiverDelta`) при сохранении `river_rework = 0` бит-в-бит.
+- **Voxy SeedGen прокси-деревья/структуры и новые формы крон (`1.1.0`):** общий потокобезопасный `StrataLodSurfaceDecorator` (для DH `3.3.4` и Voxy SeedGen `0.3.1` под `-Dstratafront.voxy.proxyFeatures=true`), исправлен баг закрытия общего провайдера при отмене `stride > 16`, переработаны силуэты `spruce`/`pine`/`larch`/`oak`/`dark_oak`/`pale_oak`/`birch`/`poplar`/`willow`/`jungle`/`cherry`/`acacia`/`mangrove` на `step=1/2/4` без раздувания ствола на `step=2`, исправлен недостижимый `slope <= 1.0` для альпийской ели.
+- **Безопасная мультиплеерная атмосфера (`1.1.0`):** S2C-синхронизация `RegionalAtmospherePayloads` (`AtmosphereConfigPayload` + сжатые `4×4` байтовые сетки `SteppeChunkTintPayload` только для ненулевых степных чанков через `PlayerChunkSenderMixin`) без передачи мирового сида, динамическое подключение на выделенных серверах и Open-to-LAN, согласованный оттенок листвы степи (`BiomeColors.FOLIAGE_COLOR_RESOLVER` на ванильном рендере).
+- **Улучшения Atlas UX (`N082`, `N084`, `N087`, `N088`):** янтарная отметка изменённых параметров относительно `TerrainSettings.defaults()` и динамический тултип базы, многошаговый стек отката/повтора `AtlasHistory` (64 шага, слияние `EDIT`, `Ctrl+Z`/`Ctrl+Y`/`Ctrl+Shift+Z`, пересчёт `invalid`), честные единицы измерения (`blk`/`blk²`/`Y`/`×`/`0..1`, без ложных `%`) и модальный предпросмотр diff перед применением импорта `SF1`/`SF2`.
+- **Высокие и глубокие руды (`N049`):** устранено перекрытие битов RNG в `ColumnBlocks.highOre`/`deepOre`, закрыто окно железа `Y=385..419` в Abyss 4K, добавлены сбалансированные редкие жилы золота/редстоуна/лазурита/изумруда/алмаза в глубоких ядрах высоких гор, восстановлена глубокая полоса `minY+8..-65` в Extended/Abyss/Olympus, добавлен межсекционный Y-поиск в `remapVanillaOresToStrata` и учёт высоты `y` для `Blocks.TUFF` в `StrataOreBlocks`.
 - **Continental Diversity (`IslandProfiles`):** 15 профилей суши (`Pangaea` по умолчанию для `StrataFront`, подобранные профили для остальных 6 встроенных пресетов; `TerrainSettings.defaults()` оставляет старые дефолты `0` для RC1).
 - **Regional Identity (`RegionalHabitat`, `RegionalAtmosphere*`):** 15 экологических подрегионов без новых registry biome ID, lock-free кэш связности `AtomicLongArray(16384)`, 10 растений с лут-таблицами MC 26.3, пожелтение степной травы/дёрна (`Biome.getGrassColor`), singleplayer fallback атмосферы (уступает Iris/Photon), окраска подрегионов в 2D `BIOMES` и 3D `RELIEF_3D` слоях Атласа.
 - **Oceanic Overhaul (`MarineRegions`, `OceanAtolls`, `OceanStructureGeology`):** 10 морских регионов, 6 форм кораллов, защита `Stronghold`, `Trial Chambers` и отбраковка затопленных шахт.

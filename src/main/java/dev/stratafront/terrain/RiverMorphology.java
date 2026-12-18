@@ -158,8 +158,9 @@ public final class RiverMorphology {
             if (!(mouth > 0.45)) {
                 double widthGate = TerrainNoise.smoother(3.0, 14.0, halfWidth);
                 double wavelength = Math.clamp(halfWidth * 3.4, 22.0, 148.0);
-                double grain = 0.72 * TerrainNoise.simplex(this.seed + 101L, x, z, wavelength)
-                    + 0.28 * TerrainNoise.simplex(this.seed + 107L, x, z, wavelength * 0.43);
+                double grain = 0.58 * TerrainNoise.simplex(this.seed + 101L, x, z, wavelength)
+                    + 0.28 * TerrainNoise.simplex(this.seed + 107L, x, z, wavelength * 0.43)
+                    + 0.14 * TerrainNoise.simplex(this.seed + 111L, x, z, Math.max(7.5, wavelength * 0.18));
                 double independent = TerrainNoise.simplex(this.seed + (signedDistance < 0.0 ? 113 : 127), x, z, wavelength * 1.25);
                 double strength = at(this.shelves, u);
                 double rock = at(this.roughBank, u);
@@ -196,17 +197,24 @@ public final class RiverMorphology {
                         double depthGate = TerrainNoise.smoother(0.95, 1.95, depthBelowHead)
                             * (1.0 - TerrainNoise.smoother(3.15, 4.75, depthBelowHead));
                         double bar = 0.0;
+                        double uWarp = 0.045 * grain + 0.03 * independent;
+                        double latWarp = 0.085 * grain + 0.055 * independent;
                         if (signedDistance * this.barSign > 0.0) {
-                            double along = 1.0 - TerrainNoise.smoother(0.08, this.barLength, Math.abs(u - this.barCenter));
-                            double across = 1.0 - TerrainNoise.smoother(0.055, 0.24, Math.abs(signedDistance * this.barSign - 0.57));
-                            bar = Math.max(bar, along * across * TerrainNoise.smoother(0.18, 0.61, eligible));
+                            double barDist = Math.abs(signedDistance * this.barSign - 0.57 + latWarp);
+                            double along = 1.0 - TerrainNoise.smoother(0.06, this.barLength, Math.abs(u + uWarp - this.barCenter));
+                            double across = 1.0 - TerrainNoise.smoother(0.045, 0.24, barDist);
+                            // Taper sandbar ends into sinuous spindles instead of rounded rectangles.
+                            double spindle = TerrainNoise.smoother(0.0, 1.0, along) * TerrainNoise.smoother(0.0, 1.0, across);
+                            bar = Math.max(bar, spindle * TerrainNoise.smoother(0.18, 0.61, eligible));
                         } else if (halfWidth >= 20.0) {
                             // Wide braided reaches can form a staggered secondary bar on the opposite half,
                             // keeping the central deep boat thread (b < 0.32) clear.
                             double secondCenter = this.barCenter < 0.5 ? this.barCenter + 0.26 : this.barCenter - 0.26;
-                            double along2 = 1.0 - TerrainNoise.smoother(0.07, this.barLength * 0.82, Math.abs(u - secondCenter));
-                            double across2 = 1.0 - TerrainNoise.smoother(0.055, 0.22, Math.abs(Math.abs(signedDistance) - 0.61));
-                            bar = Math.max(bar, along2 * across2 * TerrainNoise.smoother(0.28, 0.68, eligible));
+                            double barDist2 = Math.abs(Math.abs(signedDistance) - 0.61 - latWarp * 0.85);
+                            double along2 = 1.0 - TerrainNoise.smoother(0.05, this.barLength * 0.82, Math.abs(u - uWarp * 0.8 - secondCenter));
+                            double across2 = 1.0 - TerrainNoise.smoother(0.045, 0.22, barDist2);
+                            double spindle2 = TerrainNoise.smoother(0.0, 1.0, along2) * TerrainNoise.smoother(0.0, 1.0, across2);
+                            bar = Math.max(bar, spindle2 * TerrainNoise.smoother(0.28, 0.68, eligible));
                         }
                         bar *= rawGate * depthGate;
                         if (bar > 0.0) {

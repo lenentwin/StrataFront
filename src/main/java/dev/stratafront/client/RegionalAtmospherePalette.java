@@ -98,6 +98,21 @@ final class RegionalAtmospherePalette {
         return (rgb & 0xFF000000) | (quantize(nr) << 16) | (quantize(ng) << 8) | quantize(nb);
     }
 
+    static int tintSteppeFoliage(int rgb, double weight) {
+        if (weight <= 0.001) {
+            return rgb;
+        }
+        // Subtle sunlit olive-gold shift matching steppe grass without washing out green canopies.
+        double w = Math.clamp(weight, 0.0, 1.0) * 0.62;
+        double r = (rgb >>> 16 & 0xFF) / 255.0;
+        double g = (rgb >>> 8 & 0xFF) / 255.0;
+        double b = (rgb & 0xFF) / 255.0;
+        double nr = Math.clamp(r + 0.12 * w, 0.0, 1.0);
+        double ng = Math.clamp(g + 0.015 * w, 0.0, 1.0);
+        double nb = Math.clamp(b - 0.05 * w, 0.0, 1.0);
+        return (rgb & 0xFF000000) | (quantize(nr) << 16) | (quantize(ng) << 8) | quantize(nb);
+    }
+
     private static boolean valid(double c) {
         return Double.isFinite(c) && c >= 0.0 && c <= 1.0;
     }

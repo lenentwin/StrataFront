@@ -14,7 +14,7 @@ final class AtlasCompare {
     static final double MAX_SPLIT = 0.95;
     static final double DEFAULT_SPLIT = 0.5;
     static final int DIVIDER_GRAB_HALF_WIDTH = 6;
-    private static final double EPSILON = 1.0E-6;
+    static final double EPSILON = 1.0E-6;
 
     private AtlasCompare() {
     }
@@ -68,7 +68,7 @@ final class AtlasCompare {
                 if (!parameter.biomeSpecific()) {
                     double a = parameter.read(left, BiomeKind.PLAINS);
                     double b = parameter.read(right, BiomeKind.PLAINS);
-                    if (Math.abs(a - b) > 1.0E-6) {
+                    if (valueDiffers(parameter, null, a, b)) {
                         result.add(new AtlasCompare.Difference(parameter, null, a, b));
                     }
                 } else {
@@ -76,7 +76,7 @@ final class AtlasCompare {
                         if (biome != BiomeKind.DAPPLED_FOREST && !parameter.inheritedFromShield(biome)) {
                             double a = parameter.read(left, biome);
                             double b = parameter.read(right, biome);
-                            if (Math.abs(a - b) > 1.0E-6 || parameter.woodlandWeight(biome) && a > 0.0 != b > 0.0) {
+                            if (valueDiffers(parameter, biome, a, b)) {
                                 result.add(new AtlasCompare.Difference(parameter, biome, a, b));
                             }
                         }
@@ -88,6 +88,29 @@ final class AtlasCompare {
         } else {
             return List.of();
         }
+    }
+
+    static boolean differsFromBaseline(AtlasParameter parameter, BiomeKind biome, TerrainSettings current, TerrainSettings baseline) {
+        if (parameter == null || current == null || baseline == null) {
+            return false;
+        } else if (!parameter.biomeSpecific()) {
+            double a = parameter.read(current, BiomeKind.PLAINS);
+            double b = parameter.read(baseline, BiomeKind.PLAINS);
+            return valueDiffers(parameter, null, a, b);
+        } else if (biome == null || biome == BiomeKind.DAPPLED_FOREST || parameter.inheritedFromShield(biome)) {
+            return false;
+        } else {
+            double a = parameter.read(current, biome);
+            double b = parameter.read(baseline, biome);
+            return valueDiffers(parameter, biome, a, b);
+        }
+    }
+
+    private static boolean valueDiffers(AtlasParameter parameter, BiomeKind biome, double a, double b) {
+        if (biome != null && parameter.woodlandWeight(biome)) {
+            return (a > 0.0) != (b > 0.0);
+        }
+        return Math.abs(a - b) > EPSILON;
     }
 
     static String formatNumber(double value) {

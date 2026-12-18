@@ -1,15 +1,17 @@
 package dev.stratafront.client;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import dev.stratafront.Stratafront;
 import dev.stratafront.client.AtlasEditorTools.ProfileSummary;
+import dev.stratafront.client.AtlasHistory.Kind;
+import dev.stratafront.client.AtlasHistory.Snapshot;
 import dev.stratafront.client.AtlasNavigation.Dialog;
 import dev.stratafront.client.AtlasNavigation.Issue;
 import dev.stratafront.client.AtlasNavigation.Limits;
 import dev.stratafront.client.AtlasNavigation.Pixel;
 import dev.stratafront.client.AtlasNavigation.Point;
 import dev.stratafront.client.AtlasNavigation.Result;
-import dev.stratafront.client.AtlasPresetHistory.State;
 import dev.stratafront.client.AtlasPresetLibrary.Entry;
 import dev.stratafront.client.AtlasPresetLibrary.Preset;
 import dev.stratafront.client.AtlasProfile.Path;
@@ -35,6 +37,7 @@ import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -70,6 +73,8 @@ public final class AtlasScreen extends Screen {
     private static final int EDGE = -11309976;
     private static final int PANEL = -14536910;
     private static final int BACK = -15391962;
+    private static final int MODIFIED = -18611;
+    private static final Pattern STANDALONE_Y = Pattern.compile("(?<![A-Za-zА-Яа-яЁё])Y(?![A-Za-zА-Яа-яЁё])");
     private static final int MARGIN = 12;
     private static final int MAP_TOP = 103;
     private static final int MAP_DEFAULT_SPAN = 24576;
@@ -88,8 +93,9 @@ public final class AtlasScreen extends Screen {
     private AtlasLivingEffects effects;
     private Checkbox livingCheck;
     private Checkbox waterWindCheck;
-    private final AtlasPresetHistory presetHistory = new AtlasPresetHistory();
-    private Button historyButton;
+    private final AtlasHistory history = new AtlasHistory();
+    private Button undoButton;
+    private Button redoButton;
     private AtlasHeightTier heightTier;
     private BiomeKind selected = BiomeKind.PLAINS;
     private AtlasRaster.Layer layer = AtlasRaster.Layer.BIOMES;
@@ -109,6 +115,7 @@ public final class AtlasScreen extends Screen {
     private String presetName = "";
     private String renamingPreset;
     private String pendingDeletePreset;
+    private AtlasScreen.PendingImport pendingImportPreset;
     private boolean libraryReadFailed;
     private boolean backupAvailable;
     private Component presetStatus = Component.empty();
@@ -221,7 +228,8 @@ public final class AtlasScreen extends Screen {
         this.layerPickerOpener = null;
         this.livingCheck = null;
         this.waterWindCheck = null;
-        this.historyButton = null;
+        this.undoButton = null;
+        this.redoButton = null;
         this.validationButton = null;
         if (this.invalid.isEmpty()) {
             this.lastInvalidTarget = null;
@@ -365,8 +373,9 @@ public final class AtlasScreen extends Screen {
                         this.panelWidth - half - 4,
                         Component.translatable("stratafront_wgo.editor.world_height", new Object[]{this.heightTier.height()}),
                         () -> {
-                            this.presetHistory.invalidate();
+                            Snapshot before = this.currentSnapshot();
                             this.heightTier = this.heightTier.next();
+                            this.history.record(Kind.HEIGHT, before, this.currentSnapshot());
                             this.selectedPreset = detectPreset(this.effects.base(), this.heightTier);
                             this.requestMap();
                             this.rebuildWidgets();
@@ -514,7 +523,8 @@ public final class AtlasScreen extends Screen {
                     }
                 } else {
                     int auxBtnW = 18;
-                    int searchW = controlsWidth - auxBtnW - 2;
+                    int histBtnW = 18;
+                    int searchW = controlsWidth - auxBtnW - histBtnW * 2 - 6;
                     this.searchBox = new EditBox(this.font, controlsX, layout.searchY(), searchW, layout.searchHeight(), label("search_hint"));
                     this.searchBox.setMaxLength(64);
                     this.searchBox.setHint(label("search_hint"));
@@ -529,16 +539,17 @@ public final class AtlasScreen extends Screen {
                         }
                     });
                     this.addRenderableWidget(this.searchBox);
+                    int auxX = controlsX + searchW + 2;
                     if (searching) {
                         Button clear = Button.builder(Component.literal("×"), ignored -> this.clearSearch())
-                            .bounds(controlsX + searchW + 2, layout.searchY(), auxBtnW, layout.searchHeight())
+                            .bounds(auxX, layout.searchY(), auxBtnW, layout.searchHeight())
                             .tooltip(Tooltip.create(label("search_clear")))
                             .build();
                         this.addRenderableWidget(clear);
                     } else {
                         AtlasParameterSearch.FieldKey returnTarget = this.resolveReturnTarget();
                         Button back = Button.builder(Component.literal("<-"), ignored -> this.returnToLastField())
-                            .bounds(controlsX + searchW + 2, layout.searchY(), auxBtnW, layout.searchHeight())
+                            .bounds(auxX, layout.searchY(), auxBtnW, layout.searchHeight())
                             .build();
                         back.active = returnTarget != null;
                         if (returnTarget != null) {
@@ -551,6 +562,19 @@ public final class AtlasScreen extends Screen {
 
                         this.addRenderableWidget(back);
                     }
+
+                    int undoX = auxX + auxBtnW + 2;
+                    this.undoButton = (Button)this.addRenderableWidget(
+                        Button.builder(Component.literal("↩"), ignored -> this.undo())
+                            .bounds(undoX, layout.searchY(), histBtnW, layout.searchHeight())
+                            .build()
+                    );
+                    this.redoButton = (Button)this.addRenderableWidget(
+                        Button.builder(Component.literal("↪"), ignored -> this.redo())
+                            .bounds(undoX + histBtnW + 2, layout.searchY(), histBtnW, layout.searchHeight())
+                            .build()
+                    );
+                    this.refreshHistoryButtons();
 
                     if (searching) {
                         this.searchMatches = AtlasParameterSearch.search(this.searchQuery);
@@ -722,7 +746,9 @@ public final class AtlasScreen extends Screen {
 
     private void refreshValidationGuide() {
         boolean valid = this.invalid.isEmpty();
-        this.applyButton.active = valid;
+        if (this.applyButton != null) {
+            this.applyButton.active = valid;
+        }
         if (valid) {
             this.lastInvalidTarget = null;
         }
@@ -960,8 +986,11 @@ public final class AtlasScreen extends Screen {
     private void adoptCompareTarget() {
         if (this.invalid.isEmpty()) {
             AtlasLivingEffects target = this.activeCompareOption().effects();
-            this.presetHistory.invalidate();
-            this.restoreSelection(new State(target.withBase(target.base().withAlgorithmVersion(2)), this.heightTier, Map.of()));
+            Snapshot before = this.currentSnapshot();
+            Snapshot after = new Snapshot(target.withBase(target.base().withAlgorithmVersion(2)), this.heightTier, Map.of());
+            if (this.history.record(Kind.COMPARE_ADOPT, before, after)) {
+                this.restoreSelection(after);
+            }
             this.rebuildWidgets();
         }
     }
@@ -1264,9 +1293,8 @@ public final class AtlasScreen extends Screen {
     }
 
     private void addPresetHeader(int gridWidth) {
-        Component undo = label("history.undo");
-        Component redo = label("history.redo");
-        int historyWidth = Math.max(this.font.width(undo), this.font.width(redo)) + 14;
+        int histBtnW = 18;
+        int historyWidth = histBtnW * 2 + 2;
         int right = (this.width + gridWidth) / 2;
         int available = gridWidth - this.font.width(label("preset_picker_title")) - historyWidth - 20;
         Component title = label("living_effects");
@@ -1280,39 +1308,50 @@ public final class AtlasScreen extends Screen {
             .tooltip(Tooltip.create(label("living_effects.help")))
             .onValueChange((box, enabled) -> {
                 if (enabled != this.effects.enabled()) {
-                    this.presetHistory.invalidate();
+                    Snapshot before = this.currentSnapshot();
                     this.replaceState(this.effects.toggle());
-                    this.refreshHistoryButton();
+                    this.history.record(Kind.LIVING, before, this.currentSnapshot());
+                    this.refreshHistoryButtons();
                 }
             })
             .build();
         this.livingCheck.setX(right - this.livingCheck.getWidth());
         this.addRenderableWidget(this.livingCheck);
-        this.historyButton = (Button)this.addRenderableWidget(
-            Button.builder(undo, ignored -> this.reversePreset()).bounds(this.livingCheck.getX() - historyWidth - 8, 6, historyWidth, 17).build()
+        int redoX = this.livingCheck.getX() - histBtnW - 6;
+        int undoX = redoX - histBtnW - 2;
+        this.undoButton = (Button)this.addRenderableWidget(
+            Button.builder(Component.literal("↩"), ignored -> this.undo()).bounds(undoX, 6, histBtnW, 17).build()
         );
-        this.refreshHistoryButton();
+        this.redoButton = (Button)this.addRenderableWidget(
+            Button.builder(Component.literal("↪"), ignored -> this.redo()).bounds(redoX, 6, histBtnW, 17).build()
+        );
+        this.refreshHistoryButtons();
     }
 
-    private void refreshHistoryButton() {
-        State target = this.presetHistory.target();
-        this.historyButton.setMessage(label(this.presetHistory.redo() ? "history.redo" : "history.undo"));
-        this.historyButton.active = target != null && this.invalid.isEmpty();
-        Component hint;
-        if (!this.invalid.isEmpty()) {
-            hint = label("history.invalid");
-        } else if (target == null) {
-            hint = label(this.presetHistory.edited() ? "history.edited" : "history.empty");
-        } else {
-            AtlasPreset preset = detectPreset(target.effects().base(), target.height());
-            Component name = (Component)(preset == null ? label("preset_custom_active") : Component.translatable(preset.titleKey()));
-            hint = Component.translatable(
-                this.presetHistory.redo() ? "stratafront_wgo.editor.history.redo_to" : "stratafront_wgo.editor.history.undo_to",
-                new Object[]{name, target.height().height(), onOff(target.effects().enabled())}
-            );
+    private void refreshHistoryButtons() {
+        if (this.undoButton != null) {
+            AtlasHistory.Entry undoEntry = this.history.peekUndo();
+            this.undoButton.active = undoEntry != null;
+            Component undoHint = undoEntry == null
+                ? label("history.no_undo")
+                : Component.translatable(
+                    "stratafront_wgo.editor.history.undo_step",
+                    new Object[]{Component.translatable(undoEntry.kind().langKey()), this.history.undoSize()}
+                );
+            this.undoButton.setTooltip(Tooltip.create(undoHint));
         }
 
-        this.historyButton.setTooltip(Tooltip.create(hint));
+        if (this.redoButton != null) {
+            AtlasHistory.Entry redoEntry = this.history.peekRedo();
+            this.redoButton.active = redoEntry != null;
+            Component redoHint = redoEntry == null
+                ? label("history.no_redo")
+                : Component.translatable(
+                    "stratafront_wgo.editor.history.redo_step",
+                    new Object[]{Component.translatable(redoEntry.kind().langKey()), this.history.redoSize()}
+                );
+            this.redoButton.setTooltip(Tooltip.create(redoHint));
+        }
     }
 
     private void initPresets() {
@@ -1353,6 +1392,30 @@ public final class AtlasScreen extends Screen {
                 this.rebuildWidgets();
             });
             this.button(this.width / 2 + 5, btnY, btnW, label("preset_delete_confirm"), () -> this.confirmDeletePreset(target));
+        } else if (this.pendingImportPreset != null) {
+            AtlasScreen.PendingImport pending = this.pendingImportPreset;
+            AtlasScreen.ImportModalLayout m = this.importModalLayout(pending);
+            int page = Math.min(pending.page(), m.totalPages() - 1);
+            this.button(m.textX(), m.btnY(), m.btnW(), label("cancel"), () -> {
+                this.pendingImportPreset = null;
+                this.rebuildWidgets();
+            });
+            this.button(m.textX() + m.textW() - m.btnW(), m.btnY(), m.btnW(), label("import_apply"), () -> {
+                AtlasScreen.PendingImport confirmed = this.pendingImportPreset;
+                this.pendingImportPreset = null;
+                if (confirmed != null) {
+                    this.presetStatus = label("preset_code_loaded");
+                    this.loadPreset(confirmed.preset(), false);
+                }
+            }).active = this.invalid.isEmpty();
+            if (m.totalPages() > 1) {
+                int center = m.textX() + m.textW() / 2;
+                int navBtnW = 20;
+                int navLeft = Math.max(m.textX() + m.btnW() + 4, center - 54);
+                int navRight = Math.min(m.textX() + m.textW() - m.btnW() - navBtnW - 4, center + 34);
+                this.button(navLeft, m.btnY(), navBtnW, Component.literal("‹"), () -> this.pageImportDiffs(-1)).active = page > 0;
+                this.button(navRight, m.btnY(), navBtnW, Component.literal("›"), () -> this.pageImportDiffs(1)).active = page + 1 < m.totalPages();
+            }
         } else {
             this.addPresetHeader(gridWidth);
             int columnWidth = (gridWidth - 8) / 2;
@@ -1369,9 +1432,10 @@ public final class AtlasScreen extends Screen {
                 .tooltip(Tooltip.create(label("water_wind_traces.help")))
                 .onValueChange((box, enabled) -> {
                     if (enabled != this.effects.base().waterWindTracesEnabled()) {
-                        this.presetHistory.invalidate();
+                        Snapshot before = this.currentSnapshot();
                         this.replaceState(this.effects.withBase(this.effects.base().withOption(WorldOption.WATER_WIND_TRACES, enabled ? 1.0 : 0.0)));
-                        this.refreshHistoryButton();
+                        this.history.record(Kind.WATER_WIND, before, this.currentSnapshot());
+                        this.refreshHistoryButtons();
                     }
                 })
                 .build();
@@ -1649,11 +1713,64 @@ public final class AtlasScreen extends Screen {
         try {
             String raw = this.minecraft.keyboardHandler.getClipboard();
             Preset decoded = AtlasPresetLibrary.decodeShareCode(raw);
-            this.presetStatus = label("preset_code_loaded");
-            this.loadPreset(decoded, false);
+            String format = raw != null && raw.strip().startsWith("SF1:") ? "SF1" : "SF2";
+            List<AtlasCompare.Difference> diffs = AtlasCompare.diff(this.settings, decoded.settings());
+            this.pendingImportPreset = new AtlasScreen.PendingImport(decoded, format, diffs, 0);
+            this.renamingPreset = null;
+            this.rebuildWidgets();
         } catch (IOException error) {
             this.presetStatus = label("preset_code_invalid");
         }
+    }
+
+    private void pageImportDiffs(int direction) {
+        if (this.pendingImportPreset != null) {
+            AtlasScreen.ImportModalLayout m = this.importModalLayout(this.pendingImportPreset);
+            int next = Math.clamp(this.pendingImportPreset.page() + direction, 0, Math.max(0, m.totalPages() - 1));
+            if (next != this.pendingImportPreset.page()) {
+                this.pendingImportPreset = this.pendingImportPreset.withPage(next);
+                this.rebuildWidgets();
+            }
+        }
+    }
+
+    private AtlasScreen.ImportModalLayout importModalLayout(AtlasScreen.PendingImport pending) {
+        int panelW = Math.min(416, this.width - 10);
+        int panelX = (this.width - panelW) / 2;
+        int boxLeft = panelX + 12;
+        int boxRight = panelX + panelW - 12;
+        int textX = boxLeft + 8;
+        int textW = boxRight - boxLeft - 16;
+        int boxH = Math.min(248, this.height - 44);
+        int boxTop = Math.max(32, (this.height - boxH) / 2);
+        int boxBot = Math.min(this.height - 12, boxTop + boxH);
+        int btnY = boxBot - 26;
+        int btnW = Math.min(112, (textW - 56) / 2);
+        boolean hasDraft = !this.drafts.isEmpty();
+        AtlasHeightTier targetHeight = pending.preset().resolveHeight(this.heightTier);
+        boolean hasHeavy = targetHeight.height() >= 4096
+            || targetHeight.maxY() > 2032
+            || detectPreset(pending.preset().effects().base(), targetHeight) == AtlasPreset.GIGAPHILIA;
+        int cursorY = boxTop + 31;
+        int draftY = hasDraft ? cursorY : -1;
+        if (hasDraft) {
+            cursorY += 11;
+        }
+
+        int heavyY = hasHeavy ? cursorY : -1;
+        if (hasHeavy) {
+            cursorY += 11;
+        }
+
+        int headerY = cursorY + 2;
+        int diffsTop = headerY + 12;
+        int diffsBot = btnY - 6;
+        int rowH = 11;
+        int perPage = Math.max(1, (diffsBot - diffsTop) / rowH);
+        int totalPages = Math.max(1, (pending.diffs().size() + perPage - 1) / perPage);
+        return new AtlasScreen.ImportModalLayout(
+            panelW, panelX, boxLeft, boxRight, textX, textW, boxTop, boxBot, btnY, btnW, draftY, heavyY, headerY, diffsTop, rowH, perPage, totalPages
+        );
     }
 
     private void savePreset() {
@@ -1696,39 +1813,51 @@ public final class AtlasScreen extends Screen {
                 this.presetChooser = false;
                 this.choosePreset(next, height);
             } else {
-                this.presetHistory.invalidate();
-                this.restoreSelection(new State(next, height, Map.of()));
+                Snapshot before = this.currentSnapshot();
+                Snapshot after = new Snapshot(next, height, Map.of());
+                this.history.record(Kind.IMPORT, before, after);
+                this.restoreSelection(after);
             }
 
             this.rebuildWidgets();
         }
     }
 
-    private State currentSelection() {
-        return new State(this.effects, this.heightTier, this.drafts);
+    private Snapshot currentSnapshot() {
+        return new Snapshot(this.effects, this.heightTier, this.drafts);
     }
 
     private void choosePreset(AtlasLivingEffects next, AtlasHeightTier height) {
-        State choice = new State(next, height, Map.of());
-        if (this.presetHistory.select(this.currentSelection(), choice, this.invalid.isEmpty())) {
+        Snapshot choice = new Snapshot(next, height, Map.of());
+        if (this.history.record(Kind.PRESET, this.currentSnapshot(), choice)) {
             this.restoreSelection(choice);
         }
     }
 
-    private void reversePreset() {
-        State target = this.presetHistory.reverse(this.currentSelection(), this.invalid.isEmpty());
+    private void undo() {
+        Snapshot target = this.history.undo();
         if (target != null) {
             this.restoreSelection(target);
             this.rebuildWidgets();
         }
     }
 
-    private void restoreSelection(State state) {
+    private void redo() {
+        Snapshot target = this.history.redo();
+        if (target != null) {
+            this.restoreSelection(target);
+            this.rebuildWidgets();
+        }
+    }
+
+    private void restoreSelection(Snapshot state) {
         this.heightTier = state.height();
         this.drafts.clear();
         this.drafts.putAll(state.drafts());
+        AtlasHistory.recomputeInvalid(this.drafts, this.invalid);
         this.releasePreview();
         this.replaceState(state.effects());
+        this.refreshValidationGuide();
     }
 
     static AtlasPreset detectPreset(TerrainSettings current, AtlasHeightTier tier) {
@@ -1761,9 +1890,14 @@ public final class AtlasScreen extends Screen {
     }
 
     private void update(TerrainSettings updatedBase) {
+        this.update(updatedBase, null, this.currentSnapshot());
+    }
+
+    private void update(TerrainSettings updatedBase, AtlasParameterSearch.FieldKey coalesceKey, Snapshot before) {
         if (!this.effects.base().equals(updatedBase)) {
-            this.presetHistory.invalidate();
             this.replaceState(this.effects.withBase(updatedBase));
+            this.history.record(Kind.EDIT, before, this.currentSnapshot(), coalesceKey, System.nanoTime());
+            this.refreshHistoryButtons();
         }
     }
 
@@ -1781,7 +1915,7 @@ public final class AtlasScreen extends Screen {
     }
 
     private void reset() {
-        this.presetHistory.invalidate();
+        Snapshot before = this.currentSnapshot();
         TerrainSettings defaults = TerrainSettings.defaults();
 
         for (AtlasParameter parameter : this.tab.parameters()) {
@@ -1802,6 +1936,7 @@ public final class AtlasScreen extends Screen {
             this.replaceState(next);
         }
 
+        this.history.record(Kind.RESET_TAB, before, this.currentSnapshot());
         this.rebuildWidgets();
     }
 
@@ -1875,9 +2010,12 @@ public final class AtlasScreen extends Screen {
         } else if (parameter == AtlasParameter.LOCAL_BOULDERS) {
             input = Button.builder(this.boulderLabel(), toggle -> {
                 this.markFieldEdited(key);
-                this.presetHistory.invalidate();
+                Snapshot before = this.currentSnapshot();
                 this.replaceState(this.effects.cycleBoulders());
+                this.history.record(Kind.BOULDERS, before, this.currentSnapshot());
                 toggle.setMessage(this.boulderLabel());
+                this.refreshFieldTooltip(key);
+                this.refreshHistoryButtons();
             }).bounds(inputX, y, inputWidth, row - 2).build();
         } else if (parameter == AtlasParameter.ISLAND_PROFILE) {
             input = CycleButton.builder(id -> {
@@ -1885,16 +2023,7 @@ public final class AtlasScreen extends Screen {
                     return this.font.width(full) <= inputWidth - 8 ? full : label("island_profile." + id + ".short");
                 }, this.settings.islandProfile())
                 .withValues(IntStream.rangeClosed(0, 14).boxed().toList())
-                .withTooltip(
-                    id -> Tooltip.create(
-                        islandProfileName(id)
-                            .copy()
-                            .append("\n")
-                            .append(label("island_profile." + id + ".help"))
-                            .append("\n")
-                            .append(label("island_profile.help"))
-                    )
-                )
+                .withTooltip(id -> Tooltip.create(this.buildIslandProfileTooltip(id)))
                 .displayOnlyValue()
                 .create(inputX, y, inputWidth, row - 2, title, (button, profile) -> {
                     this.markFieldEdited(key);
@@ -1907,16 +2036,74 @@ public final class AtlasScreen extends Screen {
                 boolean enabled = parameter.read(this.settings, key.biome()) == 0.0;
                 this.update(parameter.write(this.effects.base(), key.biome(), enabled ? 1.0 : 0.0));
                 toggle.setMessage(onOff(enabled));
+                this.refreshFieldTooltip(key);
             }).bounds(inputX, y, inputWidth, row - 2).build();
             input.active = !locked;
         } else {
             input = this.numericField(key, title, inputX, y, inputWidth, row - 2);
         }
 
+        if (parameter == AtlasParameter.LAND_FILL && this.settings.islandProfile() > 0) {
+            input.active = false;
+        }
+
+        if (parameter != AtlasParameter.ISLAND_PROFILE) {
+            input.setTooltip(Tooltip.create(this.buildFieldTooltip(key, title, inherited, locked)));
+        }
+
+        int labelWidth = w - inputWidth - 4;
+        WorldOption bounded = parameter.boundedOption();
+        Component fieldTitle = (parameter.tab() == AtlasParameter.Tab.UPDATES || bounded != null) && this.font.width(title) > labelWidth
+            ? label(parameter.key() + ".short")
+            : title;
+        this.fields.add(new AtlasScreen.FieldLabel(key, fieldTitle, x, y + (row - 9) / 2, labelWidth, input, inherited, locked));
+        this.addRenderableWidget(input);
+        if (key.equals(this.focusFieldOnInit)) {
+            this.setFocused(input);
+            input.setFocused(true);
+            if (input instanceof EditBox box && this.invalid.contains(key)) {
+                box.setCursorPosition(box.getValue().length());
+                box.setHighlightPos(0);
+            }
+
+            this.focusFieldOnInit = null;
+        }
+    }
+
+    private Component buildIslandProfileTooltip(int id) {
+        Component text = islandProfileName(id)
+            .copy()
+            .append("\n")
+            .append(label("island_profile." + id + ".help"))
+            .append("\n")
+            .append(label("island_profile.help"));
+        Component unitHelp = unitTooltip(AtlasParameter.ISLAND_PROFILE.unit());
+        if (unitHelp != null) {
+            text = text.copy().append("\n").append(unitHelp);
+        }
+
+        int baseId = TerrainSettings.defaults().islandProfile();
+        Component baseName = islandProfileName(baseId);
+        return text.copy()
+            .append("\n")
+            .append(
+                Component.translatable(
+                    id != baseId ? "stratafront_wgo.editor.baseline_modified" : "stratafront_wgo.editor.baseline_default",
+                    new Object[]{baseName}
+                )
+            );
+    }
+
+    private Component buildFieldTooltip(AtlasParameterSearch.FieldKey key, Component title, boolean inherited, boolean locked) {
+        AtlasParameter parameter = key.parameter();
         String helpKey = "stratafront_wgo.editor." + parameter.key() + ".help";
         Component help = (Component)(inherited
             ? label("woodland_inherited")
             : (parameter.woodlandWeight(key.biome()) ? label("woodland_weight") : Component.translatable(helpKey)));
+        if (help.getString().equals(helpKey)) {
+            help = title;
+        }
+
         if (locked) {
             help = label("living_locked").copy().append("\n").append(help);
         }
@@ -1943,30 +2130,96 @@ public final class AtlasScreen extends Screen {
         }
 
         if (parameter == AtlasParameter.LAND_FILL && this.settings.islandProfile() > 0) {
-            input.active = false;
             help = label("land_fill.profile_override");
         }
 
-        if (parameter != AtlasParameter.ISLAND_PROFILE) {
-            input.setTooltip(Tooltip.create(help.getString().equals(helpKey) ? title : help));
+        if (parameter == AtlasParameter.ISLAND_PROFILE) {
+            return this.buildIslandProfileTooltip(this.settings.islandProfile());
         }
 
-        int labelWidth = w - inputWidth - 4;
-        Component fieldTitle = (parameter.tab() == AtlasParameter.Tab.UPDATES || bounded != null) && this.font.width(title) > labelWidth
-            ? label(parameter.key() + ".short")
-            : title;
-        this.fields.add(new AtlasScreen.FieldLabel(key, fieldTitle, x, y + (row - 9) / 2, labelWidth));
-        this.addRenderableWidget(input);
-        if (key.equals(this.focusFieldOnInit)) {
-            this.setFocused(input);
-            input.setFocused(true);
-            if (input instanceof EditBox box && this.invalid.contains(key)) {
-                box.setCursorPosition(box.getValue().length());
-                box.setHighlightPos(0);
+        Component unitHelp = unitTooltip(parameter.unit());
+        if (unitHelp != null) {
+            help = help.copy().append("\n").append(unitHelp);
+        }
+
+        if (!inherited) {
+            TerrainSettings baseline = TerrainSettings.defaults();
+            Component baselineText = formatFieldValue(parameter, key.biome(), baseline);
+            boolean modified = AtlasCompare.differsFromBaseline(parameter, key.biome(), this.settings, baseline);
+            help = help.copy()
+                .append("\n")
+                .append(
+                    Component.translatable(
+                        modified ? "stratafront_wgo.editor.baseline_modified" : "stratafront_wgo.editor.baseline_default",
+                        new Object[]{baselineText}
+                    )
+                );
+        }
+
+        return help;
+    }
+
+    private void refreshFieldTooltip(AtlasParameterSearch.FieldKey key) {
+        for (AtlasScreen.FieldLabel field : this.fields) {
+            if (field.key().equals(key) && field.key().parameter() != AtlasParameter.ISLAND_PROFILE && field.widget() != null) {
+                field.widget()
+                    .setTooltip(Tooltip.create(this.buildFieldTooltip(field.key(), label(field.key().parameter().key()), field.inherited(), field.locked())));
+                break;
             }
-
-            this.focusFieldOnInit = null;
         }
+    }
+
+    private static Component formatFieldValue(AtlasParameter parameter, BiomeKind biome, TerrainSettings source) {
+        BiomeKind resolved = parameter.biomeSpecific() ? biome : BiomeKind.PLAINS;
+        double value = parameter.read(source, resolved);
+        if (parameter == AtlasParameter.ISLAND_PROFILE) {
+            return islandProfileName((int)Math.round(value));
+        } else if (parameter.isToggle()) {
+            return onOff(value > 0.0);
+        } else if (parameter.woodlandWeight(resolved)) {
+            return Component.literal(AtlasCompare.formatNumber(value) + " (")
+                .append(label(value > 0.0 ? "woodland_active" : "woodland_off"))
+                .append(")");
+        } else {
+            return Component.literal(AtlasCompare.formatNumber(value));
+        }
+    }
+
+    private static Component unitTooltip(AtlasParameter.Unit unit) {
+        return switch (unit) {
+            case BLOCKS -> label("unit.blocks.help");
+            case BLOCKS_SQ -> label("unit.blocks_sq.help");
+            case Y_LEVEL -> label("unit.y_level.help");
+            case MULTIPLIER -> label("unit.multiplier.help");
+            case FRACTION_01 -> label("unit.fraction_01.help");
+            case COUNT -> label("unit.count.help");
+            case INDEX -> label("unit.index.help");
+            case NONE -> null;
+        };
+    }
+
+    private static String unitBadge(AtlasParameter.Unit unit) {
+        return switch (unit) {
+            case BLOCKS -> label("unit.blocks.badge").getString();
+            case BLOCKS_SQ -> label("unit.blocks_sq.badge").getString();
+            case Y_LEVEL -> label("unit.y_level.badge").getString();
+            case MULTIPLIER -> label("unit.multiplier.badge").getString();
+            case FRACTION_01 -> label("unit.fraction_01.badge").getString();
+            default -> "";
+        };
+    }
+
+    private static boolean labelAlreadyShowsUnit(Component title, AtlasParameter.Unit unit) {
+        String text = title.getString();
+        String lower = text.toLowerCase(Locale.ROOT);
+        return switch (unit) {
+            case BLOCKS_SQ -> lower.contains("blk²") || lower.contains("blocks²") || lower.contains("бл.²") || lower.contains("блок²");
+            case BLOCKS -> lower.contains("blk") || lower.contains("blocks") || lower.contains("бл.") || lower.contains("блок");
+            case Y_LEVEL -> STANDALONE_Y.matcher(text).find();
+            case MULTIPLIER -> text.contains("×") || lower.contains("(x)");
+            case FRACTION_01 -> text.contains("0..1") || text.contains("0–1");
+            default -> true;
+        };
     }
 
     private static Component islandProfileName(int profile) {
@@ -1983,19 +2236,26 @@ public final class AtlasScreen extends Screen {
         input.setTextColor(this.invalid.contains(key) ? -23901 : -1645868);
         input.setResponder(value -> {
             this.markFieldEdited(key);
+            Snapshot before = this.currentSnapshot();
+            if (this.invalid.contains(key)) {
+                Map<AtlasParameterSearch.FieldKey, String> clean = new HashMap<>(before.drafts());
+                clean.remove(key);
+                before = new Snapshot(before.effects(), before.height(), clean);
+            }
+
             this.drafts.put(key, value);
 
             try {
                 double numeric = parameter.parseDraft(value);
-                this.presetHistory.checkDraft(key, value);
                 this.invalid.remove(key);
                 input.setTextColor(-1645868);
-                this.update(parameter.write(this.effects.base(), key.biome(), numeric));
+                this.update(parameter.write(this.effects.base(), key.biome(), numeric), key, before);
             } catch (NumberFormatException ignored) {
                 this.invalid.add(key);
                 input.setTextColor(-23901);
             }
 
+            this.refreshFieldTooltip(key);
             this.refreshValidationGuide();
         });
         return input;
@@ -2226,8 +2486,92 @@ public final class AtlasScreen extends Screen {
                 }
 
                 super.extractRenderState(graphics, mouseX, mouseY, delta);
+            } else if (this.pendingImportPreset != null) {
+                AtlasScreen.PendingImport pending = this.pendingImportPreset;
+                AtlasScreen.ImportModalLayout m = this.importModalLayout(pending);
+                int page = Math.min(pending.page(), m.totalPages() - 1);
+                boolean hasWarning = m.draftY() >= 0 || m.heavyY() >= 0;
+                int accent = hasWarning ? MODIFIED : ACCENT;
+                graphics.fill(m.boxLeft(), m.boxTop(), m.boxRight(), m.boxBot(), -13951972);
+                graphics.fill(m.boxLeft(), m.boxTop(), m.boxRight(), m.boxTop() + 2, accent);
+                graphics.fill(m.boxLeft(), m.boxBot() - 1, m.boxRight(), m.boxBot(), -7713992);
+                Component importTitle = Component.translatable("stratafront_wgo.editor.import_title", new Object[]{pending.format()});
+                this.drawClipped(graphics, importTitle, m.boxLeft(), 12, m.boxRight() - m.boxLeft(), accent);
+                this.drawClipped(graphics, importTitle, m.textX(), m.boxTop() + 8, m.textW(), accent);
+                AtlasHeightTier targetHeight = pending.preset().resolveHeight(this.heightTier);
+                Component heightText;
+                if (pending.preset().heightTier().isEmpty()) {
+                    heightText = Component.translatable("stratafront_wgo.editor.import_height_kept", new Object[]{this.heightTier.height()});
+                } else if (targetHeight != this.heightTier) {
+                    heightText = Component.translatable(
+                        "stratafront_wgo.editor.import_height_change", new Object[]{this.heightTier.height(), targetHeight.height()}
+                    );
+                } else {
+                    heightText = Component.translatable("stratafront_wgo.editor.import_height_same", new Object[]{this.heightTier.height()});
+                }
+
+                boolean livingNow = this.effects.enabled();
+                boolean livingNext = pending.preset().effects().enabled();
+                String livingText = livingNow == livingNext
+                    ? onOff(livingNext).getString()
+                    : onOff(livingNow).getString() + " → " + onOff(livingNext).getString();
+                boolean bouldersNow = this.effects.automaticBoulders();
+                boolean bouldersNext = pending.preset().effects().automaticBoulders();
+                String bouldersText = bouldersNow == bouldersNext
+                    ? onOff(bouldersNext).getString()
+                    : onOff(bouldersNow).getString() + " → " + onOff(bouldersNext).getString();
+                Component summaryLine = Component.translatable(
+                    "stratafront_wgo.editor.import_summary", new Object[]{heightText, livingText, bouldersText}
+                );
+                this.drawClipped(graphics, summaryLine, m.textX(), m.boxTop() + 20, m.textW(), PAPER);
+                if (m.draftY() >= 0) {
+                    this.drawClipped(
+                        graphics,
+                        Component.translatable("stratafront_wgo.editor.import_draft_warning", new Object[]{this.drafts.size()}),
+                        m.textX(),
+                        m.draftY(),
+                        m.textW(),
+                        MODIFIED
+                    );
+                }
+
+                if (m.heavyY() >= 0) {
+                    this.drawClipped(graphics, label("import_heavy_warning"), m.textX(), m.heavyY(), m.textW(), MODIFIED);
+                }
+
+                if (pending.diffs().isEmpty()) {
+                    boolean metaChanged = targetHeight != this.heightTier || livingNow != livingNext || bouldersNow != bouldersNext;
+                    this.drawClipped(
+                        graphics, label(metaChanged ? "import_meta_only" : "import_no_changes"), m.textX(), m.headerY(), m.textW(), MUTE
+                    );
+                } else {
+                    this.drawClipped(
+                        graphics,
+                        Component.translatable("stratafront_wgo.editor.import_diffs_header", new Object[]{pending.diffs().size()}),
+                        m.textX(),
+                        m.headerY(),
+                        m.textW(),
+                        ACCENT
+                    );
+                    int start = page * m.perPage();
+                    int end = Math.min(pending.diffs().size(), start + m.perPage());
+                    int ry = m.diffsTop();
+
+                    for (int i = start; i < end; i++) {
+                        this.drawClipped(graphics, this.formatDifference(pending.diffs().get(i)), m.textX(), ry, m.textW(), PAPER);
+                        ry += m.rowH();
+                    }
+                }
+
+                if (m.totalPages() > 1) {
+                    String pageText = page + 1 + " / " + m.totalPages();
+                    int center = m.textX() + m.textW() / 2;
+                    graphics.text(this.font, pageText, center - this.font.width(pageText) / 2, m.btnY() + 6, MUTE, false);
+                }
+
+                super.extractRenderState(graphics, mouseX, mouseY, delta);
             } else {
-                int titleWidth = this.historyButton == null ? w - 24 : Math.max(0, this.historyButton.getX() - x - 20);
+                int titleWidth = this.undoButton == null ? w - 24 : Math.max(0, this.undoButton.getX() - x - 16);
                 this.drawClipped(
                     graphics,
                     label(this.invalid.isEmpty() ? "preset_picker_title" : "history.fix"),
@@ -2448,14 +2792,49 @@ public final class AtlasScreen extends Screen {
 
             this.drawClipped(graphics, detail, 12, base + 11, this.mapWidth, -1645868);
 
+            TerrainSettings baseline = TerrainSettings.defaults();
+            AtlasScreen.FieldLabel hoveredField = null;
+
             for (AtlasScreen.FieldLabel field : this.fields) {
                 boolean highlighted = field.key().equals(this.highlightedField);
-                int color = this.invalid.contains(field.key()) ? -23901 : (highlighted ? -5321832 : -1645868);
+                boolean isInvalid = this.invalid.contains(field.key());
+                boolean isModified = !field.inherited()
+                    && AtlasCompare.differsFromBaseline(field.key().parameter(), field.key().biome(), this.settings, baseline);
+                int color = isInvalid ? -23901 : (highlighted ? -5321832 : -1645868);
+                if (isModified && !isInvalid) {
+                    graphics.fill(this.panelX + 1, field.y() - 3, this.panelX + 2, field.y() + 9 + 3, MODIFIED);
+                }
+
                 if (highlighted) {
                     graphics.fill(this.panelX + 2, field.y() - 3, this.panelX + 4, field.y() + 9 + 3, color);
                 }
 
                 this.drawClipped(graphics, field.title(), field.x(), field.y(), field.maxWidth(), color);
+                AtlasParameter.Unit unit = field.key().parameter().unit();
+                if (!labelAlreadyShowsUnit(field.title(), unit)) {
+                    String badge = unitBadge(unit);
+                    if (!badge.isEmpty()) {
+                        int textW = this.font.width(field.title());
+                        int badgeW = this.font.width(badge);
+                        if (textW + 4 + badgeW <= field.maxWidth()) {
+                            graphics.text(this.font, badge, field.x() + textW + 4, field.y(), MUTE, false);
+                        }
+                    }
+                }
+
+                if (mouseX >= field.x() - 4
+                    && mouseX < field.x() + field.maxWidth()
+                    && mouseY >= field.y() - 3
+                    && mouseY <= field.y() + 12) {
+                    hoveredField = field;
+                }
+            }
+
+            if (hoveredField != null) {
+                Component tip = this.buildFieldTooltip(
+                    hoveredField.key(), label(hoveredField.key().parameter().key()), hoveredField.inherited(), hoveredField.locked()
+                );
+                graphics.setTooltipForNextFrame(Tooltip.splitTooltip(this.minecraft, tip), mouseX, mouseY);
             }
 
             boolean diffMode = this.compareMode && this.compareDiffView;
@@ -2949,6 +3328,24 @@ public final class AtlasScreen extends Screen {
                 }
             }
 
+            boolean modalOpen = this.pendingWarningPreset != null || this.pendingDeletePreset != null || this.pendingImportPreset != null;
+            if (!modalOpen && !(this.getFocused() instanceof EditBox) && event.hasControlDown()) {
+                if (event.key() == InputConstants.KEY_Z) {
+                    if (event.hasShiftDown()) {
+                        this.redo();
+                    } else {
+                        this.undo();
+                    }
+
+                    return true;
+                }
+
+                if (event.key() == InputConstants.KEY_Y) {
+                    this.redo();
+                    return true;
+                }
+            }
+
             if (!this.presetChooser && !(this.getFocused() instanceof EditBox)) {
                 if (event.key() == 21 && this.sectionAvailable()) {
                     this.openSection();
@@ -2982,6 +3379,11 @@ public final class AtlasScreen extends Screen {
     }
 
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        if (this.presetChooser && this.pendingImportPreset != null && scrollY != 0.0) {
+            this.pageImportDiffs(scrollY > 0.0 ? -1 : 1);
+            return true;
+        }
+
         if (!this.layerPicker && !this.navigationOpen && this.section == null) {
             if (!this.presetChooser && scrollY != 0.0 && x >= this.panelX && y >= 103.0 && y < this.height - 27) {
                 if (this.compareMode && this.compareDiffView && this.compareDiffPages > 1) {
@@ -3032,6 +3434,9 @@ public final class AtlasScreen extends Screen {
             this.rebuildWidgets();
         } else if (this.pendingDeletePreset != null) {
             this.pendingDeletePreset = null;
+            this.rebuildWidgets();
+        } else if (this.pendingImportPreset != null) {
+            this.pendingImportPreset = null;
             this.rebuildWidgets();
         } else if (this.renamingPreset != null) {
             this.renamingPreset = null;
@@ -3140,7 +3545,43 @@ public final class AtlasScreen extends Screen {
         }
     }
 
-    private record FieldLabel(AtlasParameterSearch.FieldKey key, Component title, int x, int y, int maxWidth) {
+    private record FieldLabel(
+        AtlasParameterSearch.FieldKey key,
+        Component title,
+        int x,
+        int y,
+        int maxWidth,
+        AbstractWidget widget,
+        boolean inherited,
+        boolean locked
+    ) {
+    }
+
+    private record PendingImport(Preset preset, String format, List<AtlasCompare.Difference> diffs, int page) {
+        AtlasScreen.PendingImport withPage(int nextPage) {
+            return new AtlasScreen.PendingImport(this.preset, this.format, this.diffs, nextPage);
+        }
+    }
+
+    private record ImportModalLayout(
+        int panelW,
+        int panelX,
+        int boxLeft,
+        int boxRight,
+        int textX,
+        int textW,
+        int boxTop,
+        int boxBot,
+        int btnY,
+        int btnW,
+        int draftY,
+        int heavyY,
+        int headerY,
+        int diffsTop,
+        int rowH,
+        int perPage,
+        int totalPages
+    ) {
     }
 
     private record RenderResult(AtlasRaster.Raster left, AtlasRaster.Raster right, boolean compare) {

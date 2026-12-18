@@ -2,9 +2,10 @@ package dev.stratafront.compat.voxy;
 
 import dev.stratafront.Stratafront;
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.world.StrataGenerator;
+import dev.stratafront.world.StrataLodSurfaceDecorator;
 import dev.stratafront.world.StrataSurfaceProvider;
-import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,9 @@ public final class StrataVoxyBridge {
     private static final AtomicLong TILES_CANCELLED = new AtomicLong();
     private static final AtomicInteger INITIAL_LOGS = new AtomicInteger();
 
+    private static final boolean PROXY_FEATURES_ENABLED =
+        !"false".equalsIgnoreCase(System.getProperty("stratafront.voxy.proxyFeatures", "true"));
+
     private final StrataVoxySeedGenContract.TerrainSource source;
     private final int minY;
     private final int maxYExclusive;
@@ -52,8 +56,6 @@ public final class StrataVoxyBridge {
     private final Holder<Biome> fallbackBiome;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final ThreadLocal<ColumnSpans> scratchSpans;
-    private final ThreadLocal<List<StrataVoxySeedGenContract.VerticalSpan>> scratchList =
-        ThreadLocal.withInitial(() -> new ArrayList<>(8));
 
     private StrataVoxyBridge(
         StrataVoxySeedGenContract.TerrainSource source,
@@ -95,9 +97,6 @@ public final class StrataVoxyBridge {
             return null;
         }
 
-        StrataSurfaceProvider provider = StrataSurfaceProvider.forGenerator(level, generator);
-        StrataVoxySeedGenContract.TerrainSource source = StrataVoxySeedGenContract.wrapProvider(provider);
-
         Registry<Biome> biomeRegistry = level.registryAccess().lookupOrThrow(Registries.BIOME);
         EnumMap<BiomeKind, Holder<Biome>> resolved = new EnumMap<>(BiomeKind.class);
         for (BiomeKind kind : BiomeKind.values()) {
@@ -109,13 +108,23 @@ public final class StrataVoxyBridge {
             biomeRegistry.get(ResourceKey.create(Registries.BIOME, Identifier.withDefaultNamespace("plains")))
                 .orElseThrow()
         );
+        Map<BiomeKind, Holder<Biome>> biomeHolders = Map.copyOf(resolved);
 
-        StrataVoxyBridge bridge = new StrataVoxyBridge(source, Map.copyOf(resolved), fallback);
+        TerrainEngine terrain = generator.terrain(level.getSeed());
+        StrataLodSurfaceDecorator decorator = (PROXY_FEATURES_ENABLED && terrain != null)
+            ? new StrataLodSurfaceDecorator(level, terrain, biomeHolders, fallback)
+            : null;
+        StrataSurfaceProvider provider = StrataSurfaceProvider.forEngine(
+            level.dimension().identifier().toString(), terrain
+        );
+        StrataVoxySeedGenContract.TerrainSource source = StrataVoxySeedGenContract.wrapProvider(provider, decorator);
+
+        StrataVoxyBridge bridge = new StrataVoxyBridge(source, biomeHolders, fallback);
         ACTIVE.add(bridge);
         SESSIONS_CREATED.incrementAndGet();
         Stratafront.LOGGER.info(
-            "[StrataFront VoxySeedGen] Activated StrataFront surface source for {} (Voxy SeedGen 0.3.1 bridge)",
-            provider.identity().toSafeString()
+            "[StrataFront VoxySeedGen] Activated StrataFront surface source for {} (Voxy SeedGen 0.3.1 bridge, proxyFeatures={})",
+            provider.identity().toSafeString(), decorator != null
         );
         return bridge;
     }
@@ -145,8 +154,6 @@ public final class StrataVoxyBridge {
         }
 
         ColumnSpans columnSpans = scratchSpans.get();
-        List<StrataVoxySeedGenContract.VerticalSpan> unusedScratch = scratchList.get();
-        unusedScratch.clear();
 
         boolean built = source.buildTile(
             x0, z0, size, stride,

@@ -31,6 +31,24 @@ public final class ColumnBlocks {
     private static final double RIB_ANISOTROPY = 2.888888888888889;
     private static final int VOLCANO_CACHE_SIZE = 64;
     private static final int VOLCANO_CACHE_MASK = 63;
+    static final long HIGH_ORE_GATE_MASK = 15L;
+    static final int HIGH_ORE_DX_SHIFT = 4;
+    static final long HIGH_ORE_DX_MASK = 63L;
+    static final int HIGH_ORE_DZ_SHIFT = 10;
+    static final long HIGH_ORE_DZ_MASK = 63L;
+    static final int HIGH_ORE_DY_SHIFT = 16;
+    static final long HIGH_ORE_DY_MASK = 63L;
+    static final int HIGH_ORE_ROLL_SHIFT = 24;
+    static final long HIGH_ORE_ROLL_MASK = 0xFFFL;
+    static final long DEEP_ORE_GATE_MASK = 31L;
+    static final int DEEP_ORE_DX_SHIFT = 5;
+    static final long DEEP_ORE_DX_MASK = 63L;
+    static final int DEEP_ORE_DZ_SHIFT = 11;
+    static final long DEEP_ORE_DZ_MASK = 63L;
+    static final int DEEP_ORE_DY_SHIFT = 17;
+    static final long DEEP_ORE_DY_MASK = 63L;
+    static final int DEEP_ORE_ROLL_SHIFT = 24;
+    static final long DEEP_ORE_ROLL_MASK = 0xFFFL;
     private static final AtomicReferenceArray<ColumnBlocks.CachedVolcanoAnchor> VOLCANO_CACHE = new AtomicReferenceArray<>(64);
     private static final long NO_LAKE_PROBE = Long.MIN_VALUE;
     private static final int[][] CALDERA_LAKE_RING_1 = new int[][]{{2, 0}, {-2, 0}, {0, 2}, {0, -2}, {2, 2}, {2, -2}, {-2, 2}, {-2, -2}};
@@ -54,11 +72,19 @@ public final class ColumnBlocks {
     private final boolean glacialCave;
     private final double highOreChance;
     private final int highOreMinY;
+    private final boolean deepOreActive;
+    private final int deepOreMinY;
     private final int volcanoLavaLevel;
     private int oreCellY = Integer.MIN_VALUE;
+    private boolean oreCellEligible;
     private double oreHorizontal;
     private double oreCenterY;
-    private BlockState ore;
+    private int oreCellRoll;
+    private int deepOreCellY = Integer.MIN_VALUE;
+    private boolean deepOreCellEligible;
+    private double deepOreHorizontal;
+    private double deepOreCenterY;
+    private int deepOreCellRoll;
 
     ColumnBlocks(TerrainEngine terrain, long seed, int x, int z, List<Passage> passages) {
         this(terrain, seed, x, z, passages, null);
@@ -96,6 +122,8 @@ public final class ColumnBlocks {
         CaveZoneSettings zoneSettings = terrain.settings().caves().zones();
         this.highOreChance = Math.clamp(terrain.settings().option(WorldOption.HIGH_ORE_CHANCE), 0.0, 4.0);
         this.highOreMinY = (int)Math.round(terrain.settings().option(WorldOption.HIGH_ORE_MIN_Y));
+        this.deepOreActive = terrain.bounds().minY() < -64;
+        this.deepOreMinY = terrain.bounds().minY() + 8;
         this.glacialCave = zoneSettings.enabled()
             && this.column.temperature() <= zoneSettings.coldThreshold()
             && this.column.height() - terrain.bounds().seaLevel() >= zoneSettings.alpineRelief();
@@ -124,6 +152,9 @@ public final class ColumnBlocks {
 
     boolean uniformDeepslate(int startY) {
         int endY = startY + 15;
+        if (this.deepOreActive && startY <= -65 && endY >= this.deepOreMinY) {
+            return false;
+        }
         if (startY >= this.terrain.bounds().minY() + this.bedrockThickness
             && !(endY >= this.terrain.deepslateBoundaryFor(this.column) - 7.0)
             && endY < this.column.height() - this.soilDepth
@@ -327,7 +358,7 @@ public final class ColumnBlocks {
             && this.column.biome() != BiomeKind.FROZEN_RIVER) {
             double frac = Math.clamp(this.column.hydraulicHead() - this.column.waterLevel(), 0.0, 0.999999);
             int step = Math.clamp((int)Math.floor((1.0 - frac) * 8.0), 0, 7);
-            return ColumnBlocks.Palette.SLOPED_RIVER[step];
+            return RiverPalette.SLOPED_RIVER[step];
         } else {
             return this.waterSource();
         }
@@ -359,7 +390,7 @@ public final class ColumnBlocks {
                 if (y <= river.water()) {
                     return y < river.water() && river.waterfallDrop() > 0 && y > river.water() - river.waterfallDrop()
                         ? ColumnBlocks.Palette.FALLING_WATER
-                        : ColumnBlocks.Palette.RIVER_SOURCE;
+                        : RiverPalette.RIVER_SOURCE;
                 } else {
                     return y == river.ceiling() && y - river.water() >= 3 ? this.caveHanging : ColumnBlocks.Palette.AIR;
                 }
@@ -451,7 +482,16 @@ public final class ColumnBlocks {
                                 return this.surface;
                             } else if (depth > this.soilDepth) {
                                 BlockState host = this.bedrockMaterial(y);
-                                BlockState deposit = this.highOreChance > 0.01 && y >= this.highOreMinY ? this.highOre(y, host) : null;
+                                BlockState deposit = null;
+                                if (this.deepOreActive && y <= -65 && y >= this.deepOreMinY) {
+                                    deposit = this.deepOre(y, host);
+                                } else if (this.highOreChance > 0.01) {
+                                    if (y >= this.highOreMinY) {
+                                        deposit = this.highOre(y, host, false);
+                                    } else if (y > 384 && this.terrain.bounds().height() > 1000) {
+                                        deposit = this.highOre(y, host, true);
+                                    }
+                                }
                                 return deposit != null ? deposit : host;
                             } else {
                                 return this.column.underground().present() && y <= this.column.underground().ceiling() + 2
@@ -467,7 +507,7 @@ public final class ColumnBlocks {
     }
 
     private BlockState waterSource() {
-        return this.column.river() ? ColumnBlocks.Palette.RIVER_SOURCE : ColumnBlocks.Palette.WATER;
+        return this.column.river() ? RiverPalette.RIVER_SOURCE : ColumnBlocks.Palette.WATER;
     }
 
     int waterfallFoot() {
@@ -1631,24 +1671,160 @@ public final class ColumnBlocks {
         }
     }
 
-    private BlockState highOre(int y, BlockState host) {
+    private BlockState highOre(int y, BlockState host, boolean ironOnly) {
         int cellY = y >> 3;
         if (cellY != this.oreCellY) {
             this.oreCellY = cellY;
             long bits = hash(this.seed ^ 569940296279L, this.x >> 3, cellY, this.z >> 3);
-            this.ore = null;
             int oreCutoff = (int)Math.round(Math.clamp(3.0 * this.highOreChance, 0.0, 15.0));
-            if ((bits & 15L) < oreCutoff) {
-                double dx = (this.x & 7) - 2.2 - (bits >>> 4 & 63L) / 22.0;
-                double dz = (this.z & 7) - 2.2 - (bits >>> 10 & 63L) / 22.0;
+            this.oreCellEligible = (bits & HIGH_ORE_GATE_MASK) < oreCutoff;
+            if (this.oreCellEligible) {
+                // Strictly disjoint bit slices: [0..3] gate, [4..9] dx, [10..15] dz, [16..21] dy, [24..35] ore roll.
+                double dx = (this.x & 7) - 2.2 - ((bits >>> HIGH_ORE_DX_SHIFT) & HIGH_ORE_DX_MASK) / 22.0;
+                double dz = (this.z & 7) - 2.2 - ((bits >>> HIGH_ORE_DZ_SHIFT) & HIGH_ORE_DZ_MASK) / 22.0;
                 this.oreHorizontal = dx * dx * 0.27 + dz * dz * 0.21;
-                this.oreCenterY = (cellY << 3) + 2.2 + (bits >>> 16 & 63L) / 22.0;
-                this.ore = ((bits & 1024L) == 0L ? Blocks.IRON_ORE : ((bits & 4096L) == 0L ? Blocks.COAL_ORE : Blocks.COPPER_ORE)).defaultBlockState();
+                this.oreCenterY = (cellY << 3) + 2.2 + ((bits >>> HIGH_ORE_DY_SHIFT) & HIGH_ORE_DY_MASK) / 22.0;
+                this.oreCellRoll = (int)((bits >>> HIGH_ORE_ROLL_SHIFT) & HIGH_ORE_ROLL_MASK);
             }
         }
 
+        if (!this.oreCellEligible) {
+            return null;
+        }
+
         double dy = y - this.oreCenterY;
-        return this.ore != null && this.oreHorizontal + dy * dy * 0.37 < 1.0 ? StrataOreBlocks.matchHost(host, this.ore) : null;
+        double distSq = this.oreHorizontal + dy * dy * 0.37;
+        if (distSq >= 1.0) {
+            return null;
+        }
+
+        int roll = this.oreCellRoll;
+        if (ironOnly) {
+            return roll < 1760 ? StrataOreBlocks.matchHost(host, Blocks.IRON_ORE.defaultBlockState(), y) : null;
+        }
+
+        int depth = this.column.height() - y;
+        double cellDepth = this.column.height() - this.oreCenterY;
+        BiomeKind biome = this.column.biome();
+        boolean aridGold = biome == BiomeKind.BADLANDS || biome == BiomeKind.WOODED_BADLANDS || biome == BiomeKind.BRYCE_HOODOOS;
+        boolean alpinePeak = biome == BiomeKind.JAGGED_PEAKS
+            || biome == BiomeKind.STONY_PEAKS
+            || biome == BiomeKind.FROZEN_PEAKS
+            || biome == BiomeKind.GROVE
+            || biome == BiomeKind.YOSEMITE_VALLEY
+            || biome == BiomeKind.VOLCANIC_CALDERA;
+
+        Block selected;
+        double maxDistSq;
+        if (roll < 1760) {
+            selected = Blocks.IRON_ORE;
+            maxDistSq = 1.0;
+        } else if (roll < 2560) {
+            selected = Blocks.COAL_ORE;
+            maxDistSq = 1.0;
+        } else if (roll < 3080) {
+            selected = Blocks.COPPER_ORE;
+            maxDistSq = 1.0;
+        } else if (roll < 3400) {
+            if (aridGold || (depth >= 12 && cellDepth >= 12.0)) {
+                selected = Blocks.GOLD_ORE;
+                maxDistSq = 0.45;
+            } else {
+                selected = Blocks.COAL_ORE;
+                maxDistSq = 0.75;
+            }
+        } else if (roll < 3660) {
+            if (aridGold) {
+                selected = Blocks.GOLD_ORE;
+                maxDistSq = 0.48;
+            } else if (depth >= 24 && cellDepth >= 24.0) {
+                selected = Blocks.REDSTONE_ORE;
+                maxDistSq = 0.48;
+            } else {
+                selected = Blocks.IRON_ORE;
+                maxDistSq = 0.70;
+            }
+        } else if (roll < 3860) {
+            if (depth >= 24 && cellDepth >= 24.0) {
+                selected = Blocks.LAPIS_ORE;
+                maxDistSq = 0.45;
+            } else {
+                selected = Blocks.COPPER_ORE;
+                maxDistSq = 0.70;
+            }
+        } else if (roll < 3992) {
+            if (y >= 480 && (alpinePeak || cellDepth >= 16.0)) {
+                selected = Blocks.EMERALD_ORE;
+                maxDistSq = 0.16;
+            } else {
+                return null;
+            }
+        } else if (depth >= 48 && cellDepth >= 48.0) {
+            selected = Blocks.DIAMOND_ORE;
+            maxDistSq = 0.30;
+        } else {
+            return null;
+        }
+
+        return distSq < maxDistSq ? StrataOreBlocks.matchHost(host, selected.defaultBlockState(), y) : null;
+    }
+
+    private BlockState deepOre(int y, BlockState host) {
+        int cellY = y >> 3;
+        if (cellY != this.deepOreCellY) {
+            this.deepOreCellY = cellY;
+            long bits = hash(this.seed ^ 904321876543L, this.x >> 3, cellY, this.z >> 3);
+            this.deepOreCellEligible = (bits & DEEP_ORE_GATE_MASK) < 7L;
+            if (this.deepOreCellEligible) {
+                // Strictly disjoint bit slices: [0..4] gate, [5..10] dx, [11..16] dz, [17..22] dy, [24..35] ore roll.
+                double dx = (this.x & 7) - 2.2 - ((bits >>> DEEP_ORE_DX_SHIFT) & DEEP_ORE_DX_MASK) / 22.0;
+                double dz = (this.z & 7) - 2.2 - ((bits >>> DEEP_ORE_DZ_SHIFT) & DEEP_ORE_DZ_MASK) / 22.0;
+                this.deepOreHorizontal = dx * dx * 0.27 + dz * dz * 0.21;
+                this.deepOreCenterY = (cellY << 3) + 2.2 + ((bits >>> DEEP_ORE_DY_SHIFT) & DEEP_ORE_DY_MASK) / 22.0;
+                this.deepOreCellRoll = (int)((bits >>> DEEP_ORE_ROLL_SHIFT) & DEEP_ORE_ROLL_MASK);
+            }
+        }
+
+        if (!this.deepOreCellEligible) {
+            return null;
+        }
+
+        double dy = y - this.deepOreCenterY;
+        double distSq = this.deepOreHorizontal + dy * dy * 0.37;
+        if (distSq >= 0.72) {
+            return null;
+        }
+
+        int roll = this.deepOreCellRoll;
+        Block selected;
+        double maxDistSq;
+        if (roll < 960) {
+            selected = Blocks.DEEPSLATE_IRON_ORE;
+            maxDistSq = 0.72;
+        } else if (roll < 1500) {
+            selected = Blocks.DEEPSLATE_COPPER_ORE;
+            maxDistSq = 0.72;
+        } else if (roll < 2180) {
+            selected = Blocks.DEEPSLATE_GOLD_ORE;
+            maxDistSq = 0.50;
+        } else if (roll < 3020) {
+            selected = Blocks.DEEPSLATE_REDSTONE_ORE;
+            maxDistSq = 0.50;
+        } else if (roll < 3560) {
+            selected = Blocks.DEEPSLATE_LAPIS_ORE;
+            maxDistSq = 0.38;
+        } else {
+            double deepSpan = Math.max(1.0, -65.0 - this.deepOreMinY);
+            double depthFrac = Math.clamp((-65.0 - this.deepOreCenterY) / deepSpan, 0.0, 1.0);
+            int diamondMinRoll = 3840 - (int)Math.round(depthFrac * 280.0);
+            if (roll < diamondMinRoll) {
+                return null;
+            }
+            selected = Blocks.DEEPSLATE_DIAMOND_ORE;
+            maxDistSq = 0.32;
+        }
+
+        return distSq < maxDistSq ? StrataOreBlocks.matchHost(host, selected.defaultBlockState(), y) : null;
     }
 
     private static long organicCell(long seed, int x, int y, int z, int scale) {
@@ -1703,24 +1879,12 @@ public final class ColumnBlocks {
     private static final class Palette {
         static final BlockState AIR = Blocks.AIR.defaultBlockState();
         static final BlockState WATER = Blocks.WATER.defaultBlockState();
-        static final BlockState RIVER_SOURCE = (BlockState)WATER.setValue(RiverWater.GENERATED, true);
-        static final BlockState[] SLOPED_RIVER = new BlockState[8];
         static final BlockState FALLING_WATER = Fluids.WATER.getFlowing(8, true).createLegacyBlock();
         static final BlockState SPILLING_WATER = Fluids.WATER.getFlowing(7, false).createLegacyBlock();
         static final BlockState BEDROCK = Blocks.BEDROCK.defaultBlockState();
         static final BlockState[] ROCK = new BlockState[Rock.values().length];
 
         static {
-            SLOPED_RIVER[0] = RIVER_SOURCE;
-
-            for (int level = 1; level <= 7; level++) {
-                SLOPED_RIVER[level] = (BlockState)((BlockState)Fluids.WATER
-                        .getFlowing(8 - level, false)
-                        .createLegacyBlock()
-                        .setValue(RiverWater.GENERATED, true))
-                    .setValue(CaveLiquids.STATIC, true);
-            }
-
             for (Rock rock : Rock.values()) {
                 BlockState[] var10000 = ROCK;
                 int var10001 = rock.ordinal();
@@ -1738,6 +1902,23 @@ public final class ColumnBlocks {
                     case "DEEPSLATE" -> Blocks.DEEPSLATE.defaultBlockState();
                     default -> Blocks.STONE.defaultBlockState();
                 };
+            }
+        }
+    }
+
+    /** Lazy holder so dry-column unit tests outside Mixin runtime do not trigger mixin-injected fluid properties. */
+    private static final class RiverPalette {
+        static final BlockState RIVER_SOURCE = (BlockState)Palette.WATER.setValue(RiverWater.GENERATED, true);
+        static final BlockState[] SLOPED_RIVER = new BlockState[8];
+
+        static {
+            SLOPED_RIVER[0] = RIVER_SOURCE;
+            for (int level = 1; level <= 7; level++) {
+                SLOPED_RIVER[level] = (BlockState)((BlockState)Fluids.WATER
+                        .getFlowing(8 - level, false)
+                        .createLegacyBlock()
+                        .setValue(RiverWater.GENERATED, true))
+                    .setValue(CaveLiquids.STATIC, true);
             }
         }
     }

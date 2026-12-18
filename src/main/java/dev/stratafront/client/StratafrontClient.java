@@ -3,6 +3,7 @@ package dev.stratafront.client;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.Window;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import dev.stratafront.net.RegionalAtmospherePayloads;
 import java.io.File;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -10,6 +11,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
@@ -66,7 +68,35 @@ public final class StratafrontClient implements ClientModInitializer {
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(StratafrontClient::onClientTick);
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> RegionalAtmosphere.clearActiveTerrain());
+        ClientPlayNetworking.registerGlobalReceiver(
+            RegionalAtmospherePayloads.AtmosphereConfigPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                Minecraft mc = context.client();
+                boolean changed = RegionalAtmosphere.isRemoteRegional() != payload.regionalIdentity()
+                    || RegionalAtmosphere.isRemoteOcean() != payload.oceanRework();
+                RegionalAtmosphere.applyRemoteConfig(payload.regionalIdentity(), payload.oceanRework());
+                if (changed && mc.level != null) {
+                    mc.level.clearTintCaches();
+                    if (mc.levelRenderer != null && mc.gameRenderer != null) {
+                        mc.levelRenderer.invalidateCompiledGeometry(mc.level, mc.options, mc.gameRenderer.mainCamera(), mc.getBlockColors());
+                    }
+                }
+            })
+        );
+        ClientPlayNetworking.registerGlobalReceiver(
+            RegionalAtmospherePayloads.SteppeChunkTintPayload.TYPE,
+            (payload, context) -> context.client().execute(() -> {
+                RegionalAtmosphere.putRemoteSteppeChunk(payload.chunkX(), payload.chunkZ(), payload.grid());
+                Minecraft mc = context.client();
+                if (mc.level != null && RegionalAtmosphere.isRemoteRegional()) {
+                    mc.level.clearTintCaches();
+                    int minSec = Math.floorDiv(mc.level.getMinY(), 16);
+                    int maxSec = Math.floorDiv(mc.level.getMaxY() - 1, 16);
+                    mc.level.setSectionRangeDirty(payload.chunkX(), minSec, payload.chunkZ(), payload.chunkX(), maxSec, payload.chunkZ());
+                }
+            })
+        );
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> RegionalAtmosphere.clearState());
     }
 
     private static int startPanorama(FabricClientCommandSource source, int warmupTicks) {

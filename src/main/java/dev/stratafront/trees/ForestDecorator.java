@@ -155,6 +155,41 @@ public final class ForestDecorator {
         void accept(BlockState log, BlockState leaves, int crownBottomOffset, int totalHeight);
     }
 
+    @FunctionalInterface
+    public interface LodTreeSinkV2 {
+        /**
+         * Extended LOD tree proxy sink carrying species, size, and deterministic variant metadata.
+         * {@code crownShape}: 0=ROUND, 1=COLUMN, 2=CONIFER, 3=EMERGENT, 4=UMBRELLA, 5=MANGROVE, 6=BLOSSOM, 7=WILLOW.
+         */
+        void accept(
+            int x,
+            int z,
+            int groundY,
+            BlockState log,
+            BlockState leaves,
+            int woodOrdinal,
+            int crownShape,
+            int sizeOrdinal,
+            long variantHash,
+            int totalHeight,
+            int crownRadius,
+            int crownBottomOffset
+        );
+    }
+
+    @FunctionalInterface
+    public interface LodCanopySinkV2 {
+        void accept(
+            BlockState log,
+            BlockState leaves,
+            int woodOrdinal,
+            int crownShape,
+            long variantHash,
+            int crownBottomOffset,
+            int totalHeight
+        );
+    }
+
     /**
      * Read-only, chunk-free, deterministic tree proxy sampler for Distant Horizons {@code SURFACE_ONLY}
      * and {@code SURFACE_THEN_CHUNKS} LOD generation. Reuses {@link ForestDecorator}'s exact placement
@@ -191,6 +226,12 @@ public final class ForestDecorator {
         }
 
         public void sampleTileTrees(int minX, int minZ, int maxX, int maxZ, LodTreeSink sink) {
+            sampleTileTrees(minX, minZ, maxX, maxZ,
+                (x, z, groundY, log, leaves, woodOrd, crownShape, sizeOrd, variantHash, totalH, crownR, crownBot) ->
+                    sink.accept(x, z, groundY, log, leaves, crownShape, totalH, crownR, crownBot));
+        }
+
+        public void sampleTileTrees(int minX, int minZ, int maxX, int maxZ, LodTreeSinkV2 sink) {
             if (this.forestDensity > 0.0) {
                 int reach = 10;
                 int firstX = Math.floorDiv(minX - reach, FOREST_GRID);
@@ -244,13 +285,19 @@ public final class ForestDecorator {
                         Size age = sr < 24 ? Size.SMALL : (sr < 52 ? Size.MEDIUM_SMALL : (sr < 78 ? Size.MEDIUM : (sr < 94 ? Size.MEDIUM_LARGE : Size.LARGE)));
                         int h = Math.clamp((int) Math.round(9.0 * age.height * (0.85 + 0.01 * this.willowScale)), 6, 16);
                         int r = Math.clamp((int) Math.round(4.6 * age.spread), 3, 7);
-                        sink.accept(x, z, col.height(), LOGS[Wood.OAK.ordinal()][1], LEAVES[Wood.OAK.ordinal() * 3][7], 7, h, r, Math.max(2, (h * 2) / 5));
+                        sink.accept(
+                            x, z, col.height(),
+                            LOGS[Wood.OAK.ordinal()][1],
+                            LEAVES[Wood.OAK.ordinal() * 3][7],
+                            Wood.OAK.ordinal(), 7, age.ordinal(), random,
+                            h, r, Math.max(2, (h * 2) / 5)
+                        );
                     }
                 }
             }
         }
 
-        private void emitForestLod(TerrainEngine.Column col, int x, int z, long random, LodTreeSink sink) {
+        private void emitForestLod(TerrainEngine.Column col, int x, int z, long random, LodTreeSinkV2 sink) {
             RegionalTrees.Policy regional = this.regionalEnabled
                 ? RegionalTrees.policy(this.terrain, this.seed, x, z, col)
                 : RegionalTrees.Policy.VANILLA;
@@ -387,34 +434,66 @@ public final class ForestDecorator {
             int crownRadius = Math.clamp((int) Math.round(wood.radius * site.radius * size.spread * 0.82), 2, 9);
             int crownShape = willow ? 7 : wood.crown.ordinal();
             int crownBottom = switch (crownShape) {
-                case 2 -> Math.max(2, totalHeight / 4);          // CONIFER
-                case 4 -> Math.max(3, (totalHeight * 2) / 3);    // UMBRELLA
-                case 3 -> Math.max(4, (totalHeight * 3) / 5);    // EMERGENT
-                case 1 -> Math.max(2, (totalHeight * 7) / 20);   // COLUMN
-                case 7 -> Math.max(2, (totalHeight * 2) / 5);    // WILLOW
-                default -> Math.max(2, (totalHeight * 5) / 12);  // ROUND / MANGROVE / BLOSSOM
+                case 2 -> (site == Site.ANCIENT && wood == Wood.SPRUCE)
+                    ? Math.max(4, (totalHeight * 11) / 24)        // ANCIENT pine/spruce: tall bare trunk
+                    : (wood == Wood.LARCH
+                        ? Math.max(3, (totalHeight * 3) / 10)     // LARCH: slightly lifted shelves
+                        : Math.max(2, totalHeight / 4));          // regular CONIFER
+                case 4 -> Math.max(3, (totalHeight * 2) / 3);     // UMBRELLA (acacia)
+                case 3 -> Math.max(4, (totalHeight * 3) / 5);     // EMERGENT (jungle)
+                case 1 -> wood == Wood.BIRCH
+                    ? Math.max(3, totalHeight / 2)                // BIRCH: tall clean white trunk (~0.50H)
+                    : Math.max(2, (totalHeight * 7) / 20);        // POPLAR: narrow candle spire (~0.35H)
+                case 7 -> Math.max(2, (totalHeight * 2) / 5);     // WILLOW
+                default -> switch (wood) {
+                    case CHERRY -> Math.max(3, (totalHeight * 13) / 25);   // ~0.52H cloud disks
+                    case PALE_OAK -> Math.max(3, (totalHeight * 9) / 20);  // ~0.45H tall narrow pillows
+                    case DARK_OAK -> Math.max(2, (totalHeight * 9) / 25);  // ~0.36H heavy mushroom base
+                    case MANGROVE -> Math.max(2, (totalHeight * 7) / 20);  // ~0.35H low umbrella + roots
+                    default -> Math.max(2, (totalHeight * 5) / 12);        // OAK / AZALEA / ALDER (~0.42H)
+                };
             };
-            sink.accept(x, z, col.height(), LOGS[wood.ordinal()][1], LEAVES[wood.ordinal() * 3 + foliage][7], crownShape, totalHeight, crownRadius, crownBottom);
+            crownBottom = Math.max(2, Math.min(totalHeight - 2, crownBottom));
+            sink.accept(
+                x, z, col.height(),
+                LOGS[wood.ordinal()][1],
+                LEAVES[wood.ordinal() * 3 + foliage][7],
+                wood.ordinal(), crownShape, size.ordinal(), random,
+                totalHeight, crownRadius, crownBottom
+            );
         }
 
         /**
-         * Fast O(1) canopy proxy for coarse DH detail levels ({@code stepBlocks >= 4}) so distant mountain
+         * Fast O(1) canopy proxy for coarse LOD detail levels ({@code stepBlocks >= 4}) so distant mountain
          * ranges and plains retain accurate forest coverage and species color without scanning the 7x7 grid.
          */
         public boolean sampleCoarseCanopy(int x, int z, int stepBlocks, BiomeKind biome, int topSolidY, boolean hasLiquid, double slope, LodCanopySink sink) {
-            if (this.growth == null || hasLiquid || slope > 0.72) {
+            return sampleCoarseCanopy(x, z, stepBlocks, biome, topSolidY, hasLiquid, slope,
+                (log, leaves, woodOrd, crownShape, variantHash, crownBot, totalH) ->
+                    sink.accept(log, leaves, crownBot, totalH));
+        }
+
+        public boolean sampleCoarseCanopy(int x, int z, int stepBlocks, BiomeKind biome, int topSolidY, boolean hasLiquid, double slope, LodCanopySinkV2 sink) {
+            if (this.growth == null || hasLiquid || slope > 1.0) {
                 return false;
             }
             String key = biome.key();
             ForestDecorator.Profile profile = FORESTS.get(key);
-            if (profile == null) {
-                if (topSolidY >= 138 && slope <= 1.0 && (biome == BiomeKind.JAGGED_PEAKS || biome == BiomeKind.FROZEN_PEAKS || key.contains("snow"))) {
+            boolean alpineHigh = topSolidY >= 138
+                && (biome == BiomeKind.JAGGED_PEAKS || biome == BiomeKind.FROZEN_PEAKS || biome == BiomeKind.GROVE || key.contains("snow"));
+            if (profile == null || slope > 0.72) {
+                if (alpineHigh) {
                     double snowPatch = noise(this.seed ^ 5312122L, x, z, 64);
                     if (snowPatch > 0.32) {
                         long h = coordinateHash(this.seed ^ 0x51L, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks));
                         if (unit(h) < 0.24 * this.forestDensity) {
                             int th = 6 + index(h >>> 17, 6);
-                            sink.accept(LOGS[Wood.SPRUCE.ordinal()][1], LEAVES[Wood.SPRUCE.ordinal() * 3][7], 2, th);
+                            int bot = stepBlocks >= 8 ? 0 : 2;
+                            sink.accept(
+                                LOGS[Wood.SPRUCE.ordinal()][1],
+                                LEAVES[Wood.SPRUCE.ordinal() * 3][7],
+                                Wood.SPRUCE.ordinal(), Wood.SPRUCE.crown.ordinal(), h, bot, th
+                            );
                             return true;
                         }
                     }
@@ -466,7 +545,11 @@ public final class ForestDecorator {
             int foliage = wood == Wood.POPLAR ? index(h >>> 24, 3) : 0;
             int totalH = Math.clamp((int) Math.round(wood.height * profile.site().height * (0.55 + 0.55 * unit(h >>> 32))), 4, 22);
             int bot = stepBlocks >= 8 ? 0 : Math.max(1, totalH / 3);
-            sink.accept(LOGS[wood.ordinal()][1], LEAVES[wood.ordinal() * 3 + foliage][7], bot, totalH);
+            sink.accept(
+                LOGS[wood.ordinal()][1],
+                LEAVES[wood.ordinal() * 3 + foliage][7],
+                wood.ordinal(), wood.crown.ordinal(), h, bot, totalH
+            );
             return true;
         }
     }

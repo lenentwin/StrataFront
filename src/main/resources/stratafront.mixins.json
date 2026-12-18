@@ -16,6 +16,7 @@
     "LithiumWoodVoxelSweeperMixin",
     "OceanMonumentBuildingMixin",
     "OceanMonumentStructureMixin",
+    "PlayerChunkSenderMixin",
     "RandomStateMixin",
     "SerializableChunkDataMixin",
     "TreeFeatureMixin",

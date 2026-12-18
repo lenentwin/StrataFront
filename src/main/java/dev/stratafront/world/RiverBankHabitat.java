@@ -33,7 +33,7 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
  * shallow bed &amp; wet rim (0–2 blocks), beach/bar shelf (2–6 blocks), and cut-bank valley slope.</p>
  */
 public final class RiverBankHabitat {
-    private static final int[] PROBE_RADII = new int[]{1, 2, 4, 7};
+    private static final int[] COARSE_RADII = new int[]{1, 2, 4, 6, 8};
     private static final int[][] CARDINAL = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     private static final int[][] DIAGONAL = new int[][]{{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
 
@@ -88,8 +88,8 @@ public final class RiverBankHabitat {
         TUNDRA_FROST
     }
 
-    private record EdgeInfo(int dist, int waterY, RiverMorphology.Type style) {
-        static final EdgeInfo FAR = new EdgeInfo(99, Integer.MIN_VALUE, null);
+    private record EdgeInfo(double dist, int waterY, RiverMorphology.Type style) {
+        static final EdgeInfo FAR = new EdgeInfo(99.0, Integer.MIN_VALUE, null);
     }
 
     public static ColumnBlocks.SurfaceLayer adjust(
@@ -108,6 +108,7 @@ public final class RiverBankHabitat {
 
         double macro = reachNoise(seed, x, z);
         double grain = detailNoise(seed, x, z);
+        double micro = microNoise(seed, x, z);
 
         // 1. Shallow submerged river bed & waterline sediment (depth 1..7)
         if (c.river() && c.waterLevel() > c.height()) {
@@ -117,8 +118,8 @@ public final class RiverBankHabitat {
             }
             RiverMorphology.Type style = terrain.riverTypeAt(x, z, c);
             BankArchetype arch = classifyArchetype(terrain, seed, x, z, c, style, macro);
-            int landDist = depth <= 2 ? distanceToDryLand(terrain, x, z, c.waterLevel()) : 9;
-            return adjustWetBed(arch, c, existing, old, depth, landDist, grain);
+            double landDist = depth <= 2 ? distanceToDryLand(terrain, x, z, c.waterLevel()) : 9.0;
+            return adjustWetBed(arch, c, existing, old, depth, landDist, grain + micro * 0.25);
         }
 
         // 2. Dry river valley & banks
@@ -140,13 +141,13 @@ public final class RiverBankHabitat {
             cutSlope = Math.max(cutSlope, maxDiff * 0.5);
         }
 
-        // Probe waterline proximity only near the inner bank to keep performance high.
-        EdgeInfo edge = (c.riverInfluence() >= 0.62 && c.lakeInfluence() < 0.12)
+        // Probe exact Euclidean waterline proximity across the entire inner valley apron (no hard 0.62 snap).
+        EdgeInfo edge = (c.riverInfluence() >= 0.28 && c.lakeInfluence() < 0.16)
             ? probeWaterEdge(terrain, x, z)
             : EdgeInfo.FAR;
 
         boolean steepCutBank = cutSlope >= 0.85 && c.riverInfluence() >= 0.12 && c.lakeInfluence() < 0.18;
-        if (edge.dist > 7 && !steepCutBank) {
+        if (edge.dist > 8.6 && !steepCutBank) {
             return existing;
         }
 
@@ -154,29 +155,28 @@ public final class RiverBankHabitat {
         BankArchetype arch = classifyArchetype(terrain, seed, x, z, c, style, macro);
         int aboveWater = edge.waterY != Integer.MIN_VALUE ? (c.height() - edge.waterY) : 99;
 
-        // Zone A: Steep cut-bank valley wall -> expose natural layered geology instead of bare dirt checkerboards.
-        if (steepCutBank && (edge.dist > 2 || aboveWater >= 3)) {
-            ColumnBlocks.SurfaceLayer bluff = adjustSteepCutBank(arch, c, existing, x, c.height(), z, cutSlope, grain);
+        // Zone A: Steep cut-bank valley wall -> expose dipping, warped geological strata instead of flat zebra stripes.
+        if (steepCutBank && (edge.dist > 2.2 || aboveWater >= 3)) {
+            ColumnBlocks.SurfaceLayer bluff = adjustSteepCutBank(arch, c, existing, seed, x, c.height(), z, cutSlope, macro, grain, micro);
             if (bluff != null) {
                 return bluff;
             }
         }
 
-        if (edge.dist > 7 || aboveWater > 6) {
+        if (edge.dist > 8.6 || aboveWater > 7) {
             return existing;
         }
 
-        // Zone B: Wet rim (0..2 blocks) and beach/bar shelf (3..6 blocks).
-        // Gently vary beach width along the river with low-frequency grain so borders meander naturally.
-        double effectiveReach = edge.dist - grain * 1.9;
+        // Zone B: Continuous 4-belt transition (wet rim -> active bar -> feathered bank -> wispy outer blend).
+        double effectiveReach = edge.dist - grain * 2.15 - macro * 0.45 - micro * 0.60;
         boolean red = old.is(Blocks.RED_SAND) || c.biome() == BiomeKind.BADLANDS || c.biome() == BiomeKind.WOODED_BADLANDS || c.biome() == BiomeKind.BRYCE_HOODOOS;
-        return adjustDryBank(arch, c, existing, old, edge.dist, aboveWater, effectiveReach, grain, red, x, z, seed);
+        return adjustDryBank(arch, c, existing, old, edge.dist, aboveWater, effectiveReach, macro, grain, micro, red, x, z, seed);
     }
 
     private static ColumnBlocks.SurfaceLayer adjustWetBed(
-        BankArchetype arch, TerrainEngine.Column c, ColumnBlocks.SurfaceLayer existing, BlockState old, int depth, int landDist, double grain
+        BankArchetype arch, TerrainEngine.Column c, ColumnBlocks.SurfaceLayer existing, BlockState old, int depth, double landDist, double grain
     ) {
-        boolean nearShore = landDist <= 3;
+        boolean nearShore = landDist <= 3.2;
         boolean red = old.is(Blocks.RED_SAND) || c.biome() == BiomeKind.BADLANDS;
         BlockState sand = red ? RED_SAND : SAND;
         BlockState subSand = red ? RED_SANDSTONE : COARSE_DIRT;
@@ -257,136 +257,165 @@ public final class RiverBankHabitat {
 
     private static ColumnBlocks.SurfaceLayer adjustDryBank(
         BankArchetype arch, TerrainEngine.Column c, ColumnBlocks.SurfaceLayer existing, BlockState old,
-        int edgeDist, int aboveWater, double effReach, double grain, boolean red, int x, int z, long seed
+        double edgeDist, int aboveWater, double effReach, double macro, double grain, double micro, boolean red, int x, int z, long seed
     ) {
         BlockState sand = red ? RED_SAND : SAND;
         BlockState sandstone = red ? RED_SANDSTONE : SANDSTONE;
-        boolean rim = edgeDist <= 2 && aboveWater <= 2;
-        double micro = TerrainNoise.unit(TerrainNoise.hash(seed ^ 0x62A9D9ED799705F5L, x, z));
+        boolean rim = edgeDist <= 1.85 && aboveWater <= 2;
+        boolean outerWisps = edgeDist >= 5.2 && aboveWater <= 6;
+        double warp = grain * 0.72 + micro * 0.28;
+        double edgeBias = TerrainNoise.unit(TerrainNoise.hash(seed ^ 0x62A9D9ED799705F5L, x, z));
         BlockState top = null;
         BlockState sub = existing.subsoil();
 
         switch (arch) {
             case SANDY_BEACH -> {
-                if (rim && effReach <= 2.4) {
-                    top = grain < -0.48 ? GRAVEL : sand;
+                if (rim && effReach <= 2.35) {
+                    top = warp < -0.45 ? GRAVEL : sand;
                     sub = sandstone;
-                } else if (effReach <= 4.6 && aboveWater <= 3) {
-                    top = (effReach > 3.2 && grain < -0.1) ? COARSE_DIRT : sand;
+                } else if (effReach <= 4.3 && aboveWater <= 3) {
+                    top = (effReach > 3.0 && warp < -0.05) ? COARSE_DIRT : sand;
                     sub = COARSE_DIRT;
-                } else if (effReach <= 5.8 && aboveWater <= 4 && grain > 0.28) {
+                } else if (effReach <= 6.1 && aboveWater <= 4 && warp > 0.12) {
+                    top = (effReach > 4.9 && macro < -0.1) ? ROOTED_DIRT : COARSE_DIRT;
+                    sub = COARSE_DIRT;
+                } else if (outerWisps && effReach <= 7.4 && warp > 0.34 && c.humidity() > -0.15) {
                     top = COARSE_DIRT;
-                    sub = COARSE_DIRT;
+                    sub = existing.subsoil();
                 }
             }
             case GRAVEL_BAR -> {
                 if (rim) {
-                    top = grain > 0.52 ? COBBLESTONE : (grain < -0.46 ? CLAY : GRAVEL);
+                    top = warp > 0.48 ? COBBLESTONE : (warp < -0.44 ? CLAY : GRAVEL);
                     sub = COARSE_DIRT;
-                } else if (effReach <= 4.8 && aboveWater <= 3) {
-                    top = grain > 0.48 ? ANDESITE : (grain < -0.25 && effReach > 2.8 ? COARSE_DIRT : GRAVEL);
+                } else if (effReach <= 4.6 && aboveWater <= 3) {
+                    top = warp > 0.44 ? ANDESITE : (warp < -0.22 && effReach > 2.6 ? COARSE_DIRT : GRAVEL);
                     sub = COARSE_DIRT;
-                } else if (effReach <= 6.2 && aboveWater <= 4 && grain > 0.2) {
-                    top = COARSE_DIRT;
+                } else if (effReach <= 6.4 && aboveWater <= 5 && warp > 0.08) {
+                    top = (edgeBias < 0.3 && effReach < 5.6 && warp > 0.28) ? GRAVEL : COARSE_DIRT;
                     sub = COARSE_DIRT;
+                } else if (outerWisps && effReach <= 7.5 && warp > 0.36) {
+                    top = ROOTED_DIRT;
+                    sub = existing.subsoil();
                 }
             }
             case REED_MARSH -> {
-                if (edgeDist == 1 && aboveWater <= 1) {
-                    top = grain > 0.35 ? CLAY : MUD;
+                if (edgeDist <= 1.45 && aboveWater <= 1) {
+                    top = warp > 0.32 ? CLAY : MUD;
                     sub = MUD;
-                } else if (effReach <= 3.2 && aboveWater <= 2) {
-                    top = grain > 0.25 ? PACKED_MUD : (grain < -0.25 ? ROOTED_DIRT : MUD);
+                } else if (effReach <= 3.3 && aboveWater <= 2) {
+                    top = warp > 0.24 ? PACKED_MUD : (warp < -0.24 ? ROOTED_DIRT : MUD);
                     sub = MUD;
-                } else if (effReach <= 5.2 && aboveWater <= 3 && grain > 0.18) {
-                    top = c.humidity() > 0.15 ? MOSS_BLOCK : ROOTED_DIRT;
+                } else if (effReach <= 5.8 && aboveWater <= 4 && warp > 0.08) {
+                    top = c.humidity() > 0.12 && effReach < 4.9 ? MOSS_BLOCK : ROOTED_DIRT;
                     sub = ROOTED_DIRT;
+                } else if (outerWisps && effReach <= 7.3 && warp > 0.32 && c.humidity() > 0.1) {
+                    top = ROOTED_DIRT;
+                    sub = existing.subsoil();
                 }
             }
             case MOSSY_WOODLAND -> {
                 boolean taiga = c.biome() == BiomeKind.TAIGA || c.biome() == BiomeKind.OLD_GROWTH_PINE_TAIGA
                     || c.biome() == BiomeKind.SNOWY_TAIGA || c.biome() == BiomeKind.LARCH_WOODLAND;
-                if (edgeDist == 1 && aboveWater <= 1) {
-                    top = grain > 0.32 ? MUD : (grain < -0.32 ? GRAVEL : ROOTED_DIRT);
+                if (edgeDist <= 1.45 && aboveWater <= 1) {
+                    top = warp > 0.30 ? MUD : (warp < -0.32 ? GRAVEL : ROOTED_DIRT);
                     sub = ROOTED_DIRT;
-                } else if (effReach <= 3.6 && aboveWater <= 2) {
-                    if (grain > 0.22) {
+                } else if (effReach <= 3.7 && aboveWater <= 2) {
+                    if (warp > 0.20) {
                         top = MOSS_BLOCK;
                         sub = ROOTED_DIRT;
-                    } else if (grain < -0.22) {
+                    } else if (warp < -0.20) {
                         top = taiga ? PODZOL : COARSE_DIRT;
                         sub = ROOTED_DIRT;
                     } else {
                         top = ROOTED_DIRT;
                         sub = ROOTED_DIRT;
                     }
-                } else if (effReach <= 5.6 && aboveWater <= 4 && grain > 0.25) {
-                    top = taiga ? PODZOL : MOSS_BLOCK;
+                } else if (effReach <= 6.2 && aboveWater <= 4 && warp > 0.10) {
+                    top = taiga ? PODZOL : (effReach < 4.8 && warp > 0.32 ? MOSS_BLOCK : ROOTED_DIRT);
                     sub = ROOTED_DIRT;
+                } else if (outerWisps && effReach <= 7.6 && warp > 0.36) {
+                    top = taiga ? PODZOL : COARSE_DIRT;
+                    sub = existing.subsoil();
                 }
             }
             case ROCKY_BOULDER -> {
-                if (rim || (effReach <= 4.2 && aboveWater <= 4)) {
-                    if (grain > 0.42 && c.humidity() > -0.1) {
+                if (rim || (effReach <= 4.1 && aboveWater <= 4)) {
+                    if (warp > 0.40 && c.humidity() > -0.1) {
                         top = MOSSY_COBBLESTONE;
-                    } else if (grain > 0.08) {
+                    } else if (warp > 0.08) {
                         top = ANDESITE;
-                    } else if (grain < -0.38) {
+                    } else if (warp < -0.36) {
                         top = GRAVEL;
                     } else {
                         top = c.mineral() > 0.25 ? TUFF : STONE;
                     }
                     sub = STONE;
-                } else if (effReach <= 6.0 && grain > 0.26) {
-                    top = micro < 0.45 ? COBBLESTONE : COARSE_DIRT;
+                } else if (effReach <= 6.5 && aboveWater <= 5 && warp > 0.12) {
+                    top = effReach < 5.1 && warp > 0.34 ? COBBLESTONE : (edgeBias < 0.35 && effReach < 5.5 ? GRAVEL : COARSE_DIRT);
                     sub = STONE;
+                } else if (outerWisps && effReach <= 7.8 && warp > 0.38) {
+                    top = COARSE_DIRT;
+                    sub = existing.subsoil();
                 }
             }
             case LIMESTONE_CHALK -> {
                 if (rim) {
-                    top = grain > 0.2 ? CALCITE : (grain < -0.35 ? GRAVEL : DIORITE);
+                    top = warp > 0.18 ? CALCITE : (warp < -0.34 ? GRAVEL : DIORITE);
                     sub = DIORITE;
-                } else if (effReach <= 4.5 && aboveWater <= 4) {
-                    top = grain > 0.15 ? CALCITE : (grain < -0.3 ? SAND : DIORITE);
+                } else if (effReach <= 4.4 && aboveWater <= 4) {
+                    top = warp > 0.14 ? CALCITE : (warp < -0.30 ? SAND : DIORITE);
                     sub = CALCITE;
-                } else if (effReach <= 6.0 && grain > 0.3) {
-                    top = DIORITE;
+                } else if (effReach <= 6.4 && aboveWater <= 5 && warp > 0.14) {
+                    top = effReach < 5.2 && warp > 0.34 ? DIORITE : COARSE_DIRT;
                     sub = CALCITE;
+                } else if (outerWisps && effReach <= 7.5 && warp > 0.38) {
+                    top = COARSE_DIRT;
+                    sub = existing.subsoil();
                 }
             }
             case CLAY_BLUFF -> {
-                if (edgeDist == 1 && aboveWater <= 1) {
-                    top = grain > 0.15 ? CLAY : PACKED_MUD;
+                if (edgeDist <= 1.45 && aboveWater <= 1) {
+                    top = warp > 0.14 ? CLAY : PACKED_MUD;
                     sub = PACKED_MUD;
-                } else if (effReach <= 3.8 && aboveWater <= 3) {
-                    top = grain > 0.35 ? TERRACOTTA : (grain < -0.25 ? COARSE_DIRT : PACKED_MUD);
+                } else if (effReach <= 3.9 && aboveWater <= 3) {
+                    top = warp > 0.34 ? TERRACOTTA : (warp < -0.22 ? COARSE_DIRT : PACKED_MUD);
+                    sub = PACKED_MUD;
+                } else if (effReach <= 6.0 && aboveWater <= 4 && warp > 0.16) {
+                    top = COARSE_DIRT;
                     sub = PACKED_MUD;
                 }
             }
             case ARID_WADI -> {
                 // Subtle lush oasis fringe right against the water in arid/savanna rivers
-                if (edgeDist == 1 && aboveWater <= 1) {
-                    if (grain > -0.05 && c.biome() != BiomeKind.BADLANDS) {
-                        top = grain > 0.42 ? MUD : GRASS_BLOCK;
+                if (edgeDist <= 1.45 && aboveWater <= 1) {
+                    if (warp > -0.06 && c.biome() != BiomeKind.BADLANDS) {
+                        top = warp > 0.40 ? MUD : GRASS_BLOCK;
                         sub = MUD;
                     } else {
                         top = PACKED_MUD;
                         sub = PACKED_MUD;
                     }
-                } else if (edgeDist == 2 && aboveWater <= 1 && grain > 0.35 && c.biome() != BiomeKind.BADLANDS) {
+                } else if (edgeDist <= 2.35 && aboveWater <= 1 && warp > 0.32 && c.biome() != BiomeKind.BADLANDS) {
                     top = GRASS_BLOCK;
                     sub = COARSE_DIRT;
-                } else if (effReach <= 4.8 && aboveWater <= 3) {
-                    top = grain > 0.4 ? PACKED_MUD : (grain < -0.42 ? sandstone : sand);
+                } else if (effReach <= 5.0 && aboveWater <= 3) {
+                    top = warp > 0.38 ? PACKED_MUD : (warp < -0.40 ? sandstone : sand);
+                    sub = sandstone;
+                } else if (outerWisps && effReach <= 6.8 && warp > 0.28) {
+                    top = COARSE_DIRT;
                     sub = sandstone;
                 }
             }
             case TUNDRA_FROST -> {
                 if (rim) {
-                    top = grain > 0.3 ? TUFF : (grain < -0.35 ? COBBLED_DEEPSLATE : GRAVEL);
+                    top = warp > 0.28 ? TUFF : (warp < -0.34 ? COBBLED_DEEPSLATE : GRAVEL);
                     sub = TUFF;
-                } else if (effReach <= 4.0 && aboveWater <= 3) {
-                    top = grain > 0.25 ? COARSE_DIRT : GRAVEL;
+                } else if (effReach <= 4.3 && aboveWater <= 3) {
+                    top = warp > 0.22 ? COARSE_DIRT : GRAVEL;
+                    sub = TUFF;
+                } else if (effReach <= 6.2 && aboveWater <= 4 && warp > 0.15) {
+                    top = COARSE_DIRT;
                     sub = TUFF;
                 }
             }
@@ -404,44 +433,51 @@ public final class RiverBankHabitat {
 
     private static ColumnBlocks.SurfaceLayer adjustSteepCutBank(
         BankArchetype arch, TerrainEngine.Column c, ColumnBlocks.SurfaceLayer existing,
-        int x, int y, int z, double cutSlope, double grain
+        long seed, int x, int y, int z, double cutSlope, double macro, double grain, double micro
     ) {
         double threshold = (arch == BankArchetype.ROCKY_BOULDER || arch == BankArchetype.CLAY_BLUFF || arch == BankArchetype.LIMESTONE_CHALK)
-            ? 0.82
-            : 1.02;
-        if (cutSlope + grain * 0.24 < threshold) {
+            ? 0.80
+            : 1.00;
+        if (cutSlope + grain * 0.22 + micro * 0.08 < threshold) {
             return null;
         }
-        int band = Math.floorMod(y + (int) Math.round(grain * 2.2), 6);
+        // Dipping, domain-warped geological strata so cut-banks never read as horizontal zebra stripes.
+        long angleBits = TerrainNoise.mix(seed ^ 0x3197A42D95B1C63FL);
+        double strike = TerrainNoise.unit(angleBits) * (Math.PI * 2.0);
+        double dipRate = 0.035 + 0.045 * TerrainNoise.unit(TerrainNoise.mix(angleBits + 17L));
+        double tiltedY = y + (x * Math.cos(strike) + z * Math.sin(strike)) * dipRate
+            + macro * 3.8 + grain * 2.6 + micro * 0.85;
+        int band = Math.floorMod((int) Math.floor(tiltedY), 12);
         boolean red = c.biome() == BiomeKind.BADLANDS || c.biome() == BiomeKind.WOODED_BADLANDS || c.biome() == BiomeKind.BRYCE_HOODOOS;
         BlockState face = switch (arch) {
             case ROCKY_BOULDER -> switch (band) {
-                case 0, 1 -> ANDESITE;
-                case 2 -> c.mineral() > 0.2 ? TUFF : STONE;
-                case 3 -> c.humidity() > 0.1 && grain > 0.25 ? MOSSY_COBBLESTONE : STONE;
-                default -> ANDESITE;
+                case 0, 1, 2, 7 -> ANDESITE;
+                case 3, 4 -> c.mineral() > 0.15 ? TUFF : STONE;
+                case 5, 8 -> c.humidity() > 0.08 && grain > 0.18 ? MOSSY_COBBLESTONE : STONE;
+                case 9 -> macro > 0.1 ? COBBLESTONE : ANDESITE;
+                default -> STONE;
             };
-            case LIMESTONE_CHALK -> (band <= 3) ? CALCITE : DIORITE;
+            case LIMESTONE_CHALK -> (band == 3 || band == 4 || band == 9) ? DIORITE : CALCITE;
             case CLAY_BLUFF -> switch (band) {
-                case 0, 1 -> PACKED_MUD;
-                case 2 -> TERRACOTTA;
-                case 3 -> red ? ORANGE_TERRACOTTA : BROWN_TERRACOTTA;
-                case 4 -> DRIPSTONE_BLOCK;
+                case 0, 1, 2, 6 -> PACKED_MUD;
+                case 3, 8 -> TERRACOTTA;
+                case 4, 5 -> red ? ORANGE_TERRACOTTA : BROWN_TERRACOTTA;
+                case 9 -> DRIPSTONE_BLOCK;
                 default -> COARSE_DIRT;
             };
-            case ARID_WADI -> (band == 2 || band == 4)
+            case ARID_WADI -> (band == 2 || band == 3 || band == 7 || band == 10)
                 ? (red ? ORANGE_TERRACOTTA : TERRACOTTA)
                 : (red ? RED_SANDSTONE : SANDSTONE);
-            case TUNDRA_FROST -> (band <= 2) ? TUFF : (band == 4 ? COBBLED_DEEPSLATE : ANDESITE);
-            case SANDY_BEACH -> (band <= 2) ? (red ? RED_SANDSTONE : SANDSTONE) : PACKED_MUD;
-            case GRAVEL_BAR -> (band <= 2) ? ANDESITE : (band == 3 ? STONE : COARSE_DIRT);
+            case TUNDRA_FROST -> (band <= 3 || band == 7) ? TUFF : (band == 5 || band == 10 ? COBBLED_DEEPSLATE : ANDESITE);
+            case SANDY_BEACH -> (band <= 4 || band == 8) ? (red ? RED_SANDSTONE : SANDSTONE) : PACKED_MUD;
+            case GRAVEL_BAR -> (band <= 3 || band == 7) ? ANDESITE : (band == 4 || band == 8 ? STONE : COARSE_DIRT);
             case MOSSY_WOODLAND -> switch (band) {
-                case 0, 1 -> ROOTED_DIRT;
-                case 2 -> ANDESITE;
-                case 3 -> grain > 0.15 ? MOSS_BLOCK : STONE;
+                case 0, 1, 5 -> ROOTED_DIRT;
+                case 2, 3, 8 -> ANDESITE;
+                case 4, 9 -> grain > 0.12 ? MOSS_BLOCK : STONE;
                 default -> COARSE_DIRT;
             };
-            case REED_MARSH -> (band <= 2) ? PACKED_MUD : (band == 4 ? CLAY : ROOTED_DIRT);
+            case REED_MARSH -> (band <= 3 || band == 7) ? PACKED_MUD : (band == 5 || band == 10 ? CLAY : ROOTED_DIRT);
         };
         return new ColumnBlocks.SurfaceLayer(face, safeSubsoil(face, face), Math.max(3, existing.soilDepth()));
     }
@@ -492,7 +528,7 @@ public final class RiverBankHabitat {
                 }
 
                 // B. Dry bank flora, pebbles, sand drifts, driftwood & boulders
-                if (column.riverInfluence() < 0.60 || column.lakeInfluence() >= 0.12 || column.waterLevel() >= column.height()) {
+                if (column.riverInfluence() < 0.28 || column.lakeInfluence() >= 0.16 || column.waterLevel() >= column.height()) {
                     continue;
                 }
                 int y = chunk.getHeight(type, dx, dz);
@@ -507,7 +543,7 @@ public final class RiverBankHabitat {
                     continue;
                 }
                 EdgeInfo edge = probeWaterEdge(terrain, x, z);
-                if (edge.dist > 7 || (y - edge.waterY) > 5) {
+                if (edge.dist > 8.4 || (y - edge.waterY) > 6) {
                     continue;
                 }
 
@@ -531,7 +567,7 @@ public final class RiverBankHabitat {
         if (bedY < chunk.getMinY() || waterY + 3 >= chunk.getMaxY()) {
             return;
         }
-        int landDist = distanceToDryLand(terrain, x, z, waterY);
+        int landDist = distanceToDryLand(terrain, x, z, waterY) <= 3.2 ? 2 : 9;
         if (landDist > 3 || (depth == 2 && landDist > 3)) {
             return;
         }
@@ -625,8 +661,8 @@ public final class RiverBankHabitat {
             || ground.is(Blocks.MOSSY_COBBLESTONE) || ground.is(Blocks.TUFF) || ground.is(Blocks.CALCITE)
             || ground.is(Blocks.DIORITE) || ground.is(Blocks.COBBLED_DEEPSLATE) || ground.is(Blocks.SANDSTONE)
             || ground.is(Blocks.RED_SANDSTONE) || ground.is(Blocks.PACKED_MUD) || ground.is(Blocks.CLAY);
-        boolean rim = edge.dist <= 2 && (y - edge.waterY) <= 1;
-        double fade = 1.0 - smoothstep(2.0, 7.2, edge.dist);
+        boolean rim = edge.dist <= 2.1 && (y - edge.waterY) <= 1;
+        double fade = 1.0 - smoothstep(2.0, 8.2, edge.dist);
         double d = density * (0.45 + 0.55 * fade);
         int cnt = 1 + (int) ((bits >>> 12) % 3L);
 
@@ -649,7 +685,7 @@ public final class RiverBankHabitat {
 
         // Occasional sugar cane strictly 1 block adjacent to water (validated against actual water block!)
         if ((arch == BankArchetype.REED_MARSH || arch == BankArchetype.SANDY_BEACH || arch == BankArchetype.ARID_WADI)
-            && edge.dist == 1 && (soil || sand) && c.temperature() > -0.15
+            && edge.dist <= 1.45 && (soil || sand) && c.temperature() > -0.15
             && roll < (arch == BankArchetype.ARID_WADI ? 0.09 : 0.055) * d
             && hasAdjacentWaterInChunk(chunk, x, y, z, x0, z0, pos)) {
             int h = 1 + (int) ((bits >>> 20) % 3L);
@@ -888,28 +924,109 @@ public final class RiverBankHabitat {
     }
 
     private static EdgeInfo probeWaterEdge(TerrainEngine terrain, int x, int z) {
-        for (int r : PROBE_RADII) {
+        int bestDistSq = Integer.MAX_VALUE;
+        int bestWaterY = Integer.MIN_VALUE;
+        RiverMorphology.Type bestStyle = null;
+        int hitDx = 0;
+        int hitDz = 0;
+
+        // Phase 1: fast radial probe to establish nearest river direction and upper-bound distance.
+        for (int r : COARSE_RADII) {
+            if (r * r >= bestDistSq) {
+                break;
+            }
             for (int[] d : CARDINAL) {
-                int nx = x + d[0] * r;
-                int nz = z + d[1] * r;
-                TerrainEngine.Column n = terrain.sample(nx, nz);
+                int ox = d[0] * r;
+                int oz = d[1] * r;
+                int dSq = ox * ox + oz * oz;
+                if (dSq >= bestDistSq) {
+                    continue;
+                }
+                TerrainEngine.Column n = terrain.sample(x + ox, z + oz);
                 if (n.river() && n.waterLevel() > n.height() && !n.waterfall()) {
-                    return new EdgeInfo(r, n.waterLevel(), terrain.riverTypeAt(nx, nz, n));
+                    bestDistSq = dSq;
+                    bestWaterY = n.waterLevel();
+                    bestStyle = terrain.riverTypeAt(x + ox, z + oz, n);
+                    hitDx = ox;
+                    hitDz = oz;
                 }
             }
+            if (bestDistSq == 1) {
+                return new EdgeInfo(1.0, bestWaterY, bestStyle);
+            }
             if (r >= 2) {
-                int dr = Math.max(1, (int) Math.round(r * 0.707));
+                int dr = Math.max(1, (int) Math.round(r * 0.7071));
                 for (int[] d : DIAGONAL) {
-                    int nx = x + d[0] * dr;
-                    int nz = z + d[1] * dr;
-                    TerrainEngine.Column n = terrain.sample(nx, nz);
+                    int ox = d[0] * dr;
+                    int oz = d[1] * dr;
+                    int dSq = ox * ox + oz * oz;
+                    if (dSq >= bestDistSq) {
+                        continue;
+                    }
+                    TerrainEngine.Column n = terrain.sample(x + ox, z + oz);
                     if (n.river() && n.waterLevel() > n.height() && !n.waterfall()) {
-                        return new EdgeInfo(r, n.waterLevel(), terrain.riverTypeAt(nx, nz, n));
+                        bestDistSq = dSq;
+                        bestWaterY = n.waterLevel();
+                        bestStyle = terrain.riverTypeAt(x + ox, z + oz, n);
+                        hitDx = ox;
+                        hitDz = oz;
                     }
                 }
             }
         }
-        return EdgeInfo.FAR;
+
+        if (bestDistSq == Integer.MAX_VALUE) {
+            return EdgeInfo.FAR;
+        }
+
+        // Phase 2: refine along the exact Euclidean ray toward the detected water hit to kill discrete ring bands.
+        if (bestDistSq > 2) {
+            double hitLen = Math.sqrt(bestDistSq);
+            double ux = hitDx / hitLen;
+            double uz = hitDz / hitLen;
+            int maxStep = (int) Math.ceil(hitLen);
+            int lastOx = Integer.MIN_VALUE;
+            int lastOz = Integer.MIN_VALUE;
+            for (int s = 1; s < maxStep; s++) {
+                int ox = (int) Math.round(ux * s);
+                int oz = (int) Math.round(uz * s);
+                if (ox == lastOx && oz == lastOz) {
+                    continue;
+                }
+                lastOx = ox;
+                lastOz = oz;
+                int dSq = ox * ox + oz * oz;
+                if (dSq > 0 && dSq < bestDistSq) {
+                    TerrainEngine.Column n = terrain.sample(x + ox, z + oz);
+                    if (n.river() && n.waterLevel() > n.height() && !n.waterfall()) {
+                        bestDistSq = dSq;
+                        bestWaterY = n.waterLevel();
+                        bestStyle = terrain.riverTypeAt(x + ox, z + oz, n);
+                        break;
+                    }
+                }
+            }
+            // Check 1-block lateral offsets at the inner edge to catch slanted shorelines accurately.
+            int perpX = Math.abs(hitDx) >= Math.abs(hitDz) ? 0 : 1;
+            int perpZ = Math.abs(hitDx) >= Math.abs(hitDz) ? 1 : 0;
+            int rx = (int) Math.round(ux * Math.max(1.0, Math.sqrt(bestDistSq) - 1.0));
+            int rz = (int) Math.round(uz * Math.max(1.0, Math.sqrt(bestDistSq) - 1.0));
+            for (int side : new int[]{-1, 1}) {
+                int ox = rx + perpX * side;
+                int oz = rz + perpZ * side;
+                int dSq = ox * ox + oz * oz;
+                if (dSq > 0 && dSq < bestDistSq) {
+                    TerrainEngine.Column n = terrain.sample(x + ox, z + oz);
+                    if (n.river() && n.waterLevel() > n.height() && !n.waterfall()) {
+                        bestDistSq = dSq;
+                        bestWaterY = n.waterLevel();
+                        bestStyle = terrain.riverTypeAt(x + ox, z + oz, n);
+                    }
+                }
+            }
+        }
+
+        return new EdgeInfo(Math.sqrt(bestDistSq), bestWaterY, bestStyle);
     }
 
     private static RiverMorphology.Type probeNearbyStyle(TerrainEngine terrain, int x, int z) {
@@ -922,16 +1039,29 @@ public final class RiverBankHabitat {
         return null;
     }
 
-    private static int distanceToDryLand(TerrainEngine terrain, int x, int z, int waterY) {
+    private static double distanceToDryLand(TerrainEngine terrain, int x, int z, int waterY) {
+        double best = 9.0;
         for (int r = 1; r <= 3; r++) {
             for (int[] d : CARDINAL) {
+                if (r >= best) break;
                 TerrainEngine.Column n = terrain.sample(x + d[0] * r, z + d[1] * r);
                 if (n.waterLevel() <= n.height() && n.height() >= waterY) {
-                    return r;
+                    best = Math.min(best, r);
+                }
+            }
+            if (r <= 2) {
+                double diag = r * 1.41421356;
+                if (diag < best) {
+                    for (int[] d : DIAGONAL) {
+                        TerrainEngine.Column n = terrain.sample(x + d[0] * r, z + d[1] * r);
+                        if (n.waterLevel() <= n.height() && n.height() >= waterY) {
+                            best = Math.min(best, diag);
+                        }
+                    }
                 }
             }
         }
-        return 9;
+        return best;
     }
 
     public static BankArchetype classifyArchetype(
@@ -1027,6 +1157,10 @@ public final class RiverBankHabitat {
     private static double detailNoise(long seed, int x, int z) {
         return 0.72 * TerrainNoise.simplex(seed ^ 1359199102429604299L, x, z, 24.0)
             + 0.28 * TerrainNoise.simplex(seed ^ -5323954565343940631L, x, z, 8.5);
+    }
+
+    private static double microNoise(long seed, int x, int z) {
+        return TerrainNoise.simplex(seed ^ 0x7A4B1C9E5D2F8361L, x, z, 5.2);
     }
 
     private static boolean isForestBiome(BiomeKind b) {

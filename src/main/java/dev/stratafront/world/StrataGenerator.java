@@ -94,18 +94,20 @@ public final class StrataGenerator extends ChunkGenerator {
     private static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
     private static final ThreadLocal<StrataGenerator.SectionFillScratch> SECTION_SCRATCH = ThreadLocal.withInitial(StrataGenerator.SectionFillScratch::new);
     private final StrataBiomeSource source;
-    private static final Predicate<BlockState> IS_VANILLA_STONE_ORE = state -> {
-        Block b = state.getBlock();
-        return b == Blocks.COAL_ORE
-            || b == Blocks.IRON_ORE
-            || b == Blocks.COPPER_ORE
-            || b == Blocks.GOLD_ORE
-            || b == Blocks.REDSTONE_ORE
-            || b == Blocks.LAPIS_ORE
-            || b == Blocks.DIAMOND_ORE
-            || b == Blocks.EMERALD_ORE;
-    };
+    private static final Predicate<BlockState> IS_VANILLA_ORE = state -> StrataOreBlocks.classifyVanillaOre(state) != null;
     private static final Predicate<BlockState> IS_STRATA_HOST = state -> StrataOreBlocks.hostOf(state) != null;
+
+    private static boolean isDeepslateOre(BlockState state) {
+        Block b = state.getBlock();
+        return b == Blocks.DEEPSLATE_COAL_ORE
+            || b == Blocks.DEEPSLATE_IRON_ORE
+            || b == Blocks.DEEPSLATE_COPPER_ORE
+            || b == Blocks.DEEPSLATE_GOLD_ORE
+            || b == Blocks.DEEPSLATE_REDSTONE_ORE
+            || b == Blocks.DEEPSLATE_LAPIS_ORE
+            || b == Blocks.DEEPSLATE_DIAMOND_ORE
+            || b == Blocks.DEEPSLATE_EMERALD_ORE;
+    }
 
     public StrataGenerator(StrataBiomeSource source) {
         super(source, new StrataGenerator.VanillaDecoration()::get);
@@ -410,81 +412,142 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     private static void remapVanillaOresToStrata(ChunkAccess chunk) {
-        LevelChunkSection[] sections = chunk.getSections();
+        remapVanillaOresToStrata(chunk.getSections());
+    }
 
+    static void remapVanillaOresToStrata(LevelChunkSection[] sections) {
         for (int sIdx = 0; sIdx < sections.length; sIdx++) {
             LevelChunkSection section = sections[sIdx];
-            if (section != null && !section.hasOnlyAir() && section.maybeHas(IS_VANILLA_STONE_ORE) && section.maybeHas(IS_STRATA_HOST)) {
-                section.acquire();
+            if (section == null || section.hasOnlyAir() || !section.maybeHas(IS_VANILLA_ORE)) {
+                continue;
+            }
 
-                try {
-                    for (int y = 0; y < 16; y++) {
-                        for (int z = 0; z < 16; z++) {
-                            for (int x = 0; x < 16; x++) {
-                                BlockState cur = section.getBlockState(x, y, z);
-                                if (IS_VANILLA_STONE_ORE.test(cur)) {
-                                    Ore ore = StrataOreBlocks.classifyVanillaOre(cur);
-                                    if (ore != null) {
-                                        Host host = findAdjacentHost(section, x, y, z);
-                                        if (host != null) {
-                                            section.setBlockState(x, y, z, StrataOreBlocks.get(host, ore).defaultBlockState(), false);
-                                        }
-                                    }
+            LevelChunkSection below = sIdx > 0 ? sections[sIdx - 1] : null;
+            LevelChunkSection above = sIdx + 1 < sections.length ? sections[sIdx + 1] : null;
+            boolean selfHost = section.maybeHas(IS_STRATA_HOST);
+            boolean belowHost = below != null && !below.hasOnlyAir() && below.maybeHas(IS_STRATA_HOST);
+            boolean aboveHost = above != null && !above.hasOnlyAir() && above.maybeHas(IS_STRATA_HOST);
+            if (!selfHost && !belowHost && !aboveHost) {
+                continue;
+            }
+
+            section.acquire();
+
+            try {
+                int yStart = selfHost ? 0 : (belowHost ? 0 : 15);
+                int yEnd = selfHost ? 15 : (aboveHost ? 15 : 0);
+                for (int y = yStart; y <= yEnd; y++) {
+                    if (!selfHost && ((y != 0 && y != 15) || (y == 0 && !belowHost) || (y == 15 && !aboveHost))) {
+                        continue;
+                    }
+                    for (int z = 0; z < 16; z++) {
+                        for (int x = 0; x < 16; x++) {
+                            BlockState cur = section.getBlockState(x, y, z);
+                            Ore ore = StrataOreBlocks.classifyVanillaOre(cur);
+                            if (ore != null) {
+                                Host host = findAdjacentHost(section, below, above, x, y, z, isDeepslateOre(cur));
+                                if (host != null) {
+                                    section.setBlockState(x, y, z, StrataOreBlocks.get(host, ore).defaultBlockState(), false);
                                 }
                             }
                         }
                     }
-                } finally {
-                    section.release();
                 }
+            } finally {
+                section.release();
             }
         }
     }
 
-    private static Host findAdjacentHost(LevelChunkSection section, int x, int y, int z) {
-        if (x > 0) {
-            Host h = StrataOreBlocks.hostOf(section.getBlockState(x - 1, y, z));
-            if (h != null) {
+    private static Host findAdjacentHost(
+        LevelChunkSection section, LevelChunkSection below, LevelChunkSection above, int x, int y, int z, boolean deepOre
+    ) {
+        if (!deepOre) {
+            Host h;
+            if (x > 0 && (h = StrataOreBlocks.hostOf(section.getBlockState(x - 1, y, z))) != null) {
                 return h;
             }
-        }
-
-        if (x < 15) {
-            Host h = StrataOreBlocks.hostOf(section.getBlockState(x + 1, y, z));
-            if (h != null) {
+            if (x < 15 && (h = StrataOreBlocks.hostOf(section.getBlockState(x + 1, y, z))) != null) {
                 return h;
             }
-        }
-
-        if (z > 0) {
-            Host h = StrataOreBlocks.hostOf(section.getBlockState(x, y, z - 1));
-            if (h != null) {
+            if (z > 0 && (h = StrataOreBlocks.hostOf(section.getBlockState(x, y, z - 1))) != null) {
                 return h;
             }
-        }
-
-        if (z < 15) {
-            Host h = StrataOreBlocks.hostOf(section.getBlockState(x, y, z + 1));
-            if (h != null) {
+            if (z < 15 && (h = StrataOreBlocks.hostOf(section.getBlockState(x, y, z + 1))) != null) {
                 return h;
             }
-        }
-
-        if (y > 0) {
-            Host h = StrataOreBlocks.hostOf(section.getBlockState(x, y - 1, z));
-            if (h != null) {
+            if (y > 0) {
+                if ((h = StrataOreBlocks.hostOf(section.getBlockState(x, y - 1, z))) != null) {
+                    return h;
+                }
+            } else if (below != null && !below.hasOnlyAir() && (h = StrataOreBlocks.hostOf(below.getBlockState(x, 15, z))) != null) {
                 return h;
             }
-        }
-
-        if (y < 15) {
-            Host h = StrataOreBlocks.hostOf(section.getBlockState(x, y + 1, z));
-            if (h != null) {
+            if (y < 15) {
+                if ((h = StrataOreBlocks.hostOf(section.getBlockState(x, y + 1, z))) != null) {
+                    return h;
+                }
+            } else if (above != null && !above.hasOnlyAir() && (h = StrataOreBlocks.hostOf(above.getBlockState(x, 0, z))) != null) {
                 return h;
             }
+            return null;
         }
 
-        return null;
+        // For deepslate ores, remap only when adjacent strata rock outweighs vanilla deep hosts (deepslate/tuff),
+        // keeping veins embedded inside deep andesite/diorite/granite/cobblestone consistent without contact speckles.
+        int cAndesite = 0;
+        int cDiorite = 0;
+        int cGranite = 0;
+        int cCobble = 0;
+        int vanillaDeep = 0;
+        Host firstHost = null;
+        for (int i = 0; i < 6; i++) {
+            BlockState s = switch (i) {
+                case 0 -> x > 0 ? section.getBlockState(x - 1, y, z) : null;
+                case 1 -> x < 15 ? section.getBlockState(x + 1, y, z) : null;
+                case 2 -> z > 0 ? section.getBlockState(x, y, z - 1) : null;
+                case 3 -> z < 15 ? section.getBlockState(x, y, z + 1) : null;
+                case 4 -> y > 0 ? section.getBlockState(x, y - 1, z)
+                    : (below != null && !below.hasOnlyAir() ? below.getBlockState(x, 15, z) : null);
+                default -> y < 15 ? section.getBlockState(x, y + 1, z)
+                    : (above != null && !above.hasOnlyAir() ? above.getBlockState(x, 0, z) : null);
+            };
+            if (s == null) {
+                continue;
+            }
+            Host h = StrataOreBlocks.hostOf(s);
+            if (h != null) {
+                if (firstHost == null) {
+                    firstHost = h;
+                }
+                switch (h) {
+                    case ANDESITE -> cAndesite++;
+                    case DIORITE -> cDiorite++;
+                    case GRANITE -> cGranite++;
+                    case COBBLESTONE -> cCobble++;
+                }
+            } else if (s.is(Blocks.DEEPSLATE) || s.is(Blocks.COBBLED_DEEPSLATE) || s.is(Blocks.TUFF)) {
+                vanillaDeep++;
+            }
+        }
+        if (firstHost == null) {
+            return null;
+        }
+        Host best = Host.ANDESITE;
+        int bestCount = cAndesite;
+        if (cDiorite > bestCount) {
+            best = Host.DIORITE;
+            bestCount = cDiorite;
+        }
+        if (cGranite > bestCount) {
+            best = Host.GRANITE;
+            bestCount = cGranite;
+        }
+        if (cCobble > bestCount) {
+            best = Host.COBBLESTONE;
+            bestCount = cCobble;
+        }
+        return bestCount > vanillaDeep ? best : null;
     }
 
     private static StructureStart groundOceanMonument(TerrainEngine terrain, StructureStart start) {

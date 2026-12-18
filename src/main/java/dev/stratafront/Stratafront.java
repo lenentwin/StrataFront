@@ -2,6 +2,7 @@ package dev.stratafront;
 
 import dev.stratafront.clutter.ClutterBlocks;
 import dev.stratafront.compat.CompatDiagnostics;
+import dev.stratafront.net.RegionalAtmospherePayloads;
 import dev.stratafront.trees.WoodParts;
 import dev.stratafront.wetland.WetlandBlocks;
 import dev.stratafront.world.DrySurfaceSurvey;
@@ -43,6 +44,7 @@ public final class Stratafront implements ModInitializer {
         Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("tree_studio"), TreeStudioGenerator.CODEC);
         TreeStudioGenerator.registerCommands();
         StrataLocateCommand.register();
+        RegionalAtmospherePayloads.register();
         ServerChunkEvents.CHUNK_GENERATE.register(DrySurfaceSurvey::place);
         ServerChunkEvents.CHUNK_GENERATE.register(RegionalPlants::validateNewChunk);
         CompatDiagnostics.logStartupDiagnostics();

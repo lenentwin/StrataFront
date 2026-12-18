@@ -128,13 +128,18 @@ public final class StrataOreBlocks {
 
     /** Matches an ore type to the exact surrounding host rock (Andesite, Diorite, Granite, Cobblestone, Deepslate, or Stone). */
     public static BlockState forHost(BlockState hostState, Ore ore) {
+        return forHost(hostState, ore, -1);
+    }
+
+    /** Matches an ore type to its surrounding host rock, honoring altitude so alpine {@link Blocks#TUFF} at {@code y >= 0} uses stone-style ores. */
+    public static BlockState forHost(BlockState hostState, Ore ore, int y) {
         if (hostState.is(Blocks.ANDESITE)) return get(Host.ANDESITE, ore).defaultBlockState();
         if (hostState.is(Blocks.DIORITE)) return get(Host.DIORITE, ore).defaultBlockState();
         if (hostState.is(Blocks.GRANITE)) return get(Host.GRANITE, ore).defaultBlockState();
         if (hostState.is(Blocks.COBBLESTONE) || hostState.is(Blocks.MOSSY_COBBLESTONE)) {
             return get(Host.COBBLESTONE, ore).defaultBlockState();
         }
-        boolean deep = hostState.is(Blocks.DEEPSLATE) || hostState.is(Blocks.COBBLED_DEEPSLATE) || hostState.is(Blocks.TUFF);
+        boolean deep = hostState.is(Blocks.DEEPSLATE) || hostState.is(Blocks.COBBLED_DEEPSLATE) || (hostState.is(Blocks.TUFF) && y < 0);
         return switch (ore) {
             case COAL -> (deep ? Blocks.DEEPSLATE_COAL_ORE : Blocks.COAL_ORE).defaultBlockState();
             case IRON -> (deep ? Blocks.DEEPSLATE_IRON_ORE : Blocks.IRON_ORE).defaultBlockState();
@@ -162,8 +167,12 @@ public final class StrataOreBlocks {
     }
 
     public static BlockState matchHost(BlockState hostState, BlockState vanillaOreState) {
+        return matchHost(hostState, vanillaOreState, -1);
+    }
+
+    public static BlockState matchHost(BlockState hostState, BlockState vanillaOreState, int y) {
         Ore ore = classifyVanillaOre(vanillaOreState);
-        return ore == null ? vanillaOreState : forHost(hostState, ore);
+        return ore == null ? vanillaOreState : forHost(hostState, ore, y);
     }
 
     public static Host hostOf(BlockState state) {

@@ -1336,11 +1336,11 @@ final class Drainage {
             if (this.riverRework) {
                 if (height < 64.55) {
                     deltaFade = 1.0 - TerrainNoise.smoother(63.45, 64.55, height);
-                    width *= TerrainNoise.lerp(1.0, segment.delta.flare(x, z), deltaFade);
+                    width *= TerrainNoise.lerp(1.0, segment.delta.flare(x, z, true), deltaFade);
                 }
             } else if (height < 64.0) {
                 deltaFade = 1.0;
-                width *= segment.delta.flare(x, z);
+                width *= segment.delta.flare(x, z, false);
             }
         }
 
@@ -1380,7 +1380,24 @@ final class Drainage {
                 // closest parameter t on inner meander bends never tear vertical pie-slice cliffs up hillsides.
                 bend *= 1.0 - TerrainNoise.smoother(0.85, 1.32, radius);
             }
-            double distance = radius / (1.0 + match.bankGrain * 0.07 + bend * 0.29);
+            double edgeWarp = match.bankGrain * 0.07;
+            if (this.riverRework && segment.waterfallSite() < 0.0 && this.morphologyBankVariation > 0.0) {
+                double wx = x * this.scale;
+                double wz = z * this.scale;
+                double shoreBand = TerrainNoise.smoother(0.68, 0.92, radius) * (1.0 - TerrainNoise.smoother(1.14, 1.55, radius));
+                if (shoreBand > 0.0) {
+                    double widthOk = TerrainNoise.smoother(10.0, 26.0, width * this.scale);
+                    double gradeOk = Double.isNaN(match.surface)
+                        ? 1.0
+                        : 1.0 - TerrainNoise.smoother(8.0, 20.0, Math.max(0.0, match.surface - height));
+                    double meso = TerrainNoise.simplex(this.island.seed + 593L, wx, wz, 34.0);
+                    double micro = TerrainNoise.simplex(this.island.seed + 599L, wx, wz, 16.0);
+                    double amp = Math.min(0.052, 0.036 * Math.min(1.4, this.morphologyBankVariation));
+                    double tunnelOk = 1.0 - TerrainNoise.smoother(0.02, 0.15, segment.tunnel(t));
+                    edgeWarp += (0.76 * meso + 0.24 * micro) * amp * shoreBand * widthOk * gradeOk * tunnelOk;
+                }
+            }
+            double distance = radius / Math.max(0.72, 1.0 + edgeWarp + bend * 0.29);
             double bankDistance = distance * width;
             double influence = 1.0 - TerrainNoise.smoother(1.04 * width, width + bankRun, bankDistance);
             if (!(influence <= 0.0)) {
@@ -1432,7 +1449,7 @@ final class Drainage {
 
                 boolean covers = segment.coversStation(t, x, z);
                 if (segment.delta != null && covers && tunnel == 0.0 && deltaFade > 0.0 && bedOffset < 0.0) {
-                    double raised = segment.delta.deposit(x, z, bedOffset, distance);
+                    double raised = segment.delta.deposit(x, z, bedOffset, distance, this.riverRework);
                     double blended = TerrainNoise.lerp(raised, bedOffset, TerrainNoise.smoother(0.92, 1.04, distance));
                     bedOffset = TerrainNoise.lerp(bedOffset, blended, deltaFade);
                     if (bedOffset >= 0.0) {

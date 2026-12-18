@@ -48,6 +48,9 @@ dependencies {
 test {
     useJUnitPlatform()
     maxHeapSize = '512m'
+    def requestedForks = findProperty('strataTestForks')
+    def defaultForks = Math.max(1, Math.min(12, Runtime.runtime.availableProcessors()))
+    maxParallelForks = Math.max(1, (requestedForks != null ? requestedForks.toString().toInteger() : defaultForks))
     // Parallel checkouts must never overwrite classpath jars held by a running test JVM.
     def scratchFiles = []
     doFirst {
@@ -94,6 +97,21 @@ java {
     withSourcesJar()
     sourceCompatibility = JavaVersion.VERSION_25
     targetCompatibility = JavaVersion.VERSION_25
+}
+
+tasks.named('sourcesJar', Jar) {
+    from('LICENSE') {
+        filter(FixCrLfFilter, eol: FixCrLfFilter.CrLf.newInstance('lf'), fixlast: false)
+    }
+    from('build.gradle') {
+        filter(FixCrLfFilter, eol: FixCrLfFilter.CrLf.newInstance('lf'), fixlast: false)
+    }
+    from('gradle') {
+        into 'gradle'
+        exclude '**/*.jar', '**/*.rar', '**/*.zip'
+    }
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
 }
 
 tasks.withType(Jar).configureEach { includeEmptyDirs = false }

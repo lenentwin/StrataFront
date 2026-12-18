@@ -233,12 +233,22 @@ final class Island {
             double vLocalZ = Math.sin(vAng) * this.radiusZ * vDist;
             double vWorldX = this.centerX + vLocalX * this.cosRotation - vLocalZ * this.sinRotation;
             double vWorldZ = this.centerZ + vLocalX * this.sinRotation + vLocalZ * this.cosRotation;
-            double headroom = Math.max(180.0, (this.maxSolidY - 63.0 - 120.0) / Math.max(0.25, this.verticalScale));
+            double ceiling = this.heightCeiling();
+            double safeScale = Math.max(0.25, this.verticalScale);
+            double headroom = Math.max(180.0, (ceiling - 90.0 - 63.0) / safeScale);
             double baseMtn = this.mountainField != null && !this.mountainField.isEmpty() ? this.mountainField.sampleUpliftFast(vWorldX, vWorldZ) : 0.0;
             double baseElev = 105.0 + baseMtn * 0.55;
             double vHeight = TerrainNoise.clamp(
                 (200.0 + TerrainNoise.unit(TerrainNoise.mix(vSalt + 5L)) * 150.0) * Math.min(1.25, this.mountains), 130.0, headroom * 0.5
             );
+            // Keep the entire volcano rim below the soft-cap start so ceiling compression never
+            // flattens the crater wall below fluidY and extrudes a towering lava/water cylinder.
+            double maxRimUnscaled = 63.0 + (ceiling - 90.0 - 63.0) / safeScale;
+            double availHeight = maxRimUnscaled - baseElev;
+            boolean fitsCeiling = availHeight >= 130.0;
+            if (fitsCeiling && vHeight > availHeight) {
+                vHeight = availHeight;
+            }
             double vRadius = TerrainNoise.clamp(
                 (vHeight * 2.45 + TerrainNoise.unit(TerrainNoise.mix(vSalt + 3L)) * 140.0) / Math.max(0.55, Math.sqrt(this.scale)), 380.0, 920.0
             );
@@ -246,7 +256,11 @@ final class Island {
             double vCalderaDepth = TerrainNoise.clamp(vHeight * (0.42 + 0.08 * TerrainNoise.unit(TerrainNoise.mix(vSalt + 6L))), 68.0, 165.0);
             double vNotch = TerrainNoise.unit(TerrainNoise.mix(vSalt + 7L)) * (Math.PI * 2);
             boolean vActive = TerrainNoise.unit(TerrainNoise.mix(vSalt + 8L)) < 0.52;
-            this.volcano = this.landProfile != null && !this.profileVolcanoFits(vWorldX, vWorldZ, vRadius)
+            boolean fitsStarter = this.landProfile == null
+                || Math.hypot(vWorldX - 6500.0, vWorldZ - 10400.0) >= 560.0 + vCalderaR * 1.25;
+            this.volcano = !fitsCeiling
+                    || !fitsStarter
+                    || (this.landProfile != null && !this.profileVolcanoFits(vWorldX, vWorldZ, vRadius))
                 ? null
                 : new Island.VolcanoSpec(vWorldX, vWorldZ, vRadius, vCalderaR, baseElev, vHeight, vCalderaDepth, vNotch, vActive, vSalt);
         } else {
@@ -402,13 +416,45 @@ final class Island {
         double ang = Math.atan2(dz, dx);
         double lavaChannel = this.lavaChannelMask(r, dist, ang, calRatio);
         int fluidY = Integer.MIN_VALUE;
-        if (inCaldera) {
+        if (inCaldera && this.volcanoRimMarginClear(x, z)) {
+            double fluidRise = this.volcanoFluidRise();
             double floorUnscaled = this.volcano.baseElevation + this.volcano.height - this.volcano.calderaDepth;
-            double fluidUnscaled = floorUnscaled + this.volcanoFluidRise();
-            fluidY = (int)Math.floor(63.0 + (fluidUnscaled - 63.0) * this.verticalScale);
+            double fluidUnscaled = floorUnscaled + fluidRise;
+            double maxNotch = Math.min(this.volcano.calderaDepth * 0.34, Math.max(24.0, this.volcano.calderaDepth - fluidRise) * 0.45);
+            // Reserve worst-case notch and rim crag dip so lava/water stays strictly enclosed inside the bowl.
+            double minRimUnscaled = this.volcano.baseElevation + this.volcano.height - maxNotch - 8.5;
+            double rawFluidCapped = this.applyHeightCap(63.0 + (fluidUnscaled - 63.0) * this.verticalScale);
+            double minRimCapped = this.applyHeightCap(63.0 + (minRimUnscaled - 63.0) * this.verticalScale);
+            double floorCapped = this.applyHeightCap(63.0 + (floorUnscaled - 63.0) * this.verticalScale);
+            double clamped = Math.min(rawFluidCapped, minRimCapped - 6.0);
+            if (clamped >= floorCapped + 2.0 && minRimCapped - floorCapped >= 10.0) {
+                fluidY = (int)Math.floor(clamped);
+            }
         }
 
         return new Island.VolcanoSample(inf, calderaMask, lavaChannel, inCaldera, this.volcano.active, fluidY);
+    }
+
+    private double heightCeiling() {
+        return this.maxSolidY > 1800.0
+            ? this.maxSolidY - 12.0
+            : Math.min(this.maxSolidY - 8.0, 1480.0 + 480.0 * Math.max(0.0, this.mountains - 1.0));
+    }
+
+    private double applyHeightCap(double height) {
+        double capStart = this.heightCeiling() - 90.0;
+        if (height > capStart) {
+            height = capStart + 90.0 * Math.tanh((height - capStart) / 140.0);
+        }
+        return Math.min(this.maxSolidY, height);
+    }
+
+    private boolean volcanoRimMarginClear(double x, double z) {
+        if (this.landProfile != null) {
+            return Math.hypot(x - 6500.0, z - 10400.0) >= 560.0;
+        }
+        double margin = Math.min(Math.min(x - this.originX, this.originX + 15360.0 - x), Math.min(z - this.originZ, this.originZ + 15360.0 - z));
+        return margin >= 780.0;
     }
 
     private double volcanoFluidRise() {
@@ -769,17 +815,8 @@ final class Island {
                 combined = this.applyVolcano(x, z, combined);
             }
 
-            double height = 63.0 + (combined - 63.0) * this.verticalScale;
-            double ceiling = this.maxSolidY > 1800.0
-                ? this.maxSolidY - 12.0
-                : Math.min(this.maxSolidY - 8.0, 1480.0 + 480.0 * Math.max(0.0, this.mountains - 1.0));
-            double capStart = ceiling - 90.0;
-            if (height > capStart) {
-                double excess = height - capStart;
-                height = capStart + 90.0 * Math.tanh(excess / 140.0);
-            }
-
-            double surface = TerrainNoise.lerp(-46.0, Math.min(this.maxSolidY, height), edge);
+            double height = this.applyHeightCap(63.0 + (combined - 63.0) * this.verticalScale);
+            double surface = TerrainNoise.lerp(-46.0, height, edge);
             double floor = this.landFill > 0.0 ? TerrainNoise.lerp(-46.0, plain, this.landFill) : -46.0;
             return this.blendLandFill(floor, surface);
         } else {
@@ -858,13 +895,7 @@ final class Island {
             h = TerrainNoise.lerp(h, 71.0 + hills * 0.18, strength);
         }
 
-        double ceiling = this.maxSolidY > 1800.0 ? this.maxSolidY - 12.0 : Math.min(this.maxSolidY - 8.0, 1480.0 + 480.0 * Math.max(0.0, this.mountains - 1.0));
-        double cap = ceiling - 90.0;
-        if (h > cap) {
-            h = cap + 90.0 * Math.tanh((h - cap) / 140.0);
-        }
-
-        return Math.min(this.maxSolidY, h);
+        return this.applyHeightCap(h);
     }
 
     private double coastalApron(double x, double z, double inland, double province, double piedmont) {

@@ -1,8 +1,8 @@
 package dev.stratafront.terrain;
 
 final class RiverReach {
-    private static final int CURVE_SAMPLES = 6;
-    private static final double SAMPLE_STEP = 0.16666666666666666;
+    private static final int LEGACY_CURVE_SAMPLES = 6;
+    private static final int REWORK_CURVE_SAMPLES = 12;
     final double x;
     final double z;
     final double minX;
@@ -18,8 +18,10 @@ final class RiverReach {
     private final double az;
     private final double bz;
     private final double cz;
-    private final double[] polylineX = new double[7];
-    private final double[] polylineZ = new double[7];
+    private final int curveSamples;
+    private final double sampleStep;
+    private final double[] polylineX;
+    private final double[] polylineZ;
     private final double oneBlock;
     private final double slotWidth;
     private final double poolDepth;
@@ -99,8 +101,12 @@ final class RiverReach {
         this.minZ = Math.min(Math.min(z, endZ), Math.min(z + this.cz / 3.0, endZ - endTangentZ / 3.0)) - Math.abs(this.waveAmplitude * this.normalZ);
         this.maxZ = Math.max(Math.max(z, endZ), Math.max(z + this.cz / 3.0, endZ - endTangentZ / 3.0)) + Math.abs(this.waveAmplitude * this.normalZ);
 
-        for (int i = 0; i <= 6; i++) {
-            double param = i * 0.16666666666666666;
+        this.curveSamples = settings.riverReworkEnabled() ? REWORK_CURVE_SAMPLES : LEGACY_CURVE_SAMPLES;
+        this.sampleStep = 1.0 / this.curveSamples;
+        this.polylineX = new double[this.curveSamples + 1];
+        this.polylineZ = new double[this.curveSamples + 1];
+        for (int i = 0; i <= this.curveSamples; i++) {
+            double param = i * this.sampleStep;
             this.polylineX[i] = this.x(param);
             this.polylineZ[i] = this.z(param);
         }
@@ -392,7 +398,7 @@ final class RiverReach {
         double closest = Double.POSITIVE_INFINITY;
         double t = 0.0;
 
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < this.curveSamples; i++) {
             double offsetX = px - this.polylineX[i];
             double offsetZ = pz - this.polylineZ[i];
             double dx = this.polylineX[i + 1] - this.polylineX[i];
@@ -403,7 +409,7 @@ final class RiverReach {
             double error = u * u + v * v;
             if (error < closest) {
                 closest = error;
-                t = (i + projection) * 0.16666666666666666;
+                t = (i + projection) * this.sampleStep;
             }
         }
 
@@ -450,6 +456,73 @@ final class RiverReach {
         }
 
         return t;
+    }
+
+    /**
+     * Finds the station minimizing the signed bank clearance {@code dist(p, curve(t)) - width(t)}.
+     * Because the minimum of a family of continuous SDFs is 1-Lipschitz even across inner-meander
+     * caustics where {@code t} jumps between branches of different width, bank carving stays continuous.
+     */
+    double projectBank(double px, double pz) {
+        double bestT = this.start;
+        double bestSdf = this.bankSdf(px, pz, bestT);
+        double endSdf = this.bankSdf(px, pz, 1.0);
+        if (endSdf < bestSdf) {
+            bestSdf = endSdf;
+            bestT = 1.0;
+        }
+
+        for (int i = 0; i < this.curveSamples; i++) {
+            double t0 = i * this.sampleStep;
+            double t1 = (i + 1) * this.sampleStep;
+            if (t1 < this.start) {
+                continue;
+            }
+            double offsetX = px - this.polylineX[i];
+            double offsetZ = pz - this.polylineZ[i];
+            double dx = this.polylineX[i + 1] - this.polylineX[i];
+            double dz = this.polylineZ[i + 1] - this.polylineZ[i];
+            double projection = TerrainNoise.clamp((offsetX * dx + offsetZ * dz) / Math.max(1.0E-12, dx * dx + dz * dz), 0.0, 1.0);
+            double candT = Math.max(this.start, t0 + projection * this.sampleStep);
+            double sdf = this.bankSdf(px, pz, candT);
+            if (sdf < bestSdf) {
+                bestSdf = sdf;
+                bestT = candT;
+            }
+        }
+
+        // Golden-section refinement around bestT: always monotonic, never stalls when curvature <= 0.
+        double a = Math.max(this.start, bestT - this.sampleStep);
+        double b = Math.min(1.0, bestT + this.sampleStep);
+        double invPhi = 0.6180339887498949;
+        double c = b - (b - a) * invPhi;
+        double d = a + (b - a) * invPhi;
+        double fc = this.bankSdf(px, pz, c);
+        double fd = this.bankSdf(px, pz, d);
+        for (int iter = 0; iter < 6; iter++) {
+            if (fc < fd) {
+                b = d;
+                d = c;
+                fd = fc;
+                c = b - (b - a) * invPhi;
+                fc = this.bankSdf(px, pz, c);
+            } else {
+                a = c;
+                c = d;
+                fc = fd;
+                d = a + (b - a) * invPhi;
+                fd = this.bankSdf(px, pz, d);
+            }
+        }
+        double mid = 0.5 * (a + b);
+        double midSdf = this.bankSdf(px, pz, mid);
+        return midSdf < bestSdf ? mid : bestT;
+    }
+
+    private double bankSdf(double px, double pz, double t) {
+        double dx = px - this.x(t);
+        double dz = pz - this.z(t);
+        return Math.hypot(dx, dz) - this.width(t);
     }
 
     double x(double t) {

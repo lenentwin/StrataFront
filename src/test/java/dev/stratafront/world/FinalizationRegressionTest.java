@@ -583,6 +583,35 @@ final class FinalizationRegressionTest {
         assertTrue(navigableWaterCells > 200, "Expected open >=2-block deep navigable river channel, got " + navigableWaterCells);
     }
 
+    @Test
+    void riverBankSlopesHaveNoPieSliceCausticDiscontinuities() throws Exception {
+        TerrainSettings ow = overworldPresetSettings();
+        TerrainEngine engine = new TerrainEngine(-1350236664383810917L, ow);
+        // Exact medial-axis / variable-width caustic locations that previously tore 4..10 block vertical pie-slice cliffs:
+        int[][] spots = {
+            {4902, 3876}, {4866, 4176}, {4398, 3720}, {4560, 3894}, {5304, 3942}, {5304, 3936}
+        };
+        int maxDryJump = 0;
+        int checkedPairs = 0;
+        for (int[] spot : spots) {
+            for (int dz = -8; dz <= 8; dz++) {
+                for (int dx = -8; dx <= 8; dx++) {
+                    int wx = spot[0] + dx, wz = spot[1] + dz;
+                    TerrainEngine.Column c0 = engine.sample(wx, wz);
+                    if (c0.waterLevel() > c0.height() || c0.underground().present() || c0.slope() >= 0.6) continue;
+                    for (int[] d : new int[][]{{1, 0}, {0, 1}}) {
+                        TerrainEngine.Column c1 = engine.sample(wx + d[0], wz + d[1]);
+                        if (c1.waterLevel() > c1.height() || c1.underground().present() || c1.slope() >= 0.6) continue;
+                        checkedPairs++;
+                        maxDryJump = Math.max(maxDryJump, Math.abs(c0.height() - c1.height()));
+                    }
+                }
+            }
+        }
+        assertTrue(checkedPairs > 1000, "Expected >1000 checked dry bank pairs, got " + checkedPairs);
+        assertTrue(maxDryJump <= 2, "Pie-slice river bank discontinuity detected: max 1-block jump=" + maxDryJump);
+    }
+
     private static boolean isInvalidClimateJump(BiomeKind a, BiomeKind b) {
         boolean aHot = a == BiomeKind.DESERT || a == BiomeKind.BADLANDS || a == BiomeKind.WOODED_BADLANDS;
         boolean bHot = b == BiomeKind.DESERT || b == BiomeKind.BADLANDS || b == BiomeKind.WOODED_BADLANDS;

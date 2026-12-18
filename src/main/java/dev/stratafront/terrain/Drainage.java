@@ -1145,7 +1145,7 @@ final class Drainage {
                         carve = match.reach.delta.adaptFanBed(x, z, match.distance, match.water, surface, carve, this.morphologyBankVariation);
                     }
                 } else {
-                    carve = match.reach
+                    double adapted = match.reach
                         .morphology
                         .adapt(
                             match.param,
@@ -1159,6 +1159,8 @@ final class Drainage {
                             carve,
                             match.wet
                         );
+                    double compFade = 1.0 - TerrainNoise.smoother(1.2, 2.0, match.competitor);
+                    carve = TerrainNoise.lerp(carve, adapted, compFade);
                 }
             }
 
@@ -1326,7 +1328,7 @@ final class Drainage {
     }
 
     private void accumulate(RiverReach segment, Drainage.Match match, double x, double z) {
-        double t = segment.project(x, z);
+        double t = this.riverRework && segment.delta == null ? segment.projectBank(x, z) : segment.project(x, z);
         double height = segment.water(t);
         double width = segment.width(t);
         double deltaFade = 0.0;
@@ -1351,10 +1353,11 @@ final class Drainage {
             : (this.riverRework
                 ? TerrainNoise.lerp(36.0, 112.0, TerrainNoise.smoother(12.0, 115.0, match.surface - height))
                 : TerrainNoise.lerp(32.0, 112.0, TerrainNoise.smoother(28.0, 230.0, match.surface - height)));
-        double bankRun = Math.max(width * (this.outer - 1.0), slopeRun / this.scale);
+        double runWidth = this.riverRework ? 0.5 * (segment.startWidth + segment.endWidth) : width;
+        double bankRun = Math.max(runWidth * (this.outer - 1.0), slopeRun / this.scale);
         if (this.riverRework) {
             double safeBound = Math.max(Math.max(segment.startWidth, segment.endWidth) * 1.32, 108.0 / this.scale) * this.outer;
-            bankRun = Math.min(bankRun, Math.max(width * (this.outer - 1.0), safeBound - width * 1.35 - 0.5));
+            bankRun = Math.min(bankRun, Math.max(runWidth * (this.outer - 1.0), safeBound - width * 1.35 - 0.5));
         }
         if (!(separation >= width * 1.35 + bankRun)) {
             if (!match.hasGrain) {
@@ -1372,6 +1375,11 @@ final class Drainage {
             double dz = segment.directionZ(t);
             double bank = Math.signum(dx * offsetZ - dz * offsetX);
             double bend = bank * segment.bankBend(t, width, dx, dz) * this.asymmetry;
+            if (this.riverRework) {
+                // Smoothly fade bend asymmetry beyond the channel edge so medial-axis (caustic) jumps in
+                // closest parameter t on inner meander bends never tear vertical pie-slice cliffs up hillsides.
+                bend *= 1.0 - TerrainNoise.smoother(0.85, 1.32, radius);
+            }
             double distance = radius / (1.0 + match.bankGrain * 0.07 + bend * 0.29);
             double bankDistance = distance * width;
             double influence = 1.0 - TerrainNoise.smoother(1.04 * width, width + bankRun, bankDistance);

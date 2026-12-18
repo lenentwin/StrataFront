@@ -2561,6 +2561,13 @@ public final class AtlasScreen extends Screen {
                 "stratafront_wgo.editor.coordinates", new Object[]{this.hover.blockX(), this.hover.blockZ(), this.hover.surfaceY()}
             );
             Component primaryTitle = biomeName(this.hover.biome());
+            if (this.layer == AtlasRaster.Layer.BIOMES && cell.height() >= cell.waterLevel()) {
+                AtlasRaster.Raster active = this.hover.rightSide() ? this.compareRendered : this.rendered;
+                AtlasThematic.Entry regEntry = active == null ? null : active.thematicAt(ix, iz);
+                if (regEntry != null) {
+                    primaryTitle = primaryTitle.copy().append(Component.literal(" · ")).append(label(regEntry.key()));
+                }
+            }
             Component extra = Component.empty();
             int extraColor = -6629665;
             if (this.compareReady()) {

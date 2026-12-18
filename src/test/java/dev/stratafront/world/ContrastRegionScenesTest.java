@@ -34,9 +34,10 @@ final class ContrastRegionScenesTest {
                 .getAsJsonObject("generator")
                 .getAsJsonObject("biome_source")
                 .getAsJsonObject("settings");
-            // Pin RC1 landmass profile (0) so legacy anchor coordinates A08/A09/R6 stay on their verified landforms.
+            // Pin RC1 landmass profile & climate (0) so legacy anchor coordinates A08/A09/R6 stay on their verified landforms.
             return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, settingsJson).getOrThrow()
-                .withOption(WorldOption.ISLAND_PROFILE, 0);
+                .withOption(WorldOption.ISLAND_PROFILE, 0)
+                .withOption(WorldOption.REGIONAL_IDENTITY, 0);
         }
     }
 

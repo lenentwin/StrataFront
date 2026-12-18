@@ -44,7 +44,10 @@ final class WoodlandScenesTest {
                 .getAsJsonObject("generator")
                 .getAsJsonObject("biome_source")
                 .getAsJsonObject("settings");
-            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow();
+            // Pin RC1 landmass profile & climate (0) so legacy anchor coordinates A01/A02/A10 stay on their verified landforms.
+            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow()
+                .withOption(WorldOption.ISLAND_PROFILE, 0)
+                .withOption(WorldOption.REGIONAL_IDENTITY, 0);
         }
     }
 

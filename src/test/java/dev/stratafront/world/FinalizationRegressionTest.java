@@ -474,4 +474,68 @@ final class FinalizationRegressionTest {
         }
         return maxDrop;
     }
+
+    @Test
+    void regionalBiomeBalanceReducesPlainsMonopolyWithoutForestMonopolyOrInvalidTransitions() throws Exception {
+        long seed = -1350236664383810917L;
+        TerrainSettings ow = overworldPresetSettings();
+        TerrainEngine on = new TerrainEngine(seed, ow);
+        TerrainEngine off = new TerrainEngine(seed, ow.withOption(WorldOption.REGIONAL_IDENTITY, 0));
+
+        int grid = 80;
+        int step = 448;
+        int half = (grid * step) / 2;
+        int landOn = 0, plainsOn = 0, forestOn = 0, landOff = 0, plainsOff = 0;
+        BiomeKind[][] map = new BiomeKind[grid][grid];
+        for (int gz = 0; gz < grid; gz++) {
+            int wz = gz * step - half;
+            for (int gx = 0; gx < grid; gx++) {
+                int wx = gx * step - half;
+                TerrainEngine.Column cOn = on.sample(wx, wz);
+                TerrainEngine.Column cOff = off.sample(wx, wz);
+                map[gz][gx] = cOn.biome();
+                if (cOn.height() > 63 && !cOn.river() && !cOn.lake() && cOn.biome() != BiomeKind.BEACH && cOn.biome() != BiomeKind.STONY_SHORE) {
+                    landOn++;
+                    if (cOn.biome() == BiomeKind.PLAINS) plainsOn++;
+                    if (cOn.biome() == BiomeKind.FOREST || cOn.biome() == BiomeKind.BIRCH_FOREST
+                        || cOn.biome() == BiomeKind.DARK_FOREST || cOn.biome() == BiomeKind.TAIGA
+                        || cOn.biome() == BiomeKind.SHIELD || cOn.biome() == BiomeKind.JUNGLE) {
+                        forestOn++;
+                    }
+                }
+                if (cOff.height() > 63 && !cOff.river() && !cOff.lake() && cOff.biome() != BiomeKind.BEACH && cOff.biome() != BiomeKind.STONY_SHORE) {
+                    landOff++;
+                    if (cOff.biome() == BiomeKind.PLAINS) plainsOff++;
+                }
+            }
+        }
+        double plainsOnPct = 100.0 * plainsOn / Math.max(1, landOn);
+        double plainsOffPct = 100.0 * plainsOff / Math.max(1, landOff);
+        double forestOnPct = 100.0 * forestOn / Math.max(1, landOn);
+        assertTrue(plainsOnPct < plainsOffPct - 12.0,
+            "Expected regional_identity=1 to cut plains dominance by >12pp: off=" + plainsOffPct + "% on=" + plainsOnPct + "%");
+        assertTrue(plainsOnPct >= 15.0 && plainsOnPct <= 42.0,
+            "Expected balanced plains share (15..42%), got " + plainsOnPct + "%");
+        assertTrue(forestOnPct <= 45.0,
+            "Must not replace plains monopoly with forest monopoly, got forest=" + forestOnPct + "%");
+
+        // Zero unphysical desert/badlands <-> snowy transitions
+        int bad = 0;
+        for (int gz = 0; gz < grid; gz++) {
+            for (int gx = 0; gx < grid; gx++) {
+                BiomeKind a = map[gz][gx];
+                if (gx + 1 < grid && isInvalidClimateJump(a, map[gz][gx + 1])) bad++;
+                if (gz + 1 < grid && isInvalidClimateJump(a, map[gz + 1][gx])) bad++;
+            }
+        }
+        assertEquals(0, bad, "Unexpected unphysical hot-dry <-> snowy biome transitions: " + bad);
+    }
+
+    private static boolean isInvalidClimateJump(BiomeKind a, BiomeKind b) {
+        boolean aHot = a == BiomeKind.DESERT || a == BiomeKind.BADLANDS || a == BiomeKind.WOODED_BADLANDS;
+        boolean bHot = b == BiomeKind.DESERT || b == BiomeKind.BADLANDS || b == BiomeKind.WOODED_BADLANDS;
+        boolean aSnow = a == BiomeKind.SNOWY_PLAINS || a == BiomeKind.SNOWY_TAIGA || a == BiomeKind.FROZEN_PEAKS;
+        boolean bSnow = b == BiomeKind.SNOWY_PLAINS || b == BiomeKind.SNOWY_TAIGA || b == BiomeKind.FROZEN_PEAKS;
+        return (aHot && bSnow) || (bHot && aSnow);
+    }
 }

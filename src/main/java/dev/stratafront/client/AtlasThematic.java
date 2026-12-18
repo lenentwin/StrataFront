@@ -132,6 +132,42 @@ final class AtlasThematic {
         return palette;
     }
 
+    static AtlasThematic.Entry landEntry(RegionalHabitat.Region region) {
+        return region == null || region == RegionalHabitat.Region.OTHER ? null : LAND[region.ordinal()];
+    }
+
+    /** Subtle cartographic tint for the main Biomes layer so ecological subregions remain visually distinct. */
+    static int biomeSubregionColor(BiomeKind biome, RegionalHabitat.Region region) {
+        int base = biome.color();
+        if (region == null || region == RegionalHabitat.Region.OTHER) {
+            return base;
+        }
+        int target;
+        double weight;
+        switch (region) {
+            case STEPPE -> { target = 0xc5bc64; weight = 0.72; }
+            case PRAIRIE -> { target = 0xa2bd5e; weight = 0.35; }
+            case HEATHLANDS -> { target = 0x9c8878; weight = 0.65; }
+            case FOREST_STEPPE -> { target = 0x7b9f56; weight = 0.58; }
+            case FLOODPLAIN_MEADOWS -> { target = 0x6fb86c; weight = 0.58; }
+            case LIMESTONE_GRASSLANDS -> { target = 0xc8cea4; weight = 0.65; }
+            case TUNDRA -> { target = 0x99a37b; weight = 0.58; }
+            case SUBARCTIC_WOODLAND -> { target = 0x648377; weight = 0.46; }
+            case FROSTLANDS -> { target = 0xdbe9ee; weight = 0.48; }
+            case GLACIAL_VALLEYS -> { target = 0x9fd0dc; weight = 0.58; }
+            case THORNLANDS -> { target = 0xc29960; weight = 0.58; }
+            case HAMADA -> { target = 0xb5956a; weight = 0.60; }
+            case SAND_SEA -> { target = 0xf2cf76; weight = 0.58; }
+            case MEDITERRANEAN_SCRUBLAND -> { target = 0xb8a35d; weight = 0.58; }
+            case TALLGRASS_SAVANNA -> { target = 0xd8b862; weight = 0.48; }
+            default -> { return base; }
+        }
+        int r = (int)Math.round(((base >> 16) & 255) + (((target >> 16) & 255) - ((base >> 16) & 255)) * weight);
+        int g = (int)Math.round(((base >> 8) & 255) + (((target >> 8) & 255) - ((base >> 8) & 255)) * weight);
+        int b = (int)Math.round((base & 255) + ((target & 255) - (base & 255)) * weight);
+        return (Math.clamp(r, 0, 255) << 16) | (Math.clamp(g, 0, 255) << 8) | Math.clamp(b, 0, 255);
+    }
+
     static List<AtlasThematic.Entry> legend(AtlasRaster.Layer layer) {
         return switch (layer) {
             case REGIONS -> List.of(LAND);

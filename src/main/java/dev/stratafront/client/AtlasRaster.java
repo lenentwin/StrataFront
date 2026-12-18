@@ -2,6 +2,7 @@ package dev.stratafront.client;
 
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.MarineHabitat;
+import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -181,12 +182,13 @@ final class AtlasRaster {
         }
 
         boolean marineOverlay = view.layer() == AtlasRaster.Layer.OCEAN_DEPTH && terrain.settings().oceanReworkEnabled();
+        boolean biomeRegional = view.layer() == AtlasRaster.Layer.BIOMES && terrain.settings().regionalIdentityEnabled();
         boolean thematic = AtlasThematic.thematic(view.layer());
         boolean categorical = thematic && view.layer() != AtlasRaster.Layer.TEMPERATURE && view.layer() != AtlasRaster.Layer.HUMIDITY;
-        AtlasThematic.Entry[] entries = !categorical && !marineOverlay ? null : new AtlasThematic.Entry[pixels.length];
+        AtlasThematic.Entry[] entries = !categorical && !marineOverlay && !biomeRegional ? null : new AtlasThematic.Entry[pixels.length];
         AtomicBoolean aborted = new AtomicBoolean(false);
         IntStream rows = IntStream.range(0, height);
-        if (thematic || marineOverlay) {
+        if (thematic || marineOverlay || biomeRegional) {
             rows = rows.parallel();
         }
 
@@ -194,7 +196,7 @@ final class AtlasRaster {
             if (!aborted.get() && !canceled.getAsBoolean()) {
                 int rowOff = z * stride;
                 int pixOff = z * width;
-                int bz = !categorical && !marineOverlay ? 0 : view.blockZ(z + 0.5);
+                int bz = !categorical && !marineOverlay && !biomeRegional ? 0 : view.blockZ(z + 0.5);
 
                 for (int x = 0; x < width; x++) {
                     if ((x & 31) == 0 && (aborted.get() || canceled.getAsBoolean())) {
@@ -222,7 +224,12 @@ final class AtlasRaster {
                                 double illumination = Math.clamp((dx + dz * 0.65) / Math.max(1.0, view.step()) * 0.27, -0.23, 0.17);
                                 pixels[pixOff + x] = AtlasThematic.color(view.layer(), c, entry, illumination);
                             } else {
-                                pixels[pixOff + x] = color(c, biome, dx, dz, view);
+                                RegionalHabitat.Region reg = null;
+                                if (biomeRegional && c.waterLevel() <= c.height()) {
+                                    reg = RegionalHabitat.classify(terrain, terrain.seed(), view.blockX(x + 0.5), bz, c);
+                                    entries[pixOff + x] = AtlasThematic.landEntry(reg);
+                                }
+                                pixels[pixOff + x] = color(c, biome, reg, dx, dz, view);
                             }
                         } else {
                             double shadow = Math.clamp((dx + dz * 0.85) / Math.max(1.0, view.step()) * 0.48, -0.37, 0.36);
@@ -349,7 +356,7 @@ final class AtlasRaster {
         }
     }
 
-    private static int color(TerrainEngine.Column c, BiomeKind biome, int dx, int dz, AtlasRaster.View view) {
+    private static int color(TerrainEngine.Column c, BiomeKind biome, RegionalHabitat.Region region, int dx, int dz, AtlasRaster.View view) {
         int y = c.height();
         double shadow = Math.clamp((dx + dz * 0.85) / Math.max(1.0, view.step()) * 0.48, -0.37, 0.36);
         if (view.layer() == AtlasRaster.Layer.SLOPE) {
@@ -374,7 +381,7 @@ final class AtlasRaster {
             int color;
             switch (view.layer()) {
                 case BIOMES:
-                    color = blend(biome.color(), 15790315, Math.max(0, y - 740) / 930.0);
+                    color = blend(AtlasThematic.biomeSubregionColor(biome, region), 15790315, Math.max(0, y - 740) / 930.0);
                     break;
                 case HEIGHT:
                     if (y < 310) {

@@ -136,4 +136,42 @@ final class AtlasRasterTest {
         assertEquals("province.alpine_granite",
             AtlasRaster.provinceKey(TerrainEngine.GeologicalProvince.ALPINE_GRANITE));
     }
+
+    @Test
+    void biomesLayerTintsAndLabelsEcologicalSubregionsOnlyWhenRegionalIdentityEnabled() {
+        long seed = -1350236664383810917L;
+        TerrainSettings onSettings = AtlasPreset.STRATAFRONT.settings();
+        TerrainSettings offSettings = onSettings.withOption(dev.stratafront.terrain.WorldOption.REGIONAL_IDENTITY, 0);
+        TerrainEngine onEngine = new TerrainEngine(seed, onSettings);
+        TerrainEngine offEngine = new TerrainEngine(seed, offSettings);
+
+        var view = new AtlasRaster.View(0, 0, 24000, 48, 36, AtlasRaster.Layer.BIOMES);
+        var onRaster = AtlasRaster.render(onEngine, view, () -> false);
+        var offRaster = AtlasRaster.render(offEngine, view, () -> false);
+        assertNotNull(onRaster);
+        assertNotNull(offRaster);
+
+        int labeled = 0;
+        for (int z = 0; z < 36; z++) {
+            for (int x = 0; x < 48; x++) {
+                if (onRaster.thematicAt(x, z) != null) labeled++;
+                assertNull(offRaster.thematicAt(x, z), "Subregion entries must be null when regional_identity=0");
+            }
+        }
+        assertTrue(labeled > 50, "Expected subregion labels on Biomes layer when regional_identity=1, got " + labeled);
+
+        // Verify recolor to HEIGHT and back to BIOMES matches direct render pixel-for-pixel
+        var height = AtlasRaster.recolor(onRaster, onEngine, AtlasRaster.Layer.HEIGHT);
+        var backToBiomes = AtlasRaster.recolor(height, onEngine, AtlasRaster.Layer.BIOMES);
+        assertNotNull(backToBiomes);
+        assertArrayEquals(onRaster.pixels(), backToBiomes.pixels(), "Recolor back to BIOMES must preserve subregion tinting");
+
+        // Verify steppe tinting visibly distinguishes steppe from raw plains color
+        assertNotEquals(dev.stratafront.terrain.BiomeKind.PLAINS.color(),
+            AtlasThematic.biomeSubregionColor(dev.stratafront.terrain.BiomeKind.PLAINS,
+                dev.stratafront.terrain.RegionalHabitat.Region.STEPPE));
+        assertEquals(dev.stratafront.terrain.BiomeKind.PLAINS.color(),
+            AtlasThematic.biomeSubregionColor(dev.stratafront.terrain.BiomeKind.PLAINS,
+                dev.stratafront.terrain.RegionalHabitat.Region.OTHER));
+    }
 }

@@ -56,6 +56,33 @@ public final class TerrainEngine {
         new TerrainEngine.Climate(BiomeKind.YOSEMITE_VALLEY, 0.08, 0.22, 1900.0, 0.02),
         new TerrainEngine.Climate(BiomeKind.TSINGY_SPIRES, 0.72, 0.58, 1550.0, -0.02)
     };
+    private static final TerrainEngine.Climate[] LAND_REGIONAL = new TerrainEngine.Climate[]{
+        new TerrainEngine.Climate(BiomeKind.PLAINS, 0.12, -0.22, 4300.0, 0.14),
+        new TerrainEngine.Climate(BiomeKind.MEADOW, 0.04, 0.05, 4200.0, 0.115),
+        new TerrainEngine.Climate(BiomeKind.FLOWER_FOREST, 0.18, 0.35, 1800.0, -0.005),
+        new TerrainEngine.Climate(BiomeKind.FOREST, 0.16, 0.22, 2200.0, 0.07),
+        new TerrainEngine.Climate(BiomeKind.BIRCH_FOREST, 0.0, 0.37, 2550.0, 0.072),
+        new TerrainEngine.Climate(BiomeKind.DARK_FOREST, 0.02, 0.67, 1800.0, 0.02),
+        new TerrainEngine.Climate(BiomeKind.TAIGA, -0.42, 0.20, 2750.0, 0.045),
+        new TerrainEngine.Climate(BiomeKind.OLD_GROWTH_PINE_TAIGA, -0.38, 0.50, 2090.0, 0.015),
+        new TerrainEngine.Climate(BiomeKind.SNOWY_TAIGA, -0.75, 0.40, 2500.0, 0.02),
+        new TerrainEngine.Climate(BiomeKind.SAVANNA, 0.53, -0.27, 3350.0, 0.035),
+        new TerrainEngine.Climate(BiomeKind.DESERT, 0.71, -0.63, 3900.0, 0.055),
+        new TerrainEngine.Climate(BiomeKind.BADLANDS, 0.90, -0.48, 3200.0, 0.015),
+        new TerrainEngine.Climate(BiomeKind.WOODED_BADLANDS, 0.80, -0.29, 2300.0, -0.005),
+        new TerrainEngine.Climate(BiomeKind.JUNGLE, 0.62, 0.60, 3100.0, 0.035),
+        new TerrainEngine.Climate(BiomeKind.BAMBOO_JUNGLE, 0.83, 0.77, 2200.0, 0.01),
+        new TerrainEngine.Climate(BiomeKind.SWAMP, 0.24, 0.63, 2100.0, 0.13),
+        new TerrainEngine.Climate(BiomeKind.MANGROVE_SWAMP, 0.60, 0.71, 1820.0, 0.095),
+        new TerrainEngine.Climate(BiomeKind.CHERRY_GROVE, 0.08, 0.23, 2100.0, 0.09),
+        new TerrainEngine.Climate(BiomeKind.GROVE, -0.46, 0.43, 2300.0, 0.06),
+        new TerrainEngine.Climate(BiomeKind.SNOWY_PLAINS, -0.70, -0.20, 3900.0, 0.095),
+        new TerrainEngine.Climate(BiomeKind.SHIELD, -0.23, 0.28, 2400.0, 0.035),
+        new TerrainEngine.Climate(BiomeKind.DESERT_OASIS, 0.75, -0.59, 950.0, -0.175),
+        new TerrainEngine.Climate(BiomeKind.BRYCE_HOODOOS, 0.85, -0.43, 1850.0, 0.015),
+        new TerrainEngine.Climate(BiomeKind.YOSEMITE_VALLEY, 0.08, 0.22, 1900.0, 0.02),
+        new TerrainEngine.Climate(BiomeKind.TSINGY_SPIRES, 0.69, 0.55, 1550.0, -0.015)
+    };
     private static final TerrainEngine.Climate[] PEAKS = new TerrainEngine.Climate[]{
         new TerrainEngine.Climate(BiomeKind.JAGGED_PEAKS, -0.39, 0.3, 2000.0, 0.09),
         new TerrainEngine.Climate(BiomeKind.STONY_PEAKS, 0.13, -0.33, 1800.0, 0.0),
@@ -81,6 +108,7 @@ public final class TerrainEngine {
     private final RiverShoreTopology deepShore;
     private final boolean scenicDetail;
     private final boolean waterWindTraces;
+    private final boolean regionalIdentity;
     private final boolean alderCarr;
     private final boolean larchWoodland;
     private final double scale;
@@ -138,6 +166,7 @@ public final class TerrainEngine {
         this.bounds = bounds;
         this.settings = settings;
         boolean regOn = settings.regionalIdentityEnabled();
+        this.regionalIdentity = regOn;
         this.regionCache = regOn ? new AtomicLongArray(16384) : null;
         this.regionRawCache = regOn ? new AtomicLongArray(16384) : null;
         this.deepShore = settings.riverReworkEnabled() ? new RiverShoreTopology((x, z) -> this.shoreProposal(x, z, 2)) : null;
@@ -184,7 +213,7 @@ public final class TerrainEngine {
         this.resistanceThickness = settings.isV2OrLater() && this.waterWindTraces ? this.strataThickness : 38.0;
         this.lakes = new LakeBasins(seed, settings);
         this.microgeomorphology = new Microgeomorphology(this, seed, settings);
-        this.land = this.candidates(LAND);
+        this.land = this.candidates(regOn ? LAND_REGIONAL : LAND);
         this.peaks = this.candidates(PEAKS);
         this.coast = this.candidates(COAST);
         this.water = this.candidates(WATER);
@@ -758,18 +787,25 @@ public final class TerrainEngine {
                     196.0 * TerrainNoise.simplex(this.seed + 515L, regionX, regionZ, 2260.0)
                         + 56.0 * TerrainNoise.simplex(this.seed + 516L, regionX, regionZ, 970.0)
                 );
+        double tNoise = 0.9 * TerrainNoise.noise(this.seed + 500L, climateX, climateZ, 7800.0 * this.temperatureScale)
+            + (this.regionalIdentity ? 0.24 : 0.19) * this.regionalVariation * TerrainNoise.noise(this.seed + 501L, climateX, climateZ, 2960.0 * this.temperatureScale);
+        double hNoise = 0.91 * TerrainNoise.noise(this.seed + 505L, climateX, climateZ, 5600.0 * this.humidityScale)
+            + (this.regionalIdentity ? 0.26 : 0.21) * this.regionalVariation * TerrainNoise.noise(this.seed + 506L, climateX, climateZ, 1920.0 * this.humidityScale);
+        if (this.regionalIdentity) {
+            tNoise = expandClimate(tNoise);
+            hNoise = expandClimate(hNoise);
+        }
+
         double temperature = TerrainNoise.clamp(
             this.settings.temperature()
-                + 0.9 * TerrainNoise.noise(this.seed + 500L, climateX, climateZ, 7800.0 * this.temperatureScale)
-                + 0.19 * this.regionalVariation * TerrainNoise.noise(this.seed + 501L, climateX, climateZ, 2960.0 * this.temperatureScale)
+                + tNoise
                 - 0.66 * this.cooling * TerrainNoise.smoother(95.0, 1550.0, raw),
             -1.5,
             1.5
         );
         double humidity = TerrainNoise.clamp(
             this.settings.humidity()
-                + 0.91 * TerrainNoise.noise(this.seed + 505L, climateX, climateZ, 5600.0 * this.humidityScale)
-                + 0.21 * this.regionalVariation * TerrainNoise.noise(this.seed + 506L, climateX, climateZ, 1920.0 * this.humidityScale)
+                + hNoise
                 + 0.14 * this.continentality * (1.0 - TerrainNoise.smoother(63.0, 154.0, raw))
                 - 0.095 * this.altitudeRain * TerrainNoise.smoother(310.0, 950.0, raw),
             -1.5,
@@ -1304,12 +1340,12 @@ public final class TerrainEngine {
             double otherScore = Double.NEGATIVE_INFINITY;
             double desertScore = Double.NEGATIVE_INFINITY;
             double badlandsScore = Double.NEGATIVE_INFINITY;
-            double patchBase = (terrestrial ? 0.115 : 0.14) * this.patchWeight;
+            double patchBase = (terrestrial ? (this.regionalIdentity ? 0.128 : 0.115) : 0.14) * this.patchWeight;
 
             for (TerrainEngine.Candidate candidate : candidates) {
                 double heat = temperature - candidate.temperature();
                 double wet = humidity - candidate.humidity();
-                double habitat = habitat(candidate.biome(), height, slope, mountainUplift);
+                double habitat = habitat(candidate.biome(), height, slope, mountainUplift, this.regionalIdentity);
                 double climateFit = terrestrial
                     ? (1.0 - 0.82 * TerrainNoise.smoother(0.24, 0.68, Math.abs(heat)) * Math.min(1.0, this.heatWeight))
                         * (1.0 - 0.6 * TerrainNoise.smoother(0.32, 0.86, Math.abs(wet)) * Math.min(1.0, this.wetWeight))
@@ -1400,12 +1436,17 @@ public final class TerrainEngine {
         };
     }
 
+    private static double expandClimate(double value) {
+        double c = TerrainNoise.clamp(value, -1.5, 1.5);
+        return c * (1.13 - 0.05 * c * c);
+    }
+
     private static double climateDistance(double difference) {
         double magnitude = Math.abs(difference);
         return magnitude <= 4.0 ? magnitude * magnitude : 16.0 + 8.0 * Math.log1p(magnitude - 4.0);
     }
 
-    private static double habitat(BiomeKind biome, double height, double slope, double mountainUplift) {
+    private static double habitat(BiomeKind biome, double height, double slope, double mountainUplift, boolean regionalIdentity) {
         return switch (biome) {
             case DESERT -> -0.33 * TerrainNoise.smooth(190.0, 335.0, height) - 0.24 * TerrainNoise.smooth(0.19, 0.56, slope);
             case BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> 0.2 * TerrainNoise.smooth(90.0, 260.0, height);
@@ -1416,8 +1457,8 @@ public final class TerrainEngine {
             case TSINGY_SPIRES -> 0.14 * TerrainNoise.smooth(68.0, 125.0, height) * (1.0 - TerrainNoise.smooth(155.0, 235.0, height))
                 - 0.54 * TerrainNoise.smooth(0.24, 0.58, slope);
             case MANGROVE_SWAMP, SWAMP -> 0.04 - 0.82 * TerrainNoise.smooth(71.0, 155.0, height) - 0.7 * TerrainNoise.smooth(0.03, 0.33, slope);
-            case PLAINS -> 0.08 - 0.53 * TerrainNoise.smooth(0.11, 0.46, slope) - 0.4 * TerrainNoise.smooth(210.0, 470.0, height);
-            case MEADOW -> -0.1 + 0.22 * TerrainNoise.smooth(108.0, 310.0, height) - 0.33 * TerrainNoise.smooth(0.18, 0.55, slope);
+            case PLAINS -> (regionalIdentity ? 0.05 : 0.08) - 0.53 * TerrainNoise.smooth(0.11, 0.46, slope) - 0.4 * TerrainNoise.smooth(210.0, 470.0, height);
+            case MEADOW -> (regionalIdentity ? -0.06 : -0.1) + 0.22 * TerrainNoise.smooth(108.0, 310.0, height) - 0.33 * TerrainNoise.smooth(0.18, 0.55, slope);
             case CHERRY_GROVE -> {
                 double inMountains = TerrainNoise.smoother(20.0, 72.0, mountainUplift);
                 double elevation = TerrainNoise.smooth(135.0, 225.0, height) * (1.0 - TerrainNoise.smooth(420.0, 560.0, height));

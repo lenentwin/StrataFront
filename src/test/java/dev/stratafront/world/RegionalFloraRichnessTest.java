@@ -233,7 +233,7 @@ final class RegionalFloraRichnessTest {
             column(BiomeKind.SNOWY_PLAINS, -0.5, 0.1, 0.08),
             RegionalHabitat.Region.TUNDRA,
             snow,
-            false
+            true
         );
         assertEquals(0, count(tundraSnow, RegionalGroundCover.Cover.STONE_LICHEN));
         assertTrue(

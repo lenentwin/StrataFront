@@ -59,9 +59,11 @@ final class MarineBenthic {
                 if (pick < (cursor += spongeP)) {
                     yield MarineBenthic.Form.SPONGE;
                 }
-                double plantBase = zone == MarineHabitat.Subzone.LAGOON
-                    ? Math.max(plant, 0.34)
-                    : (zone == MarineHabitat.Subzone.SHOULDER ? Math.max(plant, 0.14) : plant);
+                double plantBase = r.habitat().depth() <= MarineHabitat.PLANT_DEPTH_LIMIT
+                    ? (zone == MarineHabitat.Subzone.LAGOON
+                        ? Math.max(plant, 0.34)
+                        : (zone == MarineHabitat.Subzone.SHOULDER ? Math.max(plant, 0.14) : plant))
+                    : 0.0;
                 double grassP = plantBase > 0.0 ? Math.min(0.30, (0.04 + 0.42 * plantBase) * vScale) : 0.0;
                 if (pick < (cursor += grassP)) {
                     yield variant > 0.72 ? MarineBenthic.Form.TALL_GRASS : MarineBenthic.Form.LOW_GRASS;

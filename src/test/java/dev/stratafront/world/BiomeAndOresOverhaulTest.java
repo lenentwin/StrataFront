@@ -161,6 +161,24 @@ final class BiomeAndOresOverhaulTest {
                     }
                 }
             }
+            if ("volcanic_ocean".equals(id) || "abyssal_ocean".equals(id)) {
+                for (JsonElement step : biome.getAsJsonArray("features")) {
+                    for (JsonElement feature : step.getAsJsonArray()) {
+                        String f = feature.getAsString();
+                        assertFalse(f.startsWith("minecraft:seagrass_") || f.startsWith("minecraft:kelp_"),
+                            id + " must not inherit vanilla ocean vegetation: " + f);
+                    }
+                }
+            }
+            if ("coral_atoll".equals(id)) {
+                for (JsonElement step : biome.getAsJsonArray("features")) {
+                    for (JsonElement feature : step.getAsJsonArray()) {
+                        String f = feature.getAsString();
+                        assertFalse("minecraft:warm_ocean_vegetation".equals(f) || "minecraft:sea_pickle".equals(f),
+                            id + " must not inherit conflicting vanilla reef feature: " + f);
+                    }
+                }
+            }
         }
 
         JsonObject steppe = loadJson("/data/stratafront_wgo/worldgen/biome/steppe.json");
@@ -193,7 +211,32 @@ final class BiomeAndOresOverhaulTest {
         assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/village_snowy.json",
             Set.of("stratafront_wgo:tundra"), Set.of());
         assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/ocean_monument.json",
-            Set.of("stratafront_wgo:abyssal_ocean", "stratafront_wgo:barrier_reef"), Set.of());
+            Set.of("stratafront_wgo:abyssal_ocean"), Set.of("stratafront_wgo:barrier_reef"));
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/igloo.json",
+            Set.of("stratafront_wgo:tundra"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/abandoned_camp_savanna.json",
+            Set.of("stratafront_wgo:tallgrass_savanna", "stratafront_wgo:mediterranean_scrubland"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/pillager_outpost.json",
+            Set.of("stratafront_wgo:steppe", "stratafront_wgo:prairie", "stratafront_wgo:mediterranean_scrubland",
+                "stratafront_wgo:tallgrass_savanna", "stratafront_wgo:tundra"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/produces_corals_from_bonemeal.json",
+            Set.of("stratafront_wgo:coral_atoll"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/spawns_coral_variant_zombie_nautilus.json",
+            Set.of("stratafront_wgo:coral_atoll"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/spawns_warm_variant_farm_animals.json",
+            Set.of("stratafront_wgo:coral_atoll", "stratafront_wgo:barrier_reef", "stratafront_wgo:volcanic_ocean"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/spawns_warm_variant_frogs.json",
+            Set.of("stratafront_wgo:coral_atoll"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/spawns_cold_variant_farm_animals.json",
+            Set.of("stratafront_wgo:tundra", "stratafront_wgo:abyssal_ocean"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/spawns_cold_variant_frogs.json",
+            Set.of("stratafront_wgo:tundra"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/spawns_snow_foxes.json",
+            Set.of("stratafront_wgo:tundra"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/spawns_white_rabbits.json",
+            Set.of("stratafront_wgo:tundra"), Set.of());
+        assertTagValues("/data/c/tags/worldgen/biome/is_snowy.json",
+            Set.of("stratafront_wgo:tundra"), Set.of());
         assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/ocean_ruin_warm.json",
             Set.of("stratafront_wgo:coral_atoll", "stratafront_wgo:barrier_reef"), Set.of());
         assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/ocean_ruin_cold.json",

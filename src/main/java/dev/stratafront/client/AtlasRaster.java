@@ -90,7 +90,9 @@ final class AtlasRaster {
         int height = view.height();
         int stride = width + 1;
         TerrainEngine.Column[] columns = new TerrainEngine.Column[stride * (height + 1)];
-        BiomeKind[] surfaceBiomes = terrain.settings().woodlandBiomesEnabled() ? new BiomeKind[columns.length] : null;
+        BiomeKind[] surfaceBiomes = (terrain.settings().woodlandBiomesEnabled() || terrain.settings().regionalBiomesEnabled())
+            ? new BiomeKind[columns.length]
+            : null;
         TerrainEngine.GeologicalProvince[] provinces = view.layer() == AtlasRaster.Layer.PROVINCES
             ? new TerrainEngine.GeologicalProvince[stride * (height + 1)]
             : null;

@@ -116,6 +116,7 @@ public final class RegionalGroundCover {
         }
 
         boolean rock = isRock(ground);
+        boolean snowBlock = ground != null && ground.is(Blocks.SNOW_BLOCK);
         double patch = 0.68 * TerrainNoise.simplex(seed ^ 5967049098794998659L, x + bend, z, 19.0)
             + 0.32 * TerrainNoise.simplex(seed ^ -5387505128507355745L, x, z + bend, 7.0);
         double roll = at(seed ^ 5394009215578218591L, x, z);
@@ -143,7 +144,7 @@ public final class RegionalGroundCover {
                     slope > 0.28 || patch < -0.22
                         ? (roll < 0.18 ? RegionalGroundCover.Cover.ALPINE_TUFT : (roll < 0.28 ? RegionalGroundCover.Cover.TUNDRA_SHRUB : RegionalGroundCover.Cover.KEEP))
                         : (
-                            wet > -0.05 && patch > 0.08 && roll < 0.34
+                            !snowBlock && wet > -0.05 && patch > 0.08 && roll < 0.34
                                 ? RegionalGroundCover.Cover.PALE_MOSS
                                 : (
                                     patch > -0.10 && roll < 0.30
@@ -155,7 +156,7 @@ public final class RegionalGroundCover {
             case SUBARCTIC_WOODLAND -> patch > 0.10 && roll < 0.38
                 ? RegionalGroundCover.Cover.TUNDRA_SHRUB
                 : (
-                    patch < -0.18 && wet > 0.0 && roll < 0.32
+                    !snowBlock && patch < -0.18 && wet > 0.0 && roll < 0.32
                         ? RegionalGroundCover.Cover.PALE_MOSS
                         : (
                             patch > -0.20 && slope < 0.32 && roll < 0.20
@@ -176,7 +177,7 @@ public final class RegionalGroundCover {
                     patch > 0.05 && roll < 0.28 && slope < 0.34
                         ? RegionalGroundCover.Cover.ALPINE_TUFT
                         : (
-                            patch < -0.18 && wet > 0.0 && roll < 0.22
+                            !snowBlock && patch < -0.18 && wet > 0.0 && roll < 0.22
                                 ? RegionalGroundCover.Cover.PALE_MOSS
                                 : (roll < 0.12 && slope < 0.30 ? RegionalGroundCover.Cover.TUNDRA_SHRUB : RegionalGroundCover.Cover.KEEP)
                         )

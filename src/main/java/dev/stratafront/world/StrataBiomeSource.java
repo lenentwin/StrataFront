@@ -64,7 +64,8 @@ public final class StrataBiomeSource extends BiomeSource {
         }
         biomes = Collections.unmodifiableMap(found);
         woodland = found.containsKey(BiomeKind.ALDER_CARR) || found.containsKey(BiomeKind.LARCH_WOODLAND);
-        surfaceOverlay = woodland || settings.regionalBiomesEnabled();
+        surfaceOverlay = woodland
+            || (settings.regionalBiomesEnabled() && (settings.regionalIdentityEnabled() || settings.oceanReworkEnabled()));
     }
 
     public TerrainSettings settings() {

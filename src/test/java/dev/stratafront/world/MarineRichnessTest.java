@@ -172,6 +172,18 @@ final class MarineRichnessTest {
             1.0, 1.0
         );
         assertEquals(0, plantCount(polarDeep), "Deep polar ocean must not emit algae tufts");
+
+        Map<MarineBenthic.Form, Integer> deepAtollLagoon = sample(
+            regional(MarineHabitat.Region.CORAL_ATOLL, MarineHabitat.Subzone.LAGOON, MarineHabitat.Zone.DEEP, 48, MarineHabitat.Substrate.SAND, 0.25, 0.28, 0.0),
+            1.0, 1.0
+        );
+        assertEquals(0, plantCount(deepAtollLagoon), "CORAL_ATOLL lagoon depth > 42 must not emit plants");
+
+        Map<MarineBenthic.Form, Integer> deepBarrierShoulder = sample(
+            regional(MarineHabitat.Region.BARRIER_REEF, MarineHabitat.Subzone.SHOULDER, MarineHabitat.Zone.DEEP, 46, MarineHabitat.Substrate.CARBONATE, 0.25, 0.0, 0.3),
+            1.0, 1.0
+        );
+        assertEquals(0, plantCount(deepBarrierShoulder), "BARRIER_REEF shoulder depth > 42 must not emit plants");
     }
 
     @Test

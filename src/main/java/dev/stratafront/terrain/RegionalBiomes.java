@@ -18,6 +18,17 @@ public final class RegionalBiomes {
         };
     }
 
+    public static boolean isRegionalBiomeKey(String key) {
+        if (key == null) {
+            return false;
+        }
+        return switch (key) {
+            case "steppe", "prairie", "mediterranean_scrubland", "tallgrass_savanna", "tundra",
+                 "coral_atoll", "barrier_reef", "abyssal_ocean", "volcanic_ocean" -> true;
+            default -> false;
+        };
+    }
+
     public static BiomeKind overlay(TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column c) {
         TerrainSettings settings = terrain.settings();
         if (!settings.regionalBiomesEnabled() || c.underground().present()) {

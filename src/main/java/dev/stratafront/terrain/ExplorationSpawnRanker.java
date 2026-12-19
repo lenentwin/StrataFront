@@ -217,6 +217,7 @@ public final class ExplorationSpawnRanker {
         TerrainEngine.Column origin = cand.column();
         int originH = origin.height();
         BiomeKind originBiome = terrain.surfaceBiome(cand.bx(), cand.bz(), origin);
+        BiomeKind originContrastBiome = RegionalBiomes.isRegionalBiome(originBiome) ? origin.biome() : originBiome;
         boolean aridOrigin = isAridBiome(originBiome);
 
         // Coarse 9x9 buildable pad check across [-4, 0, +4] x [-4, 0, +4] (center already sampled).
@@ -264,7 +265,7 @@ public final class ExplorationSpawnRanker {
                 if (col == null) return null;
                 rayCols[dir][s] = col;
 
-                int mask = classifyLandmark(terrain, px, pz, col, originH, originBiome, aridOrigin);
+                int mask = classifyLandmark(terrain, px, pz, col, originH, originContrastBiome, aridOrigin);
                 if (mask != 0) {
                     rayMasks[dir] |= mask;
                     if (rayFirstStep[dir] < 0) {
@@ -484,7 +485,8 @@ public final class ExplorationSpawnRanker {
         if (dh <= -24 || (aridOrigin && dh <= -18)) {
             mask |= MASK_VALLEY;
         }
-        if (col.waterLevel() < col.height() && isDryLandContrastBiome(biome) && biome != originBiome) {
+        BiomeKind contrastBiome = RegionalBiomes.isRegionalBiome(biome) ? col.biome() : biome;
+        if (col.waterLevel() < col.height() && isDryLandContrastBiome(biome) && contrastBiome != originBiome) {
             mask |= MASK_EDGE;
         }
         return mask;
@@ -493,6 +495,7 @@ public final class ExplorationSpawnRanker {
     private static boolean isDryLandContrastBiome(BiomeKind biome) {
         return switch (biome) {
             case OCEAN, DEEP_OCEAN, FROZEN_OCEAN, RIVER, FROZEN_RIVER,
+                 CORAL_ATOLL, BARRIER_REEF, ABYSSAL_OCEAN, VOLCANIC_OCEAN,
                  BEACH, STONY_SHORE, SEA_CLIFFS, WHITE_CLIFFS, VOLCANIC_CALDERA -> false;
             default -> true;
         };
@@ -500,7 +503,8 @@ public final class ExplorationSpawnRanker {
 
     private static boolean isAridBiome(BiomeKind biome) {
         return switch (biome) {
-            case DESERT, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS, SAVANNA, DESERT_OASIS -> true;
+            case DESERT, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS, SAVANNA, DESERT_OASIS,
+                 TALLGRASS_SAVANNA, MEDITERRANEAN_SCRUBLAND -> true;
             default -> false;
         };
     }
@@ -510,6 +514,7 @@ public final class ExplorationSpawnRanker {
             case FOREST, BIRCH_FOREST, DARK_FOREST, FLOWER_FOREST,
                  TAIGA, OLD_GROWTH_PINE_TAIGA, SNOWY_TAIGA,
                  JUNGLE, BAMBOO_JUNGLE, SAVANNA, WOODED_BADLANDS,
+                 TALLGRASS_SAVANNA, MEDITERRANEAN_SCRUBLAND, STEPPE, PRAIRIE,
                  CHERRY_GROVE, GROVE, SHIELD, YOSEMITE_VALLEY,
                  TSINGY_SPIRES, DESERT_OASIS, SWAMP, MANGROVE_SWAMP,
                  MEADOW, WHITE_CLIFFS, ALDER_CARR, LARCH_WOODLAND, DAPPLED_FOREST -> true;

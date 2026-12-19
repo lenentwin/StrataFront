@@ -234,7 +234,12 @@ tasks.register('generateCustomBiomeResources') {
             ]
         ]
 
-        def stripDryGrassIds = ['steppe', 'mediterranean_scrubland', 'tallgrass_savanna'] as Set
+        // Strip conflicting vanilla marine features verified in MC 26.3 base templates:
+        // - volcanic_ocean / abyssal_ocean: no vanilla seagrass/kelp on basalt vents or abyssal floor
+        // - coral_atoll: no vanilla warm_ocean_vegetation / sea_pickle burying StrataFront reefs
+        // (MC 26.3 plains and savanna already contain no patch_dry_grass_* features.)
+        def stripMarinePlantBiomes = ['volcanic_ocean', 'abyssal_ocean'] as Set
+        def stripVanillaReefBiomes = ['coral_atoll'] as Set
         def zip = new ZipFile(clientJar)
         try {
             biomeDefs.each { spec ->
@@ -266,9 +271,21 @@ tasks.register('generateCustomBiomeResources') {
                 }
                 json.effects = effects
 
-                if (stripDryGrassIds.contains(spec.id) && json.features instanceof List) {
-                    json.features = (json.features as List).collect { step ->
-                        (step instanceof List) ? step.findAll { !it.toString().startsWith('minecraft:patch_dry_grass_') } : step
+                if (json.features instanceof List) {
+                    if (stripMarinePlantBiomes.contains(spec.id)) {
+                        json.features = (json.features as List).collect { step ->
+                            (step instanceof List) ? step.findAll {
+                                def f = it.toString()
+                                !f.startsWith('minecraft:seagrass_') && !f.startsWith('minecraft:kelp_')
+                            } : step
+                        }
+                    } else if (stripVanillaReefBiomes.contains(spec.id)) {
+                        json.features = (json.features as List).collect { step ->
+                            (step instanceof List) ? step.findAll {
+                                def f = it.toString()
+                                f != 'minecraft:warm_ocean_vegetation' && f != 'minecraft:sea_pickle'
+                            } : step
+                        }
                     }
                 }
 
@@ -315,15 +332,26 @@ tasks.register('generateCustomBiomeResources') {
             'has_structure/ruined_portal_jungle': ["${ns}:tsingy_spires"],
             'has_structure/ruined_portal_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:volcanic_caldera"],
             'has_structure/ruined_portal_ocean': newOcean,
-            'has_structure/ocean_monument': ["${ns}:abyssal_ocean", "${ns}:barrier_reef"],
+            'has_structure/ocean_monument': ["${ns}:abyssal_ocean"],
             'has_structure/ocean_ruin_warm': ["${ns}:coral_atoll", "${ns}:barrier_reef"],
             'has_structure/ocean_ruin_cold': ["${ns}:abyssal_ocean"],
             'has_structure/shipwreck': newOcean,
+            'has_structure/igloo': ["${ns}:tundra"],
+            'has_structure/abandoned_camp_savanna': ["${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"],
+            'has_structure/pillager_outpost': newLand,
             'has_structure/village_desert': ["${ns}:desert_oasis"],
             'has_structure/village_taiga': ["${ns}:shield"],
             'has_structure/village_plains': ["${ns}:yosemite_valley", "${ns}:prairie", "${ns}:steppe"],
             'has_structure/village_savanna': ["${ns}:tallgrass_savanna"],
-            'has_structure/village_snowy': ["${ns}:tundra"]
+            'has_structure/village_snowy': ["${ns}:tundra"],
+            'produces_corals_from_bonemeal': ["${ns}:coral_atoll"],
+            'spawns_coral_variant_zombie_nautilus': ["${ns}:coral_atoll"],
+            'spawns_warm_variant_farm_animals': ["${ns}:coral_atoll", "${ns}:barrier_reef", "${ns}:volcanic_ocean"],
+            'spawns_warm_variant_frogs': ["${ns}:coral_atoll"],
+            'spawns_cold_variant_farm_animals': ["${ns}:tundra", "${ns}:abyssal_ocean"],
+            'spawns_cold_variant_frogs': ["${ns}:tundra"],
+            'spawns_snow_foxes': ["${ns}:tundra"],
+            'spawns_white_rabbits': ["${ns}:tundra"]
         ]
         // The two hand-authored woodland IDs replace only the Shield's visible surface.
         // Inherit exactly its classification and structure eligibility, not another template.
@@ -343,6 +371,7 @@ tasks.register('generateCustomBiomeResources') {
             'is_ocean': newOcean,
             'is_deep_ocean': ["${ns}:abyssal_ocean", "${ns}:volcanic_ocean"],
             'is_cold': ["${ns}:tundra", "${ns}:abyssal_ocean"],
+            'is_snowy': ["${ns}:tundra"],
             'is_dry': ["${ns}:steppe", "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"]
         ]
         commonTags.each { tagPath, values ->

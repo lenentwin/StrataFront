@@ -41,6 +41,26 @@ final class RegionalBiomesTest {
                 || b == BiomeKind.CORAL_ATOLL || b == BiomeKind.BARRIER_REEF
                 || b == BiomeKind.ABYSSAL_OCEAN || b == BiomeKind.VOLCANIC_OCEAN;
             assertEquals(expected, RegionalBiomes.isRegionalBiome(b), "Unexpected flag for " + b);
+            String path = b.id().substring(b.id().indexOf(':') + 1);
+            assertEquals(expected, RegionalBiomes.isRegionalBiomeKey(path), "Unexpected key flag for " + b.id());
+        }
+        assertFalse(RegionalBiomes.isRegionalBiomeKey(null));
+        assertFalse(RegionalBiomes.isRegionalBiomeKey("plains"));
+    }
+
+    @Test
+    void worldOptionRegionalBiomesIsAppendedToPreserveLegacyOrdinals() {
+        WorldOption[] values = WorldOption.values();
+        assertEquals(WorldOption.REGIONAL_BIOMES, values[values.length - 1],
+            "REGIONAL_BIOMES must stay at end of WorldOption to preserve settingsFingerprint ordinals");
+    }
+
+    @Test
+    void neutralAtmosphereClimateDoesNotDoubleTintNativeRegionalBiomes() {
+        int baseRgb = 0xFFBFB158;
+        for (RegionalAtmospherePalette.Surface surface : RegionalAtmospherePalette.Surface.values()) {
+            assertEquals(baseRgb, RegionalAtmospherePalette.tint(baseRgb, surface, RegionalAtmospherePalette.Climate.NEUTRAL),
+                "Neutral climate must leave " + surface + " untinted");
         }
     }
 
@@ -52,6 +72,8 @@ final class RegionalBiomesTest {
         TerrainEngine engineOn = new TerrainEngine(SEED, on);
 
         Set<BiomeKind> seen = EnumSet.noneOf(BiomeKind.class);
+        int steppeChunkX = Integer.MIN_VALUE;
+        int steppeChunkZ = Integer.MIN_VALUE;
         for (int z = -8192; z <= 8192; z += 128) {
             for (int x = -8192; x <= 8192; x += 128) {
                 TerrainEngine.Column cOff = engineOff.sample(x, z);
@@ -63,10 +85,19 @@ final class RegionalBiomesTest {
                 if (RegionalBiomes.isRegionalBiome(sbOn)) {
                     seen.add(sbOn);
                     assertFalse(cOn.river() || cOn.lake() || cOn.waterfall(), "Overlays must never replace rivers/lakes/waterfalls");
+                    if (steppeChunkX == Integer.MIN_VALUE && sbOn == BiomeKind.STEPPE
+                        && RegionalAtmospherePayloads.sampleSteppeGrid(engineOff, x >> 4, z >> 4) != null) {
+                        steppeChunkX = x >> 4;
+                        steppeChunkZ = z >> 4;
+                    }
                 }
             }
         }
         assertTrue(seen.size() >= 3, "Expected multiple regional biome IDs across seed scan, got " + seen);
+        if (steppeChunkX != Integer.MIN_VALUE) {
+            assertNull(RegionalAtmospherePayloads.sampleSteppeGrid(engineOn, steppeChunkX, steppeChunkZ),
+                "Native steppe biome must disable redundant SMP grass-tint packets on an actual steppe chunk");
+        }
         assertNull(RegionalAtmospherePayloads.sampleSteppeGrid(engineOn, 0, 0),
             "Native steppe biome must disable redundant SMP grass-tint packets");
     }

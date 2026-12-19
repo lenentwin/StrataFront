@@ -51,47 +51,48 @@ public final class MarineDecorator {
             List<MarineDecorator.Site> benthicCandidates = new ArrayList<>();
             MutableBlockPos scratch = new MutableBlockPos();
 
-            if (hasVanillaPlants(chunk)) {
-                for (int dz = 0; dz < 16; dz++) {
-                    for (int dx = 0; dx < 16; dx++) {
-                        int x = x0 + dx;
-                        int z = z0 + dz;
-                        TerrainEngine.Column c = terrain.sample(x, z);
-                        if (MarineHabitat.openSea(c)) {
-                            if (MarineHabitat.depth(c) > 42) {
-                                trimDeepPlants(chunk, c, x, z, protectedBoxes, scratch);
-                            } else {
-                                MarineHabitat.Region mreg = MarineHabitat.regional(terrain, seed, x, z, c).region();
-                                if (mreg == MarineHabitat.Region.BARRIER_REEF
-                                    || mreg == MarineHabitat.Region.CORAL_OCEAN
-                                    || mreg == MarineHabitat.Region.CORAL_ATOLL) {
-                                    trimReefKelp(chunk, c, x, z, protectedBoxes, scratch);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
+            boolean vanillaPlants = hasVanillaPlants(chunk);
             double coralPickLimit = coral > 0.0 ? Math.min(0.85, 0.34 * coral) : 0.0;
             double benthicPickLimit = benthicPickLimit(veg);
             double candidateLimit = Math.max(coralPickLimit, benthicPickLimit);
             int maxBenthicCap = 0;
+            // Single 16x16 pass trims conflicting vanilla vegetation and collects candidates without calling MarineHabitat.regional() twice.
             for (int dz = 0; dz < 16; dz++) {
                 for (int dx = 0; dx < 16; dx++) {
                     int x = x0 + dx;
                     int z = z0 + dz;
                     long bits = TerrainNoise.hash(seed ^ 9021017491733801241L, x, z);
                     double pick = TerrainNoise.unit(bits);
-                    if (pick > candidateLimit) {
+                    boolean consider = pick <= candidateLimit;
+                    if (!vanillaPlants && !consider) {
                         continue;
                     }
-                    boolean interior = dx >= 1 && dx < 15 && dz >= 1 && dz < 15;
                     TerrainEngine.Column column = terrain.sample(x, z);
                     if (!MarineHabitat.openSea(column)) {
                         continue;
                     }
+                    int depth = MarineHabitat.depth(column);
+                    if (vanillaPlants && depth > MarineHabitat.PLANT_DEPTH_LIMIT) {
+                        trimDeepPlants(chunk, column, x, z, protectedBoxes, scratch);
+                        if (!consider) {
+                            continue;
+                        }
+                    }
                     MarineHabitat.Regional h = MarineHabitat.regional(terrain, seed, x, z, column);
+                    if (vanillaPlants && depth <= MarineHabitat.PLANT_DEPTH_LIMIT) {
+                        MarineHabitat.Region mreg = h.region();
+                        if (mreg == MarineHabitat.Region.BARRIER_REEF
+                            || mreg == MarineHabitat.Region.CORAL_OCEAN
+                            || mreg == MarineHabitat.Region.CORAL_ATOLL) {
+                            trimReefKelp(chunk, column, x, z, protectedBoxes, scratch);
+                        } else if (mreg == MarineHabitat.Region.VOLCANIC_OCEAN) {
+                            trimDeepPlants(chunk, column, x, z, protectedBoxes, scratch);
+                        }
+                    }
+                    if (!consider) {
+                        continue;
+                    }
+                    boolean interior = dx >= 1 && dx < 15 && dz >= 1 && dz < 15;
                     MarineDecorator.Site site = new MarineDecorator.Site(x, z, column, h, bits, interior);
                     if (interior && coral > 0.0 && h.reefCover() > 0.0 && !h.preserveWater() && pick < h.reefCover() * 0.34 * coral) {
                         reef.add(site);

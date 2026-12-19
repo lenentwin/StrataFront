@@ -2,6 +2,7 @@ package dev.stratafront.client;
 
 import dev.stratafront.Stratafront;
 import dev.stratafront.net.RegionalAtmospherePayloads;
+import dev.stratafront.terrain.RegionalBiomes;
 import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
@@ -207,7 +208,14 @@ public final class RegionalAtmosphere {
             return null;
         }
         IdentityHashMap<Biome, RegionalAtmospherePalette.Climate> climates = new IdentityHashMap<>();
-        registry.listElements().forEach(holder -> climates.put((Biome)holder.value(), climate(holder)));
+        registry.listElements().forEach(holder -> {
+            // Native regional biomes bake their own MC 26.3 visual attributes and grass/foliage/water palettes;
+            // omitting them avoids double-tinting on vanilla, Sodium/Iris, and remote SMP clients without wire changes.
+            if (isNativeRegionalBiome(holder)) {
+                return;
+            }
+            climates.put((Biome)holder.value(), climate(holder));
+        });
         if (climates.isEmpty()) {
             clearState();
             return null;
@@ -283,6 +291,13 @@ public final class RegionalAtmosphere {
         }
     }
 
+    static boolean isNativeRegionalBiome(Holder<Biome> holder) {
+        return holder != null && holder.unwrapKey()
+            .map(key -> "stratafront_wgo".equals(key.identifier().getNamespace())
+                && RegionalBiomes.isRegionalBiomeKey(key.identifier().getPath()))
+            .orElse(false);
+    }
+
     private static RegionalAtmospherePalette.Climate climate(Holder<Biome> holder) {
         Biome biome = (Biome)holder.value();
         double wet = !holder.is(Biomes.SWAMP) && !holder.is(Biomes.MANGROVE_SWAMP) && !holder.is(BiomeTags.IS_JUNGLE)
@@ -341,7 +356,10 @@ public final class RegionalAtmosphere {
                     return base;
                 }
                 RegionalAtmospherePalette.Climate k = this.climates.get(biome);
-                int tinted = k == null ? base : RegionalAtmospherePalette.tint(base, surface, k);
+                if (k == null) {
+                    return base;
+                }
+                int tinted = RegionalAtmospherePalette.tint(base, surface, k);
                 return steppeFoliage ? tintFoliageColor(x, z, tinted) : tinted;
             };
         }

@@ -1,6 +1,6 @@
 # StrataFront — Полная архитектура и карта проекта
 
-**Версия:** `1.1.0-26.3`
+**Версия:** `1.2.0-26.3`
 **Платформа:** Minecraft Java `26.3` · Fabric Loader `>=0.19.5` (сборка `0.20.1`) · Fabric API `0.168.0+26.3` · Java `25`
 
 ---
@@ -17,7 +17,7 @@
 
 ### 1.2. Климат, биомы и «Живой мир» (`TerrainEngine`, `StrataBiomeSource`, `BiomeKind`, `NaturalTransitions`)
 - Региональные поля температуры и влажности с орографическим переносом влаги (`orographic_moisture`), искажением границ (`boundary_warp`), охлаждением с высотой и континентальностью.
-- **Биомы:** базовые ванильные + 8 фирменных геобиомов (`white_cliffs`, `sea_cliffs`, `shield`, `desert_oasis`, `bryce_hoodoos`, `yosemite_valley`, `tsingy_spires`, `volcanic_caldera`) + лесные оверлеи Щита (`alder_carr`, `larch_woodland`) + вертикальные пещерные биомы (`dry_caves`, `wet_caves`).
+- **Биомы:** базовые ванильные + 8 фирменных геобиомов (`white_cliffs`, `sea_cliffs`, `shield`, `desert_oasis`, `bryce_hoodoos`, `yosemite_valley`, `tsingy_spires`, `volcanic_caldera`) + лесные оверлеи Щита (`alder_carr`, `larch_woodland`) + 9 нативных региональных биомов (`steppe`, `prairie`, `mediterranean_scrubland`, `tallgrass_savanna`, `tundra`, `coral_atoll`, `barrier_reef`, `abyssal_ocean`, `volcanic_ocean`, флаг `regional_biomes`) + вертикальные пещерные биомы (`dry_caves`, `wet_caves`).
 - **Эффекты «Живого мира» и экспериментальные настройки (включены во всех 7 встроенных пресетах и в `overworld.json`):** скальные отроги (`scenic_detail`), горные отмели (`alpine_shallows`), пласты водопадов (`waterfall_strata`), кроны на опушках (`edge_crowns`), реалистичные силуэты деревьев (`tree_silhouettes`), ольха и лиственница (`woodland_mix`, `woodland_biomes`), местные валуны (`local_boulders`), вертикальные пещерные биомы (`vertical_biomes`), орографическая влага (`orographic_moisture`), фьорды (`fjord_frequency`), `dry_hollows`, `jungle_soil`, `jungle_ferns`, `natural_meadows`, а также микрорельефы `Microgeomorphology`. В базовом пресете `StrataFront` горы усилены (`MOUNTAINS=2160`, `RIDGE_LENGTH=7400`, ярус `STANDARD -64..1727`). Для старых миров без ключей `TerrainSettings.defaults()` сохраняет значения `0`.
 
 ### 1.3. Реки, водопады, озёра, Microgeomorphology и геологические пещеры (`Drainage`, `RiverNetwork`, `LakeBasins`, `Microgeomorphology`, `MicrogeomorphologyDecorator`, `TectonicCaveGenerator`, `CaveEntrances`, `CaveZones`, `CaveDecorator`)
@@ -61,13 +61,20 @@
   - **Стартовый экран, иконка и панорама (`StrataWelcomeScreen`, `TitleScreenMixin`, `assets/stratafront_wgo/icon.png`):** иконка мода 1:1 (`546×546` PNG), кастомная 360°-панорама (`panorama_0..5.png`) и экран со списком рекомендуемых и несовместимых модов без иконок со ссылками на Modrinth и CurseForge.
 - **Сборка и тестирование:**
   - Требуется JDK 25 (`JAVA_HOME`);
-  - Автоматический цикл: `.\NEON_TEST.ps1` (точечные классы) и `.\NEON_TEST.ps1 -Release` (`test --rerun build`, **96 наборов, 515 JUnit-тестов** в `1.1.0-26.3`, `maxParallelForks` до `12` с флагом `-PstrataTestForks=<N>` / `--forks <N>`, изоляция XML и проверка JAR);
+  - Автоматический цикл: `.\NEON_TEST.ps1` (точечные классы) и `.\NEON_TEST.ps1 -Release` (`test --rerun build`, **99 наборов, 530 JUnit-тестов** в `1.2.0-26.3`, `maxParallelForks` до `12` с флагом `-PstrataTestForks=<N>` / `--forks <N>`, изоляция XML и проверка JAR);
   - `sources.jar` включает `LICENSE`, `build.gradle` и `gradle/**`; устаревший бинарный архив `src/main.rar` удалён из репозитория.
   - Серверный и клиентский QA: `qa/final-qa/` (`server-gate.init.gradle`, `client-gate.init.gradle`, `visual-kit/`).
 
 ---
 
-## 5. Изменения линейки `1.0.0` → `1.1.0`
+## 5. Изменения линейки `1.1.0` → `1.2.0`
+
+- **9 нативных региональных биомов (`RegionalBiomes`, `BiomeKind`, `StrataBiomeSource`, `gradle/custom-biomes-resources.gradle`):** 5 наземных (`steppe`, `prairie`, `mediterranean_scrubland`, `tallgrass_savanna`, `tundra`) и 4 морских (`coral_atoll`, `barrier_reef`, `abyssal_ocean`, `volcanic_ocean`) с визуальными атрибутами 26.3, тегами `minecraft:`/`c:` (включая все 11 недостающих ванильных тегов 26.3 и `c:is_snowy`; мелководный `barrier_reef` исключён из `ocean_monument`). Опция `WorldOption.REGIONAL_BIOMES` добавлена **в конец enum** (сохраняет ordinals и `settingsFingerprint` старых миров), выключена в `TerrainSettings.defaults()` и включена во всех пресетах `AtlasPreset` и `overworld.json`.
+- **Исключение двойного тинта (`RegionalAtmosphere`):** все 9 нативных региональных биомов пропускаются при наполнении `climates`, что убирает повторное тонирование на всех 7 слоях (`SKY`, `AIR_FOG`, `WATER_FOG`, `GRASS`, `LEAVES`, `DRY_LEAVES`, `WATER`) для ванили, Sodium/Iris и удалённых SMP-клиентов без изменения сетевого протокола; `RegionalAtmospherePayloads` не отправляет лишние пакеты `SteppeChunkTintPayload`.
+- **Насыщенность океанов (`MarineBenthic`, `MarineDecorator`):** развязан отбор бентоса от лимита кораллов (`benthicPickLimit`), увеличены лимиты на чанк (`benthicCap` 44/28 вместо 16, кораллы `14`/`9`, крупные `6`/`3`), добавлен `isBorderSafeBenthic`, два цикла `16×16` слиты в один, вырезаны ванильные `seagrass_*`/`kelp_*` в `volcanic_ocean`/`abyssal_ocean` (плюс трим в `MarineDecorator` для `VOLCANIC_OCEAN`) и `warm_ocean_vegetation`/`sea_pickle` в `coral_atoll`, а `CORAL_ATOLL`/`BARRIER_REEF` уважают `PLANT_DEPTH_LIMIT = 42`.
+- **Региональная флора, спавн и Атлас (`RegionalGroundCover`, `AmbientClutterDecorator`, `MicrogeomorphologyDecorator`, `RiverBankHabitat`, `ExplorationSpawnRanker`, `AtlasRaster`):** переработаны 14 наземных регионов, добавлены `CORNFLOWER`/`POPPY`, пустынная сухая трава ограничена истинными аридными биомами, убрана генерация неподдерживаемого `PALE_MOSS` на `SNOW_BLOCK`, `ExplorationSpawnRanker` учитывает все 9 новых биомов без фантомных `MASK_EDGE`, а `AtlasRaster` строит `surfaceBiomes` при `REGIONAL_BIOMES=1` даже без `WOODLAND_BIOMES`.
+
+## 6. Изменения линейки `1.0.0` → `1.1.0`
 
 - **Вулканические кальдеры (критический фикс `1.1.0`):** общий расчёт `heightCeiling()` / `applyHeightCap()` в `Island.java`, учет `baseElev` и потолка при размещении вулкана, проверка `volcanoRimMarginClear()` и жёсткий кламп `fluidY <= minRimCapped - 6.0` — полностью устраняет торчащие вверх вертикальные цилиндры лавы/воды при сжатии вершины к лимиту высоты (`GIGAPHILIA`, высокий `vertical_scale`, низкие `maxY`).
 - **Берега и устья рек (`1.1.0`):** непрерывный 2-фазный евклидов поиск кромки воды в `RiverBankHabitat` до `8.6` бл. (без порога `0.62` и ступеней `{1,2,4,7}`), 4-поясный переход с микро-детализацией, наклонённая доменно-искривлённая слоистость обрывов, мягкий мезо/микро-warp береговой линии (`Drainage`), изогнутые песчаные косы (`RiverMorphology`) и органическая каплевидная форма дельтовых островов (`RiverDelta`) при сохранении `river_rework = 0` бит-в-бит.

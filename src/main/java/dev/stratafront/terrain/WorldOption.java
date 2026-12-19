@@ -168,7 +168,6 @@ public enum WorldOption {
     DRY_STREAMS_SCALE(1.0),
     WATER_WIND_TRACES(0.0),
     REGIONAL_IDENTITY(0.0),
-    REGIONAL_BIOMES(0.0),
     RIVER_REWORK(0.0),
     OCEAN_REWORK(0.0),
     ISLAND_PROFILE(0.0),
@@ -188,7 +187,9 @@ public enum WorldOption {
     CLIMATE_TRANSITION_WIDTH(1.0),
     REGIONAL_CLIMATE_VARIATION(1.0),
     MIN_BIOME_WIDTH(0.0),
-    MIN_BIOME_AREA(0.0);
+    MIN_BIOME_AREA(0.0),
+    // Appended at the end to preserve existing enum ordinals and settingsFingerprint across 1.1.0 -> 1.2.0.
+    REGIONAL_BIOMES(0.0);
 
     public static final int MAX_ISLAND_PROFILE = 14;
     private final String key = this.name().toLowerCase(Locale.ROOT);

@@ -24,7 +24,7 @@ public enum BiomeKind {
     // Surface overlays, never candidates in the terrain/climate competition.
     ALDER_CARR("stratafront_wgo", 0x386f59),
     LARCH_WOODLAND("stratafront_wgo", 0x9dae57),
-    // Regional surface/marine overlays (1.1.0, gated by regional_biomes).
+    // Regional surface/marine overlays (1.2.0, gated by regional_biomes).
     STEPPE("stratafront_wgo", 0xb8ae5f),
     PRAIRIE("stratafront_wgo", 0x86b54f),
     MEDITERRANEAN_SCRUBLAND("stratafront_wgo", 0x95a14d),

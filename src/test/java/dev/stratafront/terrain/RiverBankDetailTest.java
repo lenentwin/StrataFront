@@ -131,4 +131,48 @@ final class RiverBankDetailTest {
         assertTrue(riverWet > 0, "Expected river columns on seed 42");
         assertTrue(deep > 0, "Expected navigable deep river columns with shoreline warp enabled");
     }
+
+    @Test
+    void steppeAndPlainsRiverBanksHaveNoParallelSwaleTrenches() {
+        long userSeed = -3533371258483979407L;
+        TerrainSettings s = TerrainSettings.defaults()
+            .withOption(WorldOption.REGIONAL_IDENTITY, 1)
+            .withOption(WorldOption.REGIONAL_BIOMES, 1)
+            .withOption(WorldOption.RIVER_REWORK, 1)
+            .withOption(WorldOption.OCEAN_REWORK, 1)
+            .withOption(WorldOption.RIVER_WIDTH_VARIATION, 1)
+            .withOption(WorldOption.RIVER_BANK_IRREGULARITY, 1)
+            .withOption(WorldOption.RIVER_BRAIDING_FREQUENCY, 1)
+            .withOption(WorldOption.RIVER_RIPARIAN_DENSITY, 1)
+            .withOption(WorldOption.ISLAND_PROFILE, 5)
+            .withOption(WorldOption.WATER_WIND_TRACES, 1);
+        TerrainEngine engine = new TerrainEngine(userSeed, s);
+        int[][] spots = {{1312, 680}, {1256, 540}, {2340, 1100}, {2445, 1060}};
+        int trenches = 0;
+        for (int[] spot : spots) {
+            int cx = spot[0];
+            int cz = spot[1];
+            for (int dz = -14; dz <= 14; dz++) {
+                for (int dx = -22; dx <= 22; dx++) {
+                    int x = cx + dx;
+                    int z = cz + dz;
+                    TerrainEngine.Column c = engine.sample(x, z);
+                    if (c.river() || c.lake() || c.height() <= c.waterLevel() || c.height() < 65 || c.riverInfluence() >= 0.99) {
+                        continue;
+                    }
+                    int h = c.height();
+                    TerrainEngine.Column l = engine.sample(x - 1, z);
+                    TerrainEngine.Column r = engine.sample(x + 1, z);
+                    TerrainEngine.Column u = engine.sample(x, z - 1);
+                    TerrainEngine.Column d = engine.sample(x, z + 1);
+                    boolean ew = !l.river() && !r.river() && l.height() > h && r.height() > h;
+                    boolean ns = !u.river() && !d.river() && u.height() > h && d.height() > h;
+                    if (ew || ns) {
+                        trenches++;
+                    }
+                }
+            }
+        }
+        assertEquals(0, trenches, "Dry steppe/plains riverbanks must not contain narrow 1-block trenches/ripples");
+    }
 }

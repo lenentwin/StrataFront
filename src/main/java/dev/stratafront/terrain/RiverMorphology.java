@@ -222,17 +222,9 @@ public final class RiverMorphology {
                         }
                     }
                 } else if (!wet && old >= h0 + 2.25 && b > 1.06) {
-                    double bank = TerrainNoise.smoother(1.06, 1.25, b) * (1.0 - TerrainNoise.smoother(1.49, 1.82, b));
-                    double indent = bank * envelope * widthGate * this.bankVariation * (0.27 + 1.08 * rock) * TerrainNoise.smoother(-0.16, 0.63, grain);
-                    double swale = 0.0;
-                    double dry = at(this.drySide, u);
-                    if (dry > 0.1 && halfWidth >= 6.0) {
-                        double axis = 1.36 + 0.1 * TerrainNoise.simplex(this.seed + 139L, x, z, wavelength * 2.7);
-                        double notch = (1.0 - TerrainNoise.smoother(0.027, 0.18, Math.abs(b - axis))) * TerrainNoise.smoother(-0.2, 0.58, independent);
-                        swale = 2.15 * this.bankVariation * dry * envelope * widthGate * notch;
-                    }
-
-                    target = Math.max(h0 + 2.15, target - indent - swale);
+                    // Do not subtract bell-shaped notches/indents from dry banks: subtracting a bump centered
+                    // at b~1.4 from a gentle bank slope creates parallel trenches that look cut off from water.
+                    // Keep natural wet-channel/sandbar variation above untouched.
                 }
 
                 return target == old ? cut : Math.max(0.0, raw - Math.min(raw, TerrainNoise.clamp(target, old - 3.5, old + 4.25)));

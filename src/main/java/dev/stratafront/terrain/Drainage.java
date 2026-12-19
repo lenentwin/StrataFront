@@ -1160,6 +1160,12 @@ final class Drainage {
                             match.wet
                         );
                     double compFade = 1.0 - TerrainNoise.smoother(1.2, 2.0, match.competitor);
+                    if (!match.wet && match.score > 1.0E-6) {
+                        // Fade morphology smoothly toward 0 near the Voronoi divide between two dry riverbanks
+                        // so switching winning segment never creates a razor-straight seam across peninsulas.
+                        double ratio = match.competitor / match.score;
+                        compFade *= 1.0 - TerrainNoise.smoother(0.62, 0.96, ratio);
+                    }
                     carve = TerrainNoise.lerp(carve, adapted, compFade);
                 }
             }
@@ -1458,14 +1464,19 @@ final class Drainage {
                 }
 
                 if (!Double.isNaN(match.surface)) {
+                    double surface = match.surface;
+                    double localGrade = Math.max(0.0, surface - height);
                     double floodplain = TerrainNoise.smooth(0.94, 1.17, distance) * influence;
                     double valley = floodplain
                         * this.incision
                         * (1.0 - 0.36 * bend)
                         * TerrainNoise.lerp(0.44, 1.0, influence)
                         * (1.0 + this.terraces * match.bench);
-                    double surface = match.surface;
-                    double localGrade = Math.max(0.0, surface - height);
+                    if (this.riverRework) {
+                        // On low-relief banks (plains/steppes), full canyon incision + terrace bench multiplier
+                        // carves a shoulder lower than the river's own bankOffset, creating a parallel moat.
+                        valley *= TerrainNoise.smoother(6.0, 18.0, localGrade);
+                    }
                     double splice = TerrainNoise.smoother(width, width + bankRun, bankDistance);
                     double open = 1.0 - TerrainNoise.smooth(0.22, 0.72, tunnel);
                     double effBedOffset = bedOffset;
@@ -1504,34 +1515,6 @@ final class Drainage {
                             * TerrainNoise.smoother(16.0, 45.0, width * this.scale);
                         double bench = height + 1.6 + 0.55 * match.bankGrain;
                         target = TerrainNoise.lerp(target, Math.min(target, bench), strength);
-                    }
-
-                    if (this.riverRework
-                        && covers
-                        && tunnel < 1.0E-8
-                        && segment.delta == null
-                        && segment.waterfallSite() < 0.0
-                        && height > 64.0
-                        && distance > 1.08
-                        && bedOffset >= 0.0
-                        && target > height + 3.25) {
-                        double lateral = TerrainNoise.smooth(1.08, 1.25, distance) * (1.0 - TerrainNoise.smooth(1.42, 1.73, distance));
-                        double amplitude = 0.72
-                            * TerrainNoise.smooth(8.0, 24.0, width * this.scale)
-                            * lateral
-                            * (1.0 - TerrainNoise.smoother(9.0, 20.0, localGrade))
-                            * TerrainNoise.smoother(0.0, 0.12, influence);
-                        if (amplitude > 0.0) {
-                            double texture = 0.72
-                                    * TerrainNoise.simplex(
-                                        this.island.worldSeed + 46191L, (x + this.island.originX) * this.scale, (z + this.island.originZ) * this.scale, 63.0
-                                    )
-                                + 0.28
-                                    * TerrainNoise.simplex(
-                                        this.island.worldSeed + 46193L, (x + this.island.originX) * this.scale, (z + this.island.originZ) * this.scale, 23.0
-                                    );
-                            target -= amplitude * TerrainNoise.smoother(-0.2, 0.65, texture);
-                        }
                     }
 
                     match.carve = Math.max(match.carve, (surface - target) * open);

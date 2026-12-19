@@ -1880,7 +1880,7 @@ public final class AtlasScreen extends Screen {
 
         for (int step = 0; step < biomes.length; step++) {
             idx = Math.floorMod(idx + direction, biomes.length);
-            if (biomes[idx] != BiomeKind.DAPPLED_FOREST) {
+            if (biomes[idx] != BiomeKind.DAPPLED_FOREST && !dev.stratafront.terrain.RegionalBiomes.isRegionalBiome(biomes[idx])) {
                 this.selected = biomes[idx];
                 break;
             }

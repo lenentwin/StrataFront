@@ -107,6 +107,7 @@ public final class TerrainEngine {
     private final boolean scenicDetail;
     private final boolean waterWindTraces;
     private final boolean regionalIdentity;
+    private final boolean regionalBiomes;
     private final boolean alderCarr;
     private final boolean larchWoodland;
     private final double scale;
@@ -165,6 +166,7 @@ public final class TerrainEngine {
         this.settings = settings;
         boolean regOn = settings.regionalIdentityEnabled();
         this.regionalIdentity = regOn;
+        this.regionalBiomes = settings.regionalBiomesEnabled();
         this.regionCache = regOn ? new AtomicLongArray(16384) : null;
         this.regionRawCache = regOn ? new AtomicLongArray(16384) : null;
         this.scenicDetail = settings.scenicDetailEnabled();
@@ -679,7 +681,16 @@ public final class TerrainEngine {
 
     public BiomeKind surfaceBiome(int x, int z, TerrainEngine.Column column) {
         BiomeKind woodland = this.woodlandAt(x, z, column);
-        return woodland == null ? column.biome() : woodland;
+        if (woodland != null) {
+            return woodland;
+        }
+        if (this.regionalBiomes) {
+            BiomeKind regional = RegionalBiomes.overlay(this, this.seed, x, z, column);
+            if (regional != null) {
+                return regional;
+            }
+        }
+        return column.biome();
     }
 
     public BiomeKind woodlandAt(int x, int z) {

@@ -60,6 +60,7 @@
               "water_wind_traces": 1,
               "island_profile": 5,
               "regional_identity": 1,
+              "regional_biomes": 1,
               "river_rework": 1,
               "ocean_rework": 1
             }

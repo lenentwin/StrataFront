@@ -784,7 +784,14 @@ public final class RiverBankHabitat {
                 } else if (roll < 0.20 * d) {
                     decor = ClutterBlocks.DRIFTWOOD_ROOTS.withCount(1, false);
                 } else if ((soil || sand) && roll < 0.27 * d) {
-                    decor = (bits & 1L) == 0L ? Blocks.SHORT_DRY_GRASS.defaultBlockState() : wormwoodState();
+                    boolean desertDry = isTrueDesertDryGrass(terrain, seed, x, z, c);
+                    if ((bits & 1L) == 0L) {
+                        decor = desertDry
+                            ? Blocks.SHORT_DRY_GRASS.defaultBlockState()
+                            : (soil ? Blocks.SHORT_GRASS.defaultBlockState() : ClutterBlocks.SANDSTONE_PEBBLES.withCount(cnt, false));
+                    } else {
+                        decor = wormwoodState();
+                    }
                 }
             }
             case ARID_WADI -> {
@@ -795,12 +802,15 @@ public final class RiverBankHabitat {
                 } else if (roll < 0.19 * d) {
                     decor = ClutterBlocks.SANDSTONE_PEBBLES.withCount(cnt, false);
                 } else if ((soil || sand) && roll < 0.25 * d) {
+                    boolean desertDry = isTrueDesertDryGrass(terrain, seed, x, z, c);
                     int p = (int) ((bits >>> 16) & 3L);
                     decor = switch (p) {
-                        case 0 -> Blocks.DEAD_BUSH.defaultBlockState();
+                        case 0 -> desertDry ? Blocks.DEAD_BUSH.defaultBlockState() : wormwoodState();
                         case 1 -> thornScrubState();
                         case 2 -> wormwoodState();
-                        default -> Blocks.SHORT_DRY_GRASS.defaultBlockState();
+                        default -> desertDry
+                            ? Blocks.SHORT_DRY_GRASS.defaultBlockState()
+                            : (soil ? Blocks.SHORT_GRASS.defaultBlockState() : ClutterBlocks.SANDSTONE_PEBBLES.withCount(cnt, false));
                     };
                 }
             }
@@ -1202,6 +1212,24 @@ public final class RiverBankHabitat {
             || b.is(Blocks.PODZOL)
             || b.is(Blocks.MOSS_BLOCK)
             || b.is(Blocks.MUD);
+    }
+
+    private static boolean isTrueDesertDryGrass(TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column c) {
+        BiomeKind b = c.biome();
+        if (b == BiomeKind.DESERT || b == BiomeKind.BADLANDS
+            || b == BiomeKind.WOODED_BADLANDS || b == BiomeKind.BRYCE_HOODOOS) {
+            return true;
+        }
+        if (b == BiomeKind.STEPPE || b == BiomeKind.MEDITERRANEAN_SCRUBLAND || b == BiomeKind.TALLGRASS_SAVANNA) {
+            return false;
+        }
+        if (terrain.settings().regionalIdentityEnabled()) {
+            RegionalHabitat.Region r = RegionalHabitat.classify(terrain, seed, x, z, c);
+            return r == RegionalHabitat.Region.THORNLANDS
+                || r == RegionalHabitat.Region.HAMADA
+                || r == RegionalHabitat.Region.SAND_SEA;
+        }
+        return b == BiomeKind.SAVANNA;
     }
 
     static boolean protectedBy(List<BoundingBox> boxes, int x, int y, int z) {

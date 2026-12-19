@@ -23,7 +23,17 @@ public enum BiomeKind {
     VOLCANIC_CALDERA("stratafront_wgo", 0x524844),
     // Surface overlays, never candidates in the terrain/climate competition.
     ALDER_CARR("stratafront_wgo", 0x386f59),
-    LARCH_WOODLAND("stratafront_wgo", 0x9dae57);
+    LARCH_WOODLAND("stratafront_wgo", 0x9dae57),
+    // Regional surface/marine overlays (1.1.0, gated by regional_biomes).
+    STEPPE("stratafront_wgo", 0xb8ae5f),
+    PRAIRIE("stratafront_wgo", 0x86b54f),
+    MEDITERRANEAN_SCRUBLAND("stratafront_wgo", 0x95a14d),
+    TALLGRASS_SAVANNA("stratafront_wgo", 0xbfb158),
+    TUNDRA("stratafront_wgo", 0x70876b),
+    CORAL_ATOLL("stratafront_wgo", 0x28c4cf),
+    BARRIER_REEF("stratafront_wgo", 0x2cb3c2),
+    ABYSSAL_OCEAN("stratafront_wgo", 0x162d47),
+    VOLCANIC_OCEAN("stratafront_wgo", 0x244d59);
 
     private final String namespace;
     private final String key = name().toLowerCase(Locale.ROOT);

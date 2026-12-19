@@ -50,17 +50,6 @@ public final class MarineDecorator {
             List<MarineDecorator.Site> reef = new ArrayList<>();
             List<MarineDecorator.Site> benthicCandidates = new ArrayList<>();
             MutableBlockPos scratch = new MutableBlockPos();
-            TerrainEngine.Column centerCol = terrain.sample(x0 + 8, z0 + 8);
-            boolean deep = MarineHabitat.openSea(centerCol) && MarineHabitat.depth(centerCol) > 34;
-            if (!deep) {
-                for (int[] p : new int[][]{{0, 0}, {15, 0}, {0, 15}, {15, 15}}) {
-                    TerrainEngine.Column c = terrain.sample(x0 + p[0], z0 + p[1]);
-                    if (MarineHabitat.openSea(c) && MarineHabitat.depth(c) > 34) {
-                        deep = true;
-                        break;
-                    }
-                }
-            }
 
             if (hasVanillaPlants(chunk)) {
                 for (int dz = 0; dz < 16; dz++) {
@@ -84,22 +73,34 @@ public final class MarineDecorator {
                 }
             }
 
-            double pickLimit = Math.max(0.46, Math.min(0.85, 0.34 * coral));
-            for (int dz = 1; dz < 15; dz++) {
-                for (int dx = 1; dx < 15; dx++) {
+            double coralPickLimit = coral > 0.0 ? Math.min(0.85, 0.34 * coral) : 0.0;
+            double benthicPickLimit = benthicPickLimit(veg);
+            double candidateLimit = Math.max(coralPickLimit, benthicPickLimit);
+            int maxBenthicCap = 0;
+            for (int dz = 0; dz < 16; dz++) {
+                for (int dx = 0; dx < 16; dx++) {
                     int x = x0 + dx;
                     int z = z0 + dz;
                     long bits = TerrainNoise.hash(seed ^ 9021017491733801241L, x, z);
                     double pick = TerrainNoise.unit(bits);
-                    if (!(pick > pickLimit) && (!deep || !(pick > 0.18))) {
-                        TerrainEngine.Column column = terrain.sample(x, z);
-                        if (MarineHabitat.openSea(column)) {
-                            MarineHabitat.Regional h = MarineHabitat.regional(terrain, seed, x, z, column);
-                            MarineDecorator.Site site = new MarineDecorator.Site(x, z, column, h, bits);
-                            if (h.reefCover() > 0.0 && !h.preserveWater() && pick < h.reefCover() * 0.34 * coral) {
-                                reef.add(site);
-                            }
-                            benthicCandidates.add(site);
+                    if (pick > candidateLimit) {
+                        continue;
+                    }
+                    boolean interior = dx >= 1 && dx < 15 && dz >= 1 && dz < 15;
+                    TerrainEngine.Column column = terrain.sample(x, z);
+                    if (!MarineHabitat.openSea(column)) {
+                        continue;
+                    }
+                    MarineHabitat.Regional h = MarineHabitat.regional(terrain, seed, x, z, column);
+                    MarineDecorator.Site site = new MarineDecorator.Site(x, z, column, h, bits, interior);
+                    if (interior && coral > 0.0 && h.reefCover() > 0.0 && !h.preserveWater() && pick < h.reefCover() * 0.34 * coral) {
+                        reef.add(site);
+                    }
+                    if (pick <= benthicPickLimit && !h.preserveWater() && h.region() != MarineHabitat.Region.EXCLUDED) {
+                        benthicCandidates.add(site);
+                        int cap = benthicCap(h.region(), coral, veg);
+                        if (cap > maxBenthicCap) {
+                            maxBenthicCap = cap;
                         }
                     }
                 }
@@ -110,16 +111,15 @@ public final class MarineDecorator {
             int large = 0;
 
             for (MarineDecorator.Site site : reef) {
-                boolean isCoralZone = site.habitat.region() == MarineHabitat.Region.BARRIER_REEF
-                    || site.habitat.region() == MarineHabitat.Region.CORAL_OCEAN
-                    || site.habitat.region() == MarineHabitat.Region.CORAL_ATOLL;
-                if (planted >= (isCoralZone ? 10 : 7)) {
+                if (planted >= coralColonyCap(site.habitat.region())) {
                     break;
                 }
 
                 boolean garden = site.habitat.subzone() == MarineHabitat.Subzone.GARDEN
                     || site.habitat.subzone() == MarineHabitat.Subzone.RIM && site.habitat.reefCover() > 0.5;
-                MarineReefShapes.Shape kind = placeColony(chunk, terrain, seed, site, protectedBoxes, scratch, garden && large < (isCoralZone ? 4 : 2));
+                MarineReefShapes.Shape kind = placeColony(
+                    chunk, terrain, seed, site, protectedBoxes, scratch, garden && large < coralLargeCap(site.habitat.region())
+                );
                 if (kind != null) {
                     planted++;
                     if (garden) {
@@ -137,11 +137,17 @@ public final class MarineDecorator {
                 TerrainNoise.mix(b.bits ^ 2847863547500617135L)));
             int benthic = 0;
             for (MarineDecorator.Site site : benthicCandidates) {
-                if (benthic >= 16) {
+                if (benthic >= maxBenthicCap) {
                     break;
+                }
+                if (benthic >= benthicCap(site.habitat.region(), coral, veg)) {
+                    continue;
                 }
                 long independent = TerrainNoise.mix(site.bits ^ 2847863547500617135L);
                 MarineBenthic.Form form = MarineBenthic.plan(site.habitat, independent, coral, veg);
+                if (!site.interior && !isBorderSafeBenthic(form)) {
+                    continue;
+                }
                 if (MarineBenthic.place(form, chunk, terrain, seed, site.column, site.habitat, site.x, site.z, independent, protectedBoxes, scratch)) {
                     benthic++;
                     if (witness != null) {
@@ -150,6 +156,59 @@ public final class MarineDecorator {
                 }
             }
         }
+    }
+
+    static double benthicPickLimit(double veg) {
+        double v = veg > 0.0 ? veg : 0.0;
+        return Math.clamp(0.75 + 0.15 * v, 0.65, 0.96);
+    }
+
+    static boolean isVibrantRegion(MarineHabitat.Region region) {
+        return region == MarineHabitat.Region.CORAL_OCEAN
+            || region == MarineHabitat.Region.BARRIER_REEF
+            || region == MarineHabitat.Region.CORAL_ATOLL
+            || region == MarineHabitat.Region.KELP_FOREST
+            || region == MarineHabitat.Region.SEAGRASS_MEADOW;
+    }
+
+    static int benthicCap(MarineHabitat.Region region, double coral, double veg) {
+        boolean vibrant = isVibrantRegion(region);
+        int base = vibrant ? 44 : 28;
+        double c = coral > 0.0 ? coral : 0.0;
+        double v = veg > 0.0 ? veg : 0.0;
+        double scale;
+        if (region == MarineHabitat.Region.CORAL_OCEAN
+            || region == MarineHabitat.Region.BARRIER_REEF
+            || region == MarineHabitat.Region.CORAL_ATOLL) {
+            scale = 0.55 + 0.45 * Math.max(c, v);
+        } else if (region == MarineHabitat.Region.ABYSSAL_OCEAN || region == MarineHabitat.Region.VOLCANIC_OCEAN) {
+            scale = 0.85 + 0.15 * v;
+        } else {
+            scale = 0.55 + 0.45 * v;
+        }
+        return Math.max(12, Math.min(vibrant ? 64 : 40, (int)Math.round(base * scale)));
+    }
+
+    static int coralColonyCap(MarineHabitat.Region region) {
+        return region == MarineHabitat.Region.BARRIER_REEF
+            || region == MarineHabitat.Region.CORAL_OCEAN
+            || region == MarineHabitat.Region.CORAL_ATOLL
+            ? 14
+            : 9;
+    }
+
+    static int coralLargeCap(MarineHabitat.Region region) {
+        return region == MarineHabitat.Region.BARRIER_REEF
+            || region == MarineHabitat.Region.CORAL_OCEAN
+            || region == MarineHabitat.Region.CORAL_ATOLL
+            ? 6
+            : 3;
+    }
+
+    static boolean isBorderSafeBenthic(MarineBenthic.Form form) {
+        return form != MarineBenthic.Form.NONE
+            && form != MarineBenthic.Form.BOULDER
+            && form != MarineBenthic.Form.MINERAL;
     }
 
     private static MarineReefShapes.Shape placeColony(
@@ -495,7 +554,7 @@ public final class MarineDecorator {
     private record Edit(BlockPos pos, BlockState state) {
     }
 
-    private record Site(int x, int z, TerrainEngine.Column column, MarineHabitat.Regional habitat, long bits) {
+    private record Site(int x, int z, TerrainEngine.Column column, MarineHabitat.Regional habitat, long bits, boolean interior) {
     }
 
     private record Theme(Block body, Block fan, Block wall, Block plant) {

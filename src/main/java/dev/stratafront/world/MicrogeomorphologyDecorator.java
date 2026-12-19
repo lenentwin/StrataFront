@@ -7,6 +7,7 @@ import dev.stratafront.terrain.Microgeomorphology;
 import dev.stratafront.terrain.Microgeomorphology.DryStreamSite;
 import dev.stratafront.terrain.Microgeomorphology.GullySite;
 import dev.stratafront.terrain.Microgeomorphology.SpringSite;
+import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.wetland.WetlandBlocks;
@@ -17,12 +18,15 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.GenerationStep;
@@ -1068,7 +1072,8 @@ public final class MicrogeomorphologyDecorator {
                     }
                 } else if (kind == DRY_PUDDLE_RIM) {
                     if (roll < 0.34 && (ground.is(Blocks.MUD) || ground.is(Blocks.PACKED_MUD) || isSoilForFlora(ground))) {
-                        BlockState flora = site.arid()
+                        boolean useDesertDry = isTrueDesertOrAridRegion(terrain, seed, wx, wz, col, site.arid());
+                        BlockState flora = useDesertDry
                             ? (roll < 0.18 ? Blocks.SHORT_DRY_GRASS.defaultBlockState() : Blocks.DEAD_BUSH.defaultBlockState())
                             : (roll < 0.22 ? Blocks.SHORT_GRASS.defaultBlockState() : Blocks.FERN.defaultBlockState());
                         if (canHostPlant(ground, flora)) {
@@ -1079,9 +1084,29 @@ public final class MicrogeomorphologyDecorator {
                     // Uneven, clumped bankside vegetation along the dry wash
                     if (clump < 0.52) continue;
                     if (roll < 0.22) {
-                        BlockState flora = pickDryBankFlora(col, ground, site.arid(), h);
+                        boolean useDesertDry = isTrueDesertOrAridRegion(terrain, seed, wx, wz, col, site.arid());
+                        boolean regionalNonDesert = terrain.settings().regionalIdentityEnabled() && !useDesertDry;
+                        BlockState flora = pickDryBankFlora(col, ground, useDesertDry, regionalNonDesert, h);
                         if (flora != null && canHostPlant(ground, flora)) {
-                            chunk.setBlockState(pos.set(wx, groundY + 1, wz), flora, 0);
+                            if (flora.is(Blocks.TALL_GRASS)) {
+                                if (canHostTallGrass(ground) && groundY + 2 < maxY
+                                    && chunk.getBlockState(pos.set(wx, groundY + 2, wz)).isAir()) {
+                                    chunk.setBlockState(
+                                        pos.set(wx, groundY + 1, wz),
+                                        flora.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.LOWER),
+                                        0
+                                    );
+                                    chunk.setBlockState(
+                                        pos.set(wx, groundY + 2, wz),
+                                        flora.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER),
+                                        0
+                                    );
+                                } else {
+                                    chunk.setBlockState(pos.set(wx, groundY + 1, wz), Blocks.SHORT_GRASS.defaultBlockState(), 0);
+                                }
+                            } else {
+                                chunk.setBlockState(pos.set(wx, groundY + 1, wz), flora, 0);
+                            }
                         }
                     } else if (roll < 0.265) {
                         int cnt = 1 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 15)) * 2.4);
@@ -1092,12 +1117,20 @@ public final class MicrogeomorphologyDecorator {
         }
     }
 
-    private static BlockState pickDryBankFlora(TerrainEngine.Column col, BlockState ground, boolean arid, long h) {
+    private static BlockState pickDryBankFlora(
+        TerrainEngine.Column col, BlockState ground, boolean useDesertDry, boolean regionalNonDesert, long h
+    ) {
         double r = TerrainNoise.unit(TerrainNoise.mix(h + 23));
-        if (arid) {
+        if (useDesertDry) {
             if (r < 0.52) return Blocks.SHORT_DRY_GRASS.defaultBlockState();
             if (r < 0.78) return Blocks.TALL_DRY_GRASS.defaultBlockState();
             return Blocks.DEAD_BUSH.defaultBlockState();
+        }
+        if (regionalNonDesert) {
+            if (r < 0.48) return Blocks.SHORT_GRASS.defaultBlockState();
+            if (r < 0.76) return Blocks.TALL_GRASS.defaultBlockState();
+            if (r < 0.90) return Blocks.FERN.defaultBlockState();
+            return Blocks.BUSH.defaultBlockState();
         }
         if (r < 0.42) return Blocks.SHORT_DRY_GRASS.defaultBlockState();
         if (r < 0.74) return Blocks.SHORT_GRASS.defaultBlockState();
@@ -1139,8 +1172,14 @@ public final class MicrogeomorphologyDecorator {
                         chunk.setBlockState(pos.set(wx, groundY + 1, wz), pebble.withCount(cnt, false), 0);
                     }
                 } else if (kind == GULLY_RIM && roll < 0.09 && isSoilForFlora(ground)) {
+                    boolean desertRim = isTrueDesertOrAridRegion(
+                        terrain, seed, wx, wz, col,
+                        col.biome() == BiomeKind.DESERT || col.biome() == BiomeKind.BADLANDS
+                            || col.biome() == BiomeKind.WOODED_BADLANDS || col.biome() == BiomeKind.BRYCE_HOODOOS
+                            || col.biome() == BiomeKind.SAVANNA
+                    );
                     BlockState rimFlora = (h & 1L) == 0L
-                        ? Blocks.SHORT_DRY_GRASS.defaultBlockState()
+                        ? (desertRim ? Blocks.SHORT_DRY_GRASS : Blocks.SHORT_GRASS).defaultBlockState()
                         : ClutterBlocks.FALLEN_TWIGS.withCount(1 + (int) ((h >>> 4) & 1L), false);
                     chunk.setBlockState(pos.set(wx, groundY + 1, wz), rimFlora, 0);
                 }
@@ -1212,6 +1251,43 @@ public final class MicrogeomorphologyDecorator {
                 || ground.is(Blocks.TERRACOTTA) || ground.is(Blocks.PACKED_MUD);
         }
         return isSoilForFlora(ground);
+    }
+
+    private static boolean canHostTallGrass(BlockState ground) {
+        return ground.is(BlockTags.DIRT) || ground.is(Blocks.GRASS_BLOCK)
+            || ground.is(Blocks.MOSS_BLOCK) || ground.is(Blocks.PALE_MOSS_BLOCK);
+    }
+
+    private static boolean isTrueDesertOrAridRegion(TerrainEngine terrain, long seed, int wx, int wz,
+                                                    TerrainEngine.Column col, boolean siteArid) {
+        BiomeKind b = col.biome();
+        if (b == BiomeKind.DESERT || b == BiomeKind.BADLANDS
+            || b == BiomeKind.WOODED_BADLANDS || b == BiomeKind.BRYCE_HOODOOS) {
+            return true;
+        }
+        if (b == BiomeKind.STEPPE || b == BiomeKind.MEDITERRANEAN_SCRUBLAND
+            || b == BiomeKind.TALLGRASS_SAVANNA || b == BiomeKind.PRAIRIE) {
+            return false;
+        }
+        if (terrain.settings().regionalIdentityEnabled()) {
+            RegionalHabitat.Region r = RegionalHabitat.classify(terrain, seed, wx, wz, col);
+            if (r == RegionalHabitat.Region.THORNLANDS
+                || r == RegionalHabitat.Region.HAMADA
+                || r == RegionalHabitat.Region.SAND_SEA) {
+                return true;
+            }
+            if (r == RegionalHabitat.Region.STEPPE
+                || r == RegionalHabitat.Region.MEDITERRANEAN_SCRUBLAND
+                || r == RegionalHabitat.Region.TALLGRASS_SAVANNA
+                || r == RegionalHabitat.Region.PRAIRIE
+                || r == RegionalHabitat.Region.FOREST_STEPPE
+                || r == RegionalHabitat.Region.FLOODPLAIN_MEADOWS
+                || r == RegionalHabitat.Region.HEATHLANDS
+                || r == RegionalHabitat.Region.LIMESTONE_GRASSLANDS) {
+                return false;
+            }
+        }
+        return siteArid;
     }
 
     private static boolean isSoftPlant(BlockState s) {

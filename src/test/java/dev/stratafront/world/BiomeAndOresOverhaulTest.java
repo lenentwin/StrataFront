@@ -27,10 +27,16 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class BiomeAndOresOverhaulTest {
+    private static final String[] NEW_REGIONAL_BIOMES = {
+        "steppe", "prairie", "mediterranean_scrubland", "tallgrass_savanna",
+        "tundra", "coral_atoll", "barrier_reef", "abyssal_ocean", "volcanic_ocean"
+    };
     private static final String[] CUSTOM_BIOMES = {
         "white_cliffs", "sea_cliffs", "shield", "desert_oasis",
         "bryce_hoodoos", "yosemite_valley", "tsingy_spires", "volcanic_caldera",
-        "alder_carr", "larch_woodland"
+        "alder_carr", "larch_woodland",
+        "steppe", "prairie", "mediterranean_scrubland", "tallgrass_savanna",
+        "tundra", "coral_atoll", "barrier_reef", "abyssal_ocean", "volcanic_ocean"
     };
     private static final String[] NEW_CLUTTER = {
         "red_mushroom_cluster", "brown_mushroom_cluster",
@@ -113,6 +119,118 @@ final class BiomeAndOresOverhaulTest {
             for (var biome : new BiomeKind[]{BiomeKind.ALDER_CARR, BiomeKind.LARCH_WOODLAND}) {
                 assertEquals(shield, values.contains(new JsonPrimitive(biome.id())), tag + " " + biome);
             }
+        }
+    }
+
+    @Test
+    void regionalBiomesHaveValid26_3VisualAttributesSteppePaletteAndTags() throws Exception {
+        JsonObject en = loadJson("/assets/stratafront_wgo/lang/en_us.json");
+        JsonObject ru = loadJson("/assets/stratafront_wgo/lang/ru_ru.json");
+        for (String key : new String[]{
+            "stratafront_wgo.editor.regional_biomes",
+            "stratafront_wgo.editor.regional_biomes.help"
+        }) {
+            assertTrue(en.has(key), "Missing EN key: " + key);
+            assertTrue(ru.has(key), "Missing RU key: " + key);
+        }
+
+        Set<String> stripDryGrass = Set.of("steppe", "mediterranean_scrubland", "tallgrass_savanna");
+        for (String id : NEW_REGIONAL_BIOMES) {
+            JsonObject biome = loadJson("/data/stratafront_wgo/worldgen/biome/" + id + ".json");
+            JsonObject attrs = biome.getAsJsonObject("attributes");
+            assertNotNull(attrs, id + " missing attributes");
+            for (String attr : new String[]{
+                "minecraft:visual/sky_color",
+                "minecraft:visual/fog_color",
+                "minecraft:visual/water_fog_color"
+            }) {
+                assertTrue(attrs.has(attr) && attrs.get(attr).getAsString().startsWith("#"),
+                    id + " missing valid hex " + attr);
+            }
+            JsonObject effects = biome.getAsJsonObject("effects");
+            assertNotNull(effects, id + " missing effects");
+            for (String eff : new String[]{"water_color", "grass_color", "foliage_color"}) {
+                assertTrue(effects.has(eff) && effects.get(eff).getAsString().startsWith("#"),
+                    id + " missing valid hex " + eff);
+            }
+            if (stripDryGrass.contains(id)) {
+                for (JsonElement step : biome.getAsJsonArray("features")) {
+                    for (JsonElement feature : step.getAsJsonArray()) {
+                        assertFalse(feature.getAsString().startsWith("minecraft:patch_dry_grass_"),
+                            id + " must not include conflicting dry grass feature: " + feature);
+                    }
+                }
+            }
+        }
+
+        JsonObject steppe = loadJson("/data/stratafront_wgo/worldgen/biome/steppe.json");
+        JsonObject steppeEffects = steppe.getAsJsonObject("effects");
+        assertEquals("#b8ae5f", steppeEffects.get("grass_color").getAsString(), "steppe grass_color");
+        assertEquals("#9f9952", steppeEffects.get("foliage_color").getAsString(), "steppe foliage_color");
+        assertEquals("#b29c57", steppeEffects.get("dry_foliage_color").getAsString(), "steppe dry_foliage_color");
+
+        assertTagValues("/data/minecraft/tags/worldgen/biome/is_savanna.json",
+            Set.of("stratafront_wgo:tallgrass_savanna", "stratafront_wgo:mediterranean_scrubland"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/is_hill.json",
+            Set.of("stratafront_wgo:mediterranean_scrubland"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/is_ocean.json",
+            Set.of("stratafront_wgo:coral_atoll", "stratafront_wgo:barrier_reef",
+                "stratafront_wgo:abyssal_ocean", "stratafront_wgo:volcanic_ocean"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/is_deep_ocean.json",
+            Set.of("stratafront_wgo:abyssal_ocean", "stratafront_wgo:volcanic_ocean"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/stronghold.json",
+            Set.of("stratafront_wgo:steppe", "stratafront_wgo:prairie", "stratafront_wgo:mediterranean_scrubland",
+                "stratafront_wgo:tallgrass_savanna", "stratafront_wgo:tundra"),
+            Set.of("stratafront_wgo:coral_atoll", "stratafront_wgo:barrier_reef",
+                "stratafront_wgo:abyssal_ocean", "stratafront_wgo:volcanic_ocean"));
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/ruined_portal_standard.json",
+            Set.of("stratafront_wgo:steppe", "stratafront_wgo:prairie", "stratafront_wgo:mediterranean_scrubland",
+                "stratafront_wgo:tallgrass_savanna", "stratafront_wgo:tundra"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/village_plains.json",
+            Set.of("stratafront_wgo:prairie", "stratafront_wgo:steppe"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/village_savanna.json",
+            Set.of("stratafront_wgo:tallgrass_savanna"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/village_snowy.json",
+            Set.of("stratafront_wgo:tundra"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/ocean_monument.json",
+            Set.of("stratafront_wgo:abyssal_ocean", "stratafront_wgo:barrier_reef"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/ocean_ruin_warm.json",
+            Set.of("stratafront_wgo:coral_atoll", "stratafront_wgo:barrier_reef"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/ocean_ruin_cold.json",
+            Set.of("stratafront_wgo:abyssal_ocean"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/shipwreck.json",
+            Set.of("stratafront_wgo:coral_atoll", "stratafront_wgo:barrier_reef",
+                "stratafront_wgo:abyssal_ocean", "stratafront_wgo:volcanic_ocean"), Set.of());
+        assertTagValues("/data/minecraft/tags/worldgen/biome/has_structure/ruined_portal_ocean.json",
+            Set.of("stratafront_wgo:coral_atoll", "stratafront_wgo:barrier_reef",
+                "stratafront_wgo:abyssal_ocean", "stratafront_wgo:volcanic_ocean"), Set.of());
+
+        assertTagValues("/data/c/tags/worldgen/biome/is_plains.json",
+            Set.of("stratafront_wgo:steppe", "stratafront_wgo:prairie"), Set.of());
+        assertTagValues("/data/c/tags/worldgen/biome/is_savanna.json",
+            Set.of("stratafront_wgo:tallgrass_savanna", "stratafront_wgo:mediterranean_scrubland"), Set.of());
+        assertTagValues("/data/c/tags/worldgen/biome/is_ocean.json",
+            Set.of("stratafront_wgo:coral_atoll", "stratafront_wgo:barrier_reef",
+                "stratafront_wgo:abyssal_ocean", "stratafront_wgo:volcanic_ocean"), Set.of());
+        assertTagValues("/data/c/tags/worldgen/biome/is_deep_ocean.json",
+            Set.of("stratafront_wgo:abyssal_ocean", "stratafront_wgo:volcanic_ocean"), Set.of());
+        assertTagValues("/data/c/tags/worldgen/biome/is_cold.json",
+            Set.of("stratafront_wgo:tundra", "stratafront_wgo:abyssal_ocean"), Set.of());
+        assertTagValues("/data/c/tags/worldgen/biome/is_dry.json",
+            Set.of("stratafront_wgo:steppe", "stratafront_wgo:tallgrass_savanna",
+                "stratafront_wgo:mediterranean_scrubland"), Set.of());
+    }
+
+    private static void assertTagValues(String resource, Set<String> expected, Set<String> forbidden) throws Exception {
+        JsonObject tag = loadJson(resource);
+        assertFalse(tag.get("replace").getAsBoolean(), resource + " must set replace=false");
+        Set<String> actual = new HashSet<>();
+        for (JsonElement el : tag.getAsJsonArray("values")) actual.add(el.getAsString());
+        for (String id : expected) {
+            assertTrue(actual.contains(id), resource + " missing " + id);
+        }
+        for (String id : forbidden) {
+            assertFalse(actual.contains(id), resource + " must not contain " + id);
         }
     }
 

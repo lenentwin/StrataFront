@@ -168,6 +168,7 @@ public enum WorldOption {
     DRY_STREAMS_SCALE(1.0),
     WATER_WIND_TRACES(0.0),
     REGIONAL_IDENTITY(0.0),
+    REGIONAL_BIOMES(0.0),
     RIVER_REWORK(0.0),
     OCEAN_REWORK(0.0),
     ISLAND_PROFILE(0.0),
@@ -234,6 +235,7 @@ public enum WorldOption {
             || this == DRY_STREAMS_ENABLED
             || this == WATER_WIND_TRACES
             || this == REGIONAL_IDENTITY
+            || this == REGIONAL_BIOMES
             || this == RIVER_REWORK
             || this == OCEAN_REWORK;
     }

@@ -26,97 +26,186 @@ final class MarineBenthic {
     }
 
     static MarineBenthic.Form plan(MarineHabitat.Regional r, long bits, double coral, double vegetation) {
-        if (!r.preserveWater() && r.region() != MarineHabitat.Region.EXCLUDED) {
-            double pick = TerrainNoise.unit(bits);
-            double variant = TerrainNoise.unit(TerrainNoise.mix(bits + -7159038785670160461L));
-            MarineHabitat.Subzone zone = r.subzone();
-
-            return switch (r.region()) {
-                case CORAL_OCEAN, BARRIER_REEF, CORAL_ATOLL -> zone == MarineHabitat.Subzone.GARDEN && pick < 0.012 && variant > 0.88
-                    ? MarineBenthic.Form.BOULDER
-                    : (
-                        r.reefCover() > 0.18 && pick < 0.023 * coral * r.reefCover()
-                            ? (variant > 0.38 ? MarineBenthic.Form.CORAL_RUBBLE : MarineBenthic.Form.ANEMONE)
-                            : (
-                                r.reefCover() > 0.32 && pick < 0.042 * coral * r.reefCover() && variant > 0.71
-                                    ? MarineBenthic.Form.SPONGE
-                                    : (
-                                        r.plantCover() > 0.08 && pick < 0.17 * vegetation * r.plantCover()
-                                            ? (variant > 0.8 ? MarineBenthic.Form.TALL_GRASS : MarineBenthic.Form.LOW_GRASS)
-                                            : (pick < 0.029 && variant < 0.32 ? MarineBenthic.Form.SHELLS : MarineBenthic.Form.NONE)
-                                    )
-                            )
-                    );
-                case KELP_FOREST -> pick < 0.19 * vegetation * r.plantCover()
-                    ? (
-                        variant < 0.15
-                            ? MarineBenthic.Form.ALGAE_BRANCH
-                            : (zone == MarineHabitat.Subzone.CANOPY && variant > 0.28 ? MarineBenthic.Form.KELP_CANOPY : MarineBenthic.Form.KELP_FRINGE)
-                    )
-                    : (
-                        pick < 0.047 * vegetation && variant > 0.82
-                            ? MarineBenthic.Form.ALGAL_FILM
-                            : (pick < 0.032 && variant < 0.53 ? MarineBenthic.Form.PEBBLES : MarineBenthic.Form.NONE)
-                    );
-                case SEAGRASS_MEADOW -> r.substrate() == MarineHabitat.Substrate.ROCK && pick < 0.095 * vegetation * r.plantCover() && variant > 0.41
-                    ? (variant > 0.77 ? MarineBenthic.Form.ALGAL_FILM : MarineBenthic.Form.ALGAE_TUFT)
-                    : (
-                        pick < 0.21 * vegetation * r.plantCover()
-                            ? (variant > 0.49 ? MarineBenthic.Form.TALL_GRASS : MarineBenthic.Form.LOW_GRASS)
-                            : (
-                                pick < 0.039 && variant > 0.68
-                                    ? MarineBenthic.Form.PEBBLES
-                                    : (pick < 0.027 && variant < 0.38 ? MarineBenthic.Form.SHELLS : MarineBenthic.Form.NONE)
-                            )
-                    );
-                case ROCKY_OCEAN -> pick < 0.21 * vegetation * r.plantCover()
-                    ? (variant > 0.73 ? MarineBenthic.Form.ALGAE_BRANCH : (variant > 0.35 ? MarineBenthic.Form.ALGAL_FILM : MarineBenthic.Form.ALGAE_TUFT))
-                    : (
-                        pick < 0.042 && variant < 0.68
-                            ? MarineBenthic.Form.PEBBLES
-                            : (
-                                pick < 0.018 && variant > 0.8
-                                    ? MarineBenthic.Form.BOULDER
-                                    : (
-                                        pick < 0.013 && variant > 0.69
-                                            ? MarineBenthic.Form.MINERAL
-                                            : (
-                                                r.habitat().depth() <= 39 && pick < 0.026 && variant > 0.33
-                                                    ? MarineBenthic.Form.SPONGE
-                                                    : MarineBenthic.Form.NONE
-                                            )
-                                    )
-                            )
-                    );
-                case SANDY_SHOALS -> pick < 0.18 * vegetation * r.plantCover()
-                    ? MarineBenthic.Form.LOW_GRASS
-                    : (pick < 0.041 && variant > 0.44 ? MarineBenthic.Form.SHELLS : (pick < 0.024 ? MarineBenthic.Form.PEBBLES : MarineBenthic.Form.NONE));
-                case ABYSSAL_OCEAN -> zone == MarineHabitat.Subzone.OUTCROP && pick < 0.008 && variant > 0.73
-                    ? MarineBenthic.Form.BOULDER
-                    : (
-                        zone == MarineHabitat.Subzone.OUTCROP && pick < 0.014 && variant < 0.32
-                            ? MarineBenthic.Form.MINERAL
-                            : (pick < 0.015 && variant > 0.41 ? MarineBenthic.Form.PEBBLES : MarineBenthic.Form.NONE)
-                    );
-                case POLAR_OCEAN -> pick < 0.07 * vegetation * r.plantCover()
-                    ? MarineBenthic.Form.ALGAE_TUFT
-                    : (
-                        pick < 0.021 && variant > 0.61
-                            ? MarineBenthic.Form.PEBBLES
-                            : (pick < 0.003 && variant < 0.18 ? MarineBenthic.Form.BOULDER : MarineBenthic.Form.NONE)
-                    );
-                case VOLCANIC_OCEAN -> zone == MarineHabitat.Subzone.VENT_FIELD && pick < 0.038 && variant > 0.21
-                    ? MarineBenthic.Form.MINERAL
-                    : (
-                        pick < 0.013 && variant > 0.63
-                            ? MarineBenthic.Form.BOULDER
-                            : (pick < 0.019 && variant < 0.19 ? MarineBenthic.Form.PEBBLES : MarineBenthic.Form.NONE)
-                    );
-                case EXCLUDED -> MarineBenthic.Form.NONE;
-            };
-        } else {
+        if (r.preserveWater() || r.region() == MarineHabitat.Region.EXCLUDED) {
             return MarineBenthic.Form.NONE;
         }
+
+        double pick = TerrainNoise.unit(bits);
+        double variant = TerrainNoise.unit(TerrainNoise.mix(bits + -7159038785670160461L));
+        double cScale = coral > 0.0 ? coral : 0.0;
+        double vScale = vegetation > 0.0 ? vegetation : 0.0;
+        double plant = Math.clamp(r.plantCover(), 0.0, 1.0);
+        double reef = Math.clamp(r.reefCover(), 0.0, 1.0);
+        double exposure = Math.clamp(r.exposure(), 0.0, 1.0);
+        MarineHabitat.Subzone zone = r.subzone();
+        double cursor = 0.0;
+
+        // Non-overlapping cumulative bands keep marginal feature rates honest across all density options.
+        return switch (r.region()) {
+            case CORAL_OCEAN, BARRIER_REEF, CORAL_ATOLL -> {
+                double boulderP = zone == MarineHabitat.Subzone.GARDEN ? 0.018 : (zone == MarineHabitat.Subzone.RIM ? 0.010 : 0.0);
+                if (pick < (cursor += boulderP)) {
+                    yield MarineBenthic.Form.BOULDER;
+                }
+                double rubbleP = reef > 0.10 ? Math.min(0.14, 0.085 * cScale * (0.35 + 0.65 * reef)) : 0.0;
+                if (pick < (cursor += rubbleP)) {
+                    yield MarineBenthic.Form.CORAL_RUBBLE;
+                }
+                double anemoneP = reef > 0.10 ? Math.min(0.10, 0.065 * cScale * (0.35 + 0.65 * reef)) : 0.0;
+                if (pick < (cursor += anemoneP)) {
+                    yield MarineBenthic.Form.ANEMONE;
+                }
+                double spongeP = reef > 0.18 ? Math.min(0.09, 0.055 * cScale * (0.35 + 0.65 * reef)) : 0.0;
+                if (pick < (cursor += spongeP)) {
+                    yield MarineBenthic.Form.SPONGE;
+                }
+                double plantBase = zone == MarineHabitat.Subzone.LAGOON
+                    ? Math.max(plant, 0.34)
+                    : (zone == MarineHabitat.Subzone.SHOULDER ? Math.max(plant, 0.14) : plant);
+                double grassP = plantBase > 0.0 ? Math.min(0.30, (0.04 + 0.42 * plantBase) * vScale) : 0.0;
+                if (pick < (cursor += grassP)) {
+                    yield variant > 0.72 ? MarineBenthic.Form.TALL_GRASS : MarineBenthic.Form.LOW_GRASS;
+                }
+                double shellsP = r.substrate() == MarineHabitat.Substrate.SAND ? 0.090 : 0.045;
+                if (pick < (cursor += shellsP)) {
+                    yield MarineBenthic.Form.SHELLS;
+                }
+                double pebblesP = r.substrate() == MarineHabitat.Substrate.SAND ? 0.030 : 0.020;
+                yield pick < cursor + pebblesP ? MarineBenthic.Form.PEBBLES : MarineBenthic.Form.NONE;
+            }
+            case KELP_FOREST -> {
+                double kelpP = Math.min(
+                    0.46,
+                    (zone == MarineHabitat.Subzone.CANOPY ? 0.18 + 0.24 * plant : 0.06 + 0.18 * plant) * vScale
+                );
+                if (pick < (cursor += kelpP)) {
+                    boolean canopy = zone == MarineHabitat.Subzone.CANOPY ? variant > 0.35 : variant > 0.85;
+                    yield canopy ? MarineBenthic.Form.KELP_CANOPY : MarineBenthic.Form.KELP_FRINGE;
+                }
+                double seaweedP = Math.min(0.18, (zone == MarineHabitat.Subzone.CANOPY ? 0.10 : 0.07) * vScale);
+                if (pick < (cursor += seaweedP)) {
+                    yield variant < 0.40
+                        ? MarineBenthic.Form.ALGAE_BRANCH
+                        : (variant < 0.75 ? MarineBenthic.Form.ALGAE_TUFT : MarineBenthic.Form.ALGAL_FILM);
+                }
+                double grassP = Math.min(0.14, (zone == MarineHabitat.Subzone.GLADE ? 0.10 : 0.04) * vScale);
+                if (pick < (cursor += grassP)) {
+                    yield MarineBenthic.Form.LOW_GRASS;
+                }
+                double pebblesP = zone == MarineHabitat.Subzone.GLADE ? 0.055 : 0.035;
+                if (pick < (cursor += pebblesP)) {
+                    yield MarineBenthic.Form.PEBBLES;
+                }
+                double boulderP = zone == MarineHabitat.Subzone.GLADE ? 0.012 : 0.008;
+                yield pick < cursor + boulderP ? MarineBenthic.Form.BOULDER : MarineBenthic.Form.NONE;
+            }
+            case SEAGRASS_MEADOW -> {
+                double grassP = Math.min(
+                    0.56,
+                    (zone == MarineHabitat.Subzone.MEADOW ? 0.24 + 0.30 * plant : 0.10 + 0.26 * plant) * vScale
+                );
+                if (pick < (cursor += grassP)) {
+                    double tallThreshold = zone == MarineHabitat.Subzone.MEADOW ? 0.45 : 0.70;
+                    yield variant > tallThreshold ? MarineBenthic.Form.TALL_GRASS : MarineBenthic.Form.LOW_GRASS;
+                }
+                double rockAlgaeP = r.substrate() == MarineHabitat.Substrate.ROCK ? Math.min(0.16, 0.12 * vScale) : 0.0;
+                if (pick < (cursor += rockAlgaeP)) {
+                    yield variant > 0.60 ? MarineBenthic.Form.ALGAL_FILM : MarineBenthic.Form.ALGAE_TUFT;
+                }
+                double shellsP = r.substrate() == MarineHabitat.Substrate.SAND ? 0.065 : 0.025;
+                if (pick < (cursor += shellsP)) {
+                    yield MarineBenthic.Form.SHELLS;
+                }
+                yield pick < cursor + 0.045 ? MarineBenthic.Form.PEBBLES : MarineBenthic.Form.NONE;
+            }
+            case ROCKY_OCEAN -> {
+                double algaeP = r.habitat().depth() <= 38 ? Math.min(0.28, (0.04 + 0.55 * plant) * vScale) : 0.0;
+                if (pick < (cursor += algaeP)) {
+                    yield variant > 0.70
+                        ? MarineBenthic.Form.ALGAE_BRANCH
+                        : (variant > 0.35 ? MarineBenthic.Form.ALGAL_FILM : MarineBenthic.Form.ALGAE_TUFT);
+                }
+                double pebblesP = 0.065;
+                if (pick < (cursor += pebblesP)) {
+                    yield MarineBenthic.Form.PEBBLES;
+                }
+                double boulderP = 0.028;
+                if (pick < (cursor += boulderP)) {
+                    yield MarineBenthic.Form.BOULDER;
+                }
+                double mineralP = 0.018;
+                if (pick < (cursor += mineralP)) {
+                    yield MarineBenthic.Form.MINERAL;
+                }
+                double spongeP = r.habitat().depth() <= 40 ? 0.025 : 0.0;
+                yield pick < cursor + spongeP ? MarineBenthic.Form.SPONGE : MarineBenthic.Form.NONE;
+            }
+            case SANDY_SHOALS -> {
+                // Lift MarineHabitat's <=0.08 plantCover cap so shallow shoals sprout seagrass, shells, and pebbles.
+                double grassBase = Math.max(plant * 2.5, 0.16 * (1.0 - 0.45 * exposure));
+                double grassP = Math.min(0.26, grassBase * vScale);
+                if (pick < (cursor += grassP)) {
+                    yield variant > 0.85 ? MarineBenthic.Form.TALL_GRASS : MarineBenthic.Form.LOW_GRASS;
+                }
+                double shellsP = r.substrate() == MarineHabitat.Substrate.SAND ? 0.105 : 0.035;
+                if (pick < (cursor += shellsP)) {
+                    yield MarineBenthic.Form.SHELLS;
+                }
+                yield pick < cursor + 0.055 ? MarineBenthic.Form.PEBBLES : MarineBenthic.Form.NONE;
+            }
+            case ABYSSAL_OCEAN -> {
+                boolean outcrop = zone == MarineHabitat.Subzone.OUTCROP;
+                double boulderP = outcrop ? 0.045 : 0.008;
+                if (pick < (cursor += boulderP)) {
+                    yield MarineBenthic.Form.BOULDER;
+                }
+                double mineralP = outcrop ? 0.055 : 0.022;
+                if (pick < (cursor += mineralP)) {
+                    yield MarineBenthic.Form.MINERAL;
+                }
+                double spongeP = outcrop ? 0.020 : 0.005;
+                if (pick < (cursor += spongeP)) {
+                    yield MarineBenthic.Form.SPONGE;
+                }
+                double anemoneP = outcrop ? 0.015 : 0.004;
+                if (pick < (cursor += anemoneP)) {
+                    yield MarineBenthic.Form.ANEMONE;
+                }
+                double pebblesP = outcrop ? 0.065 : 0.060;
+                yield pick < cursor + pebblesP ? MarineBenthic.Form.PEBBLES : MarineBenthic.Form.NONE;
+            }
+            case POLAR_OCEAN -> {
+                double algaeP = r.habitat().depth() <= 30
+                    ? Math.min(
+                        0.14,
+                        (zone == MarineHabitat.Subzone.ICE_MARGIN ? 0.045 + 0.65 * plant : 0.020 + 0.45 * plant) * vScale
+                    )
+                    : 0.0;
+                if (pick < (cursor += algaeP)) {
+                    yield MarineBenthic.Form.ALGAE_TUFT;
+                }
+                double pebblesP = 0.065;
+                if (pick < (cursor += pebblesP)) {
+                    yield MarineBenthic.Form.PEBBLES;
+                }
+                double boulderP = zone == MarineHabitat.Subzone.OUTCROP ? 0.018 : 0.012;
+                yield pick < cursor + boulderP ? MarineBenthic.Form.BOULDER : MarineBenthic.Form.NONE;
+            }
+            case VOLCANIC_OCEAN -> {
+                boolean ventField = zone == MarineHabitat.Subzone.VENT_FIELD;
+                double mineralP = ventField ? 0.140 : 0.030;
+                if (pick < (cursor += mineralP)) {
+                    yield MarineBenthic.Form.MINERAL;
+                }
+                double boulderP = ventField ? 0.055 : 0.035;
+                if (pick < (cursor += boulderP)) {
+                    yield MarineBenthic.Form.BOULDER;
+                }
+                double pebblesP = ventField ? 0.085 : 0.065;
+                yield pick < cursor + pebblesP ? MarineBenthic.Form.PEBBLES : MarineBenthic.Form.NONE;
+            }
+            case EXCLUDED -> MarineBenthic.Form.NONE;
+        };
     }
 
     static boolean place(
@@ -288,7 +377,7 @@ final class MarineBenthic {
 
         boolean volcanic = r.region() == MarineHabitat.Region.VOLCANIC_OCEAN;
         int vertical = form == MarineBenthic.Form.MINERAL && volcanic && r.subzone() == MarineHabitat.Subzone.VENT_FIELD
-            ? 2 + (int)(TerrainNoise.mix(bits) >>> 62)
+            ? 3 + (int)(TerrainNoise.mix(bits) >>> 62)
             : 1 + (int)(TerrainNoise.mix(bits) >>> 63);
         int high = Math.min(yCap, y + vertical - 1);
         Block floor = chunk.getBlockState(p.set(x, y - 1, z)).getBlock();

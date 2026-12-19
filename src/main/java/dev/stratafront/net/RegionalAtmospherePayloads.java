@@ -129,7 +129,7 @@ public final class RegionalAtmospherePayloads {
         if (!(level.getChunkSource().getGenerator() instanceof StrataGenerator generator)) {
             return;
         }
-        if (!generator.settings().regionalIdentityEnabled()) {
+        if (!generator.settings().regionalIdentityEnabled() || generator.settings().regionalBiomesEnabled()) {
             return;
         }
         ChunkPos pos = chunk.getPos();
@@ -165,7 +165,7 @@ public final class RegionalAtmospherePayloads {
      * @return a 16-byte array (values {@code 0..255} unsigned), or {@code null} if the entire chunk is non-steppe.
      */
     public static byte[] sampleSteppeGrid(TerrainEngine terrain, int chunkX, int chunkZ) {
-        if (terrain == null || !terrain.settings().regionalIdentityEnabled()) {
+        if (terrain == null || !terrain.settings().regionalIdentityEnabled() || terrain.settings().regionalBiomesEnabled()) {
             return null;
         }
         byte[] grid = null;

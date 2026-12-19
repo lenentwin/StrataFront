@@ -1,6 +1,7 @@
 package dev.stratafront.client;
 
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.RegionalBiomes;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.TerrainSettings.BiomeRule;
 import dev.stratafront.terrain.WoodlandBiomes;
@@ -607,6 +608,7 @@ enum AtlasPreset {
             at(DRY_STREAMS_SCALE, dryStreamsScale),
             at(WATER_WIND_TRACES, 1),
             at(REGIONAL_IDENTITY, 1),
+            at(REGIONAL_BIOMES, 1),
             at(RIVER_REWORK, 1),
             at(OCEAN_REWORK, 1)
         };
@@ -652,7 +654,7 @@ enum AtlasPreset {
         );
         for (BiomeKind biome : BiomeKind.values()) {
             // The Shield already has zero weight. Keep the pre-woodland preset's sparse rule map.
-            if (WoodlandBiomes.isWoodland(biome)) continue;
+            if (WoodlandBiomes.isWoodland(biome) || RegionalBiomes.isRegionalBiome(biome)) continue;
             settings = settings.withRule(biome, new BiomeRule(biome == BiomeKind.PLAINS ? 10 : 0, 1, 1, 0, 0));
         }
         return settings;

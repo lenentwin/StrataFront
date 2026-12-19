@@ -111,10 +111,11 @@ public final class RegionalGroundCover {
     private static RegionalGroundCover.Cover choose(long seed, int x, int z, BiomeKind b, double temp, double wet, double slope, RegionalHabitat.Region region, BlockState ground) {
         double bend = 12.0 * TerrainNoise.simplex(seed ^ 6122427406493334159L, x, z, 63.0);
         double corridor = Math.abs(TerrainNoise.simplex(seed ^ 8481326108244981229L, x + bend, z - bend, 39.0));
-        if (corridor < 0.065) {
+        if (corridor < 0.045) {
             return RegionalGroundCover.Cover.KEEP;
         }
 
+        boolean rock = isRock(ground);
         double patch = 0.68 * TerrainNoise.simplex(seed ^ 5967049098794998659L, x + bend, z, 19.0)
             + 0.32 * TerrainNoise.simplex(seed ^ -5387505128507355745L, x, z + bend, 7.0);
         double roll = at(seed ^ 5394009215578218591L, x, z);
@@ -124,7 +125,7 @@ public final class RegionalGroundCover {
             || b == BiomeKind.JUNGLE
             || b == BiomeKind.BAMBOO_JUNGLE
             || b == BiomeKind.SHIELD) {
-            RegionalGroundCover.Cover woodland = woodland(b, temp, wet, slope, corridor, patch, roll);
+            RegionalGroundCover.Cover woodland = woodland(b, temp, wet, slope, corridor, patch, roll, rock);
             if (woodland == RegionalGroundCover.Cover.TALL
                 && b == BiomeKind.BIRCH_FOREST
                 && TerrainNoise.simplex(seed ^ 2208086063522330L, x, z, 102.0) < -0.25) {
@@ -136,99 +137,403 @@ public final class RegionalGroundCover {
             }
         }
         return switch (region) {
-            case TUNDRA -> slope > 0.24 || patch < -0.22
-                ? (roll < 0.082 ? RegionalGroundCover.Cover.STONE_LICHEN : RegionalGroundCover.Cover.KEEP)
+            case TUNDRA -> rock
+                ? (((slope > 0.24 || patch < -0.18) && roll < 0.26) || roll < 0.18 ? RegionalGroundCover.Cover.STONE_LICHEN : RegionalGroundCover.Cover.KEEP)
                 : (
-                    wet > 0.0 && patch > 0.2 && roll < 0.23
-                        ? RegionalGroundCover.Cover.PALE_MOSS
-                        : (patch > 0.055 && roll < 0.11 ? RegionalGroundCover.Cover.TUNDRA_SHRUB : RegionalGroundCover.Cover.KEEP)
-                );
-            case SUBARCTIC_WOODLAND -> patch > 0.21 && roll < 0.24
-                ? RegionalGroundCover.Cover.TUNDRA_SHRUB
-                : (
-                    patch < -0.27 && wet > 0.07 && roll < 0.21
-                        ? RegionalGroundCover.Cover.PALE_MOSS
-                        : (patch > -0.14 && slope < 0.27 && roll < 0.074 ? RegionalGroundCover.Cover.JUNIPER : RegionalGroundCover.Cover.KEEP)
-                );
-            case FROSTLANDS -> patch < 0.06 && roll < 0.075
-                ? RegionalGroundCover.Cover.STONE_LICHEN
-                : (patch > 0.19 && roll < 0.08 && slope < 0.31 ? RegionalGroundCover.Cover.ALPINE_TUFT : RegionalGroundCover.Cover.KEEP);
-            case GLACIAL_VALLEYS -> patch > 0.18 && roll < 0.12 && slope < 0.31
-                ? RegionalGroundCover.Cover.ALPINE_TUFT
-                : (patch < -0.045 && roll < 0.083 ? RegionalGroundCover.Cover.STONE_LICHEN : RegionalGroundCover.Cover.KEEP);
-            case THORNLANDS -> patch > -0.06 && roll < 0.34
-                ? RegionalGroundCover.Cover.THORN_SCRUB
-                : (
-                    patch < -0.18 && roll < 0.12
-                        ? RegionalGroundCover.Cover.WORMWOOD
-                        : (patch > -0.25 && roll < 0.22 ? RegionalGroundCover.Cover.DRY : RegionalGroundCover.Cover.KEEP)
-                );
-            case HAMADA -> patch < -0.1 && roll < 0.048
-                ? RegionalGroundCover.Cover.STONE_LICHEN
-                : (patch > 0.25 && roll < 0.055 ? RegionalGroundCover.Cover.THORN_SCRUB : RegionalGroundCover.Cover.KEEP);
-            case SAND_SEA -> patch > 0.39 && roll < 0.024 && slope < 0.2 ? RegionalGroundCover.Cover.DRY : RegionalGroundCover.Cover.KEEP;
-            case MEDITERRANEAN_SCRUBLAND -> patch > 0.04 && roll < 0.31
-                ? RegionalGroundCover.Cover.JUNIPER
-                : (
-                    patch > -0.14 && roll < 0.118
-                        ? RegionalGroundCover.Cover.DRY
-                        : (patch < -0.23 && roll < 0.104 ? RegionalGroundCover.Cover.WORMWOOD : RegionalGroundCover.Cover.KEEP)
-                );
-            case TALLGRASS_SAVANNA -> patch < -0.24 && roll < 0.14
-                ? RegionalGroundCover.Cover.THORN_SCRUB
-                : (
-                    patch > 0.05 && roll < 0.34 && slope < 0.32
-                        ? RegionalGroundCover.Cover.FEATHER_GRASS
+                    slope > 0.28 || patch < -0.22
+                        ? (roll < 0.18 ? RegionalGroundCover.Cover.ALPINE_TUFT : (roll < 0.28 ? RegionalGroundCover.Cover.TUNDRA_SHRUB : RegionalGroundCover.Cover.KEEP))
                         : (
-                            patch > -0.10 && roll < 0.32 && slope < 0.32
-                                ? RegionalGroundCover.Cover.TALL
-                                : (patch > -0.22 && roll < 0.44 && slope < 0.32 ? RegionalGroundCover.Cover.TALL_DRY : RegionalGroundCover.Cover.KEEP)
+                            wet > -0.05 && patch > 0.08 && roll < 0.34
+                                ? RegionalGroundCover.Cover.PALE_MOSS
+                                : (
+                                    patch > -0.10 && roll < 0.30
+                                        ? RegionalGroundCover.Cover.TUNDRA_SHRUB
+                                        : (roll < 0.14 ? RegionalGroundCover.Cover.ALPINE_TUFT : RegionalGroundCover.Cover.KEEP)
+                                )
                         )
                 );
-            case STEPPE -> patch > 0.03 && roll < 0.26 && slope < 0.31
-                ? RegionalGroundCover.Cover.FEATHER_GRASS
+            case SUBARCTIC_WOODLAND -> patch > 0.10 && roll < 0.38
+                ? RegionalGroundCover.Cover.TUNDRA_SHRUB
                 : (
-                    patch < -0.18 && roll < 0.18
-                        ? RegionalGroundCover.Cover.WORMWOOD
-                        : (patch > -0.25 && roll < 0.24 ? RegionalGroundCover.Cover.DRY : RegionalGroundCover.Cover.KEEP)
-                );
-            case PRAIRIE -> patch > -0.05 && roll < 0.44 && slope < 0.32
-                ? RegionalGroundCover.Cover.TALL
-                : (
-                    patch < -0.14 && roll < 0.22 && slope < 0.28
-                        ? (corridor > 0.37 ? RegionalGroundCover.Cover.DAISY : RegionalGroundCover.Cover.DANDELION)
-                        : (patch > -0.30 && roll < 0.24 ? RegionalGroundCover.Cover.SHORT : RegionalGroundCover.Cover.KEEP)
-                );
-            case HEATHLANDS -> patch > 0.085 && roll < 0.35
-                ? RegionalGroundCover.Cover.HEATHER
-                : (
-                    patch > -0.15 && roll < 0.11
-                        ? RegionalGroundCover.Cover.ALLIUM
-                        : (patch < -0.27 && roll < 0.2 ? RegionalGroundCover.Cover.STONE_LICHEN : RegionalGroundCover.Cover.KEEP)
-                );
-            case FOREST_STEPPE -> patch > 0.12 && roll < 0.23
-                ? RegionalGroundCover.Cover.WOODLAND_SHOOTS
-                : (
-                    patch < -0.21 && roll < 0.18
-                        ? RegionalGroundCover.Cover.FEATHER_GRASS
-                        : (patch > -0.07 && roll < 0.1 ? RegionalGroundCover.Cover.SHORT : RegionalGroundCover.Cover.KEEP)
-                );
-            case FLOODPLAIN_MEADOWS -> patch > 0.035 && roll < 0.33
-                ? RegionalGroundCover.Cover.SEDGE
-                : (
-                    patch < -0.18 && roll < 0.19
-                        ? RegionalGroundCover.Cover.DAISY
-                        : (patch > -0.16 && roll < 0.15 && slope < 0.25 ? RegionalGroundCover.Cover.TALL : RegionalGroundCover.Cover.KEEP)
-                );
-            case LIMESTONE_GRASSLANDS -> ground != null && (RegionalSurface.isStone(ground) || ground.is(Blocks.CALCITE) || ground.is(Blocks.GRAVEL))
-                ? (patch > 0.08 && roll < 0.26 ? RegionalGroundCover.Cover.STONE_LICHEN : RegionalGroundCover.Cover.KEEP)
-                : (
-                    patch > 0.14 && roll < 0.21
-                        ? RegionalGroundCover.Cover.SHORT
+                    patch < -0.18 && wet > 0.0 && roll < 0.32
+                        ? RegionalGroundCover.Cover.PALE_MOSS
                         : (
-                            patch < -0.12 && roll < 0.22
-                                ? (corridor > 0.36 ? RegionalGroundCover.Cover.DANDELION : RegionalGroundCover.Cover.DAISY)
-                                : (patch > 0.22 && roll < 0.3 ? RegionalGroundCover.Cover.STONE_LICHEN : RegionalGroundCover.Cover.KEEP)
+                            patch > -0.20 && slope < 0.32 && roll < 0.20
+                                ? RegionalGroundCover.Cover.JUNIPER
+                                : (roll < 0.12 ? RegionalGroundCover.Cover.ALPINE_TUFT : RegionalGroundCover.Cover.KEEP)
+                        )
+                );
+            case FROSTLANDS -> rock
+                ? (patch < 0.16 && roll < 0.22 ? RegionalGroundCover.Cover.STONE_LICHEN : RegionalGroundCover.Cover.KEEP)
+                : (
+                    patch > 0.06 && roll < 0.24 && slope < 0.34
+                        ? RegionalGroundCover.Cover.ALPINE_TUFT
+                        : (patch > -0.16 && roll < 0.14 && slope < 0.30 ? RegionalGroundCover.Cover.TUNDRA_SHRUB : RegionalGroundCover.Cover.KEEP)
+                );
+            case GLACIAL_VALLEYS -> rock
+                ? (patch < 0.05 && roll < 0.24 ? RegionalGroundCover.Cover.STONE_LICHEN : RegionalGroundCover.Cover.KEEP)
+                : (
+                    patch > 0.05 && roll < 0.28 && slope < 0.34
+                        ? RegionalGroundCover.Cover.ALPINE_TUFT
+                        : (
+                            patch < -0.18 && wet > 0.0 && roll < 0.22
+                                ? RegionalGroundCover.Cover.PALE_MOSS
+                                : (roll < 0.12 && slope < 0.30 ? RegionalGroundCover.Cover.TUNDRA_SHRUB : RegionalGroundCover.Cover.KEEP)
+                        )
+                );
+            case THORNLANDS -> patch > -0.10 && roll < 0.38
+                ? RegionalGroundCover.Cover.THORN_SCRUB
+                : (
+                    patch < -0.16 && roll < 0.20
+                        ? RegionalGroundCover.Cover.WORMWOOD
+                        : (patch > -0.28 && roll < 0.28 ? RegionalGroundCover.Cover.DRY : RegionalGroundCover.Cover.KEEP)
+                );
+            case HAMADA -> rock
+                ? (
+                    patch < 0.0 && roll < 0.12
+                        ? RegionalGroundCover.Cover.STONE_LICHEN
+                        : (patch > 0.18 && roll < 0.10 ? RegionalGroundCover.Cover.THORN_SCRUB : RegionalGroundCover.Cover.KEEP)
+                )
+                : (
+                    patch > 0.18 && roll < 0.12
+                        ? RegionalGroundCover.Cover.THORN_SCRUB
+                        : (patch < -0.16 && roll < 0.08 ? RegionalGroundCover.Cover.DRY : RegionalGroundCover.Cover.KEEP)
+                );
+            case SAND_SEA -> patch > 0.30 && roll < 0.05 && slope < 0.24 ? RegionalGroundCover.Cover.DRY : RegionalGroundCover.Cover.KEEP;
+            case MEDITERRANEAN_SCRUBLAND -> patch > 0.12
+                ? (
+                    roll < 0.31
+                        ? RegionalGroundCover.Cover.JUNIPER
+                        : (
+                            roll < 0.60
+                                ? RegionalGroundCover.Cover.SHORT
+                                : (
+                                    roll < 0.67 && corridor > 0.42
+                                        ? RegionalGroundCover.Cover.DAISY
+                                        : (roll < 0.71 ? RegionalGroundCover.Cover.WORMWOOD : RegionalGroundCover.Cover.KEEP)
+                                )
+                        )
+                )
+                : (
+                    patch > -0.18
+                        ? (
+                            roll < 0.38
+                                ? RegionalGroundCover.Cover.SHORT
+                                : (
+                                    roll < 0.50
+                                        ? RegionalGroundCover.Cover.JUNIPER
+                                        : (
+                                            roll < 0.56
+                                                ? RegionalGroundCover.Cover.WORMWOOD
+                                                : (roll < 0.61 && corridor > 0.38 ? RegionalGroundCover.Cover.DANDELION : RegionalGroundCover.Cover.KEEP)
+                                        )
+                                )
+                        )
+                        : (
+                            roll < 0.25
+                                ? RegionalGroundCover.Cover.WORMWOOD
+                                : (
+                                    roll < 0.40
+                                        ? RegionalGroundCover.Cover.SHORT
+                                        : (roll < 0.45 && corridor > 0.46 ? RegionalGroundCover.Cover.DAISY : RegionalGroundCover.Cover.KEEP)
+                                )
+                        )
+                );
+            case TALLGRASS_SAVANNA -> slope < 0.36
+                ? (
+                    patch < -0.28 && roll < 0.20
+                        ? RegionalGroundCover.Cover.THORN_SCRUB
+                        : (
+                            patch > 0.10
+                                ? (
+                                    roll < 0.36
+                                        ? RegionalGroundCover.Cover.TALL
+                                        : (
+                                            roll < 0.64
+                                                ? RegionalGroundCover.Cover.FEATHER_GRASS
+                                                : (roll < 0.84 ? RegionalGroundCover.Cover.SHORT : RegionalGroundCover.Cover.KEEP)
+                                        )
+                                )
+                                : (
+                                    patch > -0.20
+                                        ? (
+                                            roll < 0.32
+                                                ? RegionalGroundCover.Cover.TALL
+                                                : (
+                                                    roll < 0.60
+                                                        ? RegionalGroundCover.Cover.SHORT
+                                                        : (roll < 0.72 ? RegionalGroundCover.Cover.FEATHER_GRASS : RegionalGroundCover.Cover.KEEP)
+                                                )
+                                        )
+                                        : (
+                                            roll < 0.38
+                                                ? RegionalGroundCover.Cover.SHORT
+                                                : (roll < 0.50 ? RegionalGroundCover.Cover.TALL : RegionalGroundCover.Cover.KEEP)
+                                        )
+                                )
+                        )
+                )
+                : (
+                    patch > 0.0 && roll < 0.32
+                        ? RegionalGroundCover.Cover.SHORT
+                        : (patch < -0.22 && roll < 0.16 ? RegionalGroundCover.Cover.THORN_SCRUB : RegionalGroundCover.Cover.KEEP)
+                );
+            case STEPPE -> slope < 0.36
+                ? (
+                    patch > 0.14
+                        ? (
+                            roll < 0.26
+                                ? RegionalGroundCover.Cover.FEATHER_GRASS
+                                : (
+                                    roll < 0.58
+                                        ? RegionalGroundCover.Cover.TALL
+                                        : (roll < 0.80 ? RegionalGroundCover.Cover.SHORT : RegionalGroundCover.Cover.KEEP)
+                                )
+                        )
+                        : (
+                            patch > -0.18
+                                ? (
+                                    roll < 0.40
+                                        ? RegionalGroundCover.Cover.SHORT
+                                        : (
+                                            roll < 0.54
+                                                ? RegionalGroundCover.Cover.TALL
+                                                : (
+                                                    roll < 0.62
+                                                        ? RegionalGroundCover.Cover.FEATHER_GRASS
+                                                        : (
+                                                            roll < 0.65 && corridor > 0.46
+                                                                ? RegionalGroundCover.Cover.DANDELION
+                                                                : (roll < 0.68 ? RegionalGroundCover.Cover.WORMWOOD : RegionalGroundCover.Cover.KEEP)
+                                                        )
+                                                )
+                                        )
+                                )
+                                : (
+                                    roll < 0.25
+                                        ? RegionalGroundCover.Cover.WORMWOOD
+                                        : (
+                                            roll < 0.42
+                                                ? RegionalGroundCover.Cover.SHORT
+                                                : (roll < 0.45 && corridor > 0.48 ? RegionalGroundCover.Cover.DANDELION : RegionalGroundCover.Cover.KEEP)
+                                        )
+                                )
+                        )
+                )
+                : (
+                    patch < -0.15 && roll < 0.20
+                        ? RegionalGroundCover.Cover.WORMWOOD
+                        : (
+                            roll < 0.30
+                                ? RegionalGroundCover.Cover.SHORT
+                                : (patch > 0.15 && roll < 0.44 ? RegionalGroundCover.Cover.FEATHER_GRASS : RegionalGroundCover.Cover.KEEP)
+                        )
+                );
+            case PRAIRIE -> slope < 0.36
+                ? (
+                    patch > 0.08
+                        ? (
+                            roll < 0.54
+                                ? RegionalGroundCover.Cover.TALL
+                                : (
+                                    roll < 0.78
+                                        ? RegionalGroundCover.Cover.SHORT
+                                        : (
+                                            roll < 0.87
+                                                ? (
+                                                    corridor > 0.48
+                                                        ? RegionalGroundCover.Cover.CORNFLOWER
+                                                        : (corridor > 0.32 ? RegionalGroundCover.Cover.POPPY : RegionalGroundCover.Cover.DAISY)
+                                                )
+                                                : RegionalGroundCover.Cover.KEEP
+                                        )
+                                )
+                        )
+                        : (
+                            patch > -0.18
+                                ? (
+                                    roll < 0.34
+                                        ? RegionalGroundCover.Cover.TALL
+                                        : (
+                                            roll < 0.64
+                                                ? RegionalGroundCover.Cover.SHORT
+                                                : (
+                                                    roll < 0.76
+                                                        ? (
+                                                            corridor > 0.46
+                                                                ? RegionalGroundCover.Cover.ALLIUM
+                                                                : (corridor > 0.28 ? RegionalGroundCover.Cover.DANDELION : RegionalGroundCover.Cover.CORNFLOWER)
+                                                        )
+                                                        : RegionalGroundCover.Cover.KEEP
+                                                )
+                                        )
+                                )
+                                : (
+                                    roll < 0.36
+                                        ? RegionalGroundCover.Cover.SHORT
+                                        : (
+                                            roll < 0.56
+                                                ? (
+                                                    corridor > 0.42
+                                                        ? RegionalGroundCover.Cover.DAISY
+                                                        : (corridor > 0.24 ? RegionalGroundCover.Cover.POPPY : RegionalGroundCover.Cover.DANDELION)
+                                                )
+                                                : RegionalGroundCover.Cover.KEEP
+                                        )
+                                )
+                        )
+                )
+                : (
+                    roll < 0.40
+                        ? RegionalGroundCover.Cover.SHORT
+                        : (patch < -0.15 && roll < 0.52 ? RegionalGroundCover.Cover.DANDELION : RegionalGroundCover.Cover.KEEP)
+                );
+            case HEATHLANDS -> rock
+                ? (patch < 0.15 && roll < 0.34 ? RegionalGroundCover.Cover.STONE_LICHEN : RegionalGroundCover.Cover.KEEP)
+                : (
+                    patch > 0.08
+                        ? (
+                            roll < 0.46
+                                ? RegionalGroundCover.Cover.HEATHER
+                                : (
+                                    roll < 0.62
+                                        ? RegionalGroundCover.Cover.SHORT
+                                        : (roll < 0.72 ? RegionalGroundCover.Cover.FERN : RegionalGroundCover.Cover.KEEP)
+                                )
+                        )
+                        : (
+                            patch > -0.18
+                                ? (
+                                    roll < 0.24
+                                        ? RegionalGroundCover.Cover.HEATHER
+                                        : (
+                                            roll < 0.42
+                                                ? RegionalGroundCover.Cover.SHORT
+                                                : (
+                                                    roll < 0.54
+                                                        ? RegionalGroundCover.Cover.ALLIUM
+                                                        : (roll < 0.62 ? RegionalGroundCover.Cover.FERN : RegionalGroundCover.Cover.KEEP)
+                                                )
+                                        )
+                                )
+                                : (
+                                    roll < 0.22
+                                        ? RegionalGroundCover.Cover.ALLIUM
+                                        : (
+                                            roll < 0.36
+                                                ? RegionalGroundCover.Cover.FERN
+                                                : (roll < 0.46 ? RegionalGroundCover.Cover.HEATHER : RegionalGroundCover.Cover.KEEP)
+                                        )
+                                )
+                        )
+                );
+            case FOREST_STEPPE -> patch > 0.14
+                ? (
+                    roll < 0.32
+                        ? RegionalGroundCover.Cover.WOODLAND_SHOOTS
+                        : (
+                            roll < 0.54
+                                ? RegionalGroundCover.Cover.SHORT
+                                : (
+                                    roll < 0.68 && slope < 0.34
+                                        ? RegionalGroundCover.Cover.TALL
+                                        : (roll < 0.76 ? RegionalGroundCover.Cover.FERN : RegionalGroundCover.Cover.KEEP)
+                                )
+                        )
+                )
+                : (
+                    patch > -0.16
+                        ? (
+                            roll < 0.32
+                                ? RegionalGroundCover.Cover.SHORT
+                                : (
+                                    roll < 0.48
+                                        ? RegionalGroundCover.Cover.WOODLAND_SHOOTS
+                                        : (
+                                            roll < 0.56
+                                                ? RegionalGroundCover.Cover.FERN
+                                                : (roll < 0.64 && slope < 0.34 ? RegionalGroundCover.Cover.FEATHER_GRASS : RegionalGroundCover.Cover.KEEP)
+                                        )
+                                )
+                        )
+                        : (
+                            roll < 0.30
+                                ? RegionalGroundCover.Cover.FEATHER_GRASS
+                                : (roll < 0.44 ? RegionalGroundCover.Cover.SHORT : RegionalGroundCover.Cover.KEEP)
+                        )
+                );
+            case FLOODPLAIN_MEADOWS -> patch > 0.08
+                ? (
+                    roll < 0.38
+                        ? RegionalGroundCover.Cover.SEDGE
+                        : (
+                            roll < 0.62 && slope < 0.34
+                                ? RegionalGroundCover.Cover.TALL
+                                : (roll < 0.78 ? RegionalGroundCover.Cover.SHORT : RegionalGroundCover.Cover.KEEP)
+                        )
+                )
+                : (
+                    patch > -0.18
+                        ? (
+                            roll < 0.30
+                                ? RegionalGroundCover.Cover.SHORT
+                                : (
+                                    roll < 0.48
+                                        ? RegionalGroundCover.Cover.SEDGE
+                                        : (
+                                            roll < 0.58 && slope < 0.32
+                                                ? RegionalGroundCover.Cover.TALL
+                                                : (
+                                                    roll < 0.67
+                                                        ? (corridor > 0.34 ? RegionalGroundCover.Cover.CORNFLOWER : RegionalGroundCover.Cover.DAISY)
+                                                        : RegionalGroundCover.Cover.KEEP
+                                                )
+                                        )
+                                )
+                        )
+                        : (
+                            roll < 0.28
+                                ? RegionalGroundCover.Cover.DAISY
+                                : (
+                                    roll < 0.44
+                                        ? RegionalGroundCover.Cover.CORNFLOWER
+                                        : (roll < 0.54 ? RegionalGroundCover.Cover.SHORT : RegionalGroundCover.Cover.KEEP)
+                                )
+                        )
+                );
+            case LIMESTONE_GRASSLANDS -> rock
+                ? (patch > -0.05 && roll < 0.36 ? RegionalGroundCover.Cover.STONE_LICHEN : RegionalGroundCover.Cover.KEEP)
+                : (
+                    patch > 0.10
+                        ? (
+                            roll < 0.48
+                                ? RegionalGroundCover.Cover.SHORT
+                                : (
+                                    roll < 0.60
+                                        ? RegionalGroundCover.Cover.DAISY
+                                        : (roll < 0.68 ? RegionalGroundCover.Cover.CORNFLOWER : RegionalGroundCover.Cover.KEEP)
+                                )
+                        )
+                        : (
+                            patch > -0.18
+                                ? (
+                                    roll < 0.34
+                                        ? RegionalGroundCover.Cover.SHORT
+                                        : (
+                                            roll < 0.48
+                                                ? (corridor > 0.38 ? RegionalGroundCover.Cover.DANDELION : RegionalGroundCover.Cover.DAISY)
+                                                : (roll < 0.58 ? RegionalGroundCover.Cover.CORNFLOWER : RegionalGroundCover.Cover.KEEP)
+                                        )
+                                )
+                                : (
+                                    roll < 0.26
+                                        ? RegionalGroundCover.Cover.DANDELION
+                                        : (
+                                            roll < 0.40
+                                                ? RegionalGroundCover.Cover.DAISY
+                                                : (roll < 0.48 ? RegionalGroundCover.Cover.SHORT : RegionalGroundCover.Cover.KEEP)
+                                        )
+                                )
                         )
                 );
             case OTHER -> b == BiomeKind.MEADOW && temp > -0.37 && patch > 0.23 && roll < 0.15
@@ -241,7 +546,7 @@ public final class RegionalGroundCover {
         };
     }
 
-    private static RegionalGroundCover.Cover woodland(BiomeKind b, double t, double wet, double slope, double corridor, double patch, double roll) {
+    private static RegionalGroundCover.Cover woodland(BiomeKind b, double t, double wet, double slope, double corridor, double patch, double roll, boolean rock) {
         return switch (b) {
             case BIRCH_FOREST -> patch > 0.2 && corridor > 0.14 && slope < 0.31 && roll < 0.37
                 ? RegionalGroundCover.Cover.TALL
@@ -253,7 +558,7 @@ public final class RegionalGroundCover {
             case TAIGA, OLD_GROWTH_PINE_TAIGA -> t > -0.54 && wet > -0.1 && patch > 0.16 && roll < 0.3
                 ? (wet > 0.23 && patch > 0.29 && roll > 0.16 ? RegionalGroundCover.Cover.LARGE_FERN : RegionalGroundCover.Cover.FERN)
                 : (wet > 0.12 && patch < -0.19 && roll < 0.15 ? RegionalGroundCover.Cover.MOSS : RegionalGroundCover.Cover.KEEP);
-            case SHIELD -> patch < -0.17 && roll < 0.19
+            case SHIELD -> rock && patch < -0.17 && roll < 0.19
                 ? RegionalGroundCover.Cover.STONE_LICHEN
                 : (wet > 0.07 && patch > 0.12 && roll < 0.23 ? RegionalGroundCover.Cover.FERN : RegionalGroundCover.Cover.KEEP);
             case JUNGLE, BAMBOO_JUNGLE -> wet > 0.29 && patch > 0.2 && roll < 0.24
@@ -263,15 +568,23 @@ public final class RegionalGroundCover {
         };
     }
 
+    private static boolean isRock(BlockState ground) {
+        return ground != null && (RegionalSurface.isStone(ground) || ground.is(Blocks.MOSSY_COBBLESTONE));
+    }
+
     static boolean support(RegionalGroundCover.Cover c, BlockState ground) {
         if (c.kind != null) {
-            return RegionalPlants.substrate(c.kind, ground) && !ground.is(Blocks.SNOW_BLOCK);
+            boolean snowAllowed = c == RegionalGroundCover.Cover.JUNIPER
+                || c == RegionalGroundCover.Cover.TUNDRA_SHRUB
+                || c == RegionalGroundCover.Cover.ALPINE_TUFT;
+            return RegionalPlants.substrate(c.kind, ground) && (snowAllowed || !ground.is(Blocks.SNOW_BLOCK));
         }
 
         boolean earth = RegionalSurface.isEarth(ground);
 
         return switch (c) {
-            case SHORT, TALL, FERN, LARGE_FERN, DAISY, DANDELION, ALLIUM -> earth || ground.is(Blocks.MOSS_BLOCK) || ground.is(Blocks.PALE_MOSS_BLOCK);
+            case SHORT, TALL, FERN, LARGE_FERN, DAISY, DANDELION, ALLIUM, CORNFLOWER, POPPY ->
+                earth || ground.is(Blocks.MOSS_BLOCK) || ground.is(Blocks.PALE_MOSS_BLOCK);
             case DRY, TALL_DRY -> earth || RegionalSurface.isSand(ground) || ground.is(Blocks.TERRACOTTA);
             case MOSS, PALE_MOSS -> earth || RegionalSurface.isStone(ground) || ground.is(Blocks.MOSS_BLOCK) || ground.is(Blocks.PALE_MOSS_BLOCK);
             default -> false;
@@ -303,6 +616,8 @@ public final class RegionalGroundCover {
             case DAISY -> Blocks.OXEYE_DAISY.defaultBlockState();
             case DANDELION -> Blocks.DANDELION.defaultBlockState();
             case ALLIUM -> Blocks.ALLIUM.defaultBlockState();
+            case CORNFLOWER -> Blocks.CORNFLOWER.defaultBlockState();
+            case POPPY -> Blocks.POPPY.defaultBlockState();
             default -> throw new IllegalArgumentException("Unmapped cover: " + cover);
         };
     }
@@ -334,6 +649,8 @@ public final class RegionalGroundCover {
         DAISY,
         DANDELION,
         ALLIUM,
+        CORNFLOWER,
+        POPPY,
         FEATHER_GRASS(RegionalPlants.Kind.FEATHER_GRASS),
         THORN_SCRUB(RegionalPlants.Kind.THORN_SCRUB),
         HEATHER(RegionalPlants.Kind.HEATHER),

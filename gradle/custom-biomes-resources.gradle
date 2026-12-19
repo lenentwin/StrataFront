@@ -110,9 +110,131 @@ tasks.register('generateCustomBiomeResources') {
                 water: '#2b5860',
                 grass: '#6e6a52',
                 foliage: '#5d6346'
+            ],
+            [
+                id: 'steppe',
+                base: 'plains',
+                temperature: 0.90,
+                downfall: 0.25,
+                has_precipitation: true,
+                sky: '#9ec4f0',
+                fog: '#d9d3b8',
+                water: '#3e84a3',
+                water_fog: '#1d4d5e',
+                grass: '#b8ae5f',
+                foliage: '#9f9952',
+                dry_foliage: '#b29c57'
+            ],
+            [
+                id: 'prairie',
+                base: 'plains',
+                temperature: 0.78,
+                downfall: 0.55,
+                has_precipitation: true,
+                sky: '#85baff',
+                fog: '#c9e2f5',
+                water: '#3a84bd',
+                water_fog: '#184b6e',
+                grass: '#86b54f',
+                foliage: '#6ea140'
+            ],
+            [
+                id: 'mediterranean_scrubland',
+                base: 'savanna',
+                temperature: 1.15,
+                downfall: 0.35,
+                has_precipitation: true,
+                sky: '#7ab2f7',
+                fog: '#d6dfd1',
+                water: '#2b86ad',
+                water_fog: '#144d63',
+                grass: '#95a14d',
+                foliage: '#788842',
+                dry_foliage: '#a69a5c'
+            ],
+            [
+                id: 'tallgrass_savanna',
+                base: 'savanna',
+                temperature: 1.55,
+                downfall: 0.20,
+                has_precipitation: false,
+                sky: '#9bc0e8',
+                fog: '#ddd3b1',
+                water: '#3d8299',
+                water_fog: '#214d59',
+                grass: '#bfb158',
+                foliage: '#9e9745',
+                dry_foliage: '#b89f54'
+            ],
+            [
+                id: 'tundra',
+                base: 'snowy_plains',
+                temperature: -0.25,
+                downfall: 0.40,
+                has_precipitation: true,
+                sky: '#9cb2c9',
+                fog: '#c3d0d9',
+                water: '#335d82',
+                water_fog: '#162f42',
+                grass: '#70876b',
+                foliage: '#5d7359',
+                dry_foliage: '#7c765d'
+            ],
+            [
+                id: 'coral_atoll',
+                base: 'warm_ocean',
+                temperature: 1.10,
+                downfall: 0.65,
+                has_precipitation: true,
+                sky: '#7cc5ff',
+                fog: '#bceaf2',
+                water: '#28c4cf',
+                water_fog: '#2998a3',
+                grass: '#6ac460',
+                foliage: '#50ad49'
+            ],
+            [
+                id: 'barrier_reef',
+                base: 'lukewarm_ocean',
+                temperature: 0.90,
+                downfall: 0.65,
+                has_precipitation: true,
+                sky: '#82beff',
+                fog: '#bfe4f0',
+                water: '#2cb3c2',
+                water_fog: '#217e8a',
+                grass: '#6aba62',
+                foliage: '#52a34b'
+            ],
+            [
+                id: 'abyssal_ocean',
+                base: 'deep_cold_ocean',
+                temperature: 0.20,
+                downfall: 0.50,
+                has_precipitation: true,
+                sky: '#6f8ea8',
+                fog: '#8b9eab',
+                water: '#162d47',
+                water_fog: '#091524',
+                grass: '#4c695b',
+                foliage: '#3d574b'
+            ],
+            [
+                id: 'volcanic_ocean',
+                base: 'deep_lukewarm_ocean',
+                temperature: 0.95,
+                downfall: 0.40,
+                has_precipitation: true,
+                sky: '#8c8682',
+                fog: '#a39992',
+                water: '#244d59',
+                water_fog: '#152b33',
+                grass: '#69664d',
+                foliage: '#565941'
             ]
         ]
 
+        def stripDryGrassIds = ['steppe', 'mediterranean_scrubland', 'tallgrass_savanna'] as Set
         def zip = new ZipFile(clientJar)
         try {
             biomeDefs.each { spec ->
@@ -127,13 +249,28 @@ tasks.register('generateCustomBiomeResources') {
 
                 def attrs = (json.attributes instanceof Map) ? new LinkedHashMap(json.attributes as Map) : new LinkedHashMap()
                 attrs['minecraft:visual/sky_color'] = spec.sky
+                if (spec.fog != null) {
+                    attrs['minecraft:visual/fog_color'] = spec.fog
+                }
+                if (spec.water_fog != null) {
+                    attrs['minecraft:visual/water_fog_color'] = spec.water_fog
+                }
                 json.attributes = attrs
 
                 def effects = (json.effects instanceof Map) ? new LinkedHashMap(json.effects as Map) : new LinkedHashMap()
                 effects.water_color = spec.water
                 effects.grass_color = spec.grass
                 effects.foliage_color = spec.foliage
+                if (spec.dry_foliage != null) {
+                    effects.dry_foliage_color = spec.dry_foliage
+                }
                 json.effects = effects
+
+                if (stripDryGrassIds.contains(spec.id) && json.features instanceof List) {
+                    json.features = (json.features as List).collect { step ->
+                        (step instanceof List) ? step.findAll { !it.toString().startsWith('minecraft:patch_dry_grass_') } : step
+                    }
+                }
 
                 write("data/${ns}/worldgen/biome/${spec.id}.json", json)
             }
@@ -145,27 +282,48 @@ tasks.register('generateCustomBiomeResources') {
         // 26.3 lists its caves explicitly for mineshafts and trial chambers. Strongholds
         // also accept #minecraft:is_overworld. Keep villages and surface categories separate.
         def surface = biomeDefs.collect { "${ns}:${it.id}" }
+        def originalLand = [
+            'white_cliffs', 'sea_cliffs', 'shield', 'desert_oasis',
+            'bryce_hoodoos', 'yosemite_valley', 'tsingy_spires', 'volcanic_caldera'
+        ].collect { "${ns}:${it}" }
+        def newLand = [
+            'steppe', 'prairie', 'mediterranean_scrubland', 'tallgrass_savanna', 'tundra'
+        ].collect { "${ns}:${it}" }
+        def newOcean = [
+            'coral_atoll', 'barrier_reef', 'abyssal_ocean', 'volcanic_ocean'
+        ].collect { "${ns}:${it}" }
+        def landSurface = originalLand + newLand
         def caves = ["${ns}:wet_caves", "${ns}:dry_caves"]
         def tags = [
             'is_overworld': surface + caves,
             'is_forest': ["${ns}:white_cliffs", "${ns}:shield", "${ns}:yosemite_valley"],
             'is_taiga': ["${ns}:shield"],
             'is_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:white_cliffs", "${ns}:volcanic_caldera"],
-            'is_hill': ["${ns}:shield", "${ns}:white_cliffs"],
+            'is_hill': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:mediterranean_scrubland"],
             'is_badlands': ["${ns}:bryce_hoodoos"],
             'is_jungle': ["${ns}:tsingy_spires", "${ns}:desert_oasis"],
+            'is_savanna': ["${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"],
+            'is_ocean': newOcean,
+            'is_deep_ocean': ["${ns}:abyssal_ocean", "${ns}:volcanic_ocean"],
             'has_structure/mineshaft': surface + caves,
             'has_structure/trial_chambers': caves,
             'stronghold_biased_to': caves,
             'has_structure/mineshaft_mesa': ["${ns}:bryce_hoodoos"],
-            'has_structure/stronghold': surface,
-            'has_structure/ruined_portal_standard': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:yosemite_valley", "${ns}:sea_cliffs"],
+            'has_structure/stronghold': landSurface,
+            'has_structure/ruined_portal_standard': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:yosemite_valley", "${ns}:sea_cliffs"] + newLand,
             'has_structure/ruined_portal_desert': ["${ns}:desert_oasis"],
             'has_structure/ruined_portal_jungle': ["${ns}:tsingy_spires"],
             'has_structure/ruined_portal_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:volcanic_caldera"],
+            'has_structure/ruined_portal_ocean': newOcean,
+            'has_structure/ocean_monument': ["${ns}:abyssal_ocean", "${ns}:barrier_reef"],
+            'has_structure/ocean_ruin_warm': ["${ns}:coral_atoll", "${ns}:barrier_reef"],
+            'has_structure/ocean_ruin_cold': ["${ns}:abyssal_ocean"],
+            'has_structure/shipwreck': newOcean,
             'has_structure/village_desert': ["${ns}:desert_oasis"],
             'has_structure/village_taiga': ["${ns}:shield"],
-            'has_structure/village_plains': ["${ns}:yosemite_valley"]
+            'has_structure/village_plains': ["${ns}:yosemite_valley", "${ns}:prairie", "${ns}:steppe"],
+            'has_structure/village_savanna': ["${ns}:tallgrass_savanna"],
+            'has_structure/village_snowy': ["${ns}:tundra"]
         ]
         // The two hand-authored woodland IDs replace only the Shield's visible surface.
         // Inherit exactly its classification and structure eligibility, not another template.
@@ -175,6 +333,22 @@ tasks.register('generateCustomBiomeResources') {
             write("data/minecraft/tags/worldgen/biome/${tagPath}.json", [
                 replace: false,
                 values: shieldTag ? values + woods : values
+            ])
+        }
+
+        // Common mod-compatibility tags for the 9 regional biome IDs.
+        def commonTags = [
+            'is_plains': ["${ns}:steppe", "${ns}:prairie"],
+            'is_savanna': ["${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"],
+            'is_ocean': newOcean,
+            'is_deep_ocean': ["${ns}:abyssal_ocean", "${ns}:volcanic_ocean"],
+            'is_cold': ["${ns}:tundra", "${ns}:abyssal_ocean"],
+            'is_dry': ["${ns}:steppe", "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"]
+        ]
+        commonTags.each { tagPath, values ->
+            write("data/c/tags/worldgen/biome/${tagPath}.json", [
+                replace: false,
+                values: values
             ])
         }
     }

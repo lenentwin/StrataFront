@@ -2,6 +2,7 @@ package dev.stratafront.clutter;
 
 import dev.stratafront.clutter.SandDriftBlock.Links;
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.WorldOption;
@@ -24,6 +25,7 @@ import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -294,10 +296,27 @@ public final class AmbientClutterDecorator {
                                                             chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.SANDSTONE_PEBBLES.withCount(cnt, false));
                                                         }
                                                     } else if (biome != BiomeKind.DESERT && below.is(Blocks.GRASS_BLOCK) && cluster > 0.42 && roll < 0.18) {
-                                                        chunk.setBlockState(
-                                                            pos.set(bx, y, bz),
-                                                            (roll < 0.15 ? Blocks.SHORT_DRY_GRASS : Blocks.TALL_DRY_GRASS).defaultBlockState()
-                                                        );
+                                                        if (isWarmGrasslandRegion(terrain, seed, bx, bz, col)) {
+                                                            if (roll < 0.15) {
+                                                                chunk.setBlockState(pos.set(bx, y, bz), Blocks.SHORT_GRASS.defaultBlockState());
+                                                            } else if (y + 1 < chunk.getMaxY() && chunk.getBlockState(pos.set(bx, y + 1, bz)).isAir()) {
+                                                                chunk.setBlockState(
+                                                                    pos.set(bx, y, bz),
+                                                                    Blocks.TALL_GRASS.defaultBlockState().setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.LOWER)
+                                                                );
+                                                                chunk.setBlockState(
+                                                                    pos.set(bx, y + 1, bz),
+                                                                    Blocks.TALL_GRASS.defaultBlockState().setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER)
+                                                                );
+                                                            } else {
+                                                                chunk.setBlockState(pos.set(bx, y, bz), Blocks.SHORT_GRASS.defaultBlockState());
+                                                            }
+                                                        } else {
+                                                            chunk.setBlockState(
+                                                                pos.set(bx, y, bz),
+                                                                (roll < 0.15 ? Blocks.SHORT_DRY_GRASS : Blocks.TALL_DRY_GRASS).defaultBlockState()
+                                                            );
+                                                        }
                                                     } else if ((biome == BiomeKind.SAVANNA || biome == BiomeKind.BRYCE_HOODOOS)
                                                         && cluster > 0.58
                                                         && roll < 0.21) {
@@ -320,7 +339,10 @@ public final class AmbientClutterDecorator {
                                                         double headland = NaturalTransitions.headlandExposure(terrain, bx, bz, col);
                                                         if (headland > 0.42 && cluster > 0.48) {
                                                             if (roll < 0.14 * headland) {
-                                                                chunk.setBlockState(pos.set(bx, y, bz), Blocks.SHORT_DRY_GRASS.defaultBlockState());
+                                                                Block grass = isNonDesertGrassland(terrain, seed, bx, bz, col)
+                                                                    ? Blocks.SHORT_GRASS
+                                                                    : Blocks.SHORT_DRY_GRASS;
+                                                                chunk.setBlockState(pos.set(bx, y, bz), grass.defaultBlockState());
                                                                 continue;
                                                             }
 
@@ -1672,6 +1694,47 @@ public final class AmbientClutterDecorator {
             || biome == BiomeKind.BADLANDS
             || biome == BiomeKind.WOODED_BADLANDS
             || biome == BiomeKind.BRYCE_HOODOOS;
+    }
+
+    private static boolean isTrueDesertOrBadlands(BiomeKind biome) {
+        return biome == BiomeKind.DESERT
+            || biome == BiomeKind.BADLANDS
+            || biome == BiomeKind.WOODED_BADLANDS
+            || biome == BiomeKind.BRYCE_HOODOOS;
+    }
+
+    private static boolean isWarmGrasslandRegion(TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column col) {
+        BiomeKind b = col.biome();
+        if (isTrueDesertOrBadlands(b)) {
+            return false;
+        }
+        if (b == BiomeKind.STEPPE || b == BiomeKind.MEDITERRANEAN_SCRUBLAND || b == BiomeKind.TALLGRASS_SAVANNA) {
+            return true;
+        }
+        if (!terrain.settings().regionalIdentityEnabled()) {
+            return false;
+        }
+        RegionalHabitat.Region r = RegionalHabitat.classify(terrain, seed, x, z, col);
+        return r == RegionalHabitat.Region.STEPPE
+            || r == RegionalHabitat.Region.MEDITERRANEAN_SCRUBLAND
+            || r == RegionalHabitat.Region.TALLGRASS_SAVANNA;
+    }
+
+    private static boolean isNonDesertGrassland(TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column col) {
+        BiomeKind b = col.biome();
+        if (isTrueDesertOrBadlands(b)) {
+            return false;
+        }
+        if (b == BiomeKind.STEPPE || b == BiomeKind.MEDITERRANEAN_SCRUBLAND || b == BiomeKind.TALLGRASS_SAVANNA || b == BiomeKind.PRAIRIE) {
+            return true;
+        }
+        if (!terrain.settings().regionalIdentityEnabled()) {
+            return false;
+        }
+        RegionalHabitat.Region r = RegionalHabitat.classify(terrain, seed, x, z, col);
+        return r != RegionalHabitat.Region.THORNLANDS
+            && r != RegionalHabitat.Region.HAMADA
+            && r != RegionalHabitat.Region.SAND_SEA;
     }
 
     private static boolean isConifer(BiomeKind biome) {

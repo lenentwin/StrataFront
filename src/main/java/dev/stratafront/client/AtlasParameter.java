@@ -2,6 +2,7 @@ package dev.stratafront.client;
 
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.NaturalSettings;
+import dev.stratafront.terrain.RegionalBiomes;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WaterfallSettings;
 import dev.stratafront.terrain.WoodlandBiomes;
@@ -17,6 +18,7 @@ import java.util.Locale;
 
 enum AtlasParameter {
     REGIONAL_IDENTITY(AtlasParameter.Tab.UPDATES, WorldOption.REGIONAL_IDENTITY),
+    REGIONAL_BIOMES(AtlasParameter.Tab.UPDATES, WorldOption.REGIONAL_BIOMES),
     RIVER_REWORK(AtlasParameter.Tab.UPDATES, WorldOption.RIVER_REWORK),
     OCEAN_REWORK(AtlasParameter.Tab.UPDATES, WorldOption.OCEAN_REWORK),
     ISLAND_PROFILE(AtlasParameter.Tab.UPDATES, WorldOption.ISLAND_PROFILE),
@@ -350,7 +352,7 @@ enum AtlasParameter {
     }
 
     boolean inheritedFromShield(BiomeKind biome) {
-        return this.biomeSpecific() && this != WEIGHT && WoodlandBiomes.isWoodland(biome);
+        return this.biomeSpecific() && (RegionalBiomes.isRegionalBiome(biome) || (this != WEIGHT && WoodlandBiomes.isWoodland(biome)));
     }
 
     boolean woodlandWeight(BiomeKind biome) {

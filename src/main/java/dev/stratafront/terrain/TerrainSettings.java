@@ -264,6 +264,10 @@ public record TerrainSettings(
         return this.option(WorldOption.REGIONAL_IDENTITY) == 1.0;
     }
 
+    public boolean regionalBiomesEnabled() {
+        return this.option(WorldOption.REGIONAL_BIOMES) == 1.0;
+    }
+
     public boolean riverReworkEnabled() {
         return this.option(WorldOption.RIVER_REWORK) == 1.0;
     }

@@ -68,6 +68,9 @@ public final class RegionalAtmosphere {
         }
         TerrainEngine terrain = activeRegionalTerrain;
         if (terrain != null) {
+            if (terrain.settings().regionalBiomesEnabled()) {
+                return 0.0;
+            }
             return RegionalHabitat.steppeYellowing(terrain, terrain.seed(), (int)Math.floor(x), (int)Math.floor(z));
         }
         if (!remoteRegional || REMOTE_STEPPE_CHUNKS.isEmpty()) {

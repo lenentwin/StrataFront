@@ -1334,7 +1334,21 @@ final class Drainage {
     }
 
     private void accumulate(RiverReach segment, Drainage.Match match, double x, double z) {
-        double t = this.riverRework ? segment.projectBank(x, z) : segment.project(x, z);
+        double t;
+        if (this.riverRework) {
+            double maxReach = -1.0;
+            if (segment.delta == null) {
+                double safeBound = Math.max(Math.max(segment.startWidth, segment.endWidth) * 1.32, 108.0 / this.scale) * this.outer;
+                double runWidth = 0.5 * (segment.startWidth + segment.endWidth);
+                maxReach = Math.max(segment.maxPossibleWidth() * 1.35 + runWidth * (this.outer - 1.0), safeBound - 0.5);
+            }
+            t = segment.projectBankIfWithin(x, z, maxReach);
+            if (Double.isNaN(t)) {
+                return;
+            }
+        } else {
+            t = segment.project(x, z);
+        }
         double height = segment.water(t);
         double width = segment.width(t);
         double deltaFade = 0.0;
@@ -1350,8 +1364,9 @@ final class Drainage {
             }
         }
 
-        double offsetX = x - segment.x(t);
-        double offsetZ = z - segment.z(t);
+        double wv = segment.waveValue(t);
+        double offsetX = x - segment.xWithWave(t, wv);
+        double offsetZ = z - segment.zWithWave(t, wv);
         double separation = Math.hypot(offsetX, offsetZ);
         double radius = separation / width;
         double slopeRun = Double.isNaN(match.surface)
@@ -1377,8 +1392,9 @@ final class Drainage {
                 match.hasGrain = true;
             }
 
-            double dx = segment.directionX(t);
-            double dz = segment.directionZ(t);
+            double vel = segment.waveVelocityValue(t);
+            double dx = segment.directionXWithVelocity(t, vel);
+            double dz = segment.directionZWithVelocity(t, vel);
             double bank = Math.signum(dx * offsetZ - dz * offsetX);
             double bend = bank * segment.bankBend(t, width, dx, dz) * this.asymmetry;
             if (this.riverRework) {

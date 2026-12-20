@@ -37,7 +37,8 @@ final class StructureTerrainIntegration {
     ) {
         if (structures != null) {
             ChunkPos chunkPos = chunk.getPos();
-            List<StructureStart> found = structures.startsForStructure(chunkPos.x(), chunkPos.z(), s -> s.terrainAdaptation() != TerrainAdjustment.NONE);
+            List<StructureStart> found = StrataGenerator.safeStartsForStructure(
+                region, chunk, structures, chunkPos.x(), chunkPos.z(), s -> s.terrainAdaptation() != TerrainAdjustment.NONE);
             if (terrain.settings().oceanReworkEnabled() && region != null && Level.OVERWORLD.equals(region.getLevel().dimension())) {
                 OceanStructureGeology.apply(chunk, columns, structures, region, found, seed, x0, z0);
             }

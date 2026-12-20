@@ -52,6 +52,8 @@ record RiverChute(
     private static final double APRON_WIDTH = 5.75;
     private static final double TOTAL_HALF_WIDTH = 8.0;
     private static final double[] BENCH_RUN_FRACTIONS = new double[]{0.14, 0.24, 0.36, 0.52, 0.72};
+    private static final double[] SHIFT_CANDIDATES = new double[]{-10.0, -5.0, 0.0, 5.0, 10.0};
+    private static final int[] SIDE_SIGNS = new int[]{-1, 1};
     private static final ThreadLocal<double[]> PROJ_SCRATCH = ThreadLocal.withInitial(() -> new double[5]);
 
     RiverChute(
@@ -226,7 +228,7 @@ record RiverChute(
                                             RiverChute.RejectReason outsideReason = RiverChute.RejectReason.WATER_OR_LAKE;
                                             RiverChute.RejectReason insideReason = RiverChute.RejectReason.WATER_OR_LAKE;
 
-                                            for (int side : new int[]{-1, 1}) {
+                                            for (int side : SIDE_SIGNS) {
                                                 RiverChute.CandidateFit fit = evaluateSide(
                                                     island, drainage, reach, scale, outer, tStart, tEnd, segLen, apexWidth, bendSign, side, safeOxbows
                                                 );
@@ -473,11 +475,48 @@ record RiverChute(
         boolean hitOxbow = false;
         RiverChute.RejectReason midBandReason = RiverChute.RejectReason.WATER_OR_LAKE;
 
+        double[] stCx = new double[24];
+        double[] stCz = new double[24];
+        double[] stNx = new double[24];
+        double[] stNz = new double[24];
+        double[] stWBlocks = new double[24];
+        double[] stWY = new double[24];
+        double[] stRampSwell = new double[24];
+        double[] stBaseMargin = new double[24];
+        double entryMargin = entry.offsetBlocks() - reach.width(effStart) * scale;
+        double exitMargin = exit.offsetBlocks() - reach.width(effEnd) * scale;
+        boolean stationSpeedInvalid = false;
+        for (int i = 1; i < 24; i++) {
+            double u = i / 24.0;
+            double t = TerrainNoise.lerp(effStart, effEnd, u);
+            double vel = reach.waveVelocityValue(t);
+            double tx = reach.directionXWithVelocity(t, vel);
+            double tz = reach.directionZWithVelocity(t, vel);
+            double speed = Math.sqrt(tx * tx + tz * tz);
+            if (speed < 1.0E-6) {
+                stationSpeedInvalid = true;
+                break;
+            }
+            stNx[i] = -tz / speed * bendSign * side;
+            stNz[i] = tx / speed * bendSign * side;
+            double wv = reach.waveValue(t);
+            stCx[i] = island.originX + reach.xWithWave(t, wv);
+            stCz[i] = island.originZ + reach.zWithWave(t, wv);
+            stWBlocks[i] = reach.width(t) * scale;
+            stWY[i] = reach.water(t);
+            double rampEnv = TerrainNoise.smoother(0.0, 0.2, u) * (1.0 - TerrainNoise.smoother(0.8, 1.0, u));
+            stBaseMargin[i] = TerrainNoise.lerp(entryMargin, exitMargin, u);
+            stRampSwell[i] = rampEnv * (1.0 + 0.1 * Math.sin(Math.PI * u));
+        }
+
         for (int bIdx = 0; bIdx < BENCH_RUN_FRACTIONS.length; bIdx++) {
             double nominalExtra = TerrainNoise.clamp(BENCH_RUN_FRACTIONS[bIdx] * localBankRun, 8.0, maxExtra);
-            RiverChute.CandidateFit fit = evaluateBenchArc(
-                island, drainage, reach, scale, effStart, effEnd, effSegLen, bendSign, side, entry, exit, nominalExtra, oxbows
-            );
+            RiverChute.CandidateFit fit = stationSpeedInvalid
+                ? RiverChute.CandidateFit.fail(RiverChute.RejectReason.WATER_OR_LAKE)
+                : evaluateBenchArc(
+                    island, drainage, reach, scale, effStart, effEnd, effSegLen, side, entry, exit, nominalExtra, oxbows,
+                    stCx, stCz, stNx, stNz, stWBlocks, stWY, stRampSwell, stBaseMargin
+                );
             if (fit.chute() != null) {
                 if (best == null || fit.score() < best.score()) {
                     best = fit;
@@ -679,20 +718,25 @@ record RiverChute(
         double tStart,
         double tEnd,
         double segLen,
-        double bendSign,
         int side,
         RiverChute.LandingProbe entry,
         RiverChute.LandingProbe exit,
         double nominalExtra,
-        RiverChute.OxbowIndex oxbows
+        RiverChute.OxbowIndex oxbows,
+        double[] stCx,
+        double[] stCz,
+        double[] stNx,
+        double[] stNz,
+        double[] stWBlocks,
+        double[] stWY,
+        double[] stRampSwell,
+        double[] stBaseMargin
     ) {
         int n = 24;
         double[] arcX = new double[25];
         double[] arcZ = new double[25];
         double[] water = new double[25];
         double marginSample = 48.0 / scale;
-        double entryMargin = entry.offsetBlocks() - reach.width(tStart) * scale;
-        double exitMargin = exit.offsetBlocks() - reach.width(tEnd) * scale;
         arcX[0] = entry.x();
         arcZ[0] = entry.z();
         water[0] = reach.water(tStart);
@@ -701,31 +745,20 @@ record RiverChute(
         water[24] = reach.water(tEnd);
 
         for (int i = 1; i < 24; i++) {
-            double u = i / 24.0;
-            double t = TerrainNoise.lerp(tStart, tEnd, u);
-            double tx = reach.directionX(t);
-            double tz = reach.directionZ(t);
-            double speed = Math.hypot(tx, tz);
-            if (speed < 1.0E-6) {
-                return RiverChute.CandidateFit.fail(RiverChute.RejectReason.WATER_OR_LAKE);
-            }
-
-            double nx = -tz / speed * bendSign * side;
-            double nz = tx / speed * bendSign * side;
-            double cx = island.originX + reach.x(t);
-            double cz = island.originZ + reach.z(t);
-            double wBlocks = reach.width(t) * scale;
-            double wY = reach.water(t);
+            double nx = stNx[i];
+            double nz = stNz[i];
+            double cx = stCx[i];
+            double cz = stCz[i];
+            double wBlocks = stWBlocks[i];
+            double wY = stWY[i];
             water[i] = wY;
-            double rampEnv = TerrainNoise.smoother(0.0, 0.2, u) * (1.0 - TerrainNoise.smoother(0.8, 1.0, u));
-            double baseMargin = TerrainNoise.lerp(entryMargin, exitMargin, u);
-            double swell = 1.0 + 0.1 * Math.sin(Math.PI * u);
-            double extra = nominalExtra * rampEnv * swell;
+            double baseMargin = stBaseMargin[i];
+            double extra = nominalExtra * stRampSwell[i];
             if (i >= 3 && i <= 21) {
                 double bestExtra = extra;
                 double bestErr = Double.POSITIVE_INFINITY;
 
-                for (double shift : new double[]{-10.0, -5.0, 0.0, 5.0, 10.0}) {
+                for (double shift : SHIFT_CANDIDATES) {
                     double candExtra = TerrainNoise.clamp(extra + shift, 6.0, 72.0);
                     double offSample = (wBlocks + baseMargin + candExtra) / scale;
                     double px = cx + nx * offSample;
@@ -858,12 +891,10 @@ record RiverChute(
                 double cnz = tdx / tlen;
                 double leftShaped = shaped[i];
                 double rightShaped = shaped[i];
-                int[] var149 = new int[]{-1, 1};
-                int minX = var149.length;
                 int var152 = 0;
 
-                while (var152 < minX) {
-                    int dir = var149[var152];
+                while (var152 < SIDE_SIGNS.length) {
+                    int dir = SIDE_SIGNS[var152];
                     double sx = px + cnx * (dir * 3.0 / scale);
                     double sz = pz + cnz * (dir * 3.0 / scale);
                     if (insideIslandMargin(island, sx, sz, marginSample) && !(island.inlandAt(sx, sz) < 0.015)) {

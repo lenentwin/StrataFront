@@ -3,7 +3,10 @@ package dev.stratafront.world;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import dev.stratafront.Stratafront;
 import dev.stratafront.clutter.AmbientClutterDecorator;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import dev.stratafront.terrain.ExplorationSpawnRanker;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
@@ -30,8 +33,10 @@ import java.util.Set;
 import java.util.Map.Entry;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import java.util.stream.LongStream;
+import net.minecraft.ReportedException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
@@ -64,6 +69,7 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.Strategy;
 import net.minecraft.world.level.chunk.PalettedContainerRO.PackedData;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
@@ -96,6 +102,7 @@ public final class StrataGenerator extends ChunkGenerator {
     private final StrataBiomeSource source;
     private static final Predicate<BlockState> IS_VANILLA_ORE = state -> StrataOreBlocks.classifyVanillaOre(state) != null;
     private static final Predicate<BlockState> IS_STRATA_HOST = state -> StrataOreBlocks.hostOf(state) != null;
+    private static final AtomicBoolean WARNED_UNAVAILABLE_STRUCTURE_CHUNK = new AtomicBoolean();
 
     private static boolean isDeepslateOre(BlockState state) {
         Block b = state.getBlock();
@@ -376,11 +383,15 @@ public final class StrataGenerator extends ChunkGenerator {
             || terrain.settings().riverReworkEnabled()
             || terrain.settings().oceanReworkEnabled();
         List<BoundingBox> portalHalos = protectPlants ? new ArrayList<>(1) : null;
-        List<BoundingBox> structureBoxes = collectStructureBoxes(level, chunk, structures, terrain, false, portalHalos);
+        boolean marine = terrain.settings().oceanReworkEnabled() && MarineDecorator.hasHabitat(chunk, terrain);
+        boolean glacialMelt = terrain.settings().regionalIdentityEnabled()
+            && RegionalGlacialMelt.hasCandidate(terrain, seed, chunk.getPos().getMinBlockX(), chunk.getPos().getMinBlockZ());
+        boolean needWetBoxes = marine || glacialMelt;
+        StructureBoxSet boxSet = collectStructureBoxSet(level, chunk, structures, terrain, needWetBoxes, portalHalos);
+        List<BoundingBox> structureBoxes = boxSet.surfaceBoxes();
         List<BoundingBox> plantBoxes = withPortalHalos(structureBoxes, portalHalos);
         ForestDecorator.place(chunk, terrain, seed, structureBoxes);
-        boolean marine = terrain.settings().oceanReworkEnabled() && MarineDecorator.hasHabitat(chunk, terrain);
-        List<BoundingBox> wetBoxes = marine ? withPortalHalos(collectStructureBoxes(level, chunk, structures, terrain, true), portalHalos) : plantBoxes;
+        List<BoundingBox> wetBoxes = needWetBoxes ? withPortalHalos(boxSet.wetBoxes(), portalHalos) : plantBoxes;
         if (marine) {
             MarineKarst.place(chunk, terrain, seed, wetBoxes);
             MarineDecorator.place(chunk, terrain, seed, wetBoxes);
@@ -389,11 +400,8 @@ public final class StrataGenerator extends ChunkGenerator {
         AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);
         HighlandTerraceDecorator.place(chunk, terrain, seed, structureBoxes);
         MicrogeomorphologyDecorator.decorateSurface(chunk, terrain, seed, structureBoxes);
-        if (terrain.settings().regionalIdentityEnabled()
-            && RegionalGlacialMelt.hasCandidate(terrain, seed, chunk.getPos().getMinBlockX(), chunk.getPos().getMinBlockZ())) {
-            RegionalGlacialMelt.place(
-                chunk, terrain, seed, marine ? wetBoxes : withPortalHalos(collectStructureBoxes(level, chunk, structures, terrain, true), portalHalos)
-            );
+        if (glacialMelt) {
+            RegionalGlacialMelt.place(chunk, terrain, seed, wetBoxes);
         }
 
         if (terrain.settings().riverReworkEnabled()) {
@@ -779,86 +787,213 @@ public final class StrataGenerator extends ChunkGenerator {
         return new BoundingBox(c.getX() - 14, b.minY() - 4, c.getZ() - 14, c.getX() + 14, b.maxY() + 4, c.getZ() + 14);
     }
 
-    private static List<BoundingBox> collectStructureBoxes(WorldGenLevel level, ChunkAccess chunk, StructureManager structures, boolean includeUnderground) {
-        return collectStructureBoxes(level, chunk, structures, null, includeUnderground, null);
+    private record StructureBoxSet(List<BoundingBox> surfaceBoxes, List<BoundingBox> wetBoxes) {
     }
 
-    private static List<BoundingBox> collectStructureBoxes(
-        WorldGenLevel level, ChunkAccess chunk, StructureManager structures, TerrainEngine terrain, boolean includeUnderground
+    static boolean isUnavailableChunkError(Throwable error) {
+        Throwable cur = error;
+        for (int depth = 0; cur != null && depth < 6; depth++) {
+            if (cur instanceof IllegalStateException) {
+                String msg = cur.getMessage();
+                if (msg != null && msg.contains("Requested chunk unavailable")) {
+                    return true;
+                }
+            }
+            cur = cur.getCause();
+        }
+        return false;
+    }
+
+    static List<StructureStart> safeStartsForStructure(
+        WorldGenLevel level, ChunkAccess localChunk, StructureManager structures, int cx, int cz, Predicate<Structure> filter
     ) {
-        return collectStructureBoxes(level, chunk, structures, terrain, includeUnderground, null);
+        if (structures == null) {
+            return List.of();
+        }
+        if (level == null) {
+            if (localChunk == null) {
+                return List.of();
+            }
+            try {
+                return structures.startsForStructure(cx, cz, filter);
+            } catch (ReportedException | IllegalStateException e) {
+                if (!isUnavailableChunkError(e)) {
+                    throw e;
+                }
+                if (WARNED_UNAVAILABLE_STRUCTURE_CHUNK.compareAndSet(false, true)) {
+                    Stratafront.LOGGER.warn(
+                        "[StrataFront] Skipped unavailable neighbor structure chunk while querying ({}, {}) under concurrent worldgen (logged once).",
+                        cx, cz
+                    );
+                }
+                return startsFromLocalChunk(localChunk, structures, filter);
+            }
+        }
+        if (!level.hasChunk(cx, cz)) {
+            return List.of();
+        }
+        ChunkAccess refChunk;
+        if (localChunk != null && localChunk.getPos().x() == cx && localChunk.getPos().z() == cz) {
+            refChunk = localChunk;
+        } else {
+            try {
+                refChunk = level.getChunk(cx, cz, ChunkStatus.STRUCTURE_REFERENCES, false);
+            } catch (ReportedException | IllegalStateException e) {
+                if (!isUnavailableChunkError(e)) {
+                    throw e;
+                }
+                return List.of();
+            }
+            if (refChunk == null) {
+                return List.of();
+            }
+        }
+        Map<Structure, LongSet> refs = refChunk.getAllReferences();
+        if (refs.isEmpty()) {
+            return List.of();
+        }
+        List<StructureStart> found = List.of();
+        for (Entry<Structure, LongSet> entry : refs.entrySet()) {
+            Structure structure = entry.getKey();
+            if (!filter.test(structure)) {
+                continue;
+            }
+            LongSet positions = entry.getValue();
+            if (positions == null || positions.isEmpty()) {
+                continue;
+            }
+            LongIterator it = positions.iterator();
+            while (it.hasNext()) {
+                ChunkPos refPos = ChunkPos.unpack(it.nextLong());
+                int rx = refPos.x();
+                int rz = refPos.z();
+                ChunkAccess startChunk;
+                if (rx == cx && rz == cz) {
+                    startChunk = refChunk;
+                } else if (!level.hasChunk(rx, rz)) {
+                    continue;
+                } else {
+                    try {
+                        startChunk = level.getChunk(rx, rz, ChunkStatus.STRUCTURE_STARTS, false);
+                    } catch (ReportedException | IllegalStateException e) {
+                        if (!isUnavailableChunkError(e)) {
+                            throw e;
+                        }
+                        if (WARNED_UNAVAILABLE_STRUCTURE_CHUNK.compareAndSet(false, true)) {
+                            Stratafront.LOGGER.warn(
+                                "[StrataFront] Skipped unavailable structure start chunk ({}, {}) referenced by ({}, {}) during concurrent worldgen (logged once).",
+                                rx, rz, cx, cz
+                            );
+                        }
+                        continue;
+                    }
+                    if (startChunk == null) {
+                        continue;
+                    }
+                }
+                StructureStart start = structures.getStartForStructure(structure, startChunk);
+                if (start != null && start.isValid()) {
+                    if (found.isEmpty()) {
+                        found = new ArrayList<>(4);
+                    }
+                    found.add(start);
+                }
+            }
+        }
+        return found;
     }
 
-    private static List<BoundingBox> collectStructureBoxes(
-        WorldGenLevel level, ChunkAccess chunk, StructureManager structures, TerrainEngine terrain, boolean includeUnderground, List<BoundingBox> portals
+    private static List<StructureStart> startsFromLocalChunk(ChunkAccess localChunk, StructureManager structures, Predicate<Structure> filter) {
+        Map<Structure, StructureStart> starts = localChunk.getAllStarts();
+        if (starts.isEmpty()) {
+            return List.of();
+        }
+        List<StructureStart> found = List.of();
+        for (Entry<Structure, StructureStart> entry : starts.entrySet()) {
+            if (filter.test(entry.getKey())) {
+                StructureStart start = entry.getValue();
+                if (start != null && start.isValid()) {
+                    if (found.isEmpty()) {
+                        found = new ArrayList<>(4);
+                    }
+                    found.add(start);
+                }
+            }
+        }
+        return found;
+    }
+
+    private static StructureBoxSet collectStructureBoxSet(
+        WorldGenLevel level, ChunkAccess chunk, StructureManager structures, TerrainEngine terrain, boolean needWetBoxes, List<BoundingBox> portals
     ) {
         ChunkPos pos = chunk.getPos();
-        Set<StructureStart> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        List<BoundingBox> boxes = List.of();
+        Set<StructureStart> seenSurface = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<StructureStart> seenWet = needWetBoxes ? Collections.newSetFromMap(new IdentityHashMap<>()) : null;
+        List<BoundingBox> surfaceBoxes = List.of();
+        List<BoundingBox> wetBoxes = List.of();
 
         for (int dz = -1; dz <= 1; dz++) {
-            label98:
             for (int dx = -1; dx <= 1; dx++) {
                 int cx = pos.x() + dx;
                 int cz = pos.z() + dz;
-                if (level.hasChunk(cx, cz)) {
-                    List<StructureStart> starts = structures.startsForStructure(
-                        cx,
-                        cz,
-                        s -> includeUnderground
-                            || portals != null && s instanceof RuinedPortalStructure
-                            || s.step() == Decoration.SURFACE_STRUCTURES && s.terrainAdaptation() != TerrainAdjustment.BURY
-                    );
-                    Iterator var13 = starts.iterator();
+                List<StructureStart> starts = safeStartsForStructure(
+                    level,
+                    chunk,
+                    structures,
+                    cx,
+                    cz,
+                    s -> needWetBoxes
+                        || portals != null && s instanceof RuinedPortalStructure
+                        || s.step() == Decoration.SURFACE_STRUCTURES && s.terrainAdaptation() != TerrainAdjustment.BURY
+                );
+                for (int i = 0; i < starts.size(); i++) {
+                    StructureStart start = starts.get(i);
+                    if (!start.isValid()) {
+                        continue;
+                    }
+                    Structure structure = start.getStructure();
+                    boolean isSurface = structure.step() == Decoration.SURFACE_STRUCTURES && structure.terrainAdaptation() != TerrainAdjustment.BURY;
+                    boolean isPortal = portals != null && structure instanceof RuinedPortalStructure;
 
-                    while (true) {
-                        StructureStart start;
-                        while (true) {
-                            if (!var13.hasNext()) {
-                                continue label98;
-                            }
-
-                            start = (StructureStart)var13.next();
-                            if (start.isValid() && seen.add(start)) {
-                                if (portals == null || !(start.getStructure() instanceof RuinedPortalStructure portal)) {
-                                    break;
-                                }
-
-                                for (StructurePiece piece : start.getPieces()) {
-                                    if (piece instanceof RuinedPortalPiece) {
-                                        portals.add(portalPlantHalo(piece.getBoundingBox()));
-                                    }
-                                }
-
-                                if (includeUnderground
-                                    || portal.step() == Decoration.SURFACE_STRUCTURES && portal.terrainAdaptation() != TerrainAdjustment.BURY) {
-                                    break;
+                    if ((isSurface || isPortal) && seenSurface.add(start)) {
+                        if (isPortal) {
+                            for (StructurePiece piece : start.getPieces()) {
+                                if (piece instanceof RuinedPortalPiece) {
+                                    portals.add(portalPlantHalo(piece.getBoundingBox()));
                                 }
                             }
                         }
+                        if (isSurface) {
+                            for (StructurePiece piece : start.getPieces()) {
+                                if (surfaceBoxes.isEmpty()) {
+                                    surfaceBoxes = new ArrayList<>(16);
+                                }
+                                surfaceBoxes.add(piece.getBoundingBox());
+                            }
+                        }
+                    }
 
+                    if (needWetBoxes && seenWet.add(start)) {
                         for (StructurePiece piece : start.getPieces()) {
                             BoundingBox b = piece.getBoundingBox();
-                            if (!includeUnderground
-                                || b.maxX() >= pos.getMinBlockX() - 2
-                                    && b.minX() <= pos.getMinBlockX() + 17
-                                    && b.maxZ() >= pos.getMinBlockZ() - 2
-                                    && b.minZ() <= pos.getMinBlockZ() + 17) {
-                                if (boxes.isEmpty()) {
-                                    boxes = new ArrayList<>(16);
+                            if (b.maxX() >= pos.getMinBlockX() - 2
+                                && b.minX() <= pos.getMinBlockX() + 17
+                                && b.maxZ() >= pos.getMinBlockZ() - 2
+                                && b.minZ() <= pos.getMinBlockZ() + 17) {
+                                if (wetBoxes.isEmpty()) {
+                                    wetBoxes = new ArrayList<>(16);
                                 }
-
                                 // Shipwreck & Ocean Ruin pieces start at Y=90 before postProcess snaps them to seafloor;
                                 // deterministically include the seafloor band so neighbor decoration order never shifts protection.
-                                if (includeUnderground && b.minY() >= 85 && b.maxY() <= 115) {
+                                if (b.minY() >= 85 && b.maxY() <= 115) {
                                     TerrainEngine.Column c = terrain.sample((b.minX() + b.maxX()) >> 1, (b.minZ() + b.maxZ()) >> 1);
                                     if (c.seaWater() && c.height() < 60) {
-                                        boxes.add(new BoundingBox(b.minX(), Math.min(b.minY(), c.height() - 2), b.minZ(),
+                                        wetBoxes.add(new BoundingBox(b.minX(), Math.min(b.minY(), c.height() - 2), b.minZ(),
                                             b.maxX(), Math.max(b.maxY(), c.height() + 24), b.maxZ()));
                                         continue;
                                     }
                                 }
-                                boxes.add(b);
+                                wetBoxes.add(b);
                             }
                         }
                     }
@@ -866,7 +1001,7 @@ public final class StrataGenerator extends ChunkGenerator {
             }
         }
 
-        return boxes;
+        return new StructureBoxSet(surfaceBoxes, needWetBoxes ? wetBoxes : surfaceBoxes);
     }
 
     private static boolean uniformDeepslate(ColumnBlocks[] columns, int startY) {

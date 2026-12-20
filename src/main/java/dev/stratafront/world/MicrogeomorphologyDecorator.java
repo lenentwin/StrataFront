@@ -1300,8 +1300,8 @@ public final class MicrogeomorphologyDecorator {
     private static List<BoundingBox> collectNoiseStructureBoxes(ChunkAccess chunk, StructureManager structures) {
         if (structures == null) return List.of();
         ChunkPos pos = chunk.getPos();
-        List<StructureStart> starts = structures.startsForStructure(
-            pos.x(), pos.z(), s -> s.step() == GenerationStep.Decoration.SURFACE_STRUCTURES);
+        List<StructureStart> starts = StrataGenerator.safeStartsForStructure(
+            null, chunk, structures, pos.x(), pos.z(), s -> s.step() == GenerationStep.Decoration.SURFACE_STRUCTURES);
         if (starts.isEmpty()) return List.of();
         Set<StructureStart> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         List<BoundingBox> boxes = List.of();

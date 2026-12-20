@@ -3,6 +3,7 @@ package dev.stratafront.terrain;
 final class RiverReach {
     private static final int LEGACY_CURVE_SAMPLES = 6;
     private static final int REWORK_CURVE_SAMPLES = 12;
+    private static final ThreadLocal<double[]> BANK_SCRATCH = ThreadLocal.withInitial(() -> new double[REWORK_CURVE_SAMPLES * 2]);
     final double x;
     final double z;
     final double minX;
@@ -49,6 +50,8 @@ final class RiverReach {
     private int fallStation = -1;
     final double flow;
     RiverDelta delta;
+    private final double maxChordSlack;
+    private final double maxPossibleWidth;
 
     RiverReach(
         double x,
@@ -130,7 +133,25 @@ final class RiverReach {
             * 0.17;
         this.profile = RiverProfile.survey(this, island, settings, reachSeed, scale, outlet, outletBed, depth, source, gradeShape, headCeiling);
         this.waterfall = this.profile != null && this.profile.lip() >= 0.0;
-        double bound = Math.max(Math.max(startWidth, endWidth) * 1.32, 108.0 / scale);
+        double baseMaxWidth = Math.max(startWidth, endWidth);
+        this.maxPossibleWidth = this.waterfall ? baseMaxWidth * (1.0 + 0.13 * Math.max(0.0, this.poolDepth)) : baseMaxWidth;
+        double cubicAccelMax = Math.max(
+            Math.hypot(2.0 * this.bx, 2.0 * this.bz),
+            Math.hypot(6.0 * this.ax + 2.0 * this.bx, 6.0 * this.az + 2.0 * this.bz)
+        );
+        double waveAccelMax = 0.0;
+        if (this.waveAmplitude != 0.0) {
+            double absOver = Math.abs(this.overtone);
+            double absBeat = Math.abs(this.beat);
+            double m0 = 0.69 + absOver;
+            double m1 = absBeat * (0.69 + 1.83 * absOver);
+            double m2 = absBeat * absBeat * (0.69 + 1.83 * 1.83 * absOver);
+            // On t in [0,1]: u=t(1-t) <= 0.25, u^2 <= 0.0625, |2u(1-2t)| <= 0.25, |2(1-2t)^2 - 4u| <= 2.0.
+            waveAccelMax = 16.0 * Math.abs(this.waveAmplitude) * (2.0 * m0 + 0.5 * m1 + 0.0625 * m2);
+        }
+        // Provable Taylor bound on max distance between curve(t0+u*h) and chord(u), padded against FP rounding.
+        this.maxChordSlack = this.sampleStep * this.sampleStep * 0.125 * (cubicAccelMax + waveAccelMax) * 1.0001 + 1.0E-9;
+        double bound = Math.max(baseMaxWidth * 1.32, 108.0 / scale);
         this.inverseWidthSquared = 1.0 / (bound * bound);
     }
 
@@ -463,7 +484,59 @@ final class RiverReach {
      * Because the minimum of a family of continuous SDFs is 1-Lipschitz even across inner-meander
      * caustics where {@code t} jumps between branches of different width, bank carving stays continuous.
      */
+    double maxPossibleWidth() {
+        return this.maxPossibleWidth;
+    }
+
     double projectBank(double px, double pz) {
+        return this.projectBankIfWithin(px, pz, -1.0);
+    }
+
+    /**
+     * Same exact bank-SDF minimizer as {@link #projectBank(double, double)}, but returns {@code Double.NaN}
+     * immediately (with zero trig/sqrt calls) when {@code maxDistance >= 0} and the provable Taylor lower
+     * bound proves no point on the curve lies within {@code maxDistance} of {@code (px, pz)}.
+     */
+    double projectBankIfWithin(double px, double pz, double maxDistance) {
+        // First evaluate the closest polyline chord (no trig/sqrt), then skip every other chord
+        // whose provable Taylor lower bound cannot beat bestSdf.
+        int n = this.curveSamples;
+        double[] scratch = BANK_SCRATCH.get();
+        int closestIdx = -1;
+        double closestChordSq = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < n; i++) {
+            double t0 = i * this.sampleStep;
+            double t1 = (i + 1) * this.sampleStep;
+            if (t1 < this.start) {
+                scratch[i] = Double.POSITIVE_INFINITY;
+                continue;
+            }
+            double offsetX = px - this.polylineX[i];
+            double offsetZ = pz - this.polylineZ[i];
+            double dx = this.polylineX[i + 1] - this.polylineX[i];
+            double dz = this.polylineZ[i + 1] - this.polylineZ[i];
+            double projection = TerrainNoise.clamp((offsetX * dx + offsetZ * dz) / Math.max(1.0E-12, dx * dx + dz * dz), 0.0, 1.0);
+            double u = offsetX - projection * dx;
+            double v = offsetZ - projection * dz;
+            double errSq = u * u + v * v;
+            scratch[i] = errSq;
+            scratch[n + i] = Math.max(this.start, t0 + projection * this.sampleStep);
+            if (errSq < closestChordSq) {
+                closestChordSq = errSq;
+                closestIdx = i;
+            }
+        }
+
+        if (closestIdx < 0) {
+            return this.start;
+        }
+        if (maxDistance >= 0.0) {
+            double dLim = maxDistance + this.maxChordSlack;
+            if (closestChordSq >= dLim * dLim) {
+                return Double.NaN;
+            }
+        }
+
         double bestT = this.start;
         double bestSdf = this.bankSdf(px, pz, bestT);
         double endSdf = this.bankSdf(px, pz, 1.0);
@@ -472,22 +545,30 @@ final class RiverReach {
             bestT = 1.0;
         }
 
-        for (int i = 0; i < this.curveSamples; i++) {
-            double t0 = i * this.sampleStep;
-            double t1 = (i + 1) * this.sampleStep;
-            if (t1 < this.start) {
+        double candT = scratch[n + closestIdx];
+        double sdf = this.bankSdf(px, pz, candT);
+        if (sdf < bestSdf) {
+            bestSdf = sdf;
+            bestT = candT;
+        }
+        double slackAndWidth = this.maxChordSlack + this.maxPossibleWidth;
+        for (int i = 0; i < n; i++) {
+            double errSq = scratch[i];
+            if (i == closestIdx || errSq == Double.POSITIVE_INFINITY) {
                 continue;
             }
-            double offsetX = px - this.polylineX[i];
-            double offsetZ = pz - this.polylineZ[i];
-            double dx = this.polylineX[i + 1] - this.polylineX[i];
-            double dz = this.polylineZ[i + 1] - this.polylineZ[i];
-            double projection = TerrainNoise.clamp((offsetX * dx + offsetZ * dz) / Math.max(1.0E-12, dx * dx + dz * dz), 0.0, 1.0);
-            double candT = Math.max(this.start, t0 + projection * this.sampleStep);
-            double sdf = this.bankSdf(px, pz, candT);
-            if (sdf < bestSdf) {
-                bestSdf = sdf;
-                bestT = candT;
+            double t0 = i * this.sampleStep;
+            if (t0 >= this.start) {
+                double lb = bestSdf + slackAndWidth;
+                if (lb > 0.0 && errSq >= lb * lb) {
+                    continue;
+                }
+            }
+            double ct = scratch[n + i];
+            double csdf = this.bankSdf(px, pz, ct);
+            if (csdf < bestSdf) {
+                bestSdf = csdf;
+                bestT = ct;
             }
         }
 
@@ -521,9 +602,34 @@ final class RiverReach {
     }
 
     private double bankSdf(double px, double pz, double t) {
-        double dx = px - this.x(t);
-        double dz = pz - this.z(t);
-        return Math.hypot(dx, dz) - this.width(t);
+        double w = this.wave(t);
+        double dx = px - (((this.ax * t + this.bx) * t + this.cx) * t + this.x + this.normalX * w);
+        double dz = pz - (((this.az * t + this.bz) * t + this.cz) * t + this.z + this.normalZ * w);
+        return Math.sqrt(dx * dx + dz * dz) - this.width(t);
+    }
+
+    double waveValue(double t) {
+        return this.wave(t);
+    }
+
+    double waveVelocityValue(double t) {
+        return this.waveVelocity(t);
+    }
+
+    double xWithWave(double t, double wave) {
+        return ((this.ax * t + this.bx) * t + this.cx) * t + this.x + this.normalX * wave;
+    }
+
+    double zWithWave(double t, double wave) {
+        return ((this.az * t + this.bz) * t + this.cz) * t + this.z + this.normalZ * wave;
+    }
+
+    double directionXWithVelocity(double t, double velocity) {
+        return (3.0 * this.ax * t + 2.0 * this.bx) * t + this.cx + this.normalX * velocity;
+    }
+
+    double directionZWithVelocity(double t, double velocity) {
+        return (3.0 * this.az * t + 2.0 * this.bz) * t + this.cz + this.normalZ * velocity;
     }
 
     double x(double t) {

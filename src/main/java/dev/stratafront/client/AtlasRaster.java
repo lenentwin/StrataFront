@@ -5,11 +5,27 @@ import dev.stratafront.terrain.MarineHabitat;
 import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
-import java.util.stream.IntStream;
+import java.util.function.IntConsumer;
 
 final class AtlasRaster {
+    private static final int ATLAS_THREADS = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() - 1));
+    private static final int SAMPLE_TILE = 32;
+    private static final int RENDER3D_STRIP = 16;
+    private static final int SHADE_BAND = 8;
+    private static final AtomicInteger ATLAS_THREAD_ID = new AtomicInteger();
+    private static final ExecutorService ATLAS_POOL = Executors.newFixedThreadPool(ATLAS_THREADS, task -> {
+        Thread thread = new Thread(task, "Stratafront atlas worker #" + ATLAS_THREAD_ID.incrementAndGet());
+        thread.setDaemon(true);
+        thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
+        return thread;
+    });
     private static final int LOW = 8229224;
     private static final int HIGHLAND = 9600099;
     private static final int ALPINE = 14276797;
@@ -85,44 +101,128 @@ final class AtlasRaster {
         return "province." + province.name().toLowerCase(Locale.ROOT);
     }
 
+    private static void runParallel(int count, IntConsumer work, BooleanSupplier canceled, AtomicBoolean aborted) {
+        if (count <= 0 || aborted.get() || canceled.getAsBoolean()) {
+            if (count > 0) {
+                aborted.set(true);
+            }
+            return;
+        }
+
+        if (count == 1) {
+            work.accept(0);
+            return;
+        }
+
+        int helpers = Math.min(ATLAS_THREADS, count - 1);
+        AtomicInteger next = new AtomicInteger();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(helpers);
+        Runnable loop = () -> {
+            try {
+                while (!aborted.get()) {
+                    int index = next.getAndIncrement();
+                    if (index >= count) {
+                        return;
+                    }
+                    if (canceled.getAsBoolean()) {
+                        aborted.set(true);
+                        return;
+                    }
+                    work.accept(index);
+                }
+            } catch (Throwable error) {
+                aborted.set(true);
+                failure.compareAndSet(null, error);
+            }
+        };
+
+        for (int i = 0; i < helpers; i++) {
+            ATLAS_POOL.execute(() -> {
+                try {
+                    loop.run();
+                } finally {
+                    latch.countDown();
+                }
+            });
+        }
+
+        loop.run();
+        boolean interrupted = false;
+        while (true) {
+            try {
+                latch.await();
+                break;
+            } catch (InterruptedException ignored) {
+                interrupted = true;
+                aborted.set(true);
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+
+        Throwable error = failure.get();
+        if (error instanceof RuntimeException runtime) {
+            throw runtime;
+        } else if (error instanceof Error fatal) {
+            throw fatal;
+        } else if (error != null) {
+            throw new RuntimeException(error);
+        }
+    }
+
     static AtlasRaster.Raster render(TerrainEngine terrain, AtlasRaster.View view, BooleanSupplier canceled) {
         int width = view.width();
         int height = view.height();
         int stride = width + 1;
-        TerrainEngine.Column[] columns = new TerrainEngine.Column[stride * (height + 1)];
+        int rowCount = height + 1;
+        TerrainEngine.Column[] columns = new TerrainEngine.Column[stride * rowCount];
         BiomeKind[] surfaceBiomes = (terrain.settings().woodlandBiomesEnabled() || terrain.settings().regionalBiomesEnabled())
             ? new BiomeKind[columns.length]
             : null;
         TerrainEngine.GeologicalProvince[] provinces = view.layer() == AtlasRaster.Layer.PROVINCES
-            ? new TerrainEngine.GeologicalProvince[stride * (height + 1)]
+            ? new TerrainEngine.GeologicalProvince[stride * rowCount]
             : null;
+        int[] blockXs = new int[stride];
+        for (int x = 0; x <= width; x++) {
+            blockXs[x] = view.blockX(x + 0.5);
+        }
+        int tilesX = (stride + SAMPLE_TILE - 1) / SAMPLE_TILE;
+        int tilesZ = (rowCount + SAMPLE_TILE - 1) / SAMPLE_TILE;
         AtomicBoolean aborted = new AtomicBoolean(false);
-        IntStream.rangeClosed(0, height).parallel().forEach(z -> {
-            if (!aborted.get() && !canceled.getAsBoolean()) {
+        runParallel(tilesX * tilesZ, tile -> {
+            int tz = tile / tilesX;
+            int tx = tile - tz * tilesX;
+            int x0 = tx * SAMPLE_TILE;
+            int x1 = Math.min(stride, x0 + SAMPLE_TILE);
+            int z0 = tz * SAMPLE_TILE;
+            int z1 = Math.min(rowCount, z0 + SAMPLE_TILE);
+
+            for (int z = z0; z < z1; z++) {
+                if (aborted.get() || canceled.getAsBoolean()) {
+                    aborted.set(true);
+                    return;
+                }
+
                 int bz = view.blockZ(z + 0.5);
                 int rowOff = z * stride;
 
-                for (int x = 0; x <= width; x++) {
-                    if ((x & 31) == 0 && (aborted.get() || canceled.getAsBoolean())) {
-                        aborted.set(true);
-                        return;
-                    }
-
-                    int bx = view.blockX(x + 0.5);
+                for (int x = x0; x < x1; x++) {
+                    int bx = blockXs[x];
                     int i = rowOff + x;
-                    columns[i] = terrain.sample(bx, bz);
+                    TerrainEngine.Column col = terrain.sample(bx, bz);
+                    columns[i] = col;
                     if (surfaceBiomes != null) {
-                        surfaceBiomes[i] = terrain.surfaceBiome(bx, bz, columns[i]);
+                        surfaceBiomes[i] = terrain.surfaceBiome(bx, bz, col);
                     }
 
                     if (provinces != null) {
-                        provinces[rowOff + x] = terrain.geologicalProvinceAt(bx, bz);
+                        provinces[i] = terrain.geologicalProvinceAt(bx, bz);
                     }
                 }
-            } else {
-                aborted.set(true);
             }
-        });
+        }, canceled, aborted);
         return !aborted.get() && !canceled.getAsBoolean() ? shade(terrain, view, columns, provinces, surfaceBiomes, canceled) : null;
     }
 
@@ -146,18 +246,41 @@ final class AtlasRaster {
             int width = next.width();
             int height = next.height();
             int stride = width + 1;
-            provinces = new TerrainEngine.GeologicalProvince[stride * (height + 1)];
+            int rowCount = height + 1;
+            provinces = new TerrainEngine.GeologicalProvince[stride * rowCount];
             TerrainEngine.GeologicalProvince[] outProv = provinces;
-            IntStream.rangeClosed(0, height).parallel().forEach(z -> {
-                if (!canceled.getAsBoolean()) {
+            int[] blockXs = new int[stride];
+            for (int x = 0; x <= width; x++) {
+                blockXs[x] = next.blockX(x + 0.5);
+            }
+            int tilesX = (stride + SAMPLE_TILE - 1) / SAMPLE_TILE;
+            int tilesZ = (rowCount + SAMPLE_TILE - 1) / SAMPLE_TILE;
+            AtomicBoolean aborted = new AtomicBoolean(false);
+            runParallel(tilesX * tilesZ, tile -> {
+                int tz = tile / tilesX;
+                int tx = tile - tz * tilesX;
+                int x0 = tx * SAMPLE_TILE;
+                int x1 = Math.min(stride, x0 + SAMPLE_TILE);
+                int z0 = tz * SAMPLE_TILE;
+                int z1 = Math.min(rowCount, z0 + SAMPLE_TILE);
+
+                for (int z = z0; z < z1; z++) {
+                    if (aborted.get() || canceled.getAsBoolean()) {
+                        aborted.set(true);
+                        return;
+                    }
+
                     int bz = next.blockZ(z + 0.5);
                     int rowOff = z * stride;
 
-                    for (int x = 0; x <= width; x++) {
-                        outProv[rowOff + x] = terrain.geologicalProvinceAt(next.blockX(x + 0.5), bz);
+                    for (int x = x0; x < x1; x++) {
+                        outProv[rowOff + x] = terrain.geologicalProvinceAt(blockXs[x], bz);
                     }
                 }
-            });
+            }, canceled, aborted);
+            if (aborted.get() || canceled.getAsBoolean()) {
+                return null;
+            }
         } else if (newLayer != AtlasRaster.Layer.PROVINCES) {
             provinces = null;
         }
@@ -179,8 +302,11 @@ final class AtlasRaster {
         int[] pixels = new int[width * height];
         if (view.layer() == AtlasRaster.Layer.RELIEF_3D) {
             int[] projectedRows = new int[pixels.length];
-            render3D(pixels, projectedRows, columns, surfaceBiomes, width, height, stride, view, terrain);
-            return new AtlasRaster.Raster(view, pixels, columns, null, projectedRows, surfaceBiomes);
+            AtomicBoolean aborted = new AtomicBoolean(false);
+            render3D(pixels, projectedRows, columns, surfaceBiomes, width, height, stride, view, terrain, canceled, aborted);
+            return !aborted.get() && !canceled.getAsBoolean()
+                ? new AtlasRaster.Raster(view, pixels, columns, null, projectedRows, surfaceBiomes)
+                : null;
         }
 
         boolean marineOverlay = view.layer() == AtlasRaster.Layer.OCEAN_DEPTH && terrain.settings().oceanReworkEnabled();
@@ -189,13 +315,17 @@ final class AtlasRaster {
         boolean categorical = thematic && view.layer() != AtlasRaster.Layer.TEMPERATURE && view.layer() != AtlasRaster.Layer.HUMIDITY;
         AtlasThematic.Entry[] entries = !categorical && !marineOverlay && !biomeRegional ? null : new AtlasThematic.Entry[pixels.length];
         AtomicBoolean aborted = new AtomicBoolean(false);
-        IntStream rows = IntStream.range(0, height);
-        if (thematic || marineOverlay || biomeRegional) {
-            rows = rows.parallel();
-        }
+        int bands = (height + SHADE_BAND - 1) / SHADE_BAND;
+        runParallel(bands, band -> {
+            int z0 = band * SHADE_BAND;
+            int z1 = Math.min(height, z0 + SHADE_BAND);
 
-        rows.forEach(z -> {
-            if (!aborted.get() && !canceled.getAsBoolean()) {
+            for (int z = z0; z < z1; z++) {
+                if (aborted.get() || canceled.getAsBoolean()) {
+                    aborted.set(true);
+                    return;
+                }
+
                 int rowOff = z * stride;
                 int pixOff = z * width;
                 int bz = !categorical && !marineOverlay && !biomeRegional ? 0 : view.blockZ(z + 0.5);
@@ -250,10 +380,8 @@ final class AtlasRaster {
                         }
                     }
                 }
-            } else {
-                aborted.set(true);
             }
-        });
+        }, canceled, aborted);
         return !aborted.get() && !canceled.getAsBoolean() ? new AtlasRaster.Raster(view, pixels, columns, provinces, null, surfaceBiomes, entries) : null;
     }
 
@@ -266,75 +394,120 @@ final class AtlasRaster {
         int height,
         int stride,
         AtlasRaster.View view,
-        TerrainEngine terrain
+        TerrainEngine terrain,
+        BooleanSupplier canceled,
+        AtomicBoolean aborted
     ) {
         int skyTop = 3894949;
         int skyHorizon = 12113128;
+        int skyBands = (height + SHADE_BAND - 1) / SHADE_BAND;
+        double invHeightMinusOne = 1.0 / Math.max(1, height - 1);
+        runParallel(skyBands, band -> {
+            int py0 = band * SHADE_BAND;
+            int py1 = Math.min(height, py0 + SHADE_BAND);
 
-        for (int py = 0; py < height; py++) {
-            int rowCol = 0xFF000000 | blend(skyTop, skyHorizon, Math.pow((double)py / Math.max(1, height - 1), 0.75));
-            int rowOff = py * width;
-
-            for (int px = 0; px < width; px++) {
-                pixels[rowOff + px] = rowCol;
+            for (int py = py0; py < py1; py++) {
+                int rowCol = 0xFF000000 | blend(skyTop, skyHorizon, Math.pow(py * invHeightMinusOne, 0.75));
+                int rowOff = py * width;
+                java.util.Arrays.fill(pixels, rowOff, rowOff + width, rowCol);
             }
+        }, canceled, aborted);
+        if (aborted.get() || canceled.getAsBoolean()) {
+            aborted.set(true);
+            return;
         }
 
         double maxElev = Math.max(420.0, Math.min(2600.0, terrain.bounds().maxY() * 0.72));
         double vertPixels = height * 0.44;
         double groundTop = height * 0.24;
         double groundSpan = height * 0.76;
+        double invStep = 1.0 / Math.max(1.0, view.step());
         boolean regionalTint = terrain.settings().regionalIdentityEnabled();
-
+        long seed = terrain.seed();
+        double[] hazes = new double[height];
+        int[] baseRows = new int[height];
+        int[] rowFloors = new int[height];
+        int[] bzs = regionalTint ? new int[height] : null;
         for (int z = 0; z < height; z++) {
-            double depthT = (double)z / Math.max(1, height - 1);
-            double haze = Math.pow(1.0 - depthT, 1.8) * 0.52;
+            double depthT = z * invHeightMinusOne;
+            hazes[z] = Math.pow(1.0 - depthT, 1.8) * 0.52;
             int baseRow = (int)Math.round(groundTop + depthT * groundSpan);
-            int rowFloor = Math.min(height - 1, baseRow + 2);
-            int bz = regionalTint ? view.blockZ(z + 0.5) : 0;
-
-            for (int x = 0; x < width; x++) {
-                TerrainEngine.Column c = columns[z * stride + x];
-                int dx = columns[z * stride + x + 1].height() - c.height();
-                int dz = columns[(z + 1) * stride + x].height() - c.height();
-                double shadow = Math.clamp((dx * 0.85 + dz * 0.55) / Math.max(1.0, view.step()) * 0.52, -0.42, 0.38);
-                int y = c.height();
-                boolean wet = c.waterLevel() > y;
-                int surfY = wet ? c.waterLevel() : y;
-                int topColor;
-                int sideColor;
-                if (!wet) {
-                    BiomeKind biome = surfaceBiomes == null ? c.biome() : surfaceBiomes[z * stride + x];
-                    RegionalHabitat.Region reg = regionalTint
-                        ? RegionalHabitat.classify(terrain, terrain.seed(), view.blockX(x + 0.5), bz, c)
-                        : null;
-                    int base = AtlasThematic.biomeSubregionColor(biome, reg);
-                    if (y > 460) {
-                        base = blend(base, 15790315, Math.clamp((y - 460.0) / 360.0, 0.0, 0.92));
-                    } else if (c.slope() > 0.42) {
-                        base = blend(base, 9079170, Math.clamp((c.slope() - 0.42) * 1.4, 0.0, 0.78));
-                    }
-
-                    topColor = shadow >= 0.0 ? blend(base, 16773846, shadow) : blend(base, 1451062, -shadow);
-                    sideColor = blend(topColor, 2501424, 0.38);
-                } else {
-                    boolean ocean = c.waterLevel() == 63 && c.riverInfluence() < 0.32;
-                    topColor = ocean ? blend(5082264, 1455952, (c.waterLevel() - y) / 90.0) : (c.lake() ? 6008483 : 7789794);
-                    sideColor = blend(topColor, 992566, 0.35);
-                }
-
-                int litTop = 0xFF000000 | blend(topColor, skyHorizon, haze);
-                int litSide = 0xFF000000 | blend(sideColor, skyHorizon, haze);
-                double elevNorm = Math.clamp((surfY - 63) / maxElev, -0.05, 1.35);
-                int topRow = Math.clamp(baseRow - (int)Math.round(elevNorm * vertPixels), 0, height - 1);
-
-                for (int py = topRow; py <= rowFloor; py++) {
-                    int pixel = py * width + x;
-                    pixels[pixel] = py - topRow <= 1 ? litTop : litSide;
-                    projectedRows[pixel] = z + 1;
-                }
+            baseRows[z] = baseRow;
+            rowFloors[z] = Math.min(height - 1, baseRow + 2);
+            if (regionalTint) {
+                bzs[z] = view.blockZ(z + 0.5);
             }
         }
+
+        int[] blockXs = regionalTint ? new int[width] : null;
+        if (regionalTint) {
+            for (int x = 0; x < width; x++) {
+                blockXs[x] = view.blockX(x + 0.5);
+            }
+        }
+
+        int strips = (width + RENDER3D_STRIP - 1) / RENDER3D_STRIP;
+        runParallel(strips, strip -> {
+            int x0 = strip * RENDER3D_STRIP;
+            int x1 = Math.min(width, x0 + RENDER3D_STRIP);
+
+            for (int z = 0; z < height; z++) {
+                if (aborted.get() || canceled.getAsBoolean()) {
+                    aborted.set(true);
+                    return;
+                }
+
+                double haze = hazes[z];
+                int baseRow = baseRows[z];
+                int rowFloor = rowFloors[z];
+                int bz = regionalTint ? bzs[z] : 0;
+                int rowOff = z * stride;
+                int nextRowOff = rowOff + stride;
+                int zRow = z + 1;
+
+                for (int x = x0; x < x1; x++) {
+                    TerrainEngine.Column c = columns[rowOff + x];
+                    int dx = columns[rowOff + x + 1].height() - c.height();
+                    int dz = columns[nextRowOff + x].height() - c.height();
+                    double shadow = Math.clamp((dx * 0.85 + dz * 0.55) * invStep * 0.52, -0.42, 0.38);
+                    int y = c.height();
+                    boolean wet = c.waterLevel() > y;
+                    int surfY = wet ? c.waterLevel() : y;
+                    int topColor;
+                    int sideColor;
+                    if (!wet) {
+                        BiomeKind biome = surfaceBiomes == null ? c.biome() : surfaceBiomes[rowOff + x];
+                        RegionalHabitat.Region reg = regionalTint
+                            ? RegionalHabitat.classify(terrain, seed, blockXs[x], bz, c)
+                            : null;
+                        int base = AtlasThematic.biomeSubregionColor(biome, reg);
+                        if (y > 460) {
+                            base = blend(base, 15790315, Math.clamp((y - 460.0) / 360.0, 0.0, 0.92));
+                        } else if (c.slope() > 0.42) {
+                            base = blend(base, 9079170, Math.clamp((c.slope() - 0.42) * 1.4, 0.0, 0.78));
+                        }
+
+                        topColor = shadow >= 0.0 ? blend(base, 16773846, shadow) : blend(base, 1451062, -shadow);
+                        sideColor = blend(topColor, 2501424, 0.38);
+                    } else {
+                        boolean ocean = c.waterLevel() == 63 && c.riverInfluence() < 0.32;
+                        topColor = ocean ? blend(5082264, 1455952, (c.waterLevel() - y) / 90.0) : (c.lake() ? 6008483 : 7789794);
+                        sideColor = blend(topColor, 992566, 0.35);
+                    }
+
+                    int litTop = 0xFF000000 | blend(topColor, skyHorizon, haze);
+                    int litSide = 0xFF000000 | blend(sideColor, skyHorizon, haze);
+                    double elevNorm = Math.clamp((surfY - 63) / maxElev, -0.05, 1.35);
+                    int topRow = Math.clamp(baseRow - (int)Math.round(elevNorm * vertPixels), 0, height - 1);
+
+                    for (int py = topRow; py <= rowFloor; py++) {
+                        int pixel = py * width + x;
+                        pixels[pixel] = py - topRow <= 1 ? litTop : litSide;
+                        projectedRows[pixel] = zRow;
+                    }
+                }
+            }
+        }, canceled, aborted);
     }
 
     private static int provinceColor(TerrainEngine.Column c, TerrainEngine.GeologicalProvince province, boolean border, int dx, int dz, AtlasRaster.View view) {

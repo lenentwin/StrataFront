@@ -106,16 +106,15 @@ public final class RiverBankHabitat {
             return existing;
         }
 
-        double macro = reachNoise(seed, x, z);
-        double grain = detailNoise(seed, x, z);
-        double micro = microNoise(seed, x, z);
-
         // 1. Shallow submerged river bed & waterline sediment (depth 1..7)
         if (c.river() && c.waterLevel() > c.height()) {
             int depth = c.waterLevel() - c.height();
             if (depth > 7 || c.lakeInfluence() >= 0.04) {
                 return existing;
             }
+            double macro = reachNoise(seed, x, z);
+            double grain = detailNoise(seed, x, z);
+            double micro = microNoise(seed, x, z);
             RiverMorphology.Type style = terrain.riverTypeAt(x, z, c);
             BankArchetype arch = classifyArchetype(terrain, seed, x, z, c, style, macro);
             double landDist = depth <= 2 ? distanceToDryLand(terrain, x, z, c.waterLevel()) : 9.0;
@@ -151,6 +150,9 @@ public final class RiverBankHabitat {
             return existing;
         }
 
+        double macro = reachNoise(seed, x, z);
+        double grain = detailNoise(seed, x, z);
+        double micro = microNoise(seed, x, z);
         RiverMorphology.Type style = edge.style != null ? edge.style : probeNearbyStyle(terrain, x, z);
         BankArchetype arch = classifyArchetype(terrain, seed, x, z, c, style, macro);
         int aboveWater = edge.waterY != Integer.MIN_VALUE ? (c.height() - edge.waterY) : 99;

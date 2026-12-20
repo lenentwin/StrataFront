@@ -80,8 +80,14 @@ public final class AtlasScreen extends Screen {
     private static final int MAP_DEFAULT_SPAN = 24576;
     private static final Identifier MAP_TEXTURE = Stratafront.id("atlas_map");
     private static final Identifier COMPARE_TEXTURE = Stratafront.id("atlas_compare_map");
+    private static final double OVERVIEW_TRACE_SKIP_STEP = 4.0;
     private static final ExecutorService ATLAS_WORKER = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "Stratafront atlas");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final ExecutorService ATLAS_COMPARE_WORKER = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "Stratafront atlas compare");
         thread.setDaemon(true);
         return thread;
     });
@@ -155,6 +161,7 @@ public final class AtlasScreen extends Screen {
     private CompletableFuture<AtlasScreen.RenderResult> pending;
     private AtlasRaster.Raster rendered;
     private TerrainEngine previewTerrain;
+    private TerrainEngine previewMapTerrain;
     private AtlasScreen.SampleContext renderedContext;
     private boolean texturePresent;
     private boolean compareMode;
@@ -169,6 +176,7 @@ public final class AtlasScreen extends Screen {
     private int compareDiffPages;
     private AtlasRaster.Raster compareRendered;
     private TerrainEngine compareTerrain;
+    private TerrainEngine compareMapTerrain;
     private AtlasScreen.SampleContext compareRenderedContext;
     private boolean compareTexturePresent;
     private boolean renderError;
@@ -881,6 +889,7 @@ public final class AtlasScreen extends Screen {
             this.dividerDrag = false;
             this.compareRendered = null;
             this.compareRenderedContext = null;
+            this.compareMapTerrain = null;
             if (this.compareTexturePresent) {
                 this.minecraft.getTextureManager().release(COMPARE_TEXTURE);
                 this.compareTexturePresent = false;
@@ -2334,26 +2343,60 @@ public final class AtlasScreen extends Screen {
                             this.compareTerrain = new TerrainEngine(this.seed, rightSettings, bounds);
                         }
 
-                        TerrainEngine rightTerrain = this.compareTerrain;
+                        boolean preserveWaterWind = Math.abs(
+                            this.settings.option(WorldOption.WATER_WIND_TRACES) - rightSettings.option(WorldOption.WATER_WIND_TRACES)
+                        ) > 1.0E-6;
+                        TerrainEngine leftMapTerrain = this.mapPreviewTerrain(terrain, this.settings, bounds, view, preserveWaterWind, false);
+                        TerrainEngine rightMapTerrain = this.mapPreviewTerrain(this.compareTerrain, rightSettings, bounds, view, preserveWaterWind, true);
                         AtlasRaster.Raster oldRight = reusableRaster(this.compareRendered, this.compareRenderedContext, rightSettings, bounds, view);
-                        this.pending = CompletableFuture.supplyAsync(() -> {
-                            AtlasRaster.Raster left = this.renderMap(terrain, view, oldLeft, requested);
-                            if (left == null) {
-                                return null;
-                            }
-
-                            AtlasRaster.Raster right = this.renderMap(rightTerrain, view, oldRight, requested);
-                            return right == null ? null : new AtlasScreen.RenderResult(left, right, true);
-                        }, ATLAS_WORKER);
+                        CompletableFuture<AtlasRaster.Raster> leftFuture = CompletableFuture.supplyAsync(
+                            () -> this.renderMap(leftMapTerrain, view, oldLeft, requested), ATLAS_WORKER
+                        );
+                        CompletableFuture<AtlasRaster.Raster> rightFuture = CompletableFuture.supplyAsync(
+                            () -> this.renderMap(rightMapTerrain, view, oldRight, requested), ATLAS_COMPARE_WORKER
+                        );
+                        this.pending = leftFuture.thenCombine(
+                            rightFuture, (left, right) -> left != null && right != null ? new AtlasScreen.RenderResult(left, right, true) : null
+                        );
                     } else {
+                        TerrainEngine leftMapTerrain = this.mapPreviewTerrain(terrain, this.settings, bounds, view, false, false);
                         this.pending = CompletableFuture.supplyAsync(() -> {
-                            AtlasRaster.Raster left = this.renderMap(terrain, view, oldLeft, requested);
+                            AtlasRaster.Raster left = this.renderMap(leftMapTerrain, view, oldLeft, requested);
                             return left == null ? null : new AtlasScreen.RenderResult(left, null, false);
                         }, ATLAS_WORKER);
                     }
                 }
             }
         }
+    }
+
+    private TerrainEngine mapPreviewTerrain(
+        TerrainEngine exact, TerrainSettings exactSettings, WorldBounds bounds, AtlasRaster.View view, boolean preserveWaterWind, boolean compareSide
+    ) {
+        TerrainSettings previewSettings = previewSettingsForView(exactSettings, view, preserveWaterWind);
+        if (previewSettings.equals(exactSettings)) {
+            return exact;
+        }
+
+        TerrainEngine cached = compareSide ? this.compareMapTerrain : this.previewMapTerrain;
+        if (cached == null || !cached.settings().equals(previewSettings) || !cached.bounds().equals(bounds)) {
+            cached = new TerrainEngine(this.seed, previewSettings, bounds);
+            if (compareSide) {
+                this.compareMapTerrain = cached;
+            } else {
+                this.previewMapTerrain = cached;
+            }
+        }
+
+        return cached;
+    }
+
+    private static TerrainSettings previewSettingsForView(TerrainSettings settings, AtlasRaster.View view, boolean preserveWaterWind) {
+        if (preserveWaterWind || view.step() < OVERVIEW_TRACE_SKIP_STEP || settings.option(WorldOption.WATER_WIND_TRACES) <= 0.0) {
+            return settings;
+        }
+
+        return settings.withOption(WorldOption.WATER_WIND_TRACES, 0.0);
     }
 
     private AtlasRaster.Raster renderMap(TerrainEngine terrain, AtlasRaster.View view, AtlasRaster.Raster old, long requested) {
@@ -2394,6 +2437,7 @@ public final class AtlasScreen extends Screen {
             this.compareTexturePresent = false;
             this.compareRendered = null;
             this.compareRenderedContext = null;
+            this.compareMapTerrain = null;
         }
 
         this.refreshElevation();
@@ -3505,7 +3549,9 @@ public final class AtlasScreen extends Screen {
         this.measureStart = this.measureEnd = this.hover = null;
         this.mapDrag = this.mapPanning = this.dividerDrag = false;
         this.previewTerrain = null;
+        this.previewMapTerrain = null;
         this.compareTerrain = null;
+        this.compareMapTerrain = null;
         if (this.texturePresent) {
             this.minecraft.getTextureManager().release(MAP_TEXTURE);
         }

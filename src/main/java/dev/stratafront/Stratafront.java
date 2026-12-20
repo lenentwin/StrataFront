@@ -3,6 +3,7 @@ package dev.stratafront;
 import dev.stratafront.clutter.ClutterBlocks;
 import dev.stratafront.compat.CompatDiagnostics;
 import dev.stratafront.net.RegionalAtmospherePayloads;
+import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.trees.WoodParts;
 import dev.stratafront.wetland.WetlandBlocks;
 import dev.stratafront.world.DrySurfaceSurvey;
@@ -14,6 +15,7 @@ import dev.stratafront.world.StrataOreBlocks;
 import dev.stratafront.world.TreeStudioGenerator;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -47,6 +49,7 @@ public final class Stratafront implements ModInitializer {
         RegionalAtmospherePayloads.register();
         ServerChunkEvents.CHUNK_GENERATE.register(DrySurfaceSurvey::place);
         ServerChunkEvents.CHUNK_GENERATE.register(RegionalPlants::validateNewChunk);
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> TerrainEngine.clearAllCaches());
         CompatDiagnostics.logStartupDiagnostics();
         if (CompatDiagnostics.isModLoaded("distanthorizons")) {
             initOptionalCompat("dev.stratafront.compat.dh.StrataDhCompat");

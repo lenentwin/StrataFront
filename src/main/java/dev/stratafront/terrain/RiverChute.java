@@ -31,7 +31,8 @@ record RiverChute(
     double treadHalfWidth,
     double totalHalfWidth,
     double riverLengthBlocks,
-    long seed
+    long seed,
+    boolean cutOnly
 ) {
     static final double MAX_DELTA = 1.98;
     private static final int ARC_SEGMENTS = 24;
@@ -81,7 +82,8 @@ record RiverChute(
         double treadHalfWidth,
         double totalHalfWidth,
         double riverLengthBlocks,
-        long seed
+        long seed,
+        boolean cutOnly
     ) {
         Objects.requireNonNull(arcX, "arcX");
         Objects.requireNonNull(arcZ, "arcZ");
@@ -129,12 +131,17 @@ record RiverChute(
             this.totalHalfWidth = totalHalfWidth;
             this.riverLengthBlocks = riverLengthBlocks;
             this.seed = seed;
+            this.cutOnly = cutOnly;
         } else {
             throw new IllegalArgumentException("Inconsistent RiverChute pocket arrays");
         }
     }
 
     static RiverChute.SurveyResult survey(Island island, RiverReach[] reaches, Drainage drainage, double scale, List<RiverOxbow> oxbows) {
+        return survey(island, reaches, drainage, scale, oxbows, false);
+    }
+
+    static RiverChute.SurveyResult survey(Island island, RiverReach[] reaches, Drainage drainage, double scale, List<RiverOxbow> oxbows, boolean v3) {
         if (island != null && reaches != null && reaches.length != 0 && drainage != null) {
             RiverChute.OxbowIndex safeOxbows = new RiverChute.OxbowIndex(island, scale, oxbows == null ? List.of() : oxbows);
             List<RiverChute> accepted = new ArrayList<>();
@@ -147,6 +154,8 @@ record RiverChute(
             int rejectedWaterOrLake = 0;
             int rejectedOxbow = 0;
             double surveyedRiverKm = 0.0;
+            double minFlow = v3 ? 10.0 : 18.0;
+            double minHalfW = v3 ? 7.0 : 12.0;
 
             for (RiverReach reach : reaches) {
                 if (reach != null) {
@@ -157,7 +166,7 @@ record RiverChute(
                         rejectedWaterOrLake++;
                     } else if (reach.waterfallSite() >= 0.0 || isReachBuried(reach)) {
                         rejectedBuriedOrFall++;
-                    } else if (!(reach.flow < 18.0) && !(totalLength < 160.0)) {
+                    } else if (!(reach.flow < minFlow) && !(totalLength < 160.0)) {
                         double endMargin = Math.min(0.06, 10.0 / Math.max(160.0, totalLength));
                         double tMin = Math.min(0.95, reach.start() + (1.0 - reach.start()) * endMargin);
                         double tMax = Math.max(tMin, 1.0 - (1.0 - reach.start()) * endMargin);
@@ -181,7 +190,7 @@ record RiverChute(
                         }
 
                         double apexWidth = reach.width(tApex) * scale;
-                        if (!(Math.abs(peakBend) < 0.1) && !(apexWidth < 12.0)) {
+                        if (!(Math.abs(peakBend) < 0.1) && !(apexWidth < minHalfW)) {
                             double tStart = tMin;
                             double tEnd = tMax;
                             double segLen = usableLength;
@@ -230,7 +239,7 @@ record RiverChute(
 
                                             for (int side : SIDE_SIGNS) {
                                                 RiverChute.CandidateFit fit = evaluateSide(
-                                                    island, drainage, reach, scale, outer, tStart, tEnd, segLen, apexWidth, bendSign, side, safeOxbows
+                                                    island, drainage, reach, scale, outer, tStart, tEnd, segLen, apexWidth, bendSign, side, safeOxbows, v3
                                                 );
                                                 if (fit.chute() != null) {
                                                     if (bestSide == null || fit.score() < bestSide.score()) {
@@ -425,7 +434,8 @@ record RiverChute(
         double apexWidth,
         double bendSign,
         int side,
-        RiverChute.OxbowIndex oxbows
+        RiverChute.OxbowIndex oxbows,
+        boolean v3
     ) {
         double effStart = tStart;
         double effEnd = tEnd;
@@ -515,7 +525,7 @@ record RiverChute(
                 ? RiverChute.CandidateFit.fail(RiverChute.RejectReason.WATER_OR_LAKE)
                 : evaluateBenchArc(
                     island, drainage, reach, scale, effStart, effEnd, effSegLen, side, entry, exit, nominalExtra, oxbows,
-                    stCx, stCz, stNx, stNz, stWBlocks, stWY, stRampSwell, stBaseMargin
+                    stCx, stCz, stNx, stNz, stWBlocks, stWY, stRampSwell, stBaseMargin, v3
                 );
             if (fit.chute() != null) {
                 if (best == null || fit.score() < best.score()) {
@@ -730,7 +740,8 @@ record RiverChute(
         double[] stWBlocks,
         double[] stWY,
         double[] stRampSwell,
-        double[] stBaseMargin
+        double[] stBaseMargin,
+        boolean v3
     ) {
         int n = 24;
         double[] arcX = new double[25];
@@ -1100,10 +1111,11 @@ record RiverChute(
                     minZ - pad,
                     maxZ + pad,
                     scale,
-                    2.25,
-                    8.0,
+                    v3 ? TerrainNoise.lerp(1.6, 3.8, TerrainNoise.unit(TerrainNoise.mix(chuteSeed + 59L)) * (0.6 + 0.4 * (1.0 - geologicalContact))) : 2.25,
+                    v3 ? TerrainNoise.lerp(6.2, 11.8, TerrainNoise.unit(TerrainNoise.mix(chuteSeed + 61L))) : 8.0,
                     segLen,
-                    chuteSeed
+                    chuteSeed,
+                    v3
                 );
                 RiverChute.RejectReason walkReject = verifyDenseWalk(island, drainage, candidate, scale, oxbows);
                 if (walkReject != RiverChute.RejectReason.NONE) {
@@ -1127,6 +1139,9 @@ record RiverChute(
         double uBenchStart = candidate.arcS[4] / totalLen;
         double uBenchEnd = candidate.arcS[20] / totalLen;
         double prevFinalY = 0.0;
+        int prevBlockX = Integer.MIN_VALUE;
+        int prevBlockZ = Integer.MIN_VALUE;
+        int prevBlockY = Integer.MIN_VALUE;
         double marginSample = 40.0 / scale;
         int k = 0;
 
@@ -1173,12 +1188,34 @@ record RiverChute(
                     }
 
                     if (k > 0) {
-                        if (Math.abs(finalY - prevFinalY) > 0.85) {
+                        double maxStep = candidate.cutOnly() ? 0.62 : 0.85;
+                        if (Math.abs(finalY - prevFinalY) > maxStep) {
                             return RiverChute.RejectReason.STEEP;
                         }
 
                         if (Math.abs((int)Math.floor(finalY) - (int)Math.floor(prevFinalY)) > 1) {
                             return RiverChute.RejectReason.STEEP;
+                        }
+                    }
+                    if (candidate.cutOnly()) {
+                        int bx = (int)Math.round((px - TerrainEngine.ORIGIN_X) * scale);
+                        int bz = (int)Math.round((pz - TerrainEngine.ORIGIN_Z) * scale);
+                        if (bx != prevBlockX || bz != prevBlockZ) {
+                            double bwx = bx / scale + TerrainEngine.ORIGIN_X;
+                            double bwz = bz / scale + TerrainEngine.ORIGIN_Z;
+                            double bRaw = island.height(bwx, bwz);
+                            Drainage.Channel bCh = drainage.channel(bwx, bwz, bRaw);
+                            double bBaseCarve = bCh != Drainage.NO_CHANNEL && bRaw - bCh.water() < 48.0 ? bCh.carve() : 0.0;
+                            double bShaped = bRaw - bBaseCarve;
+                            double bBankFade = bCh != Drainage.NO_CHANNEL ? TerrainNoise.smoother(1.05, 1.2, bCh.distance()) : 1.0;
+                            double bTerraced = candidate.shapeChannelColumn(bwx, bwz, bRaw, bShaped, bCh != Drainage.NO_CHANNEL ? bCh.water() : Double.NaN, bBankFade, null);
+                            int bY = (int)Math.floor(Double.isNaN(bTerraced) ? bShaped : bTerraced);
+                            if (prevBlockY != Integer.MIN_VALUE && Math.max(Math.abs(bx - prevBlockX), Math.abs(bz - prevBlockZ)) == 1 && Math.abs(bY - prevBlockY) > 1) {
+                                return RiverChute.RejectReason.STEEP;
+                            }
+                            prevBlockX = bx;
+                            prevBlockZ = bz;
+                            prevBlockY = bY;
                         }
                     }
 
@@ -1248,9 +1285,10 @@ record RiverChute(
                 return Double.NaN;
             }
 
-            double terraced = shaped + Math.clamp(delta, -1.98, 1.98);
+            double maxFill = this.cutOnly ? 0.0 : 1.98;
+            double terraced = shaped + Math.clamp(delta, -1.98, maxFill);
             terraced = Math.min(rawSurface, Math.max(refWater + 1.5, terraced));
-            terraced = shaped + Math.clamp(terraced - shaped, -1.98, 1.98);
+            terraced = shaped + Math.clamp(terraced - shaped, -1.98, maxFill);
             if (Math.abs(terraced - shaped) < 1.0E-9) {
                 return Double.NaN;
             }
@@ -1295,13 +1333,14 @@ record RiverChute(
             return currentHeight;
         }
 
-        double clampedDelta = Math.clamp(yOld - currentHeight, -1.98, 1.98);
+        double maxFill = this.cutOnly ? 0.0 : 1.98;
+        double clampedDelta = Math.clamp(yOld - currentHeight, -1.98, maxFill);
         double adjusted = currentHeight + clampedDelta * weight;
         if (adjusted < refWater + 1.5) {
             adjusted = refWater + 1.5;
         }
 
-        return currentHeight + Math.clamp(adjusted - currentHeight, -1.98, 1.98);
+        return currentHeight + Math.clamp(adjusted - currentHeight, -1.98, maxFill);
     }
 
     double gravelPocket(double wx, double wz) {
@@ -1417,6 +1456,29 @@ record RiverChute(
 
     boolean containsBounds(double wx, double wz) {
         return wx >= this.minX && wx <= this.maxX && wz >= this.minZ && wz <= this.maxZ;
+    }
+
+    /** Exact minimum Euclidean distance (in world blocks) from (wx, wz) to this chute's centerline polyline. */
+    double distanceBlocks(double wx, double wz) {
+        int segs = this.arcX.length - 1;
+        double bestD2 = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < segs; i++) {
+            double ax = this.arcX[i];
+            double az = this.arcZ[i];
+            double dx = this.arcX[i + 1] - ax;
+            double dz = this.arcZ[i + 1] - az;
+            double len2 = dx * dx + dz * dz;
+            double rx = wx - ax;
+            double rz = wz - az;
+            double s = len2 > 1.0E-12 ? TerrainNoise.clamp((rx * dx + rz * dz) / len2, 0.0, 1.0) : 0.0;
+            double px = rx - s * dx;
+            double pz = rz - s * dz;
+            double d2 = px * px + pz * pz;
+            if (d2 < bestD2) {
+                bestD2 = d2;
+            }
+        }
+        return Math.sqrt(bestD2) * this.scale;
     }
 
     double sampleX(double u) {

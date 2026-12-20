@@ -4,6 +4,7 @@ import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.stratafront.Stratafront;
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.BiomeTransitions;
 import dev.stratafront.terrain.RegionalBiomes;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
@@ -180,7 +181,7 @@ public final class StrataBiomeSource extends BiomeSource {
                 TerrainEngine.Column top = engine.sample(x, z);
                 boolean belowRoof = vertical && y >= floor && y <= VerticalBiomes.ceiling(top, settings.caves());
                 if (!surfaceOverlay && !belowRoof) return biomes.get(top.biome());
-                column = biomeColumn(engine, x, z, top, belowRoof ? VerticalBiomes.sample(engine, seed, x, z) : null);
+                column = biomeColumn(engine, seed, x, z, top, belowRoof ? VerticalBiomes.sample(engine, seed, x, z) : null);
                 cache.set(i, column);
             } else if (vertical && column.caves() == null && y >= floor && y <= column.ceiling()) {
                 // A surface lookup may have populated this slot before the first cave query.
@@ -240,12 +241,12 @@ public final class StrataBiomeSource extends BiomeSource {
     private BiomeColumn verticalColumn(TerrainEngine engine, long seed, int x, int z) {
         VerticalBiomes.Column caves = vertical ? VerticalBiomes.sample(engine, seed, x, z) : null;
         TerrainEngine.Column top = caves == null ? engine.sample(x, z) : caves.surface();
-        return biomeColumn(engine, x, z, top, caves);
+        return biomeColumn(engine, seed, x, z, top, caves);
     }
 
-    private BiomeColumn biomeColumn(TerrainEngine engine, int x, int z, TerrainEngine.Column top, VerticalBiomes.Column caves) {
+    private BiomeColumn biomeColumn(TerrainEngine engine, long seed, int x, int z, TerrainEngine.Column top, VerticalBiomes.Column caves) {
         Holder<Biome> base = biomes.get(top.biome());
-        Holder<Biome> surface = surfaceOverlay ? biomes.get(engine.surfaceBiome(x, z, top)) : base;
+        Holder<Biome> surface = surfaceOverlay ? biomes.get(BiomeTransitions.resolveSurfaceBiome(engine, seed, x, z, top)) : base;
         return new BiomeColumn(x, z, base, surface, VerticalBiomes.ceiling(top, settings.caves()), caves);
     }
 

@@ -31,7 +31,8 @@ public record TerrainSettings(
     public static final int LEGACY_ALGORITHM_VERSION = 0;
     public static final int V1_ALGORITHM_VERSION = 1;
     public static final int V2_ALGORITHM_VERSION = 2;
-    public static final int CURRENT_ALGORITHM_VERSION = 2;
+    public static final int V3_ALGORITHM_VERSION = 3;
+    public static final int CURRENT_ALGORITHM_VERSION = 3;
     private static final Map<String, BiomeKind> BIOMES_BY_KEY = Arrays.stream(BiomeKind.values())
         .collect(Collectors.toUnmodifiableMap(BiomeKind::key, Function.identity()));
     private static final TerrainSettings.BiomeRule STANDARD = new TerrainSettings.BiomeRule(1.0, 1.0, 1.0, 0.0, 0.0);
@@ -44,9 +45,10 @@ public record TerrainSettings(
                 if (value < 0) {
                     return DataResult.error(() -> "Expected a non-negative algorithm version, got " + value);
                 } else {
-                    return value > 2
+                    return value > CURRENT_ALGORITHM_VERSION
                         ? DataResult.error(
-                            () -> "Unsupported StrataFront algorithm_version " + value + " (max supported: v2). Please upgrade StrataFront to load this world."
+                            () -> "Unsupported StrataFront algorithm_version " + value
+                                + " (max supported: v" + CURRENT_ALGORITHM_VERSION + "). Please upgrade StrataFront to load this world."
                         )
                         : DataResult.success(value);
                 }
@@ -107,7 +109,7 @@ public record TerrainSettings(
         Optional<WaterfallSettings> waterfalls,
         CaveSettings caves
     ) {
-        this(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, natural, options, waterfalls, caves, 2);
+        this(temperature, humidity, erosion, scale, mountains, biomeRules, landscape, fieldShrubDensity, natural, options, waterfalls, caves, CURRENT_ALGORITHM_VERSION);
     }
 
     public TerrainSettings(
@@ -335,8 +337,12 @@ public record TerrainSettings(
         return this.algorithmVersion >= 2;
     }
 
+    public boolean isV3OrLater() {
+        return this.algorithmVersion >= 3;
+    }
+
     public boolean isFutureAlgorithmVersion() {
-        return this.algorithmVersion > 2;
+        return this.algorithmVersion > CURRENT_ALGORITHM_VERSION;
     }
 
     public TerrainSettings withAlgorithmVersion(int updated) {

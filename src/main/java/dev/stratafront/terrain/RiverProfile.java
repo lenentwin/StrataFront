@@ -79,15 +79,21 @@ final class RiverProfile {
         int fall = -1;
         double drop = 0;
         WaterfallSettings falls = settings.waterfallSettings();
-        double minimumFall = settings.waterfalls().isPresent() ? falls.minimumDrop() : Math.max(2, settings.option(FALL_MIN_DROP));
-        double cascade = falls.minimumDrop();
-        if (falls.enabled() && unit(mix(seed + 31)) < falls.chance()) {
+        boolean explicitFalls = settings.waterfalls().isPresent();
+        boolean v3 = settings.isV3OrLater();
+        double effectiveFallChance = v3 && !explicitFalls && !settings.options().containsKey(FALL_CHANCE.key())
+            ? Math.min(falls.chance(), 0.38)
+            : falls.chance();
+        double maxHalfWidth = settings.isV2OrLater() ? falls.maxAllowedHalfWidthBlocks(explicitFalls) : 48.0;
+        double minimumFall = explicitFalls ? falls.minimumDrop() : Math.max(2, settings.option(FALL_MIN_DROP));
+        double cascade = v3 && !explicitFalls ? Math.max(falls.minimumDrop(), 5.0) : falls.minimumDrop();
+        if (falls.enabled() && unit(mix(seed + 31)) < effectiveFallChance) {
             double best = 0;
             for (int i = 2; i < count - 1; i++) {
                 double rockDrop = cover[i - 1] - cover[i + 1];
                 double ordinary = head[i] - head[i + 1];
                 if (rockDrop < cascade || head[i - 1] - head[i + 2] < cascade ||
-                    widths[i] > 48 || cover[i] - head[i] > 32 || lengths[i] < 2) continue;
+                    widths[i] > maxHalfWidth || cover[i] - head[i] > 32 || lengths[i] < 2) continue;
                 double possibleCrest = Math.min(head[i - 1], support[i] - 0.3);
                 double possibleFoot = head[i + 2];
                 double cap = possibleCrest - possibleFoot;
@@ -119,8 +125,11 @@ final class RiverProfile {
         // Any mountain rising more than 50 blocks above the river must NEVER be sliced open;
         // the river automatically goes underground as a continuous cave river regardless of width.
         double forceOverburden = 48.0;
+        double effectiveCaveChance = v3 && !settings.options().containsKey(CAVE_RIVER_CHANCE.key())
+            ? Math.min(settings.option(CAVE_RIVER_CHANCE), 0.25)
+            : settings.option(CAVE_RIVER_CHANCE);
         boolean randomCaves = settings.option(CAVE_RIVER_WIDTH) >= 3
-            && unit(mix(seed + 349)) < settings.option(CAVE_RIVER_CHANCE);
+            && unit(mix(seed + 349)) < effectiveCaveChance;
         boolean hasDeepMountain = false;
         for (int i = 0; i <= count; i++) {
             if (cover[i] - head[i] > 36) {

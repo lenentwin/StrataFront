@@ -6,7 +6,7 @@ import static dev.stratafront.terrain.WorldOption.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class ScenicShoulderTest {
-    private static final TerrainSettings BASE = TerrainSettings.defaults();
+    private static final TerrainSettings BASE = TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION);
     private static final TerrainSettings ON = BASE.withOption(SCENIC_DETAIL, 1);
 
     @Test

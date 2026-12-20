@@ -12,7 +12,8 @@ import static org.junit.jupiter.api.Assertions.*;
 final class AtlasWoodlandTest {
     private static final long SEED = -7282931717569368816L;
     private static final int W = 49, H = 113;
-    private static final TerrainSettings MIX = AtlasParameter.WOODLAND_MIX.write(TerrainSettings.defaults(), null, 1);
+    private static final TerrainSettings MIX = AtlasParameter.WOODLAND_MIX.write(
+        TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION), null, 1);
     private static final TerrainSettings BOTH = AtlasParameter.WOODLAND_BIOMES.write(MIX, null, 1);
 
     @Test
@@ -28,7 +29,7 @@ final class AtlasWoodlandTest {
             assertEquals(1, toggle.read(preset.settings(), null), preset.name());
             assertEquals(1, toggle.read(new AtlasLivingEffects(preset.settings(), true).effective(), null));
         }
-        var waiting = toggle.write(TerrainSettings.defaults(), null, 1);
+        var waiting = toggle.write(TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION), null, 1);
         assertEquals(1, toggle.read(waiting, null));
         assertFalse(waiting.woodlandBiomesEnabled());
         assertEquals(BOTH, AtlasParameter.WOODLAND_MIX.write(waiting, null, 1));

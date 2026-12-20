@@ -58,9 +58,11 @@ public final class RiverBankHabitat {
     private static final BlockState COBBLESTONE = Blocks.COBBLESTONE.defaultBlockState();
     private static final BlockState MOSSY_COBBLESTONE = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
     private static final BlockState COBBLED_DEEPSLATE = Blocks.COBBLED_DEEPSLATE.defaultBlockState();
+    private static final double BANK_LAKE_INFLUENCE_LIMIT = 0.16;
+    private static final double CUT_BANK_RIVER_INFLUENCE_MIN = 0.19;
     private static final BlockState TERRACOTTA = Blocks.TERRACOTTA.defaultBlockState();
-    private static final BlockState BROWN_TERRACOTTA = Blocks.DRIPSTONE_BLOCK.defaultBlockState();
-    private static final BlockState ORANGE_TERRACOTTA = Blocks.GRANITE.defaultBlockState();
+    private static final BlockState BROWN_TERRACOTTA = Blocks.DYED_TERRACOTTA.brown().defaultBlockState();
+    private static final BlockState ORANGE_TERRACOTTA = Blocks.DYED_TERRACOTTA.orange().defaultBlockState();
     private static final BlockState DRIPSTONE_BLOCK = Blocks.DRIPSTONE_BLOCK.defaultBlockState();
 
     // Cached optional regional plant lookups (resolved once lazily after registry freeze/init).
@@ -109,7 +111,7 @@ public final class RiverBankHabitat {
         // 1. Shallow submerged river bed & waterline sediment (depth 1..7)
         if (c.river() && c.waterLevel() > c.height()) {
             int depth = c.waterLevel() - c.height();
-            if (depth > 7 || c.lakeInfluence() >= 0.04) {
+            if (depth > 7 || c.lakeInfluence() >= BANK_LAKE_INFLUENCE_LIMIT) {
                 return existing;
             }
             double macro = reachNoise(seed, x, z);
@@ -141,11 +143,11 @@ public final class RiverBankHabitat {
         }
 
         // Probe exact Euclidean waterline proximity across the entire inner valley apron (no hard 0.62 snap).
-        EdgeInfo edge = (c.riverInfluence() >= 0.28 && c.lakeInfluence() < 0.16)
+        EdgeInfo edge = (c.riverInfluence() >= 0.28 && c.lakeInfluence() < BANK_LAKE_INFLUENCE_LIMIT)
             ? probeWaterEdge(terrain, x, z)
             : EdgeInfo.FAR;
 
-        boolean steepCutBank = cutSlope >= 0.85 && c.riverInfluence() >= 0.12 && c.lakeInfluence() < 0.18;
+        boolean steepCutBank = cutSlope >= 0.85 && c.riverInfluence() >= CUT_BANK_RIVER_INFLUENCE_MIN && c.lakeInfluence() < 0.18;
         if (edge.dist > 8.6 && !steepCutBank) {
             return existing;
         }
@@ -179,7 +181,10 @@ public final class RiverBankHabitat {
         BankArchetype arch, TerrainEngine.Column c, ColumnBlocks.SurfaceLayer existing, BlockState old, int depth, double landDist, double grain
     ) {
         boolean nearShore = landDist <= 3.2;
-        boolean red = old.is(Blocks.RED_SAND) || c.biome() == BiomeKind.BADLANDS;
+        boolean red = old.is(Blocks.RED_SAND)
+            || c.biome() == BiomeKind.BADLANDS
+            || c.biome() == BiomeKind.WOODED_BADLANDS
+            || c.biome() == BiomeKind.BRYCE_HOODOOS;
         BlockState sand = red ? RED_SAND : SAND;
         BlockState subSand = red ? RED_SANDSTONE : COARSE_DIRT;
         BlockState top = null;
@@ -198,7 +203,7 @@ public final class RiverBankHabitat {
             case GRAVEL_BAR -> {
                 if (nearShore || depth <= 4) {
                     if (grain > 0.42) {
-                        top = COBBLESTONE;
+                        top = ANDESITE;
                         sub = STONE;
                     } else if (grain < -0.38 && depth >= 2) {
                         top = CLAY;
@@ -229,7 +234,7 @@ public final class RiverBankHabitat {
             }
             case ROCKY_BOULDER -> {
                 if (nearShore || grain > -0.1) {
-                    top = grain > 0.45 ? MOSSY_COBBLESTONE : (grain > 0.05 ? ANDESITE : (grain < -0.35 ? GRAVEL : COBBLESTONE));
+                    top = grain > 0.45 ? TUFF : (grain > 0.05 ? ANDESITE : (grain < -0.35 ? GRAVEL : STONE));
                     sub = STONE;
                 }
             }
@@ -288,7 +293,7 @@ public final class RiverBankHabitat {
             }
             case GRAVEL_BAR -> {
                 if (rim) {
-                    top = warp > 0.48 ? COBBLESTONE : (warp < -0.44 ? CLAY : GRAVEL);
+                    top = warp > 0.48 ? ANDESITE : (warp < -0.44 ? CLAY : GRAVEL);
                     sub = COARSE_DIRT;
                 } else if (effReach <= 4.6 && aboveWater <= 3) {
                     top = warp > 0.44 ? ANDESITE : (warp < -0.22 && effReach > 2.6 ? COARSE_DIRT : GRAVEL);
@@ -344,7 +349,7 @@ public final class RiverBankHabitat {
             case ROCKY_BOULDER -> {
                 if (rim || (effReach <= 4.1 && aboveWater <= 4)) {
                     if (warp > 0.40 && c.humidity() > -0.1) {
-                        top = MOSSY_COBBLESTONE;
+                        top = c.mineral() > 0.25 ? TUFF : ANDESITE;
                     } else if (warp > 0.08) {
                         top = ANDESITE;
                     } else if (warp < -0.36) {
@@ -354,7 +359,7 @@ public final class RiverBankHabitat {
                     }
                     sub = STONE;
                 } else if (effReach <= 6.5 && aboveWater <= 5 && warp > 0.12) {
-                    top = effReach < 5.1 && warp > 0.34 ? COBBLESTONE : (edgeBias < 0.35 && effReach < 5.5 ? GRAVEL : COARSE_DIRT);
+                    top = effReach < 5.1 && warp > 0.34 ? ANDESITE : (edgeBias < 0.35 && effReach < 5.5 ? GRAVEL : COARSE_DIRT);
                     sub = STONE;
                 } else if (outerWisps && effReach <= 7.8 && warp > 0.38) {
                     top = COARSE_DIRT;
@@ -455,8 +460,8 @@ public final class RiverBankHabitat {
             case ROCKY_BOULDER -> switch (band) {
                 case 0, 1, 2, 7 -> ANDESITE;
                 case 3, 4 -> c.mineral() > 0.15 ? TUFF : STONE;
-                case 5, 8 -> c.humidity() > 0.08 && grain > 0.18 ? MOSSY_COBBLESTONE : STONE;
-                case 9 -> macro > 0.1 ? COBBLESTONE : ANDESITE;
+                case 5, 8 -> c.humidity() > 0.08 && grain > 0.18 ? TUFF : STONE;
+                case 9 -> macro > 0.1 ? STONE : ANDESITE;
                 default -> STONE;
             };
             case LIMESTONE_CHALK -> (band == 3 || band == 4 || band == 9) ? DIORITE : CALCITE;
@@ -476,7 +481,7 @@ public final class RiverBankHabitat {
             case MOSSY_WOODLAND -> switch (band) {
                 case 0, 1, 5 -> ROOTED_DIRT;
                 case 2, 3, 8 -> ANDESITE;
-                case 4, 9 -> grain > 0.12 ? MOSS_BLOCK : STONE;
+                case 4, 9 -> grain > 0.12 ? TUFF : STONE;
                 default -> COARSE_DIRT;
             };
             case REED_MARSH -> (band <= 3 || band == 7) ? PACKED_MUD : (band == 5 || band == 10 ? CLAY : ROOTED_DIRT);
@@ -523,14 +528,14 @@ public final class RiverBankHabitat {
                 // A. Shallow river edge water flora (reeds, cattails, lotuses, waterlogged pebbles)
                 if (column.river() && column.waterLevel() > column.height()) {
                     int depth = column.waterLevel() - column.height();
-                    if (depth >= 1 && depth <= 2 && column.lakeInfluence() < 0.04) {
+                    if (depth >= 1 && depth <= 2 && column.lakeInfluence() < BANK_LAKE_INFLUENCE_LIMIT) {
                         placeShallowWaterDecor(chunk, terrain, column, structureBoxes, seed, x, z, depth, density, waterWind, pos);
                     }
                     continue;
                 }
 
                 // B. Dry bank flora, pebbles, sand drifts, driftwood & boulders
-                if (column.riverInfluence() < 0.28 || column.lakeInfluence() >= 0.16 || column.waterLevel() >= column.height()) {
+                if (column.riverInfluence() < 0.28 || column.lakeInfluence() >= BANK_LAKE_INFLUENCE_LIMIT || column.waterLevel() >= column.height()) {
                     continue;
                 }
                 int y = chunk.getHeight(type, dx, dz);
@@ -573,7 +578,13 @@ public final class RiverBankHabitat {
         if (landDist > 3 || (depth == 2 && landDist > 3)) {
             return;
         }
-        if (protectedBy(boxes, x, waterY + 1, z) || !chunk.getBlockState(pos.set(x, waterY, z)).is(Blocks.WATER)) {
+        if (protectedBy(boxes, x, waterY + 1, z)) {
+            return;
+        }
+        // Only place waterlogged reeds/pebbles and floating lily pads on full-height source water;
+        // placing them on SLOPED_RIVER[1..7] either pops the surface up to a full block or floats pads above water.
+        BlockState waterState = chunk.getBlockState(pos.set(x, waterY, z));
+        if (!waterState.is(Blocks.WATER) || !waterState.getFluidState().isSource()) {
             return;
         }
         if (waterWind && LakePlantDecorator.isBoatLandingGap(seed, x, z)) {

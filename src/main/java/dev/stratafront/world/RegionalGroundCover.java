@@ -1,6 +1,7 @@
 package dev.stratafront.world;
 
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.BiomeTransitions;
 import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
@@ -36,7 +37,7 @@ public final class RegionalGroundCover {
                         BlockState lower = chunk.getBlockState(pos.set(x, y, z));
                         boolean thinSnow = lower.is(Blocks.SNOW) && lower.getValue(BlockStateProperties.LAYERS) <= 1;
                         if (lower.isAir() || lower.is(Blocks.SHORT_GRASS) || thinSnow) {
-                            RegionalHabitat.Region region = RegionalHabitat.classify(terrain, seed, x, z, col);
+                            RegionalHabitat.Region region = BiomeTransitions.resolveSurfaceRegion(terrain, seed, x, z, col);
                             RegionalGroundCover.Cover cover = choose(seed, x, z, col, region, ground);
                             if (cover != RegionalGroundCover.Cover.KEEP
                                 && (!thinSnow || !tall(cover))

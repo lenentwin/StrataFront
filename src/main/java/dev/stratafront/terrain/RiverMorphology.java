@@ -79,9 +79,11 @@ public final class RiverMorphology {
             double dry = (1.0 - TerrainNoise.smoother(-0.41, -0.09, humid)) * (1.0 - 0.76 * strong);
             double wooded = TerrainNoise.smoother(0.02, 0.38, humid) * TerrainNoise.smoother(-0.51, 0.18, landscape) * (1.0 - 0.64 * strong);
             double low = plain * TerrainNoise.smoother(7.0, 26.0, half) * (1.0 - TerrainNoise.smoother(10.0, 32.0, relief));
+            double nearSea = (1.0 - TerrainNoise.smoother(63.15, 66.0, head))
+                * (1.0 - TerrainNoise.smoother(-0.005, 0.028, island.inlandAt(wx, wz)));
             double mouth = r.delta != null
-                ? 1.0
-                : (1.0 - TerrainNoise.smoother(63.15, 66.0, head)) * (1.0 - TerrainNoise.smoother(-0.005, 0.028, island.inlandAt(wx, wz)));
+                ? Math.max(nearSea, TerrainNoise.smoother(0.55, 0.95, i / 6.0) * (1.0 - TerrainNoise.smoother(63.5, 68.0, head)))
+                : nearSea;
             double mountain = strong * (0.42 + 0.58 * coldHigh) * (1.0 - 0.62 * mouth);
             double sheltered = 1.0 - TerrainNoise.smoother(8.0, 21.0, relief);
             double braided = plain
@@ -145,7 +147,7 @@ public final class RiverMorphology {
 
     double adapt(double t, double x, double z, double signedDistance, double bend, double halfWidth, double head, double raw, double cut, boolean wet) {
         double u = this.normalized(t);
-        double envelope = TerrainNoise.smoother(0.07, 0.2, u) * (1.0 - TerrainNoise.smoother(0.79, 0.94, u));
+        double envelope = TerrainNoise.smoother(0.02, 0.14, u) * (1.0 - TerrainNoise.smoother(0.85, 0.98, u));
         if (!(envelope <= 0.0) && !(halfWidth < 2.25) && !(head < 63.0) && !(raw - head > 30.0) && !(this.reachLength < 14.0) && !(cut < 0.0)) {
             double b = Math.abs(signedDistance);
             if (b > 1.82) {
@@ -153,9 +155,11 @@ public final class RiverMorphology {
             }
 
             double old = raw - cut;
-            double h0 = Math.floor(head + 1.0E-8);
+            double h0 = head;
             double mouth = at(this.mouthMask, u);
-            if (!(mouth > 0.45)) {
+            double mouthBlend = TerrainNoise.smoother(0.2, 0.8, mouth);
+            double riverCut = cut;
+            if (mouthBlend < 1.0) {
                 double widthGate = TerrainNoise.smoother(3.0, 14.0, halfWidth);
                 double wavelength = Math.clamp(halfWidth * 3.4, 22.0, 148.0);
                 double grain = 0.58 * TerrainNoise.simplex(this.seed + 101L, x, z, wavelength)
@@ -170,14 +174,14 @@ public final class RiverMorphology {
                     double bedNoise = grain + 0.37 * TerrainNoise.clamp(bend, -0.7, 0.7);
                     double core = 1.0 - TerrainNoise.smoother(0.39, 0.91, b);
                     double imprint = 1.65 * envelope * this.bankVariation * energy * core * bedNoise;
-                    double minDepth = b < 0.32 ? 2.45 : 1.55;
+                    double minDepth = TerrainNoise.lerp(2.45, 1.55, TerrainNoise.smoother(0.22, 0.46, b));
                     if (imprint > 0.0) {
                         target += Math.min(imprint, Math.max(0.0, h0 - minDepth - target));
                     } else {
                         target += imprint;
                     }
 
-                    double margin = TerrainNoise.smoother(0.54, 0.87, b) * (1.0 - TerrainNoise.smoother(0.98, 1.1, b));
+                    double margin = TerrainNoise.smoother(0.54, 0.82, b) * (1.0 - TerrainNoise.smoother(0.88, 1.0, b));
                     double lobe = TerrainNoise.smoother(-0.28, 0.65, 0.64 * grain + 0.36 * independent + 0.48 * bend);
                     if (this.widthVariation > 0.0 && raw > h0 + 0.25 && b > 0.54 && margin > 0.0) {
                         double rawGate = TerrainNoise.smoother(h0 + 0.25, h0 + 2.5, raw);
@@ -190,9 +194,9 @@ public final class RiverMorphology {
 
                     double eligible = at(this.braid, u);
                     double odds = this.braidFrequency * 0.79 * eligible;
-                    boolean chance = TerrainNoise.unit(TerrainNoise.mix(this.seed + 131L)) < odds;
+                    double braidWeight = TerrainNoise.smoother(0.10, 0.55, odds) * TerrainNoise.smoother(10.0, 18.0, halfWidth);
                     double depthBelowHead = h0 - old;
-                    if (chance && halfWidth >= 13.0 && raw > h0 + 0.35 && depthBelowHead > 0.95 && depthBelowHead < 4.75) {
+                    if (braidWeight > 0.0 && raw > h0 + 0.35 && depthBelowHead > 0.95 && depthBelowHead < 4.75) {
                         double rawGate = TerrainNoise.smoother(h0 + 0.35, h0 + 2.1, raw);
                         double depthGate = TerrainNoise.smoother(0.95, 1.95, depthBelowHead)
                             * (1.0 - TerrainNoise.smoother(3.15, 4.75, depthBelowHead));
@@ -205,16 +209,19 @@ public final class RiverMorphology {
                             double across = 1.0 - TerrainNoise.smoother(0.045, 0.24, barDist);
                             // Taper sandbar ends into sinuous spindles instead of rounded rectangles.
                             double spindle = TerrainNoise.smoother(0.0, 1.0, along) * TerrainNoise.smoother(0.0, 1.0, across);
-                            bar = Math.max(bar, spindle * TerrainNoise.smoother(0.18, 0.61, eligible));
-                        } else if (halfWidth >= 20.0) {
-                            // Wide braided reaches can form a staggered secondary bar on the opposite half,
-                            // keeping the central deep boat thread (b < 0.32) clear.
-                            double secondCenter = this.barCenter < 0.5 ? this.barCenter + 0.26 : this.barCenter - 0.26;
-                            double barDist2 = Math.abs(Math.abs(signedDistance) - 0.61 - latWarp * 0.85);
-                            double along2 = 1.0 - TerrainNoise.smoother(0.05, this.barLength * 0.82, Math.abs(u - uWarp * 0.8 - secondCenter));
-                            double across2 = 1.0 - TerrainNoise.smoother(0.045, 0.22, barDist2);
-                            double spindle2 = TerrainNoise.smoother(0.0, 1.0, along2) * TerrainNoise.smoother(0.0, 1.0, across2);
-                            bar = Math.max(bar, spindle2 * TerrainNoise.smoother(0.28, 0.68, eligible));
+                            bar = Math.max(bar, spindle * braidWeight * TerrainNoise.smoother(0.18, 0.61, eligible));
+                        } else {
+                            // Wide braided reaches smoothly introduce a staggered secondary bar on the opposite half,
+                            // keeping the central deep boat thread clear.
+                            double secondWidthGate = TerrainNoise.smoother(16.0, 26.0, halfWidth);
+                            if (secondWidthGate > 0.0) {
+                                double secondCenter = this.barCenter < 0.5 ? this.barCenter + 0.26 : this.barCenter - 0.26;
+                                double barDist2 = Math.abs(Math.abs(signedDistance) - 0.61 - latWarp * 0.85);
+                                double along2 = 1.0 - TerrainNoise.smoother(0.05, this.barLength * 0.82, Math.abs(u - uWarp * 0.8 - secondCenter));
+                                double across2 = 1.0 - TerrainNoise.smoother(0.045, 0.22, barDist2);
+                                double spindle2 = TerrainNoise.smoother(0.0, 1.0, along2) * TerrainNoise.smoother(0.0, 1.0, across2);
+                                bar = Math.max(bar, spindle2 * braidWeight * secondWidthGate * TerrainNoise.smoother(0.28, 0.68, eligible));
+                            }
                         }
                         bar *= rawGate * depthGate;
                         if (bar > 0.0) {
@@ -227,17 +234,18 @@ public final class RiverMorphology {
                     // Keep natural wet-channel/sandbar variation above untouched.
                 }
 
-                return target == old ? cut : Math.max(0.0, raw - Math.min(raw, TerrainNoise.clamp(target, old - 3.5, old + 4.25)));
-            } else if (wet && !(old > h0 - 1.6) && !(halfWidth < 8.0) && !(b < 0.58) && !(b > 0.98) && !(this.bankVariation <= 0.0)) {
+                riverCut = target == old ? cut : Math.max(0.0, raw - Math.min(raw, TerrainNoise.clamp(target, old - 3.5, old + 4.25)));
+            }
+            double mouthCut = cut;
+            if (mouthBlend > 0.0 && wet && !(old > h0 - 1.6) && !(halfWidth < 8.0) && !(b < 0.58) && !(b > 0.98) && !(this.bankVariation <= 0.0)) {
                 double skirt = TerrainNoise.smoother(0.58, 0.73, b) * (1.0 - TerrainNoise.smoother(0.88, 0.98, b));
                 double grain = 0.7 * TerrainNoise.simplex(this.seed + (signedDistance < 0.0 ? 169 : 173), x, z, 58.0)
                     + 0.3 * TerrainNoise.simplex(this.seed + 175L, x, z, 24.0);
-                double d = 2.2 * grain * skirt * envelope * this.bankVariation * TerrainNoise.smoother(0.45, 0.76, mouth);
+                double d = 2.2 * grain * skirt * envelope * this.bankVariation;
                 double target = Math.min(h0 - 1.5, old + d);
-                return Math.max(0.0, raw - Math.min(raw, target));
-            } else {
-                return cut;
+                mouthCut = Math.max(0.0, raw - Math.min(raw, target));
             }
+            return TerrainNoise.lerp(riverCut, mouthCut, mouthBlend);
         } else {
             return cut;
         }

@@ -11,7 +11,7 @@ import static dev.stratafront.terrain.WorldOption.SCENIC_DETAIL;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class LakePlantsTest {
-    private static final TerrainSettings OFF = TerrainSettings.defaults();
+    private static final TerrainSettings OFF = TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION);
     private static final TerrainSettings ON = OFF.withOption(SCENIC_DETAIL, 1);
 
     @Test

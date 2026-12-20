@@ -5,11 +5,20 @@ final class RiverLakeContact {
     }
 
     static LakeBasins.Sample resolve(LakeBasins.Sample basin, Drainage.Channel channel, double raw) {
+        return resolve(basin, channel, raw, false);
+    }
+
+    static LakeBasins.Sample resolve(LakeBasins.Sample basin, Drainage.Channel channel, double raw, boolean smoothTransitions) {
         if (!(basin.influence() <= 0.0)
             && !(basin.bed() >= raw)
             && !(channel.influence() <= 0.0)
-            && channel.waterfallDrop() <= 0
             && Double.isFinite(channel.water())) {
+            if (!smoothTransitions && channel.waterfallDrop() > 0) {
+                return basin;
+            }
+            if (smoothTransitions && channel.waterfallDrop() > 0 && channel.wet()) {
+                return basin;
+            }
             double head = Math.floor(channel.water() + 1.0E-8);
             if (basin.interior()
                 && channel.wet()
@@ -23,11 +32,16 @@ final class RiverLakeContact {
                     if (safeFloor > basin.bed()) {
                         return withProtectedBed(basin, safeFloor);
                     }
-                } else if (basin.bed() < basin.waterLevel() && roofTop + 5.0 > basin.bed()) {
-                    // Protect submerged lake floor from breaching into an underlying river tunnel vault.
-                    double safeFloor = Math.min(basin.waterLevel() - 1.5, Math.min(raw - channel.carve(), roofTop + 5.5));
-                    if (safeFloor > basin.bed()) {
-                        return withProtectedBed(basin, safeFloor);
+                } else if (basin.bed() < basin.waterLevel()) {
+                    double required = smoothTransitions ? roofTop + 4.5 : roofTop + 5.0;
+                    if (required > basin.bed()) {
+                        // Protect submerged lake floor from breaching into an underlying river tunnel vault
+                        // without needlessly shallowing deep basins below a navigable clearance.
+                        double maxLift = smoothTransitions ? basin.waterLevel() - 2.0 : basin.waterLevel() - 1.5;
+                        double safeFloor = Math.min(maxLift, Math.min(raw - channel.carve(), roofTop + (smoothTransitions ? 4.5 : 5.5)));
+                        if (safeFloor > basin.bed()) {
+                            return withProtectedBed(basin, safeFloor);
+                        }
                     }
                 }
             }
@@ -35,8 +49,9 @@ final class RiverLakeContact {
             double span = channel.span();
             boolean thin = span > 0.0 && span <= 1.5;
             double bankDistance = thin ? (channel.distance() - 1.0) * span * 0.5 : channel.distance();
+            int minDiff = smoothTransitions ? 1 : 3;
             if (!basin.interior()
-                && head >= basin.waterLevel() + 3
+                && head >= basin.waterLevel() + minDiff
                 && basin.bed() < head) {
                 double riverSurface = raw - channel.carve();
                 // Protect both the dry containment berm (keeping R10 leak-free) AND the shallow wetted
@@ -46,25 +61,41 @@ final class RiverLakeContact {
                 double drop = guarded - basin.bed();
                 if (drop > 0.0) {
                     double protectionStart = thin ? 1.1 : 1.07;
-                    // Spread the outer embankment gently across the river's outer valley (~0.45-0.6 vertical
-                    // per horizontal block) instead of forcing a steep 7-block berm drop down to basin.bed().
                     double targetRun = thin
                         ? Math.max(0.1, Math.min(36.0, drop * 2.4))
                         : Math.max(0.28, Math.min(3.5, drop / Math.max(4.5, span * 0.38)));
                     double protectionEnd = protectionStart + targetRun;
                     if (bankDistance < protectionEnd) {
                         double distFade = 1.0 - TerrainNoise.smoother(protectionStart, protectionEnd, bankDistance);
-                        double outerBlend = TerrainNoise.smoother(protectionStart, protectionStart + 0.15, bankDistance);
-                        double valleyFade = TerrainNoise.smoother(0.0, 0.72, channel.influence())
-                            * TerrainNoise.lerp(1.0, 1.0 - basin.interiorBlend(), outerBlend);
+                        double valleyFade;
+                        if (smoothTransitions) {
+                            valleyFade = TerrainNoise.smoother(0.0, 0.72, channel.influence());
+                        } else {
+                            double outerBlend = TerrainNoise.smoother(protectionStart, protectionStart + 0.15, bankDistance);
+                            valleyFade = TerrainNoise.smoother(0.0, 0.72, channel.influence())
+                                * TerrainNoise.lerp(1.0, 1.0 - basin.interiorBlend(), outerBlend);
+                        }
                         double protection = distFade * valleyFade;
                         return withProtectedBed(basin, basin.bed() + drop * protection);
                     }
                 }
                 return basin;
-            } else {
-                return basin;
             }
+            if (smoothTransitions && basin.waterLevel() > head && channel.wet() && basin.bed() < head) {
+                // Lake outlet ramp: smooth the submerged bed exiting a higher lake into a lower river
+                // instead of leaving an abrupt vertical water wall at the shore boundary.
+                double outletLip = Math.max(basin.bed(), head - Math.max(1.25, Math.min(3.5, Math.abs(channel.bedOffset()))));
+                double blend = basin.interior()
+                    ? 1.0 - TerrainNoise.smoother(0.0, 0.18, basin.interiorBlend())
+                    : TerrainNoise.smoother(0.0, 0.65, channel.influence());
+                if (blend > 0.0) {
+                    double smoothed = TerrainNoise.lerp(basin.bed(), outletLip, blend);
+                    if (smoothed > basin.bed()) {
+                        return withProtectedBed(basin, smoothed);
+                    }
+                }
+            }
+            return basin;
         } else {
             return basin;
         }

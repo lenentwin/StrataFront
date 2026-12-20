@@ -996,7 +996,7 @@ public final class AtlasScreen extends Screen {
         if (this.invalid.isEmpty()) {
             AtlasLivingEffects target = this.activeCompareOption().effects();
             Snapshot before = this.currentSnapshot();
-            Snapshot after = new Snapshot(target.withBase(target.base().withAlgorithmVersion(2)), this.heightTier, Map.of());
+            Snapshot after = new Snapshot(target.withBase(target.base().withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION)), this.heightTier, Map.of());
             if (this.history.record(Kind.COMPARE_ADOPT, before, after)) {
                 this.restoreSelection(after);
             }
@@ -1814,7 +1814,7 @@ public final class AtlasScreen extends Screen {
     private void loadPreset(Preset preset, boolean fromCatalog) {
         if (this.invalid.isEmpty()) {
             AtlasLivingEffects source = fromCatalog ? this.effects : preset.effects();
-            TerrainSettings base = preset.effects().base().withAlgorithmVersion(2);
+            TerrainSettings base = preset.effects().base().withAlgorithmVersion(TerrainSettings.CURRENT_ALGORITHM_VERSION);
             AtlasLivingEffects next = fromCatalog ? source.pickBase(base) : source.withBase(base);
             AtlasHeightTier height = preset.resolveHeight(this.heightTier);
             this.pendingWarningPreset = null;

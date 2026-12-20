@@ -19,7 +19,7 @@
 - **Procedural Forests & Sized Wood** — 12 tree species × 30 procedural forms × 5 maturity tiers with terrain-hugging roots, sparse snow-only alpine spruces, sapling & village integration, fallen trunks with tapered multi-size stumps, and **`1.5×` / `1.25×` / `0.75×` / `0.5×`** wood blocks (logs, auto-connecting branches, slabs, stairs, vertical bark slabs) with custom selection/collision support.
 - **Alpine Meadows, Camps & Ambient Clutter** — Grassy alpine pocket meadows on rocky mountains, Highland Pocket Camps with alpine ponds and vanilla biome tents, stepped rock-slab terraces, mossy boulders, mushrooms, pebbles, reeds, and granular sand drifts.
 - **Live World Atlas & Quick Presets** — **StrataFront** is preselected on Create New World alongside 6 ready-made presets directly on the Game and World tabs (7 built-in presets total), or click **Customize** to open the live pan/zoom **Atlas** (~200 parameters, EN/RU search, A/B split compare, subsurface section preview, and custom preset library in `config/stratafront_wgo-presets.json` with automatic `.bak` recovery).
-- **Quality of Life, Versioning & Safety** — Terrain-graded vanilla structures, grounded Ocean Monuments, instant recipe-book unlocks on ingredient pickup (all 874 recipes), versioned world generation (`v1` preserved bit-exact, `v2` current, unknown future versions rejected before modifying chunks), and operator-gated async `/strata locate` commands.
+- **Quality of Life, Versioning & Safety** — Terrain-graded vanilla structures, grounded Ocean Monuments, instant recipe-book unlocks on ingredient pickup (all 874 recipes), versioned world generation (`v0`/`v1` preserved bit-exact to `pre.5`, `v2` preserved bit-exact, `v3` current Hydrology Overhaul 2.0, unknown future versions rejected before modifying chunks), and operator-gated async `/strata locate` commands.
 
 ---
 
@@ -81,7 +81,7 @@ Use **Fjord frequency** to control the chance of surveying each island for a mou
 
 - **Incompatible with other global Overworld terrain/biome overhauls:** Tectonic, Terralith, JJThunder To The Max, Biomes O' Plenty, TerraBlender, TerraForged / ReTerraForged, William Wythers' Overhauled Overworld (WWOO), and similar Overworld generators.
 - **Recommended companion mods** (listed link-free in the in-game welcome screen):
-  - *Performance & LODs:* Voxy, Distant Horizons, SeedGen Vulkanite, Chunky, C2ME, ScalableLux, Lithium.
+  - *Performance & LODs:* Voxy, Distant Horizons, SeedGen Vulkanite, Chunky, C2ME, ScalableLux, Lithium. Note: at coarse LOD steps (`stepBlocks >= 4`), `StrataSurfaceProvider.sampleCell` subsamples 4 corners only near coasts (`|topSolidY - seaLevel| <= 8`) and steep dry ridges (`slope >= 0.42`); narrow inland rivers above sea level may alias in distant LODs while near chunks (`stepBlocks == 1`) remain exact.
   - *Immersion & Audio:* Do a Barrel Roll, Dynamic Surroundings, AmbientSounds, Presence Footsteps, Sound Physics Remastered.
 - **World bounds & coexistence:** StrataFront extends packed `BlockPos` Y to 16 bits (`±8,000,000` X/Z) to support tall world tiers (up to 6144 blocks). Always back up worlds before adding or removing world-height/optimization mods.
 - **Commands:** `/strata info` is read-only; `/strata locate ...` runs asynchronously off the server tick and requires operator permissions (`LEVEL_GAMEMASTERS`). `/treestudio` is restricted to operators inside dedicated `Tree Studio` worlds.

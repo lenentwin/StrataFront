@@ -1,6 +1,7 @@
 package dev.stratafront.world;
 
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.BiomeTransitions;
 import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
@@ -40,7 +41,7 @@ public final class RegionalSurface {
                 case MANGROVE_SWAMP:
                     return existing;
                 default:
-                    RegionalHabitat.Region region = RegionalHabitat.classify(terrain, seed, x, z, c);
+                    RegionalHabitat.Region region = BiomeTransitions.resolveSurfaceRegion(terrain, seed, x, z, c);
                     BlockState top = existing.surface();
                     double slope = c.slope();
                     boolean earth = isEarth(top);
@@ -211,12 +212,14 @@ public final class RegionalSurface {
             double sunAspect = Math.clamp((north - south) / 18.0, -0.15, 0.15);
             sheltered += 0.55 * relief - 0.65 * sunAspect;
         }
+        double wt = Math.clamp((c.temperature() + 0.42) / 0.12, 0.0, 1.0);
+        double borderWarmth = wt * wt * wt * (wt * (wt * 6.0 - 15.0) + 10.0);
         double threshold = switch (region) {
             case FROSTLANDS -> 0.36;
             case SUBARCTIC_WOODLAND -> 0.53;
             case TUNDRA -> 0.47 - 0.065 * Math.clamp((-c.temperature() - 0.42) / 0.23, 0.0, 1.0);
             default -> 0.61;
-        };
+        } + borderWarmth * 0.28;
         if (sheltered > threshold && slope < 0.65 && terrain.volcanoInfluenceAt(x, z) < 0.12) {
             return Blocks.SNOW_BLOCK.defaultBlockState();
         } else {

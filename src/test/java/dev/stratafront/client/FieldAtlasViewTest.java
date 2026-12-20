@@ -99,7 +99,7 @@ final class FieldAtlasViewTest {
 
     @Test
     void waterlineRemainsDistinctFromThePredictedGround() {
-        var engine = new TerrainEngine(SEED, TerrainSettings.defaults());
+        var engine = new TerrainEngine(SEED, TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION));
         var window = FieldAtlasView.around(1080, 1280, 13, 9);
         var raster = AtlasRaster.render(engine, window.sampleView(), () -> false);
         var hit = window.pick(raster, 6, 4);

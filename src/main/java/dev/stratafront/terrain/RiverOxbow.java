@@ -7,19 +7,27 @@ record RiverOxbow(
     double x, double z, double nx, double nz, double scale, int water, double radius, double halfWidth, double stretch, double start, double end, long seed
 ) {
     static List<RiverOxbow> survey(Island island, RiverReach[] reaches, Drainage drainage, double scale, double plains) {
+        return survey(island, reaches, drainage, scale, plains, false);
+    }
+
+    static List<RiverOxbow> survey(Island island, RiverReach[] reaches, Drainage drainage, double scale, double plains, boolean v3) {
         if (plains <= 1.15) {
             return List.of();
         }
 
         ArrayList<RiverOxbow> sites = new ArrayList<>();
+        double minFlow = v3 ? 28.0 : 45.0;
+        double minWidth = v3 ? 9.0 : 16.0;
+        double maxBankRise = v3 ? 6.5 : 14.0;
+        int[] sides = v3 ? new int[]{-1} : new int[]{-1, 1};
 
         for (RiverReach reach : reaches) {
-            if (reach.delta == null && !(reach.flow < 45.0) && !(reach.waterfallSite() >= 0.0)) {
+            if (reach.delta == null && !(reach.flow < minFlow) && !(reach.waterfallSite() >= 0.0)) {
                 double a = Math.max(0.15, reach.start());
                 double b = 0.85;
                 if (!(a >= b)) {
                     double run = scale * Math.hypot(reach.x(a) - reach.x(b), reach.z(a) - reach.z(b));
-                    if (!(run < 48.0) && !(Math.abs(reach.water(a) - reach.water(b)) > 0.012 * run)) {
+                    if (!(run < 48.0) && !(Math.abs(reach.water(a) - reach.water(b)) > (v3 ? 0.008 : 0.012) * run)) {
                         double bend = 0.0;
                         double apex = 0.0;
 
@@ -34,11 +42,11 @@ record RiverOxbow(
 
                         double width = reach.width(apex) * scale;
                         int y = (int)Math.floor(reach.water(apex));
-                        if (!(Math.abs(bend) < 0.16) && !(width < 16.0) && y > 63 && y <= 140) {
+                        if (!(Math.abs(bend) < (v3 ? 0.12 : 0.16)) && !(width < minWidth) && y > 63 && y <= 140) {
                             double wx = island.originX + reach.x(apex);
                             double wz = island.originZ + reach.z(apex);
                             long bits = TerrainNoise.hash(island.seed + 2719L, Math.round(reach.x), Math.round(reach.z));
-                            if (!(TerrainNoise.unit(bits) > 0.45) && !(island.inlandAt(wx, wz) < 0.025) && !(island.height(wx, wz) > y + 18)) {
+                            if (!(TerrainNoise.unit(bits) > 0.45) && !(island.inlandAt(wx, wz) < 0.025) && !(island.height(wx, wz) > y + (v3 ? 9 : 18))) {
                                 boolean buried = false;
 
                                 for (int i = -3; i <= 3; i++) {
@@ -52,10 +60,12 @@ record RiverOxbow(
                                     double dz = reach.directionZ(apex);
                                     double speed = Math.hypot(dx, dz);
                                     if (!(speed < 1.0E-6)) {
-                                        double radius = TerrainNoise.clamp(width * (0.5 + 0.3 * TerrainNoise.unit(TerrainNoise.mix(bits + 1L))), 22.0, 76.0);
-                                        double channel = TerrainNoise.clamp(radius * (0.14 + 0.09 * TerrainNoise.unit(TerrainNoise.mix(bits + 2L))), 4.0, 15.0);
+                                        double maxRadius = v3 ? Math.max(76.0, width * 1.45) : 76.0;
+                                        double minRadius = v3 ? Math.max(14.0, width * 0.72) : 22.0;
+                                        double radius = TerrainNoise.clamp(width * (0.55 + 0.38 * TerrainNoise.unit(TerrainNoise.mix(bits + 1L))), minRadius, maxRadius);
+                                        double channel = TerrainNoise.clamp(radius * (0.14 + 0.09 * TerrainNoise.unit(TerrainNoise.mix(bits + 2L))), 3.5, v3 ? Math.max(15.0, width * 0.32) : 15.0);
 
-                                        for (int side : new int[]{-1, 1}) {
+                                        for (int side : sides) {
                                             double nx = -dz * Math.signum(bend) * side / speed;
                                             double nz = dx * Math.signum(bend) * side / speed;
                                             double offset = (width * Math.min(2.0, plains) + radius * 0.45) / scale;
@@ -75,7 +85,7 @@ record RiverOxbow(
                                             );
                                             if (!sites.stream()
                                                     .anyMatch(s -> scale * Math.hypot(site.x - s.x, site.z - s.z) < Math.max(360.0, site.reach() + s.reach()))
-                                                && site.suitable(island, drainage)) {
+                                                && site.suitable(island, drainage, maxBankRise)) {
                                                 sites.add(site);
                                                 break;
                                             }
@@ -92,7 +102,7 @@ record RiverOxbow(
         return List.copyOf(sites);
     }
 
-    private boolean suitable(Island island, Drainage drainage) {
+    private boolean suitable(Island island, Drainage drainage, double maxBankRise) {
         double margin = this.reach() / this.scale;
         if (!(this.x - margin <= island.originX)
             && !(this.x + margin >= island.originX + island.catchmentSize())
@@ -111,7 +121,7 @@ record RiverOxbow(
                     double px = this.x + u * this.nx - v * this.nz;
                     double pz = this.z + u * this.nz + v * this.nx;
                     double raw = island.height(px, pz);
-                    if (!(raw < this.water + 1.2) && !(raw > this.water + 14) && !(island.inlandAt(px, pz) < 0.015)) {
+                    if (!(raw < this.water + 1.2) && !(raw > this.water + maxBankRise) && !(island.inlandAt(px, pz) < 0.015)) {
                         Drainage.Channel channel = drainage.channel(px, pz, raw);
                         if (!channel.wet() && !(channel.caveCeiling() > 0.0) && !(raw - channel.carve() < this.water + 0.75)) {
                             for (LakeBasins.Basin lake : drainage.lakes().basins()) {

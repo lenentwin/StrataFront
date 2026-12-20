@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class WoodlandBiomesTest {
     private static final long SEED = -7282931717569368816L;
-    private static final TerrainSettings MIX = TerrainSettings.defaults().withOption(WOODLAND_MIX, 1);
+    private static final TerrainSettings MIX = TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION).withOption(WOODLAND_MIX, 1);
     private static final TerrainSettings ON = MIX.withOption(WOODLAND_BIOMES, 1);
     private static final TerrainSettings.BiomeRule ZERO = new TerrainSettings.BiomeRule(0, 1, 1, 0, 0);
 

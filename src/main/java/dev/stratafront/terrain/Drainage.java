@@ -35,12 +35,17 @@ final class Drainage {
     private final List<RiverChute> chutes;
     private final RiverChute[][] chuteBuckets;
     private final RiverChute.SurveyStats chuteStats;
+    private final List<MiniSubRiver> miniSubRivers;
+    private final MiniSubRiver[][] miniBuckets;
     private final Drainage.HydroFields hydroFields;
     private final DeferredRunoff deferredRunoff;
     private final RockMix[] reachRockMix;
     private final List<Drainage.ConfluenceInfo> confluences;
     private final LakeBasins.LakeIndex lakes;
     private final boolean riverRework;
+    private final boolean v3Hydrology;
+    private final double waterfallPoolScale;
+    private final HydrologyGraph hydrologyGraph;
     private final double morphologyBankVariation;
     private final List<Drainage.SourcePoint> undergroundSources;
     private final double maximumWidth;
@@ -69,6 +74,68 @@ final class Drainage {
 
     List<RiverChute> chutes() {
         return this.chutes;
+    }
+
+    List<MiniSubRiver> miniSubRivers() {
+        return this.miniSubRivers;
+    }
+
+    HydrologyGraph hydrologyGraph() {
+        return this.hydrologyGraph;
+    }
+
+    boolean nearAnyChute(double worldX, double worldZ, double padSample) {
+        if (this.chuteBuckets == null) {
+            return false;
+        }
+        double padBlocks = padSample * this.scale;
+        double ox = worldX - this.island.originX;
+        double oz = worldZ - this.island.originZ;
+        int gx0 = Math.clamp((int)Math.floor((ox - padSample) / this.chuteCellSize), 0, CHUTE_GRID_SIDE - 1);
+        int gx1 = Math.clamp((int)Math.floor((ox + padSample) / this.chuteCellSize), 0, CHUTE_GRID_SIDE - 1);
+        int gz0 = Math.clamp((int)Math.floor((oz - padSample) / this.chuteCellSize), 0, CHUTE_GRID_SIDE - 1);
+        int gz1 = Math.clamp((int)Math.floor((oz + padSample) / this.chuteCellSize), 0, CHUTE_GRID_SIDE - 1);
+        for (int gz = gz0; gz <= gz1; gz++) {
+            for (int gx = gx0; gx <= gx1; gx++) {
+                RiverChute[] bucket = this.chuteBuckets[gz << 6 | gx];
+                if (bucket == null) {
+                    continue;
+                }
+                for (int i = 0; i < bucket.length; i++) {
+                    RiverChute chute = bucket[i];
+                    if (worldX >= chute.minX() - padSample
+                        && worldX <= chute.maxX() + padSample
+                        && worldZ >= chute.minZ() - padSample
+                        && worldZ <= chute.maxZ() + padSample
+                        && chute.distanceBlocks(worldX, worldZ) <= padBlocks + chute.totalHalfWidth()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    boolean isNearMainChannelWet(double lx, double lz) {
+        return this.isNearMainChannelWet(lx, lz, this.island.height(this.island.originX + lx, this.island.originZ + lz));
+    }
+
+    boolean isNearMainChannelWet(double lx, double lz, double surface) {
+        if (this.index == null) {
+            return false;
+        }
+        Drainage.Match probe = MATCH.get();
+        probe.reset();
+        probe.surface = surface;
+        this.find(this.index, probe, lx, lz);
+        if (probe.reach == null) {
+            return false;
+        }
+        // Exclude buried cave reaches so surface mini-rivers do not falsely terminate over underground tunnels.
+        if (probe.caveCeiling > 0.0 || probe.reach.tunnel(probe.param) >= 0.35) {
+            return false;
+        }
+        return probe.wet || probe.distance <= 1.05;
     }
 
     RiverChute.SurveyStats chuteStats() {
@@ -172,6 +239,8 @@ final class Drainage {
         this.island = island;
         this.chuteCellSize = island.catchmentSize() / 64.0;
         this.riverRework = settings.riverReworkEnabled();
+        this.v3Hydrology = settings.isV3OrLater();
+        this.waterfallPoolScale = settings.isV2OrLater() ? 1.0 : 5.2;
         this.morphologyBankVariation = this.riverRework ? Math.clamp(settings.option(WorldOption.RIVER_BANK_IRREGULARITY), 0.0, 2.0) : 0.0;
         TerrainSettings.Landscape landscape = settings.landscape();
         this.scale = settings.effectiveScale();
@@ -226,7 +295,7 @@ final class Drainage {
 
             int visited = 0;
             if (this.riverRework) {
-                visited = floodDendritic(island.seed, this.side, spacing, x, z, raw, floor, downstream, order);
+                visited = floodDendritic(island.seed, this.side, spacing, x, z, raw, floor, downstream, order, this.v3Hydrology ? 0.45 : 3.5);
             } else {
                 Arrays.fill(floor, Double.POSITIVE_INFINITY);
                 PriorityQueue<Integer> open = new PriorityQueue<>(Comparator.<Integer>comparingDouble(index -> floor[index]).thenComparingInt(Integer::intValue));
@@ -263,7 +332,7 @@ final class Drainage {
                 minLength = Math.min(minLength, maxLength);
             }
 
-            if (minLength > 0.0) {
+            if (minLength > 0.0 && !this.v3Hydrology) {
                 this.extendMainStem(x, z, raw, floor, order, visited, downstream, minLength);
             }
 
@@ -280,7 +349,7 @@ final class Drainage {
                 }
             }
 
-            Drainage.TrunkPlan plan = minLength > 0.0 ? this.planTrunks(x, z, raw, order, visited, downstream, minLength) : null;
+            Drainage.TrunkPlan plan = minLength > 0.0 && !this.v3Hydrology ? this.planTrunks(x, z, raw, order, visited, downstream, minLength) : null;
             int[] mainInlet = new int[this.cells];
             Arrays.fill(mainInlet, -1);
 
@@ -333,7 +402,7 @@ final class Drainage {
                 }
             }
 
-            double[] distanceFromMouth = maxLength == 0.0 && plan == null ? null : new double[this.cells];
+            double[] distanceFromMouth = maxLength == 0.0 && plan == null && !this.v3Hydrology ? null : new double[this.cells];
 
             for (int k = 0; k < visited; k++) {
                 int current = order[k];
@@ -347,13 +416,24 @@ final class Drainage {
                     double outlet = receiving == null ? 63.0 : receiving.water(0.0);
                     double outletBed = receiving == null ? Math.min(61.0, raw[drain]) : receiving.bed(0.0);
                     boolean trunk = plan != null && plan.promoted()[current];
-                    double width = this.width(flow[current], waterLevels[current]);
+                    double localGrade = Math.abs(waterLevels[current] - waterLevels[drain]) / Math.max(12.0, Math.hypot(x[current] - x[drain], z[current] - z[drain]) * this.scale);
+                    double localRes = this.v3Hydrology
+                        ? this.island.resistance(this.island.originX + x[current], (int)waterLevels[current], this.island.originZ + z[current], this.scale)
+                        : 0.5;
+                    double width = this.v3Hydrology
+                        ? this.widthV3(flow[current], waterLevels[current], localGrade, localRes, mainInlet[current] < 0)
+                        : this.width(flow[current], waterLevels[current]);
                     boolean mainStem = mainInlet[drain] == current;
                     if (!mainStem) {
-                        width = Math.min(width, this.width(flow[drain], waterLevels[drain]) * 0.63);
+                        double drainW = this.v3Hydrology
+                            ? this.widthV3(flow[drain], waterLevels[drain], localGrade, localRes, false)
+                            : this.width(flow[drain], waterLevels[drain]);
+                        width = Math.min(width, drainW * 0.63);
                     }
 
-                    double destinationWidth = receiving == null ? this.width(flow[drain], 63.0) : receiving.width(0.0);
+                    double destinationWidth = receiving == null
+                        ? (this.v3Hydrology ? this.widthV3(flow[drain], 63.0, 0.001, localRes, false) : this.width(flow[drain], 63.0))
+                        : (this.v3Hydrology ? receiving.startWidth : receiving.width(0.0));
                     if (!mainStem) {
                         destinationWidth = Math.min(width * 1.15, destinationWidth);
                     }
@@ -362,7 +442,9 @@ final class Drainage {
                     Drainage.Direction exit = tangents[current].forReach(chord, false);
                     Drainage.Direction entry = tangents[drain].forReach(chord, !mainStem);
                     long reachSeed = TerrainNoise.hash(island.seed + 520L, current, drain);
-                    double depth = this.channelCut(flow[current]);
+                    double depth = this.v3Hydrology
+                        ? this.channelCutV3(flow[current], localGrade)
+                        : this.channelCut(flow[current]);
                     double ceiling = trunk ? plan.ceilings()[current] : Double.POSITIVE_INFINITY;
                     boolean spring = mainInlet[current] < 0;
                     RiverReach reach = new RiverReach(
@@ -448,9 +530,9 @@ final class Drainage {
                     if (reach.routed()) {
                         if (distanceFromMouth != null) {
                             double available = maxLength == 0.0 ? Double.POSITIVE_INFINITY : maxLength - distanceFromMouth[drain];
-                            double length = reach.limitLength(available, this.scale);
+                            double length = maxLength == 0.0 ? reach.approxLengthBlocks() : reach.limitLength(available, this.scale);
                             distanceFromMouth[current] = distanceFromMouth[drain] + length;
-                            if (reach.start() > 0.0) {
+                            if (maxLength > 0.0 && reach.start() > 0.0) {
                                 distanceFromMouth[current] = maxLength;
                             }
                         }
@@ -462,6 +544,8 @@ final class Drainage {
 
             if (plan != null) {
                 keepLongBasins(segments, plan.outlets(), distanceFromMouth, minLength);
+            } else if (this.v3Hydrology) {
+                keepCoastalAndViableBasinsV3(segments, raw, downstream, distanceFromMouth);
             }
 
             this.indexedSegments = Arrays.stream(segments).filter(segment -> segment != null).toArray(RiverReach[]::new);
@@ -471,7 +555,7 @@ final class Drainage {
 
             for (int i = 0; i < segments.length; i++) {
                 if (segments[i] != null && downstream[i] >= 0 && downstream[downstream[i]] < 0) {
-                    segments[i].delta = RiverDelta.survey(island, segments[i], this.scale);
+                    segments[i].delta = RiverDelta.survey(island, segments[i], this.scale, this.v3Hydrology);
                 }
             }
 
@@ -492,7 +576,7 @@ final class Drainage {
                 this.estuaries = List.of();
             }
 
-            this.oxbows = RiverOxbow.survey(island, this.indexedSegments, this, this.scale, this.outer);
+            this.oxbows = RiverOxbow.survey(island, this.indexedSegments, this, this.scale, this.outer, this.v3Hydrology);
             List<Drainage.SourcePoint> buried = new ArrayList<>();
 
             for (RiverReach reach : this.indexedSegments) {
@@ -527,7 +611,7 @@ final class Drainage {
 
             this.undergroundSources = List.copyOf(buried);
             if (hydroEnabled) {
-                RiverChute.SurveyResult chuteSurvey = RiverChute.survey(island, this.indexedSegments, this, this.scale, this.oxbows);
+                RiverChute.SurveyResult chuteSurvey = RiverChute.survey(island, this.indexedSegments, this, this.scale, this.oxbows, this.v3Hydrology);
                 this.chutes = chuteSurvey.chutes();
                 this.chuteBuckets = this.buildChuteBuckets(this.chutes);
                 this.chuteStats = chuteSurvey.stats();
@@ -569,12 +653,28 @@ final class Drainage {
                     reach.morphology = new RiverMorphology(reach, island, settings);
                 }
             }
+            if (this.riverRework && hydroEnabled) {
+                List<MiniSubRiver> tracedMinis = new ArrayList<>();
+                this.miniBuckets = this.v3Hydrology
+                    ? MiniSubRiver.buildBucketsV3(island, this.indexedSegments, this, this.lakes, this.scale, tracedMinis)
+                    : MiniSubRiver.buildBuckets(island, this.indexedSegments, this, this.lakes, this.scale, tracedMinis);
+                this.miniSubRivers = List.copyOf(tracedMinis);
+            } else {
+                this.miniSubRivers = List.of();
+                this.miniBuckets = null;
+            }
+            this.hydrologyGraph = this.v3Hydrology
+                ? this.buildHydrologyGraphV3(segments, downstream, mainInlet, flow, x, z, raw)
+                : HydrologyGraph.EMPTY;
         } else {
             this.oxbows = List.of();
             this.estuaries = List.of();
             this.chutes = List.of();
             this.chuteBuckets = null;
             this.chuteStats = RiverChute.SurveyStats.EMPTY;
+            this.miniSubRivers = List.of();
+            this.miniBuckets = null;
+            this.hydrologyGraph = HydrologyGraph.EMPTY;
             this.indexedSegments = new RiverReach[0];
             this.index = null;
             this.lakes = lakeSurvey.index(island, lakeSurvey.survey(island));
@@ -595,6 +695,13 @@ final class Drainage {
     private static int floodDendritic(
         long seed, int side, double spacing, double[] x, double[] z, double[] raw,
         double[] floor, int[] downstream, int[] order
+    ) {
+        return floodDendritic(seed, side, spacing, x, z, raw, floor, downstream, order, 3.5);
+    }
+
+    private static int floodDendritic(
+        long seed, int side, double spacing, double[] x, double[] z, double[] raw,
+        double[] floor, int[] downstream, int[] order, double perturbAmp
     ) {
         int cells = side * side;
         double invSpacing = 1.0 / Math.max(1.0, spacing);
@@ -654,9 +761,9 @@ final class Drainage {
                 double relief = Math.min(1.6, Math.max(0.0, r - 62.0) * 0.012);
                 double v = 0.72 * valley + 0.28 * valley2;
                 costWeight[idx] = 0.12 + 2.1 * v * v + 0.45 * detail + relief;
-                // Gentle perturbation of the routing key breaks parallel flow on nearly planar slopes without
+                // Gentle perturbation breaks parallel ties on nearly planar slopes without
                 // moving rivers across real ridges/mountains (raw elevation is unchanged).
-                double perturb = 3.5 * TerrainNoise.simplex(seed + 449L, wx, wz, spacing * 4.8);
+                double perturb = perturbAmp * TerrainNoise.simplex(seed + 449L, wx, wz, spacing * 4.8);
                 routingRaw[idx] = Math.max(62.05, r + perturb);
             }
         }
@@ -978,6 +1085,167 @@ final class Drainage {
         }
     }
 
+    /** v3+: keeps short/medium coastal rivers (>=1400 blk) and viable inland trunks (>=2800 blk) instead of pruning all basins below 10000 blk. */
+    private static void keepCoastalAndViableBasinsV3(RiverReach[] segments, double[] raw, int[] downstream, double[] distanceFromMouth) {
+        int[] outlets = new int[segments.length];
+        Arrays.fill(outlets, -1);
+        double[] longest = new double[segments.length];
+        for (int i = 0; i < segments.length; i++) {
+            if (segments[i] == null) continue;
+            int cur = i;
+            int guard = 0;
+            while (downstream[cur] >= 0 && guard++ < segments.length) {
+                cur = downstream[cur];
+            }
+            outlets[i] = cur;
+            double d = distanceFromMouth != null ? distanceFromMouth[i] : segments[i].approxLengthBlocks();
+            if (d > longest[cur]) longest[cur] = d;
+        }
+        for (int i = 0; i < segments.length; i++) {
+            if (segments[i] == null) continue;
+            int mouth = outlets[i];
+            boolean coastal = raw[mouth] <= 63.5;
+            double minKeep = coastal ? 1400.0 : 2800.0;
+            if (longest[mouth] < minKeep) {
+                segments[i] = null;
+            }
+        }
+    }
+
+    private double widthV3(double flow, double waterHeight, double grade, double resistance, boolean isHeadwater) {
+        double userMaxBlocks = Math.max(4.0, 2.0 * this.maximumWidth * this.scale);
+        double userScale = TerrainNoise.clamp(userMaxBlocks / 250.0, 0.25, 12.0);
+        double q = Math.max(1.0, flow);
+        double baseBlocks = 2.35 * Math.pow(q, 0.50);
+        double slopeMod = TerrainNoise.lerp(1.0, 0.78, TerrainNoise.smoother(0.015, 0.08, grade));
+        double rockMod = TerrainNoise.lerp(1.0, 0.88, TerrainNoise.smoother(0.45, 0.85, resistance));
+        double alluvial = isHeadwater
+            ? 1.0
+            : TerrainNoise.lerp(1.0, 1.38, (1.0 - TerrainNoise.smoother(0.001, 0.006, grade)) * TerrainNoise.smoother(140.0, 850.0, q));
+        double lowCap = isHeadwater ? 4.8 : 6.0;
+        double blocks = TerrainNoise.clamp(baseBlocks * slopeMod * rockMod * alluvial * userScale, lowCap, userMaxBlocks);
+        return Math.max(Math.ulp(1.0), 0.5 * blocks / this.scale);
+    }
+
+    private double channelCutV3(double flow, double grade) {
+        double q = Math.max(1.0, flow);
+        double depthScale = Math.max(0.25, this.maximumDepth / 22.0);
+        double slopeDepth = TerrainNoise.lerp(1.0, 1.15, TerrainNoise.smoother(0.015, 0.08, grade));
+        double d = 1.20 * Math.pow(q / 8.0, 0.38) * depthScale * slopeDepth;
+        return TerrainNoise.clamp(d, Math.max(1.35, this.minimumDepth * 0.68), this.maximumDepth);
+    }
+
+    private HydrologyGraph buildHydrologyGraphV3(
+        RiverReach[] segments, int[] downstream, int[] mainInlet, double[] flow, double[] x, double[] z, double[] raw
+    ) {
+        int[] inCount = new int[this.cells];
+        boolean[] usedCell = new boolean[this.cells];
+        for (int i = 0; i < this.cells; i++) {
+            if (segments[i] == null) continue;
+            usedCell[i] = true;
+            int d = downstream[i];
+            if (d >= 0) {
+                usedCell[d] = true;
+                inCount[d]++;
+            }
+        }
+        int[] nodeIds = new int[this.cells];
+        Arrays.fill(nodeIds, -1);
+        double[] edgeIn = new double[this.cells];
+        double[] edgeOut = new double[this.cells];
+        for (int i = 0; i < this.cells; i++) {
+            if (segments[i] == null) continue;
+            int d = downstream[i];
+            if (d >= 0) {
+                edgeOut[i] += flow[i];
+                edgeIn[d] += flow[i];
+            }
+        }
+        List<HydrologyGraph.Node> nodes = new ArrayList<>();
+        List<HydrologyGraph.Edge> edges = new ArrayList<>();
+        for (int i = 0; i < this.cells; i++) {
+            if (!usedCell[i]) continue;
+            HydrologyGraph.NodeKind kind;
+            if (downstream[i] < 0 || raw[i] <= 63.5 && segments[i] == null) {
+                kind = HydrologyGraph.NodeKind.MOUTH;
+            } else if (inCount[i] == 0) {
+                kind = HydrologyGraph.NodeKind.HEADWATER;
+            } else {
+                kind = HydrologyGraph.NodeKind.CONFLUENCE;
+            }
+            double wy = segments[i] != null ? segments[i].water(segments[i].start()) : 63.0;
+            double localGain = Math.max(0.0, edgeOut[i] - edgeIn[i]);
+            double loss = Math.max(0.0, edgeIn[i] - edgeOut[i]);
+            nodeIds[i] = nodes.size();
+            nodes.add(new HydrologyGraph.Node(
+                nodeIds[i], kind, x[i], z[i], wy, localGain, loss, edgeIn[i], edgeOut[i],
+                TerrainNoise.hash(this.island.seed ^ 0x517CC1B727220A95L, i, 0)
+            ));
+        }
+        for (int i = 0; i < this.cells; i++) {
+            RiverReach r = segments[i];
+            int d = downstream[i];
+            if (r == null || d < 0 || nodeIds[i] < 0 || nodeIds[d] < 0) continue;
+            HydrologyGraph.EdgeKind ek = (mainInlet[d] == i) ? HydrologyGraph.EdgeKind.MAIN : HydrologyGraph.EdgeKind.TRIBUTARY;
+            edges.add(new HydrologyGraph.Edge(
+                edges.size(), ek, nodeIds[i], nodeIds[d], flow[i],
+                r.width(r.start()) * 2.0 * this.scale, r.width(1.0) * 2.0 * this.scale,
+                Math.max(0.1, r.water(r.start()) - r.bed(r.start())), Math.max(0.1, r.water(1.0) - r.bed(1.0)),
+                r.water(r.start()), r.water(1.0), r.approxLengthBlocks(), r.morphologySeed()
+            ));
+        }
+        // Add lake nodes from surveyed lake hierarchy.
+        for (LakeBasins.Basin b : this.lakes.basins()) {
+            boolean endorheic = b.balance() != null && b.balance().endorheic();
+            double gain = b.balance() == null ? 0.0 : b.balance().precipQ() + b.balance().snowmeltQ() + b.balance().groundwaterQ();
+            double loss = b.balance() == null ? 0.0 : b.balance().evapLossQ() + b.balance().infiltrationLossQ();
+            double outQ = b.balance() == null ? 0.0 : b.balance().outflowQ();
+            nodes.add(new HydrologyGraph.Node(
+                nodes.size(), endorheic ? HydrologyGraph.NodeKind.ENDORHEIC : HydrologyGraph.NodeKind.LAKE,
+                b.shape().x() - this.island.originX, b.shape().z() - this.island.originZ, b.water(),
+                gain, loss, b.balance() == null ? 0.0 : b.balance().inflowQ(), outQ, b.id()
+            ));
+        }
+        // Add MiniSubRiver streams as balanced typed edges connected into the primary graph nodes where valid.
+        if (!this.miniSubRivers.isEmpty()) {
+            java.util.Map<Long, List<MiniSubRiver>> byStream = new java.util.LinkedHashMap<>();
+            for (MiniSubRiver ms : this.miniSubRivers) {
+                byStream.computeIfAbsent(ms.streamSeed, __ -> new ArrayList<>()).add(ms);
+            }
+            for (var entry : byStream.entrySet()) {
+                List<MiniSubRiver> list = entry.getValue();
+                MiniSubRiver first = list.getFirst();
+                MiniSubRiver last = list.getLast();
+                double totalLen = 0.0;
+                for (MiniSubRiver s : list) totalLen += Math.hypot(s.dx, s.dz) * this.scale;
+                double q = Math.max(0.1, first.dischargeQ);
+                int fromId = nodes.size();
+                nodes.add(new HydrologyGraph.Node(
+                    fromId,
+                    first.kind == MiniSubRiver.Kind.DISTRIBUTARY ? HydrologyGraph.NodeKind.BIFURCATION : HydrologyGraph.NodeKind.HEADWATER,
+                    first.x0, first.z0, first.water0, q, 0.0, 0.0, q, first.streamSeed
+                ));
+                int toId = nodes.size();
+                nodes.add(new HydrologyGraph.Node(
+                    toId,
+                    HydrologyGraph.NodeKind.MOUTH,
+                    last.x1, last.z1, last.water1, 0.0, q, q, 0.0, TerrainNoise.mix(first.streamSeed + 1L)
+                ));
+                HydrologyGraph.EdgeKind ek = switch (first.kind) {
+                    case DISTRIBUTARY -> HydrologyGraph.EdgeKind.DISTRIBUTARY;
+                    case TRIBUTARY -> HydrologyGraph.EdgeKind.TRIBUTARY;
+                    case MINI_CHANNEL -> HydrologyGraph.EdgeKind.MINI_CHANNEL;
+                };
+                edges.add(new HydrologyGraph.Edge(
+                    edges.size(), ek, fromId, toId, q,
+                    first.halfWidth0 * 2.0 * this.scale, last.halfWidth1 * 2.0 * this.scale,
+                    first.depth0, last.depth1, first.water0, last.water1, totalLen, first.streamSeed
+                ));
+            }
+        }
+        return new HydrologyGraph(this.island.worldSeed, this.island.cellX, this.island.cellZ, this.scale, nodes, edges);
+    }
+
     private void checkWaterfallClearance() {
         List<RiverReach> obstructed = new ArrayList<>();
         Drainage.Match match = new Drainage.Match();
@@ -1032,12 +1300,16 @@ final class Drainage {
                 Drainage.Direction direction = Drainage.Direction.between(x[previous], z[previous], x[next], z[next]);
                 double grade = (water[previous] - water[next]) / Math.max(18.0, direction.length * this.scale);
                 double flat = 1.0 - TerrainNoise.smooth(0.018, 0.31, grade);
-                double channelWidth = this.width(flow[i], water[i]);
-                double wavelength = 475.0 + 185.0 * TerrainNoise.unit(TerrainNoise.mix(this.island.seed + 516L));
+                double channelWidth = this.v3Hydrology
+                    ? this.widthV3(flow[i], water[i], grade, 0.5, mainInlet[i] < 0)
+                    : this.width(flow[i], water[i]);
+                double wavelength = this.v3Hydrology
+                    ? Math.clamp(channelWidth * 2.0 * this.scale * TerrainNoise.lerp(10.0, 14.0, TerrainNoise.unit(TerrainNoise.mix(this.island.seed + 516L + i))), 80.0, 1400.0) / this.scale
+                    : 475.0 + 185.0 * TerrainNoise.unit(TerrainNoise.mix(this.island.seed + 516L));
                 double resistance = this.island.resistance(this.island.originX + x[i], (int)water[i] - 3, this.island.originZ + z[i], this.scale);
-                double amplitude = Math.min(
-                    94.0, sinuosity * TerrainNoise.lerp(7.0, Math.min(70.0, 27.0 + 0.61 * channelWidth), flat) * TerrainNoise.lerp(1.0, 0.5, resistance)
-                );
+                double amplitude = this.v3Hydrology
+                    ? Math.min(130.0, sinuosity * TerrainNoise.lerp(8.0, Math.min(110.0, 28.0 + 1.15 * channelWidth * this.scale / 2.0), flat)) * TerrainNoise.lerp(1.0, 0.5, resistance)
+                    : Math.min(94.0, sinuosity * TerrainNoise.lerp(7.0, Math.min(70.0, 27.0 + 0.61 * channelWidth), flat) * TerrainNoise.lerp(1.0, 0.5, resistance));
                 double lateral = amplitude
                     * (
                         1.3 * TerrainNoise.noise(this.island.seed + 510L, x[i], z[i], wavelength)
@@ -1100,6 +1372,27 @@ final class Drainage {
         match.surface = surface;
         this.find(this.index, match, x, z);
         if (match.reach == null) {
+            if (this.miniBuckets != null) {
+                MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface);
+                if (mini != null) {
+                    double carve = !Double.isNaN(surface) && surface - mini.water() >= 48.0 ? 0.0 : mini.carve();
+                    return new Drainage.Channel(
+                        mini.influence(),
+                        mini.distance(),
+                        mini.water(),
+                        mini.bedOffset(),
+                        0,
+                        mini.directionX(),
+                        mini.directionZ(),
+                        0.0,
+                        0.0,
+                        carve,
+                        false,
+                        mini.wet(),
+                        mini.span()
+                    );
+                }
+            }
             if (!Double.isNaN(surface) && this.chuteBuckets != null) {
                 RiverChute[] bucket = this.chuteBucketAt(worldX, worldZ);
                 if (bucket != null) {
@@ -1114,6 +1407,30 @@ final class Drainage {
             return NO_CHANNEL;
         } else {
             double carve = !Double.isNaN(surface) && surface - match.water >= 48.0 ? 0.0 : match.carve;
+            if (this.miniBuckets != null && !match.wet && match.caveCeiling <= 0.0 && match.score < 1.9) {
+                MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface);
+                if (mini != null) {
+                    double miniCarve = !Double.isNaN(surface) && surface - mini.water() >= 48.0 ? 0.0 : mini.carve();
+                    if (mini.wet()) {
+                        return new Drainage.Channel(
+                            mini.influence(),
+                            mini.distance(),
+                            mini.water(),
+                            mini.bedOffset(),
+                            0,
+                            mini.directionX(),
+                            mini.directionZ(),
+                            0.0,
+                            0.0,
+                            Math.max(carve, miniCarve),
+                            false,
+                            true,
+                            mini.span()
+                        );
+                    }
+                    carve = Math.max(carve, miniCarve);
+                }
+            }
             if (!Double.isNaN(surface)
                 && !match.wet
                 && match.caveCeiling <= 0.0
@@ -1335,7 +1652,7 @@ final class Drainage {
 
     private void accumulate(RiverReach segment, Drainage.Match match, double x, double z) {
         double t;
-        if (this.riverRework) {
+        if (this.riverRework && segment.waterfallSite() < 0.0) {
             double maxReach = -1.0;
             if (segment.delta == null) {
                 double safeBound = Math.max(Math.max(segment.startWidth, segment.endWidth) * 1.32, 108.0 / this.scale) * this.outer;
@@ -1429,7 +1746,10 @@ final class Drainage {
                 double centerDepth = Math.max(0.0, height - segment.bed(t));
                 double shelf = TerrainNoise.lerp(0.13, 0.48, this.wideRiverProfile) - bend * 0.18;
                 double deepWater = 1.0 - TerrainNoise.smooth(shelf, 0.97, distance);
-                double pool = segment.plunge(t) * 5.2 * TerrainNoise.smooth(0.12, 0.4, distance) * (1.0 - TerrainNoise.smooth(0.51, 0.88, distance));
+                double poolShape = this.waterfallPoolScale == 1.0
+                    ? (1.0 - TerrainNoise.smoother(0.08, 0.86, distance))
+                    : (TerrainNoise.smooth(0.12, 0.4, distance) * (1.0 - TerrainNoise.smooth(0.51, 0.88, distance)));
+                double pool = segment.plunge(t) * this.waterfallPoolScale * poolShape;
                 double waterLine = TerrainNoise.smooth(0.84, 1.03, distance);
                 double bedOffset = TerrainNoise.lerp(-0.88 - Math.max(0.0, centerDepth - 0.88) * deepWater - pool, 1.3 + match.bankGrain * 0.58, waterLine);
                 if (distance < 0.2) {
@@ -1437,7 +1757,13 @@ final class Drainage {
                 }
 
                 double localOverburden = Double.isNaN(match.surface) ? 0.0 : Math.max(0.0, match.surface - height);
-                double forcedTunnel = Double.isNaN(match.surface) ? 0.0 : TerrainNoise.smoother(36.0, 48.0, localOverburden);
+                // v3: derive tunnel state coherently along the reach centerline; only engage per-column forcedTunnel
+                // at extreme mountain overburden (>= 44-50 blk) so high peaks are never sliced open.
+                double forcedTunnel = Double.isNaN(match.surface)
+                    ? 0.0
+                    : (this.v3Hydrology
+                        ? TerrainNoise.smoother(44.0, 50.0, localOverburden)
+                        : TerrainNoise.smoother(36.0, 48.0, localOverburden));
                 double tunnel = Math.max(segment.tunnel(t), forcedTunnel);
                 double pocket = this.cavePockets * TerrainNoise.smooth(0.12, 0.74, match.bankGrain);
                 double effectiveCaveWidth = Math.max(this.caveWidth, Math.min(48.0, width * this.scale * 1.18));
@@ -1499,8 +1825,11 @@ final class Drainage {
                     if (!covers) {
                         double dirLen = Math.max(1.0E-8, Math.hypot(dx, dz));
                         double past = Math.abs(offsetX * dx + offsetZ * dz) / dirLen;
-                        open *= 1.0 - TerrainNoise.smoother(0.0, Math.max(3.0 / this.scale, width * 0.4), past);
-                        effBedOffset = Math.max(1.25, bedOffset);
+                        double capFade = TerrainNoise.smoother(0.0, Math.max(3.0 / this.scale, width * 0.4), past);
+                        open *= 1.0 - capFade;
+                        effBedOffset = this.v3Hydrology
+                            ? TerrainNoise.lerp(bedOffset, Math.max(1.25, bedOffset), capFade)
+                            : Math.max(1.25, bedOffset);
                     }
 
                     double bankOffset = effBedOffset + Math.max(0.0, bankDistance - width) * this.scale * 0.24;

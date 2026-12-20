@@ -3,7 +3,8 @@ package dev.stratafront.terrain;
 final class RiverReach {
     private static final int LEGACY_CURVE_SAMPLES = 6;
     private static final int REWORK_CURVE_SAMPLES = 12;
-    private static final ThreadLocal<double[]> BANK_SCRATCH = ThreadLocal.withInitial(() -> new double[REWORK_CURVE_SAMPLES * 2]);
+    private static final int V3_CURVE_SAMPLES = 20;
+    private static final ThreadLocal<double[]> BANK_SCRATCH = ThreadLocal.withInitial(() -> new double[V3_CURVE_SAMPLES * 2]);
     final double x;
     final double z;
     final double minX;
@@ -28,6 +29,8 @@ final class RiverReach {
     private final double poolDepth;
     private final double poolRadius;
     private final double minimumFall;
+    private final boolean v2WaterfallMath;
+    private final boolean v3Hydrology;
     private final double caveWidth;
     private final double coverRequired;
     private final double vaultHeight;
@@ -86,12 +89,14 @@ final class RiverReach {
         this.normalZ = dx / Math.max(1.0E-8, length);
         double drop = Math.max(0.0, island.height(island.originX + x, island.originZ + z) - outlet);
         double grade = drop / Math.max(9.0, length * scale);
-        double meander = TerrainNoise.lerp(0.3, 1.0, 1.0 - TerrainNoise.smoother(0.032, 0.27, grade));
+        this.v3Hydrology = settings.isV3OrLater();
+        double meander = TerrainNoise.lerp(this.v3Hydrology ? 0.22 : 0.3, 1.0, 1.0 - TerrainNoise.smoother(this.v3Hydrology ? 0.015 : 0.032, this.v3Hydrology ? 0.14 : 0.27, grade));
         double resistance = island.resistance(island.originX + (x + endX) * 0.5, (int)outlet, island.originZ + (z + endZ) * 0.5, scale);
         double grain = TerrainNoise.noise(island.seed + 621L, x, z, 510.0);
-        this.waveAmplitude = Math.min(length * 0.42, sinuosity * length * (0.13 + 0.08 * grain) * meander * TerrainNoise.lerp(1.0, 0.68, resistance));
+        double ampBase = this.v3Hydrology ? (0.16 + 0.11 * grain) : (0.13 + 0.08 * grain);
+        this.waveAmplitude = Math.min(length * (this.v3Hydrology ? 0.36 : 0.42), sinuosity * length * ampBase * meander * TerrainNoise.lerp(1.0, this.v3Hydrology ? 0.62 : 0.68, resistance));
         this.phase = (Math.PI * 2) * TerrainNoise.unit(TerrainNoise.mix(reachSeed + 631L)) + 1.45 * grain;
-        this.beat = (Math.PI * 2) * TerrainNoise.lerp(0.43, 0.89, TerrainNoise.unit(TerrainNoise.mix(reachSeed + 633L)));
+        this.beat = (Math.PI * 2) * TerrainNoise.lerp(this.v3Hydrology ? 0.55 : 0.43, this.v3Hydrology ? 1.15 : 0.89, TerrainNoise.unit(TerrainNoise.mix(reachSeed + 633L)));
         this.overtone = TerrainNoise.signed(TerrainNoise.mix(reachSeed + 637L)) * 0.31;
         this.cx = startX;
         this.cz = startZ;
@@ -104,7 +109,7 @@ final class RiverReach {
         this.minZ = Math.min(Math.min(z, endZ), Math.min(z + this.cz / 3.0, endZ - endTangentZ / 3.0)) - Math.abs(this.waveAmplitude * this.normalZ);
         this.maxZ = Math.max(Math.max(z, endZ), Math.max(z + this.cz / 3.0, endZ - endTangentZ / 3.0)) + Math.abs(this.waveAmplitude * this.normalZ);
 
-        this.curveSamples = settings.riverReworkEnabled() ? REWORK_CURVE_SAMPLES : LEGACY_CURVE_SAMPLES;
+        this.curveSamples = this.v3Hydrology ? V3_CURVE_SAMPLES : (settings.riverReworkEnabled() ? REWORK_CURVE_SAMPLES : LEGACY_CURVE_SAMPLES);
         this.sampleStep = 1.0 / this.curveSamples;
         this.polylineX = new double[this.curveSamples + 1];
         this.polylineZ = new double[this.curveSamples + 1];
@@ -121,8 +126,11 @@ final class RiverReach {
         this.oneBlock = 1.0 / Math.max(12.0, length * scale);
         this.scale = scale;
         WaterfallSettings falls = settings.waterfallSettings();
+        this.v2WaterfallMath = settings.isV2OrLater();
         this.slotWidth = falls.width() * 0.5 / scale;
-        this.poolDepth = settings.waterfalls().isPresent() ? falls.poolDepth() / 5.2 : falls.poolDepth();
+        this.poolDepth = this.v2WaterfallMath
+            ? falls.poolDepth()
+            : (settings.waterfalls().isPresent() ? falls.poolDepth() / 5.2 : falls.poolDepth());
         this.minimumFall = settings.waterfalls().isPresent() ? falls.minimumDrop() : 2.0;
         this.poolRadius = falls.poolRadius();
         this.caveWidth = TerrainNoise.clamp(settings.option(WorldOption.CAVE_RIVER_WIDTH), 0.0, 260.0);
@@ -146,8 +154,12 @@ final class RiverReach {
             double m0 = 0.69 + absOver;
             double m1 = absBeat * (0.69 + 1.83 * absOver);
             double m2 = absBeat * absBeat * (0.69 + 1.83 * 1.83 * absOver);
-            // On t in [0,1]: u=t(1-t) <= 0.25, u^2 <= 0.0625, |2u(1-2t)| <= 0.25, |2(1-2t)^2 - 4u| <= 2.0.
-            waveAccelMax = 16.0 * Math.abs(this.waveAmplitude) * (2.0 * m0 + 0.5 * m1 + 0.0625 * m2);
+            if (this.v3Hydrology) {
+                waveAccelMax = Math.abs(this.waveAmplitude) * (Math.PI * Math.PI * m0 + 2.0 * Math.PI * m1 + m2);
+            } else {
+                // On t in [0,1]: u=t(1-t) <= 0.25, u^2 <= 0.0625, |2u(1-2t)| <= 0.25, |2(1-2t)^2 - 4u| <= 2.0.
+                waveAccelMax = 16.0 * Math.abs(this.waveAmplitude) * (2.0 * m0 + 0.5 * m1 + 0.0625 * m2);
+            }
         }
         // Provable Taylor bound on max distance between curve(t0+u*h) and chord(u), padded against FP rounding.
         this.maxChordSlack = this.sampleStep * this.sampleStep * 0.125 * (cubicAccelMax + waveAccelMax) * 1.0001 + 1.0E-9;
@@ -352,14 +364,24 @@ final class RiverReach {
         double width = TerrainNoise.lerp(this.startWidth, this.endWidth, t);
         if (this.waterfall) {
             double constriction = 1.0 - TerrainNoise.smooth(2.0 * this.oneBlock, Math.min(0.17, 15.0 * this.oneBlock), Math.abs(t - this.profile.lip()));
-            width = TerrainNoise.lerp(width, Math.min(this.slotWidth, width * 0.84), constriction);
-            width *= 1.0 + 0.13 * this.plunge(t);
+            double lipTarget;
+            if (this.v2WaterfallMath) {
+                // Proportional gorge constriction driven by channel width and slot setting instead of choking wide rivers to ~17 blocks.
+                double ratio = TerrainNoise.smoother(0.0, 1.0, this.slotWidth / Math.max(1.0E-4, width));
+                lipTarget = width * TerrainNoise.lerp(0.68, 0.90, ratio);
+            } else {
+                lipTarget = Math.min(this.slotWidth, width * 0.84);
+            }
+            width = TerrainNoise.lerp(width, lipTarget, constriction);
+            double plungeFlare = this.v2WaterfallMath ? Math.min(4.0, this.plunge(t)) : this.plunge(t);
+            width *= 1.0 + 0.13 * plungeFlare;
         }
 
         if (this.start > 0.0) {
             return width * TerrainNoise.lerp(0.1, 1.0, TerrainNoise.smooth(this.start, this.start + Math.min(0.23, (1.0 - this.start) * 0.82), t));
         } else {
-            return this.source ? width * Math.min(1.0, TerrainNoise.lerp(0.54, 1.0, TerrainNoise.smooth(0.0, 0.23, t)) + 0.3 * this.springPool(t)) : width;
+            double springFloor = this.v3Hydrology ? 0.78 : 0.54;
+            return this.source ? width * Math.min(1.0, TerrainNoise.lerp(springFloor, 1.0, TerrainNoise.smooth(0.0, 0.23, t)) + 0.3 * this.springPool(t)) : width;
         }
     }
 
@@ -389,12 +411,14 @@ final class RiverReach {
     }
 
     double curtainDrop(double t, double distance) {
-        if (this.waterfall && !(distance > 0.74)) {
+        double maxDist = this.v2WaterfallMath ? 0.88 : 0.74;
+        if (this.waterfall && !(distance > maxDist)) {
             double lip = this.profile.lip();
             double edge = TerrainNoise.smooth(lip - 2.8 * this.oneBlock, lip - 1.3 * this.oneBlock, t)
                 * (1.0 - TerrainNoise.smooth(lip - 0.3 * this.oneBlock, lip + 0.55 * this.oneBlock, t));
             double drop = this.fallStation < 0 ? this.profile.drop() : this.surface[this.fallStation] - this.surface[this.fallStation + 1];
-            return Math.max(0.0, Math.min(this.water(t) - this.bed(t) - 0.9, drop * edge * (1.0 - TerrainNoise.smooth(0.39, 0.74, distance))));
+            double fadeStart = this.v2WaterfallMath ? 0.5 : 0.39;
+            return Math.max(0.0, Math.min(this.water(t) - this.bed(t) - 0.9, drop * edge * (1.0 - TerrainNoise.smooth(fadeStart, maxDist, distance))));
         } else {
             return 0.0;
         }
@@ -441,8 +465,6 @@ final class RiverReach {
             double velocity = 0.0;
             double acceleration = 0.0;
             if (this.waveAmplitude != 0.0) {
-                double u = t * (1.0 - t);
-                double du = 1.0 - 2.0 * t;
                 double arg = this.phase + this.beat * t;
                 double arg2 = this.phase * 0.67 + this.beat * t * 1.83;
                 double a = Math.sin(arg);
@@ -450,9 +472,20 @@ final class RiverReach {
                 double o = 0.69 * a + this.overtone * b;
                 double v = this.beat * (0.69 * Math.cos(arg) + 1.83 * this.overtone * Math.cos(arg2));
                 double q = -this.beat * this.beat * (0.69 * a + this.overtone * 1.83 * 1.83 * b);
-                displacement = 16.0 * this.waveAmplitude * u * u * o;
-                velocity = 16.0 * this.waveAmplitude * (2.0 * u * du * o + u * u * v);
-                acceleration = 16.0 * this.waveAmplitude * ((2.0 * du * du - 4.0 * u) * o + 4.0 * u * du * v + u * u * q);
+                if (this.v3Hydrology) {
+                    double s = Math.sin(Math.PI * t);
+                    double ds = Math.PI * Math.cos(Math.PI * t);
+                    double d2s = -Math.PI * Math.PI * s;
+                    displacement = this.waveAmplitude * s * o;
+                    velocity = this.waveAmplitude * (ds * o + s * v);
+                    acceleration = this.waveAmplitude * (d2s * o + 2.0 * ds * v + s * q);
+                } else {
+                    double u = t * (1.0 - t);
+                    double du = 1.0 - 2.0 * t;
+                    displacement = 16.0 * this.waveAmplitude * u * u * o;
+                    velocity = 16.0 * this.waveAmplitude * (2.0 * u * du * o + u * u * v);
+                    acceleration = 16.0 * this.waveAmplitude * ((2.0 * du * du - 4.0 * u) * o + 4.0 * u * du * v + u * u * q);
+                }
             }
 
             double offsetX = ((this.ax * t + this.bx) * t + this.cx) * t + this.x + this.normalX * displacement - px;
@@ -652,7 +685,9 @@ final class RiverReach {
         if (this.waveAmplitude == 0.0) {
             return 0.0;
         }
-
+        if (this.v3Hydrology) {
+            return this.waveAmplitude * Math.sin(Math.PI * t) * this.oscillation(t);
+        }
         double u = t * (1.0 - t);
         return 16.0 * this.waveAmplitude * u * u * this.oscillation(t);
     }
@@ -661,7 +696,11 @@ final class RiverReach {
         if (this.waveAmplitude == 0.0) {
             return 0.0;
         }
-
+        if (this.v3Hydrology) {
+            double s = Math.sin(Math.PI * t);
+            double ds = Math.PI * Math.cos(Math.PI * t);
+            return this.waveAmplitude * (ds * this.oscillation(t) + s * this.oscillationVelocity(t));
+        }
         double u = t * (1.0 - t);
         return 16.0 * this.waveAmplitude * (2.0 * u * (1.0 - 2.0 * t) * this.oscillation(t) + u * u * this.oscillationVelocity(t));
     }
@@ -670,12 +709,17 @@ final class RiverReach {
         if (this.waveAmplitude == 0.0) {
             return 0.0;
         }
-
-        double u = t * (1.0 - t);
-        double du = 1.0 - 2.0 * t;
         double angle = this.phase + this.beat * t;
         double secondAngle = this.phase * 0.67 + this.beat * t * 1.83;
         double acceleration = -this.beat * this.beat * (0.69 * Math.sin(angle) + this.overtone * 1.83 * 1.83 * Math.sin(secondAngle));
+        if (this.v3Hydrology) {
+            double s = Math.sin(Math.PI * t);
+            double ds = Math.PI * Math.cos(Math.PI * t);
+            double d2s = -Math.PI * Math.PI * s;
+            return this.waveAmplitude * (d2s * this.oscillation(t) + 2.0 * ds * this.oscillationVelocity(t) + s * acceleration);
+        }
+        double u = t * (1.0 - t);
+        double du = 1.0 - 2.0 * t;
         return 16.0
             * this.waveAmplitude
             * ((2.0 * du * du - 4.0 * u) * this.oscillation(t) + 4.0 * u * du * this.oscillationVelocity(t) + u * u * acceleration);

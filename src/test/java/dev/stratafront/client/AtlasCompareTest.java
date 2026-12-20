@@ -171,7 +171,8 @@ final class AtlasCompareTest {
                 AtlasCompare.renderPair(leftEngine, rightEngine, view, () -> revision.get() != freshRev), worker);
 
             AtlasCompare.Pair staleResult = staleFuture.get(15, TimeUnit.SECONDS);
-            AtlasCompare.Pair freshResult = freshFuture.get(15, TimeUnit.SECONDS);
+            // Fresh render initializes two cold Province(30720) engines under parallel JUnit load (~15s borderline).
+            AtlasCompare.Pair freshResult = freshFuture.get(45, TimeUnit.SECONDS);
             assertNull(staleResult, "Stale comparison render should cancel and return null");
             assertNotNull(freshResult, "Latest comparison render should complete cleanly");
         } finally {

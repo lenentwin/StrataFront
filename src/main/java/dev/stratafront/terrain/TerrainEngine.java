@@ -146,13 +146,15 @@ public final class TerrainEngine {
     private final List<TerrainEngine.Candidate> coast;
     private final List<TerrainEngine.Candidate> water;
     private final List<TerrainEngine.Candidate> stream;
+    private static final java.util.Map<TerrainEngine, Boolean> LIVE_ENGINES =
+        java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final ConcurrentHashMap<Long, TerrainEngine.Cell> cells = new ConcurrentHashMap<>();
     private final AtomicLong cellClock = new AtomicLong();
     private final AtomicReferenceArray<TerrainEngine.CachedColumn> columnCache = new AtomicReferenceArray<>(65536);
     private final AtomicReferenceArray<TerrainEngine.CachedHabitat> habitatCache = new AtomicReferenceArray<>(4096);
     final AtomicLongArray regionCache;
     final AtomicLongArray regionRawCache;
-    private final ThreadLocal<TerrainEngine.Cell> lastCell = new ThreadLocal<>();
+    private final ThreadLocal<java.lang.ref.WeakReference<TerrainEngine.Cell>> lastCell = new ThreadLocal<>();
     private final ThreadLocal<ReliefGrid> reliefGrid;
     private static final int[] FAN_X = new int[]{9, 6, 0, -6, -9, -6, 0, 6};
     private static final int[] FAN_Z = new int[]{0, 6, 9, 6, 0, -6, -9, -6};
@@ -191,6 +193,7 @@ public final class TerrainEngine {
         this.regionalClimate = this.moistureStrength == 0.0 ? null : new RegionalClimate(seed, (x, z) -> this.cell(x, z).island.height(x, z));
         this.orographicMoisture = this.regionalClimate == null ? null : this::orographicMoistureRaw;
         this.reliefGrid = ThreadLocal.withInitial(() -> new ReliefGrid(this.scale, settings.mountains() > 0.0));
+        LIVE_ENGINES.put(this, Boolean.TRUE);
         int verticalBudget = Math.max(1792, bounds.height());
         this.duneHeight = Math.min(verticalBudget, settings.landscape().duneHeight());
         this.boundaryWarp = Math.min(4.0, settings.natural().boundaryWarp());
@@ -379,7 +382,7 @@ public final class TerrainEngine {
             return 0.0;
         }
 
-        TerrainEngine.Cell prev = this.lastCell.get();
+        java.lang.ref.WeakReference<TerrainEngine.Cell> prev = this.lastCell.get();
 
         try {
             return this.regionalClimate.moisture(islandX, islandZ);
@@ -399,6 +402,13 @@ public final class TerrainEngine {
         } else {
             return null;
         }
+    }
+
+    /** Returns the unified v3+ hydrology DAG for the catchment containing block coordinate {@code (x, z)}. */
+    public HydrologyGraph hydrologyGraphAt(int x, int z) {
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        return this.runoff(this.cell(sx, sz)).hydrologyGraph();
     }
 
     public double mountainUpliftAt(int x, int z) {
@@ -591,7 +601,7 @@ public final class TerrainEngine {
     }
 
     int surfaceHeight(int x, int z) {
-        TerrainEngine.Cell saved = this.lastCell.get();
+        java.lang.ref.WeakReference<TerrainEngine.Cell> saved = this.lastCell.get();
 
         try {
             return this.sample(x, z).height();
@@ -826,7 +836,7 @@ public final class TerrainEngine {
             LakeBasins.Sample basin = this.lakes.sample(sampleX, sampleZ, raw, drainage.catchment(), drainage.lakes(), this::neighborLakes);
             Drainage.Channel channel = drainage.channel(sampleX, sampleZ, raw, this.settings.riverReworkEnabled() && basin.influence() <= 0.0);
             if (this.settings.riverReworkEnabled()) {
-                basin = RiverLakeContact.resolve(basin, channel, raw);
+                basin = RiverLakeContact.resolve(basin, channel, raw, this.settings.isV2OrLater());
             }
 
             channelInfluence = channel.influence();
@@ -1504,7 +1514,8 @@ public final class TerrainEngine {
     private TerrainEngine.Cell cell(double x, double z) {
         int cellX = (int)Math.floor(x / 15360.0);
         int cellZ = (int)Math.floor(z / 15360.0);
-        TerrainEngine.Cell previous = this.lastCell.get();
+        java.lang.ref.WeakReference<TerrainEngine.Cell> previousRef = this.lastCell.get();
+        TerrainEngine.Cell previous = previousRef == null ? null : previousRef.get();
         if (previous != null && previous.island.cellX == cellX && previous.island.cellZ == cellZ) {
             return previous;
         }
@@ -1517,23 +1528,30 @@ public final class TerrainEngine {
             owner = this.cells
                 .computeIfAbsent(
                     id,
-                    key -> this.groupedRelief
-                        ? (new TerrainEngine.Province(this.seed, rx, rz, this.settings, this.bounds)).root
-                        : new TerrainEngine.Cell(new Island(this.seed, rx, rz, this.settings, this.bounds), null)
+                    key -> {
+                        TerrainEngine.Cell created = this.groupedRelief
+                            ? (new TerrainEngine.Province(this.seed, rx, rz, this.settings, this.bounds)).root
+                            : new TerrainEngine.Cell(new Island(this.seed, rx, rz, this.settings, this.bounds), null);
+                        created.lastUsed = this.cellClock.incrementAndGet();
+                        return created;
+                    }
                 );
             int capacity = this.groupedRelief ? 8 : 32;
-            if (this.cells.size() > capacity) {
-                this.evictLeastRecentlyUsedCell(id);
+            int guard = 0;
+            while (this.cells.size() > capacity && guard++ < 4) {
+                if (!this.evictLeastRecentlyUsedCell(id)) {
+                    break;
+                }
             }
         }
 
         owner.lastUsed = this.cellClock.incrementAndGet();
         TerrainEngine.Cell local = owner.province == null ? owner : owner.province.tile(cellX, cellZ);
-        this.lastCell.set(local);
+        this.lastCell.set(new java.lang.ref.WeakReference<>(local));
         return local;
     }
 
-    private void evictLeastRecentlyUsedCell(long keepId) {
+    private boolean evictLeastRecentlyUsedCell(long keepId) {
         Long victimKey = null;
         long oldestStamp = Long.MAX_VALUE;
 
@@ -1547,8 +1565,31 @@ public final class TerrainEngine {
             }
         }
 
-        if (victimKey != null) {
-            this.cells.remove(victimKey);
+        return victimKey != null && this.cells.remove(victimKey) != null;
+    }
+
+    /** Clears all cached cells, columns, habitats, and calling-thread scratch references (e.g. on world exit). */
+    public void clearCaches() {
+        this.cells.clear();
+        for (int i = 0; i < this.columnCache.length(); i++) {
+            this.columnCache.set(i, null);
+        }
+        for (int i = 0; i < this.habitatCache.length(); i++) {
+            this.habitatCache.set(i, null);
+        }
+        this.lastCell.remove();
+        this.reliefGrid.remove();
+    }
+
+    /** Releases caches for all live engines when a server stops to minimize cross-world heap retention. */
+    public static void clearAllCaches() {
+        java.util.List<TerrainEngine> snapshot;
+        synchronized (LIVE_ENGINES) {
+            snapshot = new java.util.ArrayList<>(LIVE_ENGINES.keySet());
+            LIVE_ENGINES.clear();
+        }
+        for (TerrainEngine engine : snapshot) {
+            engine.clearCaches();
         }
     }
 

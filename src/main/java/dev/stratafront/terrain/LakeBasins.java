@@ -24,10 +24,16 @@ final class LakeBasins {
     private final double depth;
     private final double scale;
     private final double searchReach;
+    private final double temperature;
+    private final double humidity;
+    private final boolean v3Hierarchy;
     private static final LakeBasins.LakeIndex EMPTY = new LakeBasins.LakeIndex(List.of(), List.of());
 
     LakeBasins(long seed, TerrainSettings settings) {
         this.seed = seed;
+        this.temperature = TerrainNoise.clamp(settings.temperature(), -1.5, 1.5);
+        this.humidity = TerrainNoise.clamp(settings.humidity(), -1.5, 1.5);
+        this.v3Hierarchy = settings.isV3OrLater();
         this.stride = settings.islandProfile() == 0 ? 1 : 2;
         this.span = this.stride * 15360;
         this.indexSide = this.span / 1024;
@@ -85,6 +91,9 @@ final class LakeBasins {
 
     List<LakeBasins.Basin> survey(Island island) {
         if (!(this.density <= 0.0) && !(this.radius <= 0.0) && !(this.depth <= 0.0)) {
+            if (this.v3Hierarchy) {
+                return this.surveyV3Hierarchy(island);
+            }
             List<LakeBasins.Basin> basins = new ArrayList<>();
             boolean large = this.radius * this.scale >= 400.0;
             List<LakeBasins.Candidate> largeBasins = new ArrayList<>();
@@ -135,6 +144,123 @@ final class LakeBasins {
         } else {
             return List.of();
         }
+    }
+
+    /**
+     * v3+ tiered lake hierarchy: places major (800-3000 blk), regional (400-800 blk), and
+     * small networked (200-400 blk) watershed lakes naturally where terrain depressions permit,
+     * with deterministic stable IDs and simplified water-balance metadata.
+     */
+    private List<LakeBasins.Basin> surveyV3Hierarchy(Island island) {
+        List<LakeBasins.Candidate> candidates = new ArrayList<>();
+        double userRadiusScale = TerrainNoise.clamp((this.radius * this.scale) / 1500.0, 0.25, 2.2);
+        double maxSpanRatio = island.catchmentSize() * 0.20;
+        double spacing = 1408.0;
+        int grid = Math.max(4, (int)Math.floor(this.span / spacing));
+        double baseChance = 1.0 - Math.exp(-this.density * 0.62);
+
+        for (int j = 0; j < grid; j++) {
+            for (int i = 0; i < grid; i++) {
+                long loc = TerrainNoise.hash(this.seed ^ island.worldSeed ^ 0x61C8864680B583EBL,
+                    island.cellX * 1024 + i, island.cellZ * 1024 + j);
+                double roll = TerrainNoise.unit(TerrainNoise.mix(loc + 7L));
+                if (roll >= baseChance) {
+                    continue;
+                }
+                double tierRoll = TerrainNoise.unit(TerrainNoise.mix(loc + 13L));
+                LakeBasins.Tier tier;
+                double minBlocks;
+                double maxBlocks;
+                if (tierRoll < 0.20) {
+                    tier = LakeBasins.Tier.MAJOR;
+                    minBlocks = 800.0 * userRadiusScale;
+                    maxBlocks = Math.min(3000.0 * userRadiusScale, maxSpanRatio * this.scale);
+                } else if (tierRoll < 0.52) {
+                    tier = LakeBasins.Tier.REGIONAL;
+                    minBlocks = 400.0 * userRadiusScale;
+                    maxBlocks = 800.0 * userRadiusScale;
+                } else {
+                    tier = LakeBasins.Tier.NETWORK;
+                    minBlocks = Math.max(200.0, 200.0 * Math.min(1.0, userRadiusScale));
+                    maxBlocks = Math.max(minBlocks + 20.0, 400.0 * userRadiusScale);
+                }
+                if (maxBlocks <= minBlocks) {
+                    maxBlocks = minBlocks + 20.0;
+                }
+
+                LakeBasins.Basin best = null;
+                double bestWetSpan = 0.0;
+                for (int attempt = 0; attempt < 3; attempt++) {
+                    long tryLoc = TerrainNoise.mix(loc + 19L + attempt * 29L);
+                    double lx = spacing * (i + 0.5 + 0.36 * TerrainNoise.signed(TerrainNoise.mix(tryLoc + 3L)));
+                    double lz = spacing * (j + 0.5 + 0.36 * TerrainNoise.signed(TerrainNoise.mix(tryLoc + 5L)));
+                    if (lx < 400.0 || lx > island.catchmentSize() - 400.0 || lz < 400.0 || lz > island.catchmentSize() - 400.0) {
+                        continue;
+                    }
+                    double wx = island.originX + lx;
+                    double wz = island.originZ + lz;
+                    double ground = island.height(wx, wz);
+                    if (ground < 64.5 || island.inlandAt(wx, wz) < 0.015) {
+                        continue;
+                    }
+                    double highland = TerrainNoise.smooth(175.0, 575.0, ground);
+                    if (tier == LakeBasins.Tier.MAJOR && highland > 0.65) {
+                        tier = LakeBasins.Tier.REGIONAL;
+                        minBlocks = 400.0 * userRadiusScale;
+                        maxBlocks = 800.0 * userRadiusScale;
+                    }
+                    double targetBlocks = TerrainNoise.lerp(minBlocks, maxBlocks, TerrainNoise.unit(TerrainNoise.mix(tryLoc + 11L)));
+                    double aspect = Math.max(0.28, Math.pow(TerrainNoise.lerp(0.46, 0.90, TerrainNoise.unit(TerrainNoise.mix(tryLoc + 17L))), this.elongation));
+                    double eqSample = targetBlocks / this.scale;
+                    double major = Math.min(maxSpanRatio, Math.max(12.0, eqSample / Math.sqrt(aspect)));
+                    double minor = major * aspect;
+                    double rot = TerrainNoise.unit(TerrainNoise.mix(tryLoc + 23L)) * TAU;
+                    double lobePhase = TerrainNoise.unit(TerrainNoise.mix(tryLoc + 31L)) * TAU;
+                    double beachPhase = TerrainNoise.unit(TerrainNoise.mix(tryLoc + 37L)) * TAU;
+                    LakeBasins.Shape shape = new LakeBasins.Shape(
+                        wx, wz, major, minor, Math.cos(rot), Math.sin(rot), lobePhase, beachPhase, tryLoc, this.bays
+                    );
+                    LakeBasins.Basin basin = this.surveyBasin(island, shape, ground, highland).withMetadata(tryLoc, tier, null);
+                    // Compute initial climate-driven water balance (catchment inflow added later by Drainage).
+                    double areaBlocks = Math.PI * (major * this.scale) * (minor * this.scale);
+                    double localHumidity = TerrainNoise.clamp(
+                        this.humidity + 0.7 * TerrainNoise.noise(island.worldSeed + 505L, wx, wz, 5600.0), -1.5, 1.5
+                    );
+                    double localTemp = TerrainNoise.clamp(
+                        this.temperature + 0.6 * TerrainNoise.noise(island.worldSeed + 501L, wx, wz, 5600.0), -1.5, 1.5
+                    );
+                    double precipQ = areaBlocks * 1.2e-5 * TerrainNoise.clamp(1.0 + 0.65 * localHumidity, 0.12, 2.2);
+                    double snowmeltQ = areaBlocks * 0.6e-5 * highland * TerrainNoise.smooth(0.1, -0.5, localTemp);
+                    double gwQ = 1.5 + 4.0 * TerrainNoise.smooth(100.0, 280.0, ground);
+                    double evapQ = areaBlocks * 1.0e-5 * TerrainNoise.clamp(0.85 + 0.9 * localTemp - 0.35 * localHumidity, 0.15, 2.4);
+                    double infilQ = areaBlocks * 0.25e-5 * TerrainNoise.clamp(island.resistance(wx, basin.water(), wz, this.scale), 0.2, 1.5);
+                    double netQ = precipQ + snowmeltQ + gwQ - evapQ - infilQ;
+                    boolean endorheic = netQ <= 0.0;
+                    LakeBasins.Balance bal = new LakeBasins.Balance(
+                        areaBlocks * 2.5, precipQ, snowmeltQ, gwQ, 0.0, evapQ, infilQ, Math.max(0.0, netQ), endorheic
+                    );
+                    basin = basin.withMetadata(tryLoc, tier, bal);
+                    double span = wetSpan(island, basin);
+                    double minRequired = tier == LakeBasins.Tier.NETWORK ? 60.0 : (tier == LakeBasins.Tier.REGIONAL ? 140.0 : 280.0);
+                    if (span >= minRequired && span > bestWetSpan) {
+                        best = basin;
+                        bestWetSpan = span;
+                    }
+                }
+                if (best != null) {
+                    candidates.add(new LakeBasins.Candidate(best, bestWetSpan));
+                }
+            }
+        }
+
+        candidates.sort(Comparator.comparingDouble(LakeBasins.Candidate::wetSpan).reversed());
+        List<LakeBasins.Basin> accepted = new ArrayList<>();
+        for (LakeBasins.Candidate c : candidates) {
+            if (isSeparated(c.basin(), accepted)) {
+                accepted.add(c.basin());
+            }
+        }
+        return accepted;
     }
 
     private static double wetSpan(Island island, LakeBasins.Basin basin) {
@@ -275,7 +401,7 @@ final class LakeBasins {
                 ),
                 ground,
                 TerrainNoise.smooth(175.0, 575.0, ground)
-            );
+            ).withMetadata(basin.id(), basin.tier(), basin.balance());
     }
 
     private LakeBasins.Basin surveyBasin(Island island, LakeBasins.Shape shape, double ground, double highland) {
@@ -307,7 +433,17 @@ final class LakeBasins {
         double thickness = Math.min(
             96.0, this.depth * TerrainNoise.lerp(0.6, 1.2, TerrainNoise.unit(TerrainNoise.mix(shape.grain() + 47L))) * TerrainNoise.lerp(0.86, 1.25, highland)
         );
-        return new LakeBasins.Basin(shape, water, thickness, colonies(shape, this.scale), this.islandFrequency, this.shelf, this.bottomRelief, this.scale);
+        return new LakeBasins.Basin(
+            shape, water, thickness, colonies(shape, this.scale), this.islandFrequency, this.shelf, this.bottomRelief, this.scale,
+            shape.grain(), classifyTier(Math.sqrt(shape.major() * shape.minor()) * this.scale), null
+        );
+    }
+
+    private static LakeBasins.Tier classifyTier(double eqRadiusBlocks) {
+        if (eqRadiusBlocks >= 800.0) return LakeBasins.Tier.MAJOR;
+        if (eqRadiusBlocks >= 400.0) return LakeBasins.Tier.REGIONAL;
+        if (eqRadiusBlocks >= 200.0) return LakeBasins.Tier.NETWORK;
+        return LakeBasins.Tier.POND;
     }
 
     private static LakeBasins.Colony[] colonies(LakeBasins.Shape shape, double scale) {
@@ -344,11 +480,62 @@ final class LakeBasins {
         return Math.clamp((int)Math.floor(offset / 1024.0), 0, this.indexSide - 1);
     }
 
-    record Basin(
-        LakeBasins.Shape shape, int water, double depth, LakeBasins.Colony[] colonies, double islands, double shelfWidth, double bottomRelief, double scale
+    enum Tier {
+        POND,
+        NETWORK,
+        REGIONAL,
+        MAJOR
+    }
+
+    record Balance(
+        double catchmentAreaBlocks,
+        double precipQ,
+        double snowmeltQ,
+        double groundwaterQ,
+        double inflowQ,
+        double evapLossQ,
+        double infiltrationLossQ,
+        double outflowQ,
+        boolean endorheic
     ) {
+        Balance withInflow(double inflow) {
+            double net = inflow + precipQ + snowmeltQ + groundwaterQ - evapLossQ - infiltrationLossQ;
+            return new Balance(catchmentAreaBlocks, precipQ, snowmeltQ, groundwaterQ, inflow, evapLossQ, infiltrationLossQ, Math.max(0.0, net), net <= 0.0);
+        }
+    }
+
+    record Basin(
+        LakeBasins.Shape shape,
+        int water,
+        double depth,
+        LakeBasins.Colony[] colonies,
+        double islands,
+        double shelfWidth,
+        double bottomRelief,
+        double scale,
+        long id,
+        LakeBasins.Tier tier,
+        LakeBasins.Balance balance
+    ) {
+        Basin(
+            LakeBasins.Shape shape, int water, double depth, LakeBasins.Colony[] colonies, double islands, double shelfWidth, double bottomRelief, double scale
+        ) {
+            this(shape, water, depth, colonies, islands, shelfWidth, bottomRelief, scale,
+                shape.grain(), classifyTier(Math.sqrt(shape.major() * shape.minor()) * scale), null);
+        }
+
         LakeBasins.Basin atWater(int level) {
-            return new LakeBasins.Basin(this.shape, level, this.depth, this.colonies, this.islands, this.shelfWidth, this.bottomRelief, this.scale);
+            return new LakeBasins.Basin(this.shape, level, this.depth, this.colonies, this.islands, this.shelfWidth, this.bottomRelief, this.scale,
+                this.id, this.tier, this.balance);
+        }
+
+        LakeBasins.Basin withMetadata(long id, LakeBasins.Tier tier, LakeBasins.Balance balance) {
+            return new LakeBasins.Basin(this.shape, this.water, this.depth, this.colonies, this.islands, this.shelfWidth, this.bottomRelief, this.scale,
+                id, tier, balance);
+        }
+
+        double equivalentRadiusBlocks() {
+            return Math.sqrt(this.shape.major() * this.shape.minor()) * this.scale;
         }
 
         double excavationLimit() {

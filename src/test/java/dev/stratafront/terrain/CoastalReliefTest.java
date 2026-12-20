@@ -11,7 +11,7 @@ final class CoastalReliefTest {
 
     @Test
     void dryPlateauStaysUnbrokenEvenWhereTheIslandFieldIsCloseToZero() {
-        TerrainEngine engine = new TerrainEngine(REGRESSION_SEED, TerrainSettings.defaults());
+        TerrainEngine engine = new TerrainEngine(REGRESSION_SEED, TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION));
         int[][] sites = {{-26177, 3514}, {-26533, 3966}, {-26645, 4714}};
         for (int[] site : sites) {
             int worstCut = 0;
@@ -111,7 +111,7 @@ final class CoastalReliefTest {
 
     @Test
     void largeLakeHasAWetShelfAndDryPlainsDoNotGetBeachSand() {
-        TerrainEngine engine = new TerrainEngine(2236296070635946539L, TerrainSettings.defaults());
+        TerrainEngine engine = new TerrainEngine(2236296070635946539L, TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION));
         int wetShelf = 0;
         for (int x = -2140; x <= -2044; x++) {
             TerrainEngine.Column c = engine.sample(x, 2902);

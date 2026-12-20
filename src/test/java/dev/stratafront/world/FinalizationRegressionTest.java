@@ -319,7 +319,7 @@ final class FinalizationRegressionTest {
         assertTrue(cardMax <= cardMin * 1.5, "Cardinal D8 directions must be balanced, got min=" + cardMin + " max=" + cardMax);
 
         // 2. Real Pangaea seed 999 basin: river_rework=1 eliminates parallel diagonal comb vs legacy river_rework=0.
-        TerrainSettings ow = overworldPresetSettings();
+        TerrainSettings ow = overworldPresetSettings().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION);
         TerrainEngine off = new TerrainEngine(999L, ow.withOption(WorldOption.ISLAND_PROFILE, 5).withOption(WorldOption.RIVER_REWORK, 0));
         TerrainEngine on = new TerrainEngine(999L, ow.withOption(WorldOption.ISLAND_PROFILE, 5).withOption(WorldOption.RIVER_REWORK, 1));
         int combOff = countDiagonalComb(off, 160, 12800);

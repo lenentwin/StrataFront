@@ -7,14 +7,14 @@ import static org.junit.jupiter.api.Assertions.*;
 final class RiverDeltaTest {
     @Test
     void wideMouthHasAnIslandFlaredEstuaryAndTwoNavigableRoutesToSea() {
-        var terrain = new TerrainEngine(42L, TerrainSettings.defaults());
+        var terrain = new TerrainEngine(42L, TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION));
         checkEstuaryMouth(terrain, 3976, 5979, -0.695, 0.719);
         checkEstuaryMouth(terrain, 8615, -14870, 0.699, -0.715);
     }
 
     @Test
     void steepCoastalMouthKeepsSingleUnbrokenExitWithoutDeltaIsland() {
-        var terrain = new TerrainEngine(42L, TerrainSettings.defaults());
+        var terrain = new TerrainEngine(42L, TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION));
         // Steep coastal mouth at (4560, -13787) must NOT sprout a central delta island or dry obstructions
         int seaWater = 0;
         int highBank = 0;

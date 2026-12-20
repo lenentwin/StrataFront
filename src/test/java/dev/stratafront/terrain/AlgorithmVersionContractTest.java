@@ -147,21 +147,24 @@ final class AlgorithmVersionContractTest {
         assertEquals(0, TerrainSettings.LEGACY_ALGORITHM_VERSION);
         assertEquals(1, TerrainSettings.V1_ALGORITHM_VERSION);
         assertEquals(2, TerrainSettings.V2_ALGORITHM_VERSION);
-        assertEquals(TerrainSettings.V2_ALGORITHM_VERSION, TerrainSettings.CURRENT_ALGORITHM_VERSION);
+        assertEquals(3, TerrainSettings.V3_ALGORITHM_VERSION);
+        assertEquals(TerrainSettings.V3_ALGORITHM_VERSION, TerrainSettings.CURRENT_ALGORITHM_VERSION);
 
         // Omitted version -> v0 legacy
         TerrainSettings omitted = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, new JsonObject()).getOrThrow();
         assertEquals(TerrainSettings.LEGACY_ALGORITHM_VERSION, omitted.algorithmVersion());
         assertTrue(omitted.isLegacyAlgorithmVersion());
         assertFalse(omitted.isV2OrLater());
+        assertFalse(omitted.isV3OrLater());
 
-        // Valid versions 0, 1, 2 round-trip cleanly
-        for (int ver : new int[]{0, 1, 2}) {
+        // Valid versions 0, 1, 2, 3 round-trip cleanly
+        for (int ver : new int[]{0, 1, 2, 3}) {
             JsonObject obj = new JsonObject();
             obj.addProperty("algorithm_version", ver);
             TerrainSettings parsed = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, obj).getOrThrow();
             assertEquals(ver, parsed.algorithmVersion());
             assertEquals(ver >= 2, parsed.isV2OrLater());
+            assertEquals(ver >= 3, parsed.isV3OrLater());
             assertFalse(parsed.isFutureAlgorithmVersion());
 
             JsonElement encoded = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, parsed).getOrThrow();
@@ -193,7 +196,7 @@ final class AlgorithmVersionContractTest {
         assertTrue(futureInMemory.isFutureAlgorithmVersion());
         assertTrue(futureInMemory.isV2OrLater());
 
-        // Packaged overworld.json stamps algorithm_version = 2
+        // Packaged overworld.json stamps algorithm_version = 3
         try (var stream = getClass().getResourceAsStream("/data/stratafront_wgo/worldgen/world_preset/overworld.json")) {
             assertNotNull(stream);
             JsonObject preset = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
@@ -203,8 +206,9 @@ final class AlgorithmVersionContractTest {
                 .getAsJsonObject("biome_source")
                 .getAsJsonObject("settings");
             TerrainSettings packaged = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow();
-            assertEquals(TerrainSettings.V2_ALGORITHM_VERSION, packaged.algorithmVersion());
+            assertEquals(TerrainSettings.V3_ALGORITHM_VERSION, packaged.algorithmVersion());
             assertTrue(packaged.isV2OrLater());
+            assertTrue(packaged.isV3OrLater());
         }
     }
 

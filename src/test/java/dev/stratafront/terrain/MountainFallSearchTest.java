@@ -15,7 +15,7 @@ final class MountainFallSearchTest {
 
     @Test
     void matchesFullSquareIncludingAnExtraRingAtGridEdgesAndFarFromSpawn() {
-        var terrain = new TerrainEngine(SEED, TerrainSettings.defaults());
+        var terrain = new TerrainEngine(SEED, TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION));
         assertEquals(8064, RADIUS);
         checkNearest(terrain, -1, 447, 1629, 691, -142);
         // The first occupied ring gives (1295,-1452) even with the correct cell size.

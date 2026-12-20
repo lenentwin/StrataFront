@@ -269,10 +269,12 @@ final class RiverNetwork {
             if (i > 0) {
                 double distance = Math.hypot(x[i] - x[i - 1], z[i] - z[i - 1]) * scale;
                 double from = TerrainNoise.lerp(reach.start(), 1.0, (double)(i - 1) / count);
-                boolean cascade = underground < 0.25 && fall > from && fall <= t && width * scale <= (explicitFalls ? Math.max(24.0, falls.width()) : 24.0);
+                boolean v2Falls = settings.isV2OrLater();
+                double maxHalfWidth = v2Falls ? falls.maxAllowedHalfWidthBlocks(explicitFalls) : (explicitFalls ? Math.max(24.0, falls.width()) : 24.0);
+                boolean cascade = underground < 0.25 && fall > from && fall <= t && width * scale <= maxHalfWidth;
                 double drop = distance * Math.min(beforeGrade, grade);
                 if (cascade) {
-                    drop = Math.max(drop, falls.surveyDropLimit(reach.proposedFallDrop(), explicitFalls));
+                    drop = Math.max(drop, falls.surveyDropLimit(reach.proposedFallDrop(), explicitFalls, v2Falls));
                 }
 
                 connect(stations[i - 1], stations[i], 0.0, drop);

@@ -20,13 +20,31 @@ public record WaterfallSettings(boolean enabled, double chance, double minimumDr
     ).apply(i, WaterfallSettings::new));
 
     static WaterfallSettings legacy(TerrainSettings s) {
-        return new WaterfallSettings(true, s.option(FALL_CHANCE), Math.max(2, s.option(CASCADE_MIN_DROP)),
+        double minDrop = s.options().containsKey(FALL_MIN_DROP.key())
+            ? Math.clamp(s.option(FALL_MIN_DROP), 2, 256)
+            : Math.max(2, s.option(CASCADE_MIN_DROP));
+        return new WaterfallSettings(true, s.option(FALL_CHANCE), minDrop,
             Math.min(256, s.option(FALL_MAX_DROP)), Math.clamp(s.option(FALL_SLOT_WIDTH), 3, 56),
-            Math.clamp(s.option(FALL_POOL_DEPTH), 0, 5), 20, 1.15);
+            Math.clamp(s.option(FALL_POOL_DEPTH), 0, 24), 20, 1.15);
     }
 
     double surveyDropLimit(double proposed, boolean explicit) {
+        return surveyDropLimit(proposed, explicit, false);
+    }
+
+    double surveyDropLimit(double proposed, boolean explicit, boolean v2OrLater) {
+        if (v2OrLater) {
+            return Math.min(maximumDrop, proposed);
+        }
         return Math.min(explicit ? maximumDrop : 12, proposed);
+    }
+
+    /** Unified half-width cap (blocks) shared by RiverProfile and RiverNetwork so proposed falls are not silently dropped. */
+    double maxAllowedHalfWidthBlocks(boolean explicit) {
+        if (explicit) {
+            return Math.clamp(Math.max(24.0, this.width * 1.5), 24.0, 48.0);
+        }
+        return 48.0;
     }
 
     WaterfallSettings withWorldOption(WorldOption option, double value) {

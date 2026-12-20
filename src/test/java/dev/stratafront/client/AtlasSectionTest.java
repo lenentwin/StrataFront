@@ -22,7 +22,7 @@ final class AtlasSectionTest {
 
     @Test
     void currentDefaultSeedHasThinWaterAirAndLavaOnOneAllNegativeTransect() {
-        var terrain = new TerrainEngine(SEED, TerrainSettings.defaults());
+        var terrain = new TerrainEngine(SEED, TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION));
         var view = new AtlasRaster.View(-3232, -2560, 516, 129, 1, AtlasRaster.Layer.HEIGHT);
         var map = grid(view, null);
         for (int i = 0; i < view.width(); i++) {
@@ -50,7 +50,7 @@ final class AtlasSectionTest {
 
     @Test
     void riverWinsEvenWhereTheCaveFieldWouldDrawSolidRock() {
-        var t = new TerrainEngine(SEED, TerrainSettings.defaults());
+        var t = new TerrainEngine(SEED, TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION));
         var v = new AtlasRaster.View(3776, -3472, 1, 1, 1, AtlasRaster.Layer.HEIGHT);
         var col = t.sample(3776, -3472);
         assertEquals(new TerrainEngine.UndergroundRiver(60, 63, 74, 0), col.underground());

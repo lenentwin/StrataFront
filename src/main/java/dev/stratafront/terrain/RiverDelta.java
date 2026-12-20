@@ -2,7 +2,13 @@ package dev.stratafront.terrain;
 
 record RiverDelta(double mouthX, double mouthZ, double dx, double dz, double scale, double length, double halfWidth, long seed) {
     static RiverDelta survey(Island island, RiverReach river, double scale) {
-        if (!(river.water(1.0) >= 64.0) && !(river.width(1.0) * scale < 32.0) && !(river.flow < 80.0)) {
+        return survey(island, river, scale, false);
+    }
+
+    static RiverDelta survey(Island island, RiverReach river, double scale, boolean v3) {
+        double minMouthW = v3 ? 18.0 : 32.0;
+        double minFlow = v3 ? 55.0 : 80.0;
+        if (!(river.water(1.0) >= 64.0) && !(river.width(1.0) * scale < minMouthW) && !(river.flow < minFlow)) {
             double low = river.start();
             double high = 1.0;
             if (!(inland(island, river, low) <= 0.0) && !(inland(island, river, high) >= 0.0)) {
@@ -21,10 +27,36 @@ record RiverDelta(double mouthX, double mouthZ, double dx, double dz, double sca
                 double tz = river.directionZ(low);
                 double speed = Math.hypot(tx, tz);
                 double width = river.width(low) * scale;
-                if (!(speed < 1.0E-5) && !(width < 32.0) && !(river.tunnel(low) > 0.01) && !(river.water(low) >= 64.0)) {
+                if (!(speed < 1.0E-5) && !(width < minMouthW) && !(river.tunnel(low) > 0.01) && !(river.water(low) >= 64.0)) {
                     double dx = tx / speed;
                     double dz = tz / speed;
-                    double length = Math.min(140.0, width * 1.15);
+                    long mouthSeed = v3
+                        ? TerrainNoise.hash(island.seed ^ 0x2F6E2B15D3A7L, Math.round(x * 16.0), Math.round(z * 16.0))
+                        : island.seed + 1597L;
+                    // v3: selective delta formation (skip steep rocky mouths so they stay estuaries) and shelf-aware 3-6W length.
+                    if (v3 && TerrainNoise.unit(TerrainNoise.mix(mouthSeed + 91L)) > 0.72) {
+                        return null;
+                    }
+                    double maxLength = v3 ? Math.clamp(width * TerrainNoise.lerp(3.0, 5.2, TerrainNoise.unit(TerrainNoise.mix(mouthSeed + 5L))), 90.0, 320.0) : Math.min(140.0, width * 1.15);
+                    double length = maxLength;
+                    if (v3) {
+                        // Measure actual shallow shelf distance offshore and shorten delta length if deep water starts close.
+                        double validShelf = 0.0;
+                        for (int step = 1; step <= 8; step++) {
+                            double probe = step * maxLength / 8.0;
+                            double sx = island.originX + x + dx * probe / scale;
+                            double sz = island.originZ + z + dz * probe / scale;
+                            double h = island.height(sx, sz);
+                            if (h >= 63.0 || h < 53.0) {
+                                break;
+                            }
+                            validShelf = probe;
+                        }
+                        if (validShelf < Math.max(48.0, width * 1.2)) {
+                            return null;
+                        }
+                        length = Math.min(maxLength, validShelf);
+                    }
 
                     for (int i = -3; i <= 8; i++) {
                         if (i != 0) {
@@ -36,13 +68,13 @@ record RiverDelta(double mouthX, double mouthZ, double dx, double dz, double sca
                                 return null;
                             }
 
-                            if (i > 0 && (h <= 63.0 || h > 66.0 + along * 0.16)) {
+                            if (i > 0 && (h <= 63.0 || h > 66.0 + along * (v3 ? 0.12 : 0.16))) {
                                 return null;
                             }
                         }
                     }
 
-                    return new RiverDelta(x, z, dx, dz, scale, length, width * 0.31, island.seed + 1597L);
+                    return new RiverDelta(x, z, dx, dz, scale, length, width * (v3 ? TerrainNoise.lerp(0.24, 0.36, TerrainNoise.unit(TerrainNoise.mix(mouthSeed + 17L))) : 0.31), mouthSeed);
                 } else {
                     return null;
                 }

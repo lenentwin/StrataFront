@@ -99,7 +99,7 @@ public final class ColumnBlocks {
         int height = this.column.height();
         boolean submerged = this.column.waterLevel() > height;
         this.waterfallFoot = this.column.waterfall() ? Math.max(height + 1, this.column.waterLevel() - this.column.waterfallDrop()) : this.column.waterLevel();
-        this.waterCap = this.column.waterfall() && this.suppliedByLip() ? ColumnBlocks.Palette.SPILLING_WATER : this.slopedRiverCap();
+        this.waterCap = this.column.waterfall() && this.suppliedByLip() ? ColumnBlocks.RiverPalette.SPILLING_WATER : this.slopedRiverCap();
         boolean checkCrater = this.column.biome() == BiomeKind.VOLCANIC_CALDERA
             || !submerged && terrain.settings().rule(BiomeKind.VOLCANIC_CALDERA).weight() == 0.0;
         this.volcanoLavaLevel = checkCrater ? terrain.volcanoActiveLavaY(x, z) : Integer.MIN_VALUE;
@@ -354,9 +354,14 @@ public final class ColumnBlocks {
             && !this.column.waterfall()
             && !this.column.lake()
             && this.column.waterLevel() > 63
-            && !(this.column.lakeInfluence() >= 0.08)
+            && this.column.lakeInfluence() < 0.08
             && this.column.biome() != BiomeKind.FROZEN_RIVER) {
-            double frac = Math.clamp(this.column.hydraulicHead() - this.column.waterLevel(), 0.0, 0.999999);
+            double rawFrac = Math.clamp(this.column.hydraulicHead() - this.column.waterLevel(), 0.0, 0.999999);
+            // Smoothly raise sloped river surfaces toward full block height when approaching a lake mouth
+            // instead of snapping at lakeInfluence == 0.08.
+            double lakeT = Math.clamp(this.column.lakeInfluence() / 0.08, 0.0, 1.0);
+            double lakeBlend = lakeT * lakeT * lakeT * (lakeT * (lakeT * 6.0 - 15.0) + 10.0);
+            double frac = rawFrac + (0.999999 - rawFrac) * lakeBlend;
             int step = Math.clamp((int)Math.floor((1.0 - frac) * 8.0), 0, 7);
             return RiverPalette.SLOPED_RIVER[step];
         } else {
@@ -378,7 +383,7 @@ public final class ColumnBlocks {
             } else if (y == this.column.waterLevel()) {
                 return this.waterCap;
             } else {
-                return y >= this.waterfallFoot ? ColumnBlocks.Palette.FALLING_WATER : this.waterSource();
+                return y >= this.waterfallFoot ? ColumnBlocks.RiverPalette.FALLING_WATER : this.waterSource();
             }
         } else {
             if (y < this.terrain.bounds().minY() + this.bedrockThickness) {
@@ -389,7 +394,7 @@ public final class ColumnBlocks {
             if (river.present() && y > river.bed() && y <= river.ceiling()) {
                 if (y <= river.water()) {
                     return y < river.water() && river.waterfallDrop() > 0 && y > river.water() - river.waterfallDrop()
-                        ? ColumnBlocks.Palette.FALLING_WATER
+                        ? ColumnBlocks.RiverPalette.FALLING_WATER
                         : RiverPalette.RIVER_SOURCE;
                 } else {
                     return y == river.ceiling() && y - river.water() >= 3 ? this.caveHanging : ColumnBlocks.Palette.AIR;
@@ -517,13 +522,26 @@ public final class ColumnBlocks {
     private boolean suppliedByLip() {
         double flowX = this.column.waterfallX();
         double flowZ = this.column.waterfallZ();
-        return Math.abs(flowX) > 0.35 && this.isCrest(this.terrain.sample(this.x - (int)Math.signum(flowX), this.z))
-            ? true
-            : Math.abs(flowZ) > 0.35 && this.isCrest(this.terrain.sample(this.x, this.z - (int)Math.signum(flowZ)));
+        int stepX = Math.abs(flowX) > 0.25 ? (int)Math.signum(flowX) : 0;
+        int stepZ = Math.abs(flowZ) > 0.25 ? (int)Math.signum(flowZ) : 0;
+        if (stepX != 0 && this.isCrest(this.terrain.sample(this.x - stepX, this.z))) {
+            return true;
+        }
+        if (stepZ != 0 && this.isCrest(this.terrain.sample(this.x, this.z - stepZ))) {
+            return true;
+        }
+        return stepX != 0 && stepZ != 0 && this.isCrest(this.terrain.sample(this.x - stepX, this.z - stepZ));
     }
 
     private boolean isCrest(TerrainEngine.Column neighbor) {
-        return !neighbor.waterfall() && neighbor.waterLevel() == this.column.waterLevel() && neighbor.height() < neighbor.waterLevel();
+        if (neighbor.height() >= neighbor.waterLevel()) {
+            return false;
+        }
+        int deltaY = neighbor.waterLevel() - this.column.waterLevel();
+        if (deltaY == 0) {
+            return !neighbor.waterfall();
+        }
+        return deltaY == 1;
     }
 
     private BlockState bedrockMaterial(int y) {
@@ -1909,6 +1927,10 @@ public final class ColumnBlocks {
     /** Lazy holder so dry-column unit tests outside Mixin runtime do not trigger mixin-injected fluid properties. */
     private static final class RiverPalette {
         static final BlockState RIVER_SOURCE = (BlockState)Palette.WATER.setValue(RiverWater.GENERATED, true);
+        static final BlockState FALLING_WATER = (BlockState)Palette.FALLING_WATER.setValue(RiverWater.GENERATED, true);
+        static final BlockState SPILLING_WATER = (BlockState)((BlockState)Palette.SPILLING_WATER
+                .setValue(RiverWater.GENERATED, true))
+            .setValue(CaveLiquids.STATIC, true);
         static final BlockState[] SLOPED_RIVER = new BlockState[8];
 
         static {

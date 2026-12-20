@@ -1,6 +1,7 @@
 package dev.stratafront.world;
 
 import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.BiomeTransitions;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WorldBounds;
@@ -306,7 +307,7 @@ public interface StrataSurfaceProvider extends AutoCloseable {
                 }
             }
 
-            BiomeKind surfaceBiome = this.terrain.surfaceBiome(x, z, column);
+            BiomeKind surfaceBiome = BiomeTransitions.resolveSurfaceBiome(this.terrain, this.identity.seed(), x, z, column);
             return new StrataSurfaceProvider.SurfaceSample(
                 topSolidY,
                 liquidTopY,

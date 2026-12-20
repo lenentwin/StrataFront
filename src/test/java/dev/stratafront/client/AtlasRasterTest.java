@@ -12,11 +12,12 @@ import static org.junit.jupiter.api.Assertions.*;
 final class AtlasRasterTest {
     @Test
     void copiedCoordinatesUseAirAboveTheActualSurfaceAndLiquids() {
-        var engine = new TerrainEngine(2236296070635946539L, TerrainSettings.defaults());
+        var v2 = TerrainSettings.defaults().withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION);
+        var engine = new TerrainEngine(2236296070635946539L, v2);
         assertEquals(64, AtlasRaster.teleportY(engine, -3235, 3161));
         assertEquals(69, AtlasRaster.teleportY(engine, -2137, 2902));
         assertEquals(64, AtlasRaster.teleportY(engine, -1809, 4018));
-        assertEquals(64, AtlasRaster.teleportY(new TerrainEngine(42, TerrainSettings.defaults()), -5190, 7472));
+        assertEquals(64, AtlasRaster.teleportY(new TerrainEngine(42, v2), -5190, 7472));
     }
 
     @Test

@@ -31,6 +31,12 @@ final class SeaCaveFeature implements CaveFeature {
         this.maxY = (int) Math.round(Math.max(world.option(SEA_CAVE_MIN_Y), world.option(SEA_CAVE_MAX_Y)));
     }
 
+    void clearCaches() {
+        for (int i = 0; i < cache.length(); i++) {
+            cache.set(i, null);
+        }
+    }
+
     boolean enabled() {
         int sea = ctx.bounds.seaLevel();
         return terrain != null && scale > 0.01 && chance > 0.001 && minY <= sea && maxY >= sea + 6;

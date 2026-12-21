@@ -23,6 +23,12 @@ public final class RegionalClimate {
         this.surface = surface;
     }
 
+    void clearCaches() {
+        for (int i = 0; i < cache.length(); i++) {
+            cache.set(i, null);
+        }
+    }
+
     double moisture(double x, double z) {
         double px = x / GRID, pz = z / GRID;
         int gx = (int) Math.floor(px), gz = (int) Math.floor(pz);

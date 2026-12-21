@@ -1118,6 +1118,12 @@ public final class StrataLodSurfaceDecorator {
             this.structuresPlaced = 0;
         }
 
+        public void clearRefs(int size) {
+            int n = Math.min(size, this.lowerBlock.length);
+            Arrays.fill(this.lowerBlock, 0, n, null);
+            Arrays.fill(this.upperBlock, 0, n, null);
+        }
+
         public void putLower(int idx, int bot, int top, BlockState block) {
             if (top <= bot || block == null) return;
             if (this.lowerBot[idx] == EMPTY_Y) {

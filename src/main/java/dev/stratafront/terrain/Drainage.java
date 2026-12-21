@@ -1352,6 +1352,32 @@ final class Drainage {
         }
     }
 
+    static double forcedTunnelStart(double widthBlocks) {
+        return TerrainNoise.lerp(22.0, 44.0, TerrainNoise.smoother(4.0, 16.0, widthBlocks));
+    }
+
+    static double forcedTunnelEnd(double widthBlocks) {
+        return TerrainNoise.lerp(30.0, 50.0, TerrainNoise.smoother(4.0, 16.0, widthBlocks));
+    }
+
+    static double forcedTunnel(boolean v3, double widthBlocks, double overburden) {
+        if (!v3) {
+            return TerrainNoise.smoother(36.0, 48.0, overburden);
+        }
+        return TerrainNoise.smoother(forcedTunnelStart(widthBlocks), forcedTunnelEnd(widthBlocks), overburden);
+    }
+
+    private double carveFadeForOverburden(double surface, double water, double widthBlocks) {
+        if (Double.isNaN(surface)) {
+            return 1.0;
+        }
+        double overburden = surface - water;
+        if (!this.v3Hydrology) {
+            return overburden >= 48.0 ? 0.0 : 1.0;
+        }
+        return 1.0 - forcedTunnel(true, widthBlocks, overburden);
+    }
+
     Drainage.Channel channel(double worldX, double worldZ) {
         return this.channel(worldX, worldZ, Double.NaN);
     }
@@ -1373,9 +1399,9 @@ final class Drainage {
         this.find(this.index, match, x, z);
         if (match.reach == null) {
             if (this.miniBuckets != null) {
-                MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface);
+                MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface, this.v3Hydrology);
                 if (mini != null) {
-                    double carve = !Double.isNaN(surface) && surface - mini.water() >= 48.0 ? 0.0 : mini.carve();
+                    double carve = mini.carve() * this.carveFadeForOverburden(surface, mini.water(), mini.span());
                     return new Drainage.Channel(
                         mini.influence(),
                         mini.distance(),
@@ -1406,11 +1432,11 @@ final class Drainage {
 
             return NO_CHANNEL;
         } else {
-            double carve = !Double.isNaN(surface) && surface - match.water >= 48.0 ? 0.0 : match.carve;
+            double carve = match.carve * this.carveFadeForOverburden(surface, match.water, match.span);
             if (this.miniBuckets != null && !match.wet && match.caveCeiling <= 0.0 && match.score < 1.9) {
-                MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface);
+                MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface, this.v3Hydrology);
                 if (mini != null) {
-                    double miniCarve = !Double.isNaN(surface) && surface - mini.water() >= 48.0 ? 0.0 : mini.carve();
+                    double miniCarve = mini.carve() * this.carveFadeForOverburden(surface, mini.water(), mini.span());
                     if (mini.wet()) {
                         return new Drainage.Channel(
                             mini.influence(),
@@ -1435,7 +1461,7 @@ final class Drainage {
                 && !match.wet
                 && match.caveCeiling <= 0.0
                 && match.distance > 1.05
-                && surface - match.water < 48.0
+                && surface - match.water < (this.v3Hydrology ? forcedTunnelEnd(match.span) : 48.0)
                 && this.chuteBuckets != null) {
                 RiverChute[] bucket = this.chuteBucketAt(worldX, worldZ);
                 if (bucket != null) {
@@ -1691,6 +1717,11 @@ final class Drainage {
             : (this.riverRework
                 ? TerrainNoise.lerp(36.0, 112.0, TerrainNoise.smoother(12.0, 115.0, match.surface - height))
                 : TerrainNoise.lerp(32.0, 112.0, TerrainNoise.smoother(28.0, 230.0, match.surface - height)));
+        if (this.v3Hydrology) {
+            double widthBlocks = width * this.scale;
+            double brookScale = TerrainNoise.smoother(2.0, 18.0, widthBlocks);
+            slopeRun = TerrainNoise.lerp(Math.min(slopeRun, 12.0 + widthBlocks * 2.2), slopeRun, brookScale);
+        }
         double runWidth = this.riverRework ? 0.5 * (segment.startWidth + segment.endWidth) : width;
         double bankRun = Math.max(runWidth * (this.outer - 1.0), slopeRun / this.scale);
         if (this.riverRework) {
@@ -1750,20 +1781,20 @@ final class Drainage {
                     ? (1.0 - TerrainNoise.smoother(0.08, 0.86, distance))
                     : (TerrainNoise.smooth(0.12, 0.4, distance) * (1.0 - TerrainNoise.smooth(0.51, 0.88, distance)));
                 double pool = segment.plunge(t) * this.waterfallPoolScale * poolShape;
-                double waterLine = TerrainNoise.smooth(0.84, 1.03, distance);
+                double waterLine = this.v3Hydrology && width * this.scale < 8.0
+                    ? TerrainNoise.smooth(0.74, 1.08, distance)
+                    : TerrainNoise.smooth(0.84, 1.03, distance);
                 double bedOffset = TerrainNoise.lerp(-0.88 - Math.max(0.0, centerDepth - 0.88) * deepWater - pool, 1.3 + match.bankGrain * 0.58, waterLine);
                 if (distance < 0.2) {
                     bedOffset = Math.min(bedOffset, -centerDepth);
                 }
 
                 double localOverburden = Double.isNaN(match.surface) ? 0.0 : Math.max(0.0, match.surface - height);
-                // v3: derive tunnel state coherently along the reach centerline; only engage per-column forcedTunnel
-                // at extreme mountain overburden (>= 44-50 blk) so high peaks are never sliced open.
+                // v3: share width-aware forcedTunnel thresholds across RiverProfile, RiverReach, and Drainage
+                // so neither mountain ridges nor narrow hillside headwaters get sliced into trenches or craters.
                 double forcedTunnel = Double.isNaN(match.surface)
                     ? 0.0
-                    : (this.v3Hydrology
-                        ? TerrainNoise.smoother(44.0, 50.0, localOverburden)
-                        : TerrainNoise.smoother(36.0, 48.0, localOverburden));
+                    : forcedTunnel(this.v3Hydrology, width * this.scale, localOverburden);
                 double tunnel = Math.max(segment.tunnel(t), forcedTunnel);
                 double pocket = this.cavePockets * TerrainNoise.smooth(0.12, 0.74, match.bankGrain);
                 double effectiveCaveWidth = Math.max(this.caveWidth, Math.min(48.0, width * this.scale * 1.18));
@@ -1791,7 +1822,7 @@ final class Drainage {
                     vault = Math.max(coreMin, vault);
                 }
 
-                if (tunnel > 0.35 && vault < 1.0) {
+                if (tunnel > 0.35 && (this.v3Hydrology || vault < 1.0)) {
                     influence *= 1.0 - TerrainNoise.smooth(0.35, 0.74, tunnel);
                 }
 

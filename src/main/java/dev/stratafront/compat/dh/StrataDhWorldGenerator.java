@@ -210,6 +210,8 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
                     SAMPLE_POOL.set(samples);
                 }
                 final StrataSurfaceProvider.SurfaceSample[] tileSamples = samples;
+                StrataDhSurfaceDecorator.TileOverlay overlay = null;
+                try {
 
                 boolean completed = provider.sampleTile(
                     originBlockX, originBlockZ, width, width, stepBlocks,
@@ -223,7 +225,6 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
                     return;
                 }
 
-                StrataDhSurfaceDecorator.TileOverlay overlay = null;
                 if (this.decorator != null && dataDetailLevel <= 5) {
                     overlay = this.decorator.decorateTile(
                         originBlockX, originBlockZ, width, stepBlocks, dataDetailLevel, tileSamples
@@ -287,6 +288,16 @@ public final class StrataDhWorldGenerator implements IDhApiWorldGenerator {
                 }
                 resultConsumer.accept(pooledFullDataSource);
                 diagnostics.recordTileFilled(System.nanoTime() - startNs);
+                } finally {
+                    if (tileSamples.length > 8192) {
+                        SAMPLE_POOL.remove();
+                    } else {
+                        java.util.Arrays.fill(tileSamples, 0, totalCols, null);
+                    }
+                    if (overlay != null) {
+                        overlay.clearRefs(totalCols);
+                    }
+                }
             } catch (Throwable t) {
                 if (closed.get() || provider.isClosed()) {
                     diagnostics.recordTileCancelled();

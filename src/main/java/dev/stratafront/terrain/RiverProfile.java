@@ -122,9 +122,9 @@ final class RiverProfile {
 
         double vault = clamp(settings.option(CAVE_RIVER_AIR), 3, 72);
         double rockCover = clamp(settings.option(CAVE_RIVER_ROOF), 3, 140);
-        // Any mountain rising more than 50 blocks above the river must NEVER be sliced open;
-        // the river automatically goes underground as a continuous cave river regardless of width.
-        double forceOverburden = 48.0;
+        // Any mountain rising above the width-dependent overburden band goes underground smoothly as a cave river
+        // instead of carving vertical trenches or circular endpoint craters into hillsides.
+        double forceOverburden = v3 ? 50.0 : 48.0;
         double effectiveCaveChance = v3 && !settings.options().containsKey(CAVE_RIVER_CHANCE.key())
             ? Math.min(settings.option(CAVE_RIVER_CHANCE), 0.25)
             : settings.option(CAVE_RIVER_CHANCE);
@@ -132,7 +132,8 @@ final class RiverProfile {
             && unit(mix(seed + 349)) < effectiveCaveChance;
         boolean hasDeepMountain = false;
         for (int i = 0; i <= count; i++) {
-            if (cover[i] - head[i] > 36) {
+            double minForced = v3 ? Drainage.forcedTunnelStart(widths[i]) : 36.0;
+            if (cover[i] - head[i] > minForced) {
                 hasDeepMountain = true;
                 break;
             }
@@ -142,7 +143,9 @@ final class RiverProfile {
             double corridor = Math.max(18, settings.option(CAVE_RIVER_WIDTH) * 0.95);
             for (int i = 0; i <= count; i++) {
                 double overburden = cover[i] - head[i];
-                double forced = smoother(36, forceOverburden, overburden);
+                double forced = v3
+                    ? Drainage.forcedTunnel(true, widths[i], overburden)
+                    : smoother(36, forceOverburden, overburden);
                 double thickness = overburden - vault;
                 int prev = Math.max(0, i - 1);
                 int next = Math.min(count, i + 1);

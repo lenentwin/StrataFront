@@ -49,7 +49,10 @@ public final class Stratafront implements ModInitializer {
         RegionalAtmospherePayloads.register();
         ServerChunkEvents.CHUNK_GENERATE.register(DrySurfaceSurvey::place);
         ServerChunkEvents.CHUNK_GENERATE.register(RegionalPlants::validateNewChunk);
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> TerrainEngine.clearAllCaches());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            TerrainEngine.clearAllCaches();
+            dev.stratafront.trees.ForestDecorator.clearCaches();
+        });
         CompatDiagnostics.logStartupDiagnostics();
         if (CompatDiagnostics.isModLoaded("distanthorizons")) {
             initOptionalCompat("dev.stratafront.compat.dh.StrataDhCompat");

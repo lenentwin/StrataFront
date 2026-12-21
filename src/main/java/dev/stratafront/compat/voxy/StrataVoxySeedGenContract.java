@@ -504,87 +504,99 @@ public final class StrataVoxySeedGenContract {
             }
             Arrays.fill(tileSamples, 0, totalCols, null);
             final StrataSurfaceProvider.SurfaceSample[] samplesBuf = tileSamples;
+            StrataLodSurfaceDecorator.TileOverlay overlay = null;
 
-            AtomicBoolean stopped = new AtomicBoolean(false);
-            for (int dcx = 0; dcx < chunks; dcx++) {
-                int baseLx = dcx * perChunk;
-                for (int dcz = 0; dcz < chunks; dcz++) {
-                    if (!wanted[dcx * chunks + dcz]) {
-                        continue;
-                    }
-                    if (provider.isClosed() || stopped.get() || (cancelled != null && cancelled.getAsBoolean())) {
-                        return false;
-                    }
-                    int baseLz = dcz * perChunk;
-                    int cx = baseCx + dcx;
-                    int cz = baseCz + dcz;
-                    boolean ok = provider.sampleTile(cx << 4, cz << 4, perChunk, perChunk, stride,
-                        (lx, lz, bx, bz, sample) -> {
-                            if (stopped.get() || (cancelled != null && cancelled.getAsBoolean())) {
-                                stopped.set(true);
-                                return;
-                            }
-                            samplesBuf[(baseLz + lz) * tileWidth + (baseLx + lx)] = sample;
-                        });
-                    if (!ok || stopped.get()) {
-                        return false;
-                    }
-                }
-            }
-
-            if (provider.isClosed() || (cancelled != null && cancelled.getAsBoolean())) {
-                return false;
-            }
-            byte detailLevel = (byte) Integer.numberOfTrailingZeros(stride);
-            StrataLodSurfaceDecorator.TileOverlay overlay = decorator.decorateTile(
-                x0, z0, tileWidth, stride, detailLevel, samplesBuf
-            );
-            if (provider.isClosed() || (cancelled != null && cancelled.getAsBoolean())) {
-                return false;
-            }
-
-            for (int dcx = 0; dcx < chunks; dcx++) {
-                int baseLx = dcx * perChunk;
-                for (int dcz = 0; dcz < chunks; dcz++) {
-                    if (!wanted[dcx * chunks + dcz]) {
-                        continue;
-                    }
-                    if (provider.isClosed() || (cancelled != null && cancelled.getAsBoolean())) {
-                        return false;
-                    }
-                    int baseLz = dcz * perChunk;
-                    for (int lz = 0; lz < perChunk; lz++) {
-                        int tz = baseLz + lz;
-                        int row = tz * tileWidth;
-                        int bz = z0 + tz * stride;
-                        for (int lx = 0; lx < perChunk; lx++) {
-                            if (cancelled != null && cancelled.getAsBoolean()) {
-                                return false;
-                            }
-                            int tx = baseLx + lx;
-                            int idx = row + tx;
-                            StrataSurfaceProvider.SurfaceSample sample = samplesBuf[idx];
-                            if (sample == null) {
-                                continue;
-                            }
-                            int bx = x0 + tx * stride;
-                            if (overlay.hasLower(idx) || overlay.hasUpper(idx)) {
-                                fillRelativeSpansWithOverlay(
-                                    sample, minY, height,
-                                    overlay.lowerBot[idx], overlay.lowerTop[idx], overlay.lowerBlock[idx],
-                                    overlay.upperBot[idx], overlay.upperTop[idx], overlay.upperBlock[idx],
-                                    spans
-                                );
-                            } else {
-                                fillRelativeSpans(sample, minY, height, spans);
-                            }
-                            sink.acceptColumn(bx, bz, stride, spans);
+            try {
+                AtomicBoolean stopped = new AtomicBoolean(false);
+                for (int dcx = 0; dcx < chunks; dcx++) {
+                    int baseLx = dcx * perChunk;
+                    for (int dcz = 0; dcz < chunks; dcz++) {
+                        if (!wanted[dcx * chunks + dcz]) {
+                            continue;
+                        }
+                        if (provider.isClosed() || stopped.get() || (cancelled != null && cancelled.getAsBoolean())) {
+                            return false;
+                        }
+                        int baseLz = dcz * perChunk;
+                        int cx = baseCx + dcx;
+                        int cz = baseCz + dcz;
+                        boolean ok = provider.sampleTile(cx << 4, cz << 4, perChunk, perChunk, stride,
+                            (lx, lz, bx, bz, sample) -> {
+                                if (stopped.get() || (cancelled != null && cancelled.getAsBoolean())) {
+                                    stopped.set(true);
+                                    return;
+                                }
+                                samplesBuf[(baseLz + lz) * tileWidth + (baseLx + lx)] = sample;
+                            });
+                        if (!ok || stopped.get()) {
+                            return false;
                         }
                     }
-                    sink.chunkFinished(baseCx + dcx, baseCz + dcz);
+                }
+
+                if (provider.isClosed() || (cancelled != null && cancelled.getAsBoolean())) {
+                    return false;
+                }
+                byte detailLevel = (byte) Integer.numberOfTrailingZeros(stride);
+                overlay = decorator.decorateTile(
+                    x0, z0, tileWidth, stride, detailLevel, samplesBuf
+                );
+                if (provider.isClosed() || (cancelled != null && cancelled.getAsBoolean())) {
+                    return false;
+                }
+
+                for (int dcx = 0; dcx < chunks; dcx++) {
+                    int baseLx = dcx * perChunk;
+                    for (int dcz = 0; dcz < chunks; dcz++) {
+                        if (!wanted[dcx * chunks + dcz]) {
+                            continue;
+                        }
+                        if (provider.isClosed() || (cancelled != null && cancelled.getAsBoolean())) {
+                            return false;
+                        }
+                        int baseLz = dcz * perChunk;
+                        for (int lz = 0; lz < perChunk; lz++) {
+                            int tz = baseLz + lz;
+                            int row = tz * tileWidth;
+                            int bz = z0 + tz * stride;
+                            for (int lx = 0; lx < perChunk; lx++) {
+                                if (cancelled != null && cancelled.getAsBoolean()) {
+                                    return false;
+                                }
+                                int tx = baseLx + lx;
+                                int idx = row + tx;
+                                StrataSurfaceProvider.SurfaceSample sample = samplesBuf[idx];
+                                if (sample == null) {
+                                    continue;
+                                }
+                                int bx = x0 + tx * stride;
+                                if (overlay.hasLower(idx) || overlay.hasUpper(idx)) {
+                                    fillRelativeSpansWithOverlay(
+                                        sample, minY, height,
+                                        overlay.lowerBot[idx], overlay.lowerTop[idx], overlay.lowerBlock[idx],
+                                        overlay.upperBot[idx], overlay.upperTop[idx], overlay.upperBlock[idx],
+                                        spans
+                                    );
+                                } else {
+                                    fillRelativeSpans(sample, minY, height, spans);
+                                }
+                                sink.acceptColumn(bx, bz, stride, spans);
+                            }
+                        }
+                        sink.chunkFinished(baseCx + dcx, baseCz + dcz);
+                    }
+                }
+                return !provider.isClosed();
+            } finally {
+                if (samplesBuf.length > 8192) {
+                    SAMPLE_POOL.remove();
+                } else {
+                    Arrays.fill(samplesBuf, 0, totalCols, null);
+                }
+                if (overlay != null) {
+                    overlay.clearRefs(totalCols);
                 }
             }
-            return !provider.isClosed();
         }
 
         @Override

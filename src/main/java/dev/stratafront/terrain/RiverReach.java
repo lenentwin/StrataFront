@@ -271,7 +271,9 @@ final class RiverReach {
             boolean anyMountain = false;
 
             for (int i = 0; i < levels.length; i++) {
-                if (cover[i] - levels[i] > 36.0) {
+                double t = TerrainNoise.lerp(this.start, 1.0, (double)i / (levels.length - 1));
+                double minForced = this.v3Hydrology ? Drainage.forcedTunnelStart(this.width(t) * this.scale) : 36.0;
+                if (cover[i] - levels[i] > minForced) {
                     anyMountain = true;
                     break;
                 }
@@ -287,9 +289,13 @@ final class RiverReach {
 
         for (int i = 0; i < this.bore.length; i++) {
             double overburden = cover[i] - levels[i];
-            if (anchored[i] == 0 || !(overburden <= 48.0)) {
-                double t = TerrainNoise.lerp(this.start, 1.0, (double)i / (this.bore.length - 1));
-                double forced = TerrainNoise.smoother(36.0, 48.0, overburden);
+            double t = TerrainNoise.lerp(this.start, 1.0, (double)i / (this.bore.length - 1));
+            double widthBlocks = this.width(t) * this.scale;
+            double minForced = this.v3Hydrology ? Drainage.forcedTunnelStart(widthBlocks) : 36.0;
+            if (anchored[i] == 0 || (this.v3Hydrology ? overburden > minForced : !(overburden <= 48.0))) {
+                double forced = this.v3Hydrology
+                    ? Drainage.forcedTunnel(true, widthBlocks, overburden)
+                    : TerrainNoise.smoother(36.0, 48.0, overburden);
                 double clearance = overburden - this.vaultHeight;
                 double resurveyed = (1.0 - TerrainNoise.smooth(corridor, corridor + 24.0, this.width(t) * this.scale))
                     * TerrainNoise.smoother(this.coverRequired, this.coverRequired + 10.0, clearance)

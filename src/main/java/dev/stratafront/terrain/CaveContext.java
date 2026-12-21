@@ -40,6 +40,12 @@ final class CaveContext {
         this.deep = this.settings.megacaverns().active(bounds);
     }
 
+    void clearCaches() {
+        for (int i = 0; i < anchorHeightCache.length(); i++) {
+            anchorHeightCache.set(i, null);
+        }
+    }
+
     int anchorSurfaceHeight(int cx, int cz, int fallback) {
         if (surfaceHeightSampler == null) return fallback;
         int slot = ((cx * 73856093) ^ (cz * 19349663)) & ANCHOR_CACHE_MASK;

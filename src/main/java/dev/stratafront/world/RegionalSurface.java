@@ -25,7 +25,7 @@ public final class RegionalSurface {
             && !(c.lakeInfluence() > 0.21)
             && !(c.lakeShoreline() > 0.24)
             && !(c.coastalDrop() > 0.0)
-            && !c.underground().present()) {
+            && (!c.underground().present() || (terrain.settings().isV3OrLater() && c.height() - c.underground().ceiling() >= 5))) {
             BiomeKind b = c.biome();
             switch (b) {
                 case VOLCANIC_CALDERA:

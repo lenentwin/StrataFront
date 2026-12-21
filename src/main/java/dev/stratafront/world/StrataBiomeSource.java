@@ -107,7 +107,11 @@ public final class StrataBiomeSource extends BiomeSource {
 
     synchronized void bindBounds(WorldBounds updated) {
         if (updated.equals(bounds)) return;
+        SeededTerrain previous = cachedTerrain;
         cachedTerrain = null;
+        if (previous != null) {
+            previous.terrain().clearCaches();
+        }
         bounds = updated;
     }
 

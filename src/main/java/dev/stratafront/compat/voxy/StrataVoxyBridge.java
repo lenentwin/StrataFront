@@ -193,6 +193,7 @@ public final class StrataVoxyBridge {
     public void close() {
         if (closed.compareAndSet(false, true)) {
             ACTIVE.remove(this);
+            scratchSpans.remove();
             source.close();
         }
     }

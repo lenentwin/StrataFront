@@ -19,6 +19,10 @@ final class TsingySupport {
         this.limit = (int)Math.clamp(Math.ceil(area), 32.0, 384.0);
     }
 
+    void clearCaches() {
+        this.local.remove();
+    }
+
     private static long key(int x, int z) {
         return (long)x << 32 ^ z & 4294967295L;
     }

@@ -265,9 +265,9 @@ final class MiniSubRiver {
                 for (int dirIdx = 0; dirIdx < 8; dirIdx++) {
                     double ang = dirIdx * (Math.PI * 0.25) + TerrainNoise.unit(TerrainNoise.mix(bSeed + dirIdx)) * 0.35;
                     double ux = Math.cos(ang), uz = Math.sin(ang);
-                    double rimR = sh.major() * 0.96;
-                    double lx = (sh.x() - island.originX) + ux * rimR * sh.cos() - uz * sh.minor() * 0.96 * sh.sin();
-                    double lz = (sh.z() - island.originZ) + ux * rimR * sh.sin() + uz * sh.minor() * 0.96 * sh.cos();
+                    double lobe = sh.lobes(ang) * 0.96;
+                    double lx = (sh.x() - island.originX) + ux * sh.major() * lobe * sh.cos() - uz * sh.minor() * lobe * sh.sin();
+                    double lz = (sh.z() - island.originZ) + ux * sh.major() * lobe * sh.sin() + uz * sh.minor() * lobe * sh.cos();
                     if (lx < edgeMargin || lx > catchment - edgeMargin || lz < edgeMargin || lz > catchment - edgeMargin) continue;
                     double rimRaw = island.height(island.originX + lx, island.originZ + lz);
                     if (rimRaw > b.water() + 3.2 || rimRaw < b.water() - 3.5) continue;
@@ -959,6 +959,10 @@ final class MiniSubRiver {
     }
 
     static Sample evaluate(MiniSubRiver[][] buckets, double cellSize, double scale, double lx, double lz, double surface) {
+        return evaluate(buckets, cellSize, scale, lx, lz, surface, false);
+    }
+
+    static Sample evaluate(MiniSubRiver[][] buckets, double cellSize, double scale, double lx, double lz, double surface, boolean v3Smooth) {
         if (buckets == null) {
             return null;
         }
@@ -1004,9 +1008,9 @@ final class MiniSubRiver {
                 continue;
             }
             double deep = 1.0 - TerrainNoise.smoother(0.0, 0.96, normDist);
-            double waterLine = TerrainNoise.smoother(0.76, 1.06, normDist);
+            double waterLine = v3Smooth ? TerrainNoise.smoother(0.70, 1.10, normDist) : TerrainNoise.smoother(0.76, 1.06, normDist);
             double bedOffset = TerrainNoise.lerp(-0.55 - Math.max(0.0, depth - 0.55) * deep, 0.85, waterLine);
-            if (normDist < 0.25) {
+            if (!v3Smooth && normDist < 0.25) {
                 bedOffset = Math.min(bedOffset, -depth);
             }
             boolean wet = bedOffset < 0.0;

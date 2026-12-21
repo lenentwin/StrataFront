@@ -674,7 +674,8 @@ public final class TerrainEngine {
     }
 
     public TerrainEngine.Column sample(int x, int z) {
-        int slot = x & 0xFF | (z & 0xFF) << 8;
+        int h = (x * 0x9E3779B9) ^ (z * 0x85EBCA6B);
+        int slot = (h ^ (h >>> 16)) & 0xFFFF;
         TerrainEngine.CachedColumn cached = this.columnCache.get(slot);
         if (cached != null && cached.x() == x && cached.z() == z) {
             return cached.column();
@@ -836,7 +837,7 @@ public final class TerrainEngine {
             LakeBasins.Sample basin = this.lakes.sample(sampleX, sampleZ, raw, drainage.catchment(), drainage.lakes(), this::neighborLakes);
             Drainage.Channel channel = drainage.channel(sampleX, sampleZ, raw, this.settings.riverReworkEnabled() && basin.influence() <= 0.0);
             if (this.settings.riverReworkEnabled()) {
-                basin = RiverLakeContact.resolve(basin, channel, raw, this.settings.isV2OrLater());
+                basin = RiverLakeContact.resolve(basin, channel, raw, this.settings.isV2OrLater(), this.settings.isV3OrLater());
             }
 
             channelInfluence = channel.influence();
@@ -1538,7 +1539,7 @@ public final class TerrainEngine {
                 );
             int capacity = this.groupedRelief ? 8 : 32;
             int guard = 0;
-            while (this.cells.size() > capacity && guard++ < 4) {
+            while (this.cells.size() > capacity && guard++ < 16) {
                 if (!this.evictLeastRecentlyUsedCell(id)) {
                     break;
                 }
@@ -1568,7 +1569,7 @@ public final class TerrainEngine {
         return victimKey != null && this.cells.remove(victimKey) != null;
     }
 
-    /** Clears all cached cells, columns, habitats, and calling-thread scratch references (e.g. on world exit). */
+    /** Clears all cached cells, columns, habitats, sub-system caches, and calling-thread scratch references (e.g. on world exit). */
     public void clearCaches() {
         this.cells.clear();
         for (int i = 0; i < this.columnCache.length(); i++) {
@@ -1576,6 +1577,25 @@ public final class TerrainEngine {
         }
         for (int i = 0; i < this.habitatCache.length(); i++) {
             this.habitatCache.set(i, null);
+        }
+        if (this.regionCache != null) {
+            for (int i = 0; i < this.regionCache.length(); i++) {
+                this.regionCache.set(i, 0L);
+            }
+        }
+        if (this.regionRawCache != null) {
+            for (int i = 0; i < this.regionRawCache.length(); i++) {
+                this.regionRawCache.set(i, 0L);
+            }
+        }
+        this.microgeomorphology.clearCaches();
+        if (this.regionalClimate != null) {
+            this.regionalClimate.clearCaches();
+        }
+        this.entrances.clearCaches();
+        this.caves.clearCaches();
+        if (this.spireSupport != null) {
+            this.spireSupport.clearCaches();
         }
         this.lastCell.remove();
         this.reliefGrid.remove();

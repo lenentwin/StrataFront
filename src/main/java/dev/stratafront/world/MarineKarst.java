@@ -21,7 +21,7 @@ public final class MarineKarst {
     private static final int[] OFFSETS = new int[]{-28, -14, 0, 14, 28};
     private static final int WIDTH = 89;
     private static final int GROUND = Integer.MIN_VALUE;
-    private static final ThreadLocal<MarineKarst.Footprint> LAST = new ThreadLocal<>();
+    private static final ThreadLocal<java.lang.ref.WeakReference<MarineKarst.Footprint>> LAST = new ThreadLocal<>();
 
     private MarineKarst() {
     }
@@ -115,10 +115,11 @@ public final class MarineKarst {
             long dx = (long)x - s.x;
             long dz = (long)z - s.z;
             if (Math.abs(dx) <= 44L && Math.abs(dz) <= 44L && dx * dx + dz * dz <= 1936L) {
-                MarineKarst.Footprint fp = LAST.get();
+                java.lang.ref.WeakReference<MarineKarst.Footprint> ref = LAST.get();
+                MarineKarst.Footprint fp = ref == null ? null : ref.get();
                 if (fp == null || !s.equals(fp.owner)) {
                     fp = footprint(s);
-                    LAST.set(fp);
+                    LAST.set(new java.lang.ref.WeakReference<>(fp));
                 }
 
                 MarineKarst.Span band = fp.stone[(int)((dz + 44L) * 89L + dx + 44L)];

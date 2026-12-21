@@ -46,7 +46,14 @@ final class LakeBasins {
         this.depth = Math.min(settings.landscape().lakeDepth(), 1792.0);
         this.scale = settings.effectiveScale();
         this.radius = settings.landscape().lakeRadius() / this.scale;
-        this.searchReach = Math.max(12.0, this.radius * 1.53) * (1.83 + 0.47 * this.bays) + 96.0 / this.scale;
+        if (this.v3Hierarchy) {
+            double userScale = TerrainNoise.clamp(this.radius * this.scale / 1500.0, 0.25, 2.2);
+            double minAspect = Math.max(0.28, Math.pow(0.46, this.elongation));
+            double maxMajor = Math.min(this.span * 0.20, Math.max(this.radius * 1.53, (3000.0 * userScale / this.scale) / Math.sqrt(minAspect)));
+            this.searchReach = Math.min(this.span * 0.75, maxMajor * (1.56 + 0.47 * this.bays) + 96.0 / this.scale);
+        } else {
+            this.searchReach = Math.max(12.0, this.radius * 1.53) * (1.83 + 0.47 * this.bays) + 96.0 / this.scale;
+        }
     }
 
     LakeBasins.Sample sample(
@@ -344,7 +351,9 @@ final class LakeBasins {
             double ux = dirX / dirLen;
             double uz = dirZ / dirLen;
             double highland = TerrainNoise.smooth(175.0, 575.0, headGround);
-            double baseMajor = Math.clamp(Math.max(20.0 / this.scale, riverWidth * 1.95 + 10.0 / this.scale), 18.0 / this.scale, 31.0 / this.scale);
+            double baseMajor = this.v3Hierarchy
+                ? Math.clamp(Math.max(76.0 / this.scale, riverWidth * 4.5 + 36.0 / this.scale), 64.0 / this.scale, 132.0 / this.scale)
+                : Math.clamp(Math.max(20.0 / this.scale, riverWidth * 1.95 + 10.0 / this.scale), 18.0 / this.scale, 31.0 / this.scale);
             double major = baseMajor
                 * TerrainNoise.lerp(0.88, 1.14, TerrainNoise.unit(TerrainNoise.mix(location + 29L)))
                 * TerrainNoise.lerp(1.0, 0.84, highland);
@@ -354,9 +363,12 @@ final class LakeBasins {
             double lobePhase = TerrainNoise.unit(TerrainNoise.mix(location + 41L)) * (Math.PI * 2);
             double beachPhase = TerrainNoise.unit(TerrainNoise.mix(location + 43L)) * (Math.PI * 2);
 
-            for (double shrink : new double[]{1.0, 0.78, 0.6}) {
-                double m = Math.max(14.0 / this.scale, major * shrink);
-                double n = Math.max(11.0 / this.scale, minor * shrink);
+            double[] shrinks = this.v3Hierarchy ? new double[]{1.0, 0.78, 0.6, 0.45, 0.34} : new double[]{1.0, 0.78, 0.6};
+            double minM = this.v3Hierarchy ? 24.0 / this.scale : 14.0 / this.scale;
+            double minN = this.v3Hierarchy ? 19.0 / this.scale : 11.0 / this.scale;
+            for (double shrink : shrinks) {
+                double m = Math.max(minM, major * shrink);
+                double n = Math.max(minN, minor * shrink);
                 double cx = headX - ux * m * 0.14;
                 double cz = headZ - uz * m * 0.14;
                 double ground = island.height(cx, cz);
@@ -405,7 +417,7 @@ final class LakeBasins {
     }
 
     private LakeBasins.Basin surveyBasin(Island island, LakeBasins.Shape shape, double ground, double highland) {
-        int count = Math.clamp((int)Math.ceil(shape.major() * (Math.PI * 2) / 9.0), 48, 720);
+        int count = Math.clamp((int)Math.ceil(shape.major() * (Math.PI * 2) / 9.0), 48, this.v3Hierarchy ? 1440 : 720);
         double spill = Double.POSITIVE_INFINITY;
 
         for (int i = 0; i < count; i++) {

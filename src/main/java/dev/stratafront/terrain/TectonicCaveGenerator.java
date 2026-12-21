@@ -214,9 +214,13 @@ public final class TectonicCaveGenerator {
             }
         }
 
-        voids.sort(Comparator.comparingInt(Interval::bottom));
+        if (voids.size() > 1) {
+            voids.sort(Comparator.comparingInt(Interval::bottom));
+        }
         chamber = protectFluidBasins(voids, chamber, wallRough);
-        voids.sort(Comparator.comparingInt(Interval::bottom));
+        if (voids.size() > 1) {
+            voids.sort(Comparator.comparingInt(Interval::bottom));
+        }
         boolean wetChamber = chamber != null && chamber.bottom <= lava && chamber.top >= lava + 4;
         float chamberPillarCore = 0f;
         int chamberPillarSalt = 0;
@@ -230,6 +234,13 @@ public final class TectonicCaveGenerator {
 
     List<MountainRift> mountainRiftsIn(int minX, int minZ, int maxX, int maxZ) {
         return mountainRifts.riftsIn(minX, minZ, maxX, maxZ);
+    }
+
+    void clearCaches() {
+        ctx.clearCaches();
+        if (seaCaves != null) {
+            seaCaves.clearCaches();
+        }
     }
 
     List<GlacialCavern> glacialCavernsIn(int minX, int minZ, int maxX, int maxZ) {

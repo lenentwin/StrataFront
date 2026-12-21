@@ -44,6 +44,11 @@ public final class CaveEntrances {
         return aroundRegion(x, z, x + 15, z + 15);
     }
 
+    void clearCaches() {
+        cache.clear();
+        ages.clear();
+    }
+
     public List<Passage> aroundRegion(int minX, int minZ, int maxX, int maxZ) {
         if (!terrain.settings().caves().enabled() || !config.enabled()) return List.of();
         List<Passage> local = null;
@@ -57,9 +62,11 @@ public final class CaveEntrances {
                     List<Passage> known = cache.putIfAbsent(key, tile);
                     if (known == null) {
                         ages.add(key);
-                        if (cache.size() > 512) {
+                        int guard = 0;
+                        while (cache.size() > 512 && guard++ < 8) {
                             Long oldest = ages.poll();
                             if (oldest != null) cache.remove(oldest);
+                            else break;
                         }
                     } else tile = known;
                 }

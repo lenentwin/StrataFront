@@ -54,7 +54,23 @@ public final class ForestDecorator {
     private static final double WOODLAND_DENSITY = 0.3;
     private static final int HABITAT_CELL = 16;
     private static final int[] HABITAT_RADII = new int[]{9, 22, 43, 74, 120, 185, 265};
-    private static final AtomicReferenceArray<ForestDecorator.CachedWillow> WILLOWS = new AtomicReferenceArray<>(512);
+    private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.CachedWillow>> WILLOWS = new AtomicReferenceArray<>(512);
+
+    /** Releases cached tree voxel templates (e.g. on server stop) so large shapes never stay pinned across worlds. */
+    public static void clearCaches() {
+        for (int i = 0; i < WILLOWS.length(); i++) {
+            WILLOWS.set(i, null);
+        }
+        for (int i = 0; i < ForestDecorator.Silhouette.CACHE.length(); i++) {
+            ForestDecorator.Silhouette.CACHE.set(i, null);
+        }
+        for (int i = 0; i < ForestDecorator.Template.SHAPES.length(); i++) {
+            ForestDecorator.Template.SHAPES.set(i, null);
+        }
+        for (int i = 0; i < ForestDecorator.Template.JungleCache.TREES.length(); i++) {
+            ForestDecorator.Template.JungleCache.TREES.set(i, null);
+        }
+    }
     private static final BlockState[][] LOGS = new BlockState[Wood.values().length][3];
     private static final BlockState[][] LEAVES = new BlockState[Wood.values().length * 3][8];
     private static final BlockState ROOT = Blocks.MANGROVE_ROOTS.defaultBlockState();
@@ -1286,13 +1302,14 @@ public final class ForestDecorator {
     private static Voxel[] willowShape(ForestDecorator.WillowTemplate template) {
         int hash = template.hashCode();
         int slot = (hash ^ hash >>> 16) & 511;
-        ForestDecorator.CachedWillow cached = WILLOWS.get(slot);
+        java.lang.ref.SoftReference<ForestDecorator.CachedWillow> ref = WILLOWS.get(slot);
+        ForestDecorator.CachedWillow cached = ref == null ? null : ref.get();
         if (cached != null && cached.template().equals(template)) {
             return cached.shape();
         }
 
         Voxel[] shape = template.make();
-        WILLOWS.set(slot, new ForestDecorator.CachedWillow(template, shape));
+        WILLOWS.set(slot, new java.lang.ref.SoftReference<>(new ForestDecorator.CachedWillow(template, shape)));
         return shape;
     }
 
@@ -1880,7 +1897,7 @@ public final class ForestDecorator {
     }
 
     record Silhouette(ForestDecorator.Template template, Voxel[] shape, int height, int reach) {
-        private static final AtomicReferenceArray<ForestDecorator.Silhouette> CACHE = new AtomicReferenceArray<>(512);
+        private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.Silhouette>> CACHE = new AtomicReferenceArray<>(512);
 
         static ForestDecorator.Silhouette measure(ForestDecorator.Template template, Voxel[] shape) {
             int height = 0;
@@ -1900,7 +1917,7 @@ public final class ForestDecorator {
     }
 
     record Template(Wood wood, Site site, Size size, int biome, int variant) {
-        private static final AtomicReferenceArray<ForestDecorator.CachedTree> SHAPES = new AtomicReferenceArray<>(512);
+        private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.CachedTree>> SHAPES = new AtomicReferenceArray<>(512);
 
         private int slot() {
             int hash = this.hashCode();
@@ -1909,13 +1926,14 @@ public final class ForestDecorator {
 
         Voxel[] legacy() {
             int slot = this.slot();
-            ForestDecorator.CachedTree cached = SHAPES.get(slot);
+            java.lang.ref.SoftReference<ForestDecorator.CachedTree> ref = SHAPES.get(slot);
+            ForestDecorator.CachedTree cached = ref == null ? null : ref.get();
             if (cached != null && cached.template().equals(this)) {
                 return cached.shape();
             }
 
             Voxel[] shape = TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant);
-            SHAPES.set(slot, new ForestDecorator.CachedTree(this, shape));
+            SHAPES.set(slot, new java.lang.ref.SoftReference<>(new ForestDecorator.CachedTree(this, shape)));
             return shape;
         }
 
@@ -1927,10 +1945,11 @@ public final class ForestDecorator {
             boolean bamboo = habitat == BiomeKind.BAMBOO_JUNGLE;
             if (this.wood == Wood.JUNGLE && this.site == Site.TROPICAL && (bamboo || habitat == BiomeKind.JUNGLE)) {
                 int slot = ((bamboo ? ForestDecorator.Template.JungleCache.AGES : 0) + this.size.ordinal()) * 30 + this.variant;
-                ForestDecorator.Silhouette candidate = ForestDecorator.Template.JungleCache.TREES.get(slot);
+                java.lang.ref.SoftReference<ForestDecorator.Silhouette> ref = ForestDecorator.Template.JungleCache.TREES.get(slot);
+                ForestDecorator.Silhouette candidate = ref == null ? null : ref.get();
                 if (candidate == null || !candidate.template().equals(this)) {
                     candidate = ForestDecorator.Silhouette.measure(this, TreeShapes.rainforest(this.size, this.biome, this.variant, bamboo));
-                    ForestDecorator.Template.JungleCache.TREES.set(slot, candidate);
+                    ForestDecorator.Template.JungleCache.TREES.set(slot, new java.lang.ref.SoftReference<>(candidate));
                 }
 
                 return candidate.fits(trunkY, maxYExclusive) ? candidate.shape() : this.legacy();
@@ -1956,10 +1975,11 @@ public final class ForestDecorator {
 
         private ForestDecorator.Silhouette bounded(int trunkY, int maxYExclusive) {
             int slot = this.slot();
-            ForestDecorator.Silhouette cached = ForestDecorator.Silhouette.CACHE.get(slot);
+            java.lang.ref.SoftReference<ForestDecorator.Silhouette> ref = ForestDecorator.Silhouette.CACHE.get(slot);
+            ForestDecorator.Silhouette cached = ref == null ? null : ref.get();
             if (cached == null || !cached.template().equals(this)) {
                 cached = ForestDecorator.Silhouette.measure(this, TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant, false, true));
-                ForestDecorator.Silhouette.CACHE.set(slot, cached);
+                ForestDecorator.Silhouette.CACHE.set(slot, new java.lang.ref.SoftReference<>(cached));
             }
 
             return cached.fits(trunkY, maxYExclusive) ? cached : null;
@@ -1967,7 +1987,7 @@ public final class ForestDecorator {
 
         private static final class JungleCache {
             static final int AGES = Size.values().length;
-            static final AtomicReferenceArray<ForestDecorator.Silhouette> TREES = new AtomicReferenceArray<>(2 * AGES * 30);
+            static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.Silhouette>> TREES = new AtomicReferenceArray<>(2 * AGES * 30);
         }
     }
 

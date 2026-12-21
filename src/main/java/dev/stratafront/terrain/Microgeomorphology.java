@@ -40,8 +40,8 @@ public final class Microgeomorphology {
     public static final byte DRY_BANK = 3;
     public static final byte DRY_PUDDLE_WATER = 4;
     public static final byte DRY_PUDDLE_RIM = 5;
-    private static final int CACHE_SIZE = 512;
-    private static final int CACHE_MASK = 511;
+    private static final int CACHE_SIZE = 256;
+    private static final int CACHE_MASK = 255;
     private static final int[][] DIR4 = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     private static final int[][] DIR8 = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
     private final TerrainEngine terrain;
@@ -71,9 +71,27 @@ public final class Microgeomorphology {
         this.dryStreamsEnabled = settings.dryStreamsEnabled();
         this.dryStreamsFreq = settings.dryStreamsFrequency();
         this.dryStreamsScale = settings.dryStreamsScale();
-        this.springCache = this.springsEnabled ? new AtomicReferenceArray<>(512) : null;
-        this.gullyCache = this.gulliesEnabled ? new AtomicReferenceArray<>(512) : null;
-        this.dryStreamCache = this.dryStreamsEnabled ? new AtomicReferenceArray<>(512) : null;
+        this.springCache = this.springsEnabled ? new AtomicReferenceArray<>(CACHE_SIZE) : null;
+        this.gullyCache = this.gulliesEnabled ? new AtomicReferenceArray<>(CACHE_SIZE) : null;
+        this.dryStreamCache = this.dryStreamsEnabled ? new AtomicReferenceArray<>(CACHE_SIZE) : null;
+    }
+
+    void clearCaches() {
+        if (this.springCache != null) {
+            for (int i = 0; i < this.springCache.length(); i++) {
+                this.springCache.set(i, null);
+            }
+        }
+        if (this.gullyCache != null) {
+            for (int i = 0; i < this.gullyCache.length(); i++) {
+                this.gullyCache.set(i, null);
+            }
+        }
+        if (this.dryStreamCache != null) {
+            for (int i = 0; i < this.dryStreamCache.length(); i++) {
+                this.dryStreamCache.set(i, null);
+            }
+        }
     }
 
     public boolean enabled() {
@@ -292,7 +310,7 @@ public final class Microgeomorphology {
     }
 
     private static int cacheSlot(int gx, int gz) {
-        return (gx * 73856093 ^ gz * 19349663) & 511;
+        return (gx * 73856093 ^ gz * 19349663) & CACHE_MASK;
     }
 
     private Microgeomorphology.SpringSite computeSpringSite(int gx, int gz) {
@@ -1305,6 +1323,7 @@ public final class Microgeomorphology {
         if (w > 2 && h > 2 && w <= 120 && h <= 120) {
             byte[] cutBlocks = new byte[w * h];
             byte[] kind = new byte[w * h];
+            double[] projScratch = new double[3];
 
             for (int lz = 0; lz < h; lz++) {
                 int wz = bMinZ + lz;
@@ -1317,7 +1336,7 @@ public final class Microgeomorphology {
 
                     for (int b = 0; b < branches.size(); b++) {
                         List<Microgeomorphology.PathNode> br = branches.get(b);
-                        double[] hit = projectOntoPolyline(br, wx, wz);
+                        double[] hit = projectOntoPolyline(br, wx, wz, projScratch);
                         if (hit != null) {
                             double dist = hit[0];
                             double hw = hit[1];
@@ -1598,6 +1617,7 @@ public final class Microgeomorphology {
             Arrays.fill(puddleWaterY, (short)-32768);
             Arrays.fill(surfY, (short)-32768);
             int carvedCells = 0;
+            double[] projScratch = new double[3];
 
             for (int lz = 0; lz < h; lz++) {
                 int wz = bMinZ + lz;
@@ -1610,7 +1630,7 @@ public final class Microgeomorphology {
                     boolean hitBank = false;
 
                     for (int b = 0; b < branches.size(); b++) {
-                        double[] hit = projectOntoPolyline(branches.get(b), wx, wz);
+                        double[] hit = projectOntoPolyline(branches.get(b), wx, wz, projScratch);
                         if (hit != null) {
                             double dist = hit[0];
                             double hw = hit[1];
@@ -2008,7 +2028,7 @@ public final class Microgeomorphology {
         return pts;
     }
 
-    private static double[] projectOntoPolyline(List<Microgeomorphology.PathNode> branch, double x, double z) {
+    private static double[] projectOntoPolyline(List<Microgeomorphology.PathNode> branch, double x, double z, double[] out) {
         double bestDist2 = Double.POSITIVE_INFINITY;
         double bestHw = 0.0;
         double bestDepth = 0.0;
@@ -2030,7 +2050,13 @@ public final class Microgeomorphology {
             }
         }
 
-        return bestDist2 > 64.0 ? null : new double[]{Math.sqrt(bestDist2), bestHw, bestDepth};
+        if (bestDist2 > 64.0) {
+            return null;
+        }
+        out[0] = Math.sqrt(bestDist2);
+        out[1] = bestHw;
+        out[2] = bestDepth;
+        return out;
     }
 
     private boolean isSpringCandidateColumn(TerrainEngine.Column col, int x, int z, int sea, double snowLineBase) {

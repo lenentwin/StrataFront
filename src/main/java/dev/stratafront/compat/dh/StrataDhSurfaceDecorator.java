@@ -81,5 +81,14 @@ final class StrataDhSurfaceDecorator {
         boolean hasUpper(int idx) {
             return this.backing.hasUpper(idx);
         }
+
+        void clearRefs(int size) {
+            if (this.backing != null) {
+                this.backing.clearRefs(size);
+            }
+            this.backing = null;
+            this.lowerBlock = null;
+            this.upperBlock = null;
+        }
     }
 }

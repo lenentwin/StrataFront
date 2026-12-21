@@ -9,6 +9,12 @@ final class RiverLakeContact {
     }
 
     static LakeBasins.Sample resolve(LakeBasins.Sample basin, Drainage.Channel channel, double raw, boolean smoothTransitions) {
+        return resolve(basin, channel, raw, smoothTransitions, false);
+    }
+
+    static LakeBasins.Sample resolve(
+        LakeBasins.Sample basin, Drainage.Channel channel, double raw, boolean smoothTransitions, boolean v3Contact
+    ) {
         if (!(basin.influence() <= 0.0)
             && !(basin.bed() >= raw)
             && !(channel.influence() <= 0.0)
@@ -27,10 +33,14 @@ final class RiverLakeContact {
                 && channel.caveDepth() > 0.0) {
                 double roofTop = head + Math.floor(channel.caveCeiling());
                 if (basin.bed() >= Math.max(basin.waterLevel(), head)) {
-                    double roofFloor = roofTop + 7.0;
-                    double safeFloor = Math.min(raw - channel.carve(), roofFloor);
-                    if (safeFloor > basin.bed()) {
-                        return withProtectedBed(basin, safeFloor);
+                    // v3: never raise a thin earthen crescent wall on top of a dry lake skirt over a buried river;
+                    // TerrainEngine caps carvedVault below (surface - roofMargin) so the skirt remains smooth.
+                    if (!v3Contact) {
+                        double roofFloor = roofTop + 7.0;
+                        double safeFloor = Math.min(raw - channel.carve(), roofFloor);
+                        if (safeFloor > basin.bed()) {
+                            return withProtectedBed(basin, safeFloor);
+                        }
                     }
                 } else if (basin.bed() < basin.waterLevel()) {
                     double required = smoothTransitions ? roofTop + 4.5 : roofTop + 5.0;
@@ -39,6 +49,10 @@ final class RiverLakeContact {
                         // without needlessly shallowing deep basins below a navigable clearance.
                         double maxLift = smoothTransitions ? basin.waterLevel() - 2.0 : basin.waterLevel() - 1.5;
                         double safeFloor = Math.min(maxLift, Math.min(raw - channel.carve(), roofTop + (smoothTransitions ? 4.5 : 5.5)));
+                        if (v3Contact) {
+                            double latFade = 1.0 - TerrainNoise.smoother(0.72, 1.05, channel.distance());
+                            safeFloor = TerrainNoise.lerp(basin.bed(), safeFloor, latFade);
+                        }
                         if (safeFloor > basin.bed()) {
                             return withProtectedBed(basin, safeFloor);
                         }

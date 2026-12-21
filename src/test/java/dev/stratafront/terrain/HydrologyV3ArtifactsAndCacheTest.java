@@ -152,15 +152,101 @@ final class HydrologyV3ArtifactsAndCacheTest {
     void v3EliminatesThinDamWallAtTributaryTunnelPortal() {
         TerrainSettings v3 = loadOverworldPreset();
         TerrainEngine engine = new TerrainEngine(SEED_NW4, v3);
-        int prevH = engine.sample(37314, 8792).height();
-        int maxStep = 0;
+        TerrainEngine.Column prev = engine.sample(37314, 8792);
+        int maxSameStateStep = 0;
+        int maxPortalArchStep = 0;
         for (int z = 8793; z <= 8825; z++) {
-            int h = engine.sample(37314, z).height();
-            maxStep = Math.max(maxStep, Math.abs(h - prevH));
+            TerrainEngine.Column col = engine.sample(37314, z);
+            int step = Math.abs(col.height() - prev.height());
+            boolean portalEdge = prev.underground().present() != col.underground().present();
+            if (portalEdge) {
+                maxPortalArchStep = Math.max(maxPortalArchStep, step);
+            } else {
+                maxSameStateStep = Math.max(maxSameStateStep, step);
+            }
+            if (z <= 8817) {
+                assertTrue(col.river() || col.underground().present(),
+                    "Dry dam plug across tributary portal/tunnel at (37314," + z + "): h=" + col.height());
+            }
+            prev = col;
+        }
+        assertTrue(maxSameStateStep <= 4,
+            "Expected smooth tributary portal/roof without vertical dam wall at (37314,8792..8825), maxSameStateStep=" + maxSameStateStep);
+        assertTrue(maxPortalArchStep <= 10,
+            "Expected navigable cave arch height at (37314,8792..8825), maxPortalArchStep=" + maxPortalArchStep);
+    }
+
+    @Test
+    void v3TunnelPortalsHaveContinuousWaterAndGradedBanks() {
+        TerrainSettings v3 = loadOverworldPreset();
+        TerrainEngine engine = new TerrainEngine(SEED_NW4, v3);
+
+        // North portal (37308, 8790..8804): open river enters cave directly with zero dry earthen plug.
+        boolean sawNorthOpen = false;
+        boolean sawNorthUnderground = false;
+        for (int z = 8790; z <= 8804; z++) {
+            TerrainEngine.Column col = engine.sample(37308, z);
+            assertTrue(col.river() || col.underground().present(),
+                "Dry plug across north tunnel portal at (37308," + z + "): h=" + col.height());
+            if (col.river()) {
+                sawNorthOpen = true;
+            }
+            if (col.underground().present()) {
+                sawNorthUnderground = true;
+            }
+        }
+        assertTrue(sawNorthOpen && sawNorthUnderground,
+            "Expected north portal to transition from open river to underground tunnel");
+
+        // South portal (37324, 8814..8838): cave emerges directly into continuous open river with zero dry plug
+        // and no skylight roof re-closing downstream.
+        boolean sawSouthUnderground = false;
+        boolean sawSouthOpen = false;
+        for (int z = 8814; z <= 8838; z += 2) {
+            TerrainEngine.Column col = engine.sample(37324, z);
+            assertTrue(col.river() || col.underground().present(),
+                "Dry plug across south tunnel portal at (37324," + z + "): h=" + col.height());
+            if (col.underground().present()) {
+                assertTrue(!sawSouthOpen, "Tunnel roof re-closed after opening at (37324," + z + ")");
+                sawSouthUnderground = true;
+            }
+            if (col.river()) {
+                sawSouthOpen = true;
+            }
+        }
+        assertTrue(sawSouthUnderground && sawSouthOpen,
+            "Expected south portal to transition monotonically from underground tunnel to open river");
+
+        // Open outlet cross-section (37316..37340, 8832): gently graded banks without 4-block vertical cutout walls.
+        int prevH = engine.sample(37316, 8832).height();
+        int maxBankStep = 0;
+        for (int x = 37318; x <= 37340; x += 2) {
+            int h = engine.sample(x, 8832).height();
+            maxBankStep = Math.max(maxBankStep, Math.abs(h - prevH));
             prevH = h;
         }
-        assertTrue(maxStep <= 8,
-            "Expected smooth tributary tunnel portal without thin vertical dam wall at (37314,8792..8825), maxStep=" + maxStep);
+        assertTrue(maxBankStep <= 3,
+            "Expected graded outlet banks without vertical cutout step at z=8832, maxBankStep=" + maxBankStep);
+    }
+
+    @Test
+    void v3ConfluenceExteriorMiterHasNoProtrudingWedge() {
+        TerrainSettings v3 = loadOverworldPreset();
+        TerrainEngine engine = new TerrainEngine(SEED_NW4, v3);
+
+        // Confluence exterior riverbank at (37432..37452, 8856): previously spiked +24 blocks to h=91
+        // because neither adjacent reach covered the exterior miter sector.
+        int prevH = engine.sample(37432, 8856).height();
+        int maxH = prevH;
+        for (int x = 37434; x <= 37452; x += 2) {
+            int h = engine.sample(x, 8856).height();
+            assertTrue(h >= prevH, "Detected wedge rebound drop at (" + x + ",8856): h=" + h + " < prev=" + prevH);
+            assertTrue(h - prevH <= 4, "Detected sharp wedge step at (" + x + ",8856): " + prevH + "->" + h);
+            maxH = Math.max(maxH, h);
+            prevH = h;
+        }
+        assertTrue(maxH <= 76,
+            "Expected smooth confluence valley wall without protruding wedge at (37432..37452,8856), maxH=" + maxH);
     }
 
     @Test

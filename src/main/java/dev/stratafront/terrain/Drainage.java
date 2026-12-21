@@ -1894,13 +1894,25 @@ final class Drainage {
                         : 1.0 - TerrainNoise.smooth(0.22, 0.72, tunnel);
                     double effBedOffset = bedOffset;
                     if (!covers) {
-                        double dirLen = Math.max(1.0E-8, Math.hypot(dx, dz));
+                        double dirLen = Math.max(1.0E-8, Math.sqrt(dx * dx + dz * dz));
                         double past = Math.abs(offsetX * dx + offsetZ * dz) / dirLen;
-                        double capFade = TerrainNoise.smoother(0.0, Math.max(3.0 / this.scale, width * 0.4), past);
-                        open *= 1.0 - capFade;
-                        effBedOffset = this.v3Hydrology
-                            ? TerrainNoise.lerp(bedOffset, Math.max(1.25, bedOffset), capFade)
-                            : Math.max(1.25, bedOffset);
+                        if (this.v3Hydrology) {
+                            // Round valley join around bends and confluences: keep dry valley carving open across
+                            // the exterior miter sector (past/separation <= 0.55) so adjacent reaches never leave a
+                            // tall triangular wedge protruding into the riverbank, while still closing past mouths.
+                            // Start fades at overlapDist so there is zero step discontinuity at the covers boundary.
+                            double overlapDist = width * 0.18;
+                            double bedCapFade = TerrainNoise.smoother(overlapDist, overlapDist + Math.max(3.0 / this.scale, width * 0.4), past);
+                            double capStart = Math.max(overlapDist, separation * 0.55);
+                            double capEnd = Math.max(capStart + Math.max(3.0 / this.scale, width * 0.28), separation * 0.90);
+                            double valleyCapFade = TerrainNoise.smoother(capStart, capEnd, past);
+                            open *= 1.0 - valleyCapFade;
+                            effBedOffset = TerrainNoise.lerp(bedOffset, Math.max(1.25, bedOffset), bedCapFade);
+                        } else {
+                            double bedCapFade = TerrainNoise.smoother(0.0, Math.max(3.0 / this.scale, width * 0.4), past);
+                            open *= 1.0 - bedCapFade;
+                            effBedOffset = Math.max(1.25, bedOffset);
+                        }
                     }
 
                     double bankSlope = 0.24;

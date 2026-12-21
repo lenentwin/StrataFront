@@ -183,8 +183,10 @@ final class RiverReach {
         if (t > this.start + 1.0E-7 && t < 0.9999999) {
             return true;
         } else if (!(t <= this.start + 1.0E-7) || !this.source && !(this.start > 0.0)) {
-            double along = (x - this.x(t)) * this.directionX(t) + (z - this.z(t)) * this.directionZ(t);
-            double overlap = this.v3Hydrology ? Math.max(0.0, this.width(t) * 0.25) : 0.0;
+            double dx = this.directionX(t);
+            double dz = this.directionZ(t);
+            double along = (x - this.x(t)) * dx + (z - this.z(t)) * dz;
+            double overlap = this.v3Hydrology ? Math.max(0.0, this.width(t) * 0.18 * Math.sqrt(dx * dx + dz * dz)) : 0.0;
             return t < 0.5 ? along >= -overlap : along <= overlap;
         } else {
             return true;

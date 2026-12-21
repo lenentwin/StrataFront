@@ -911,26 +911,45 @@ public final class TerrainEngine {
             double lakeCut = lakeInfluence == 0.0 ? 0.0 : raw - basin.bed();
             double riverCut = channel.carve() * (1.0 - basin.interiorBlend());
             surface -= landApron * Math.max(riverCut, lakeCut);
-            if (channel.caveCeiling() >= 1.5 && channel.caveDepth() > 0.0) {
+            if (channel.caveCeiling() >= 1.5 && (channel.caveDepth() > 0.0 || this.settings.isV3OrLater())) {
                 double roofThreshold = basin.interior() ? 5.5 : 3.5;
                 if (this.settings.isV3OrLater()) {
-                    double lipJitter = TerrainNoise.simplex(this.seed + 733L, x, z, 18.0) * 0.75
-                        + TerrainNoise.simplex(this.seed + 739L, x, z, 8.5) * 0.25;
-                    double carvedOverburden = surface - head;
+                    // Use continuous hydraulic head (resolved) and gentle low-frequency lip jitter so a sloping
+                    // valley wall never jumps across integer head boundaries or punches skylight holes in the roof.
+                    // Skip simplex evaluation outside the portal transition band [4.5, 6.8] for zero hot-path overhead.
+                    double carvedOverburden = surface - resolved;
                     int maxSafeVault = (int)Math.floor(surface - (basin.interior() ? 4.0 : 3.0));
-                    int minTunnelVault = head + 3;
-                    // Decide tunnel vs open portal from the actual carved overburden (not raw uncarved roof)
-                    // so narrow tributaries crossing an adjacent river's valley wall never spawn thin 1-block dam
-                    // walls or razor vertical cliff slices driven by high-frequency lip jitter.
-                    if (maxSafeVault >= minTunnelVault && carvedOverburden + lipJitter >= 7.0) {
-                        int clampedVault = Math.min(maxSafeVault, vault);
-                        int bed = Math.min(head - 1, (int)Math.floor(resolved - channel.caveDepth()));
-                        underground = new TerrainEngine.UndergroundRiver(bed, head, clampedVault, channel.waterfallDrop());
-                        channelInfluence = 0.0;
-                    } else if (!basin.interior()) {
-                        double openBlend = TerrainNoise.smoother(8.5, 2.5, carvedOverburden + lipJitter);
-                        double invert = resolved - Math.max(1.0, channel.caveDepth());
-                        surface = TerrainNoise.lerp(surface, Math.min(surface, invert), landApron * openBlend);
+                    int minTunnelVault = head + 2;
+                    boolean hasCaveDepth = channel.caveDepth() > 0.0;
+                    if (!hasCaveDepth && carvedOverburden >= 6.8) {
+                        // Deep above dry tunnel fringe: neither tunnel nor open portal applies.
+                    } else {
+                        double lipJitter = carvedOverburden > 4.5 && carvedOverburden < 6.8
+                            ? TerrainNoise.simplex(this.seed + 733L, x, z, 22.0) * 0.35
+                            : 0.0;
+                        if (hasCaveDepth && maxSafeVault >= minTunnelVault && carvedOverburden + lipJitter >= 5.5) {
+                            int clampedVault = Math.min(maxSafeVault, vault);
+                            int bed = Math.min(head - 1, (int)Math.floor(resolved - channel.caveDepth()));
+                            underground = new TerrainEngine.UndergroundRiver(bed, head, clampedVault, channel.waterfallDrop());
+                            channelInfluence = 0.0;
+                        } else if (!basin.interior()) {
+                            // Once the cave roof thins below the minimum arched vault (< 5.5 blocks above water),
+                            // open the channel cleanly to the invert across the wetted core and gently grade its
+                            // immediate banks (d = 0.68..1.12) so no sharp vertical cutout walls or dry plugs appear.
+                            double ceilingFade = TerrainNoise.smoother(1.5, 11.0, channel.caveCeiling());
+                            double bankMask = (1.0 - TerrainNoise.smoother(0.72, 1.14, channel.distance())) * ceilingFade;
+                            boolean wetCore = channel.wet() && hasCaveDepth;
+                            double portalOpen = wetCore
+                                ? bankMask
+                                : TerrainNoise.smoother(6.2, 2.2, carvedOverburden + lipJitter) * bankMask;
+                            double bankRise = TerrainNoise.smoother(0.68, 1.12, channel.distance()) * 2.4;
+                            double invert = resolved - channel.caveDepth() + bankRise;
+                            surface = TerrainNoise.lerp(surface, Math.min(surface, invert), landApron * portalOpen);
+                            if (wetCore && portalOpen > 0.0) {
+                                double restored = portalOpen * (1.0 - TerrainNoise.smoother(0.85, 1.05, channel.distance()));
+                                channelInfluence = Math.max(channelInfluence, restored);
+                            }
+                        }
                     }
                 } else {
                     double lipJitter = TerrainNoise.simplex(this.seed + 733L, x, z, 9.5) * 1.65 + TerrainNoise.simplex(this.seed + 739L, x, z, 3.8) * 0.65;

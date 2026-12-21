@@ -85,6 +85,142 @@ final class HydrologyV3ArtifactsAndCacheTest {
     }
 
     @Test
+    void v3RestoresSlopedRiverWaterAcrossDryLakeAprons() {
+        TerrainSettings v3 = loadOverworldPreset();
+        TerrainEngine engine = new TerrainEngine(SEED_NW4, v3);
+        int distinctSteps = 0;
+        boolean[] seenStep = new boolean[8];
+        int checked = 0;
+        for (int x = 37800; x <= 37840; x += 2) {
+            TerrainEngine.Column col = engine.sample(x, 9825);
+            if (col.river() && !col.lake() && !col.waterfall() && col.waterLevel() > 63) {
+                checked++;
+                assertTrue(col.lakeInfluence() > 0.5, "Expected dry lake apron halo at x=" + x);
+                assertEquals(0.0, engine.riverLakeMouthBlend(x, 9825, col.waterLevel()), 1e-9,
+                    "River above lake water level must not be flattened by dry lake apron at x=" + x);
+                double frac = Math.clamp(col.hydraulicHead() - col.waterLevel(), 0.0, 0.999999);
+                int step = Math.clamp((int) Math.floor((1.0 - frac) * 8.0), 0, 7);
+                if (!seenStep[step]) {
+                    seenStep[step] = true;
+                    distinctSteps++;
+                }
+            }
+        }
+        assertTrue(checked >= 15, "Expected sloped river columns across (37800..37840, 9825), got " + checked);
+        assertTrue(distinctSteps >= 5, "Expected smooth multi-step sloped river water levels, got " + distinctSteps);
+    }
+
+    @Test
+    void v3EliminatesRiverbankParallelMoatAndAddsWallVariation() {
+        TerrainSettings v3 = loadOverworldPreset();
+        TerrainEngine engine = new TerrainEngine(SEED_NW4, v3);
+
+        // #3 trench scan at z=9868, x=37597 (approaching river southward z=9850..9886):
+        // height must descend monotonically without dipping into a moat and climbing back up.
+        int minH = Integer.MAX_VALUE;
+        for (int z = 9850; z <= 9886; z++) {
+            int h = engine.sample(37597, z).height();
+            assertTrue(h <= minH, "Detected riverbank moat rebound at (37597," + z + "): h=" + h + " > min=" + minH);
+            if (h < minH) {
+                minH = h;
+            }
+        }
+
+        // #2/#3 trench scan at z=9919, x=37450..37506 (approaching river eastward).
+        minH = Integer.MAX_VALUE;
+        for (int x = 37450; x <= 37506; x++) {
+            int h = engine.sample(x, 9919).height();
+            assertTrue(h <= minH, "Detected riverbank moat rebound at (" + x + ",9919): h=" + h + " > min=" + minH);
+            if (h < minH) {
+                minH = h;
+            }
+        }
+
+        // Verify organic along-wall variation (constant-offset slice should not stay identically flat).
+        int wallMin = Integer.MAX_VALUE;
+        int wallMax = Integer.MIN_VALUE;
+        for (int x = 37470; x <= 37620; x += 10) {
+            int h = engine.sample(x, 9900).height();
+            wallMin = Math.min(wallMin, h);
+            wallMax = Math.max(wallMax, h);
+        }
+        assertTrue(wallMax - wallMin >= 4,
+            "Expected organic elevation variation along valley wall, got range [" + wallMin + "," + wallMax + "]");
+    }
+
+    @Test
+    void v3EliminatesThinDamWallAtTributaryTunnelPortal() {
+        TerrainSettings v3 = loadOverworldPreset();
+        TerrainEngine engine = new TerrainEngine(SEED_NW4, v3);
+        int prevH = engine.sample(37314, 8792).height();
+        int maxStep = 0;
+        for (int z = 8793; z <= 8825; z++) {
+            int h = engine.sample(37314, z).height();
+            maxStep = Math.max(maxStep, Math.abs(h - prevH));
+            prevH = h;
+        }
+        assertTrue(maxStep <= 8,
+            "Expected smooth tributary tunnel portal without thin vertical dam wall at (37314,8792..8825), maxStep=" + maxStep);
+    }
+
+    @Test
+    void v3HeadwaterSourceLakesHaveHighWetCoverage() throws Exception {
+        TerrainSettings v3 = loadOverworldPreset();
+        TerrainEngine engine = new TerrainEngine(SEED_NW4, v3);
+        java.lang.reflect.Method cellM = TerrainEngine.class.getDeclaredMethod("cell", double.class, double.class);
+        cellM.setAccessible(true);
+        java.lang.reflect.Method runoffM = null;
+        for (java.lang.reflect.Method m : TerrainEngine.class.getDeclaredMethods()) {
+            if (m.getName().equals("runoff") && m.getParameterCount() == 1) {
+                m.setAccessible(true);
+                runoffM = m;
+                break;
+            }
+        }
+        Drainage drainage = (Drainage) runoffM.invoke(engine, cellM.invoke(engine, 0.0, 0.0));
+        Island island = drainage.catchment();
+        Field fSeg = Drainage.class.getDeclaredField("indexedSegments");
+        fSeg.setAccessible(true);
+        RiverReach[] segs = (RiverReach[]) fSeg.get(drainage);
+        double scale = v3.effectiveScale();
+
+        int eligible = 0;
+        int covered = 0;
+        int wet = 0;
+        for (RiverReach r : segs) {
+            if (!r.isHeadwater()) {
+                continue;
+            }
+            double t0 = r.start();
+            double hx = r.x(t0) + island.originX;
+            double hz = r.z(t0) + island.originZ;
+            double raw = island.height(hx, hz);
+            double w = r.water(t0);
+            if (raw < 66.0 || r.tunnel(t0) > 0.65 || raw - w > 28.0) {
+                continue;
+            }
+            eligible++;
+            for (LakeBasins.Basin b : drainage.lakes().basins()) {
+                if (b.shape().radiusAt(hx, hz) <= 1.0) {
+                    covered++;
+                    int bcx = (int) Math.round((b.shape().x() - TerrainEngine.ORIGIN_X) * scale);
+                    int bcz = (int) Math.round((b.shape().z() - TerrainEngine.ORIGIN_Z) * scale);
+                    TerrainEngine.Column bcol = engine.sample(bcx, bcz);
+                    if (bcol.lake() && bcol.waterLevel() > bcol.height()) {
+                        wet++;
+                    }
+                    break;
+                }
+            }
+        }
+        assertTrue(eligible >= 100, "Expected >=100 surface-eligible headwaters, got " + eligible);
+        assertTrue(covered * 100 >= eligible * 75,
+            "Expected >=75% surface headwater lake coverage, got " + covered + "/" + eligible);
+        assertTrue(wet * 100 >= covered * 95,
+            "Expected >=95% of covering source lakes to be wet at center, got " + wet + "/" + covered);
+    }
+
+    @Test
     void clearAllCachesReleasesTerrainSubCachesAndForestTemplates() throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();

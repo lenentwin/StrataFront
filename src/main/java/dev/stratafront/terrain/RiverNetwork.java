@@ -60,16 +60,21 @@ final class RiverNetwork {
         }
 
         if (lakeSurvey.enabled()) {
+            boolean v3 = settings.isV3OrLater();
+            double tunnelLimit = v3 ? 0.65 : 0.25;
             for (RiverNetwork.Course course : courses) {
                 if (course != null && course.reach.isHeadwater()) {
                     double t0 = course.parameter(0);
                     double hx = island.originX + course.x[0];
                     double hz = island.originZ + course.z[0];
-                    if (!(course.reach.tunnel(t0) > 0.25) && !(course.center[0] - course.first().level > 28.0)) {
+                    if (!(course.reach.tunnel(t0) > tunnelLimit) && !(course.center[0] - course.first().level > 28.0)) {
                         boolean alreadyFed = false;
 
                         for (LakeBasins.Basin existing : aligned) {
-                            if (existing.shape().radiusAt(hx, hz) <= 1.05) {
+                            boolean covers = v3
+                                ? (existing.shape().radiusAt(hx, hz) <= 0.96 && existing.water() > 63)
+                                : (existing.shape().radiusAt(hx, hz) <= 1.05);
+                            if (covers) {
                                 alreadyFed = true;
                                 break;
                             }
@@ -84,9 +89,10 @@ final class RiverNetwork {
                                 course.reach.directionZ(t0),
                                 course.widths[0],
                                 course.center[0],
-                                course.first().level
+                                course.first().level,
+                                v3 ? aligned : null
                             );
-                            if (sourceLake != null && LakeBasins.isSeparated(sourceLake, aligned)) {
+                            if (sourceLake != null && (v3 || LakeBasins.isSeparated(sourceLake, aligned))) {
                                 RiverNetwork.Station lake = new RiverNetwork.Station(sourceLake.water());
                                 connect(lake, course.first(), 0.0, 0.0);
                                 course.first().lake = true;

@@ -354,13 +354,25 @@ public final class ColumnBlocks {
             && !this.column.waterfall()
             && !this.column.lake()
             && this.column.waterLevel() > 63
-            && this.column.lakeInfluence() < 0.08
             && this.column.biome() != BiomeKind.FROZEN_RIVER) {
             double rawFrac = Math.clamp(this.column.hydraulicHead() - this.column.waterLevel(), 0.0, 0.999999);
-            // Smoothly raise sloped river surfaces toward full block height when approaching a lake mouth
-            // instead of snapping at lakeInfluence == 0.08.
-            double lakeT = Math.clamp(this.column.lakeInfluence() / 0.08, 0.0, 1.0);
-            double lakeBlend = lakeT * lakeT * lakeT * (lakeT * (lakeT * 6.0 - 15.0) + 10.0);
+            double lakeBlend;
+            if (this.terrain.settings().isV3OrLater()) {
+                // v3: enlarged tiered lakes cast radius-proportional lakeInfluence halos up to hundreds of blocks
+                // beyond the shore. Only flatten sloped river surfaces when physically adjacent to a wet lake at
+                // the same or higher water level (not across dry outer aprons above a lower lake).
+                lakeBlend = this.column.lakeInfluence() > 0.0
+                    ? this.terrain.riverLakeMouthBlend(this.x, this.z, this.column.waterLevel())
+                    : 0.0;
+            } else {
+                if (this.column.lakeInfluence() >= 0.08) {
+                    return this.waterSource();
+                }
+                // Smoothly raise sloped river surfaces toward full block height when approaching a lake mouth
+                // instead of snapping at lakeInfluence == 0.08.
+                double lakeT = Math.clamp(this.column.lakeInfluence() / 0.08, 0.0, 1.0);
+                lakeBlend = lakeT * lakeT * lakeT * (lakeT * (lakeT * 6.0 - 15.0) + 10.0);
+            }
             double frac = rawFrac + (0.999999 - rawFrac) * lakeBlend;
             int step = Math.clamp((int)Math.floor((1.0 - frac) * 8.0), 0, 7);
             return RiverPalette.SLOPED_RIVER[step];

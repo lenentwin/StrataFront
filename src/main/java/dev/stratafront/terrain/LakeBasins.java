@@ -345,6 +345,20 @@ final class LakeBasins {
     }
 
     LakeBasins.Basin headwaterLake(Island island, double headX, double headZ, double dirX, double dirZ, double riverWidth, double headGround, double headWater) {
+        return this.headwaterLake(island, headX, headZ, dirX, dirZ, riverWidth, headGround, headWater, null);
+    }
+
+    LakeBasins.Basin headwaterLake(
+        Island island,
+        double headX,
+        double headZ,
+        double dirX,
+        double dirZ,
+        double riverWidth,
+        double headGround,
+        double headWater,
+        List<LakeBasins.Basin> existing
+    ) {
         if (this.enabled() && !(headGround < 66.0)) {
             long location = TerrainNoise.hash(this.seed ^ island.seed ^ 346312047150L, (int)Math.floor(headX * 0.25), (int)Math.floor(headZ * 0.25));
             double dirLen = Math.max(1.0E-6, Math.hypot(dirX, dirZ));
@@ -376,11 +390,19 @@ final class LakeBasins {
                     LakeBasins.Shape shape = new LakeBasins.Shape(
                         cx, cz, m, n, Math.cos(baseAngle), Math.sin(baseAngle), lobePhase, beachPhase, location, this.bays * 0.75
                     );
+                    if (this.v3Hierarchy && existing != null && !isSourceLakeShapeSeparated(shape, existing, this.scale)) {
+                        continue;
+                    }
                     LakeBasins.Basin candidate = this.surveyBasin(island, shape, ground, TerrainNoise.smooth(175.0, 575.0, ground));
                     int safeWater = Math.min(candidate.water(), (int)Math.floor(headWater + 1.0E-8));
                     if (safeWater > 63) {
                         candidate = candidate.atWater(safeWater);
-                        if (!(headGround - safeWater > candidate.excavationLimit() * 0.95) && shape.radiusAt(headX, headZ) <= 0.92) {
+                        double maxCarve = this.v3Hierarchy
+                            ? Math.min(candidate.excavationLimit(), 5.0 + Math.min(m, n) * this.scale * 0.25) * 0.94
+                            : candidate.excavationLimit() * 0.95;
+                        boolean depthOk = headGround - safeWater <= maxCarve
+                            && (!this.v3Hierarchy || ground - safeWater <= Math.min(candidate.excavationLimit(), 5.0 + Math.min(m, n) * this.scale * 0.25) * 0.96);
+                        if (depthOk && shape.radiusAt(headX, headZ) <= 0.92) {
                             return candidate;
                         }
                     }
@@ -481,6 +503,24 @@ final class LakeBasins {
             double dz = candidate.shape().z() - basin.shape().z();
             double separation = candidate.shape().reach() + basin.shape().reach() + 16.0;
             if (dx * dx + dz * dz < separation * separation) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    static boolean isSourceLakeShapeSeparated(LakeBasins.Shape candidate, List<LakeBasins.Basin> basins, double scale) {
+        double cx = candidate.x();
+        double cz = candidate.z();
+        double candMax = candidate.major() * (1.0 + 0.315 * candidate.bays() + 0.075);
+        double buffer = 8.0 / scale;
+        for (int i = 0, n = basins.size(); i < n; i++) {
+            LakeBasins.Shape other = basins.get(i).shape();
+            double dx = cx - other.x();
+            double dz = cz - other.z();
+            double separation = candMax + other.major() * (1.0 + 0.315 * other.bays() + 0.075) + buffer;
+            if (Math.abs(dx) < separation && Math.abs(dz) < separation && dx * dx + dz * dz < separation * separation) {
                 return false;
             }
         }

@@ -162,7 +162,12 @@ public final class LakePlantDecorator {
                                         case LILY -> Blocks.LILY_PAD;
                                         case NONE -> null;
                                     };
+                                    boolean slopedRiverCap = settings.isV3OrLater()
+                                        && column.river()
+                                        && !column.lake()
+                                        && !blocks.isFullWaterCap();
                                     if (plant != null
+                                        && !slopedRiverCap
                                         && (
                                             !column.lake()
                                                 || column.river()
@@ -172,7 +177,7 @@ public final class LakePlantDecorator {
                                         setIf(chunk, pos.set(bx, column.waterLevel() + 1, bz), plant.defaultBlockState(), false);
                                     }
 
-                                    if (patch.greens()) {
+                                    if (patch.greens() && (!slopedRiverCap || depth > 1)) {
                                         setIf(chunk, pos.set(bx, column.height() + 1, bz), Blocks.SEAGRASS.defaultBlockState(), true);
                                     }
                                 }

@@ -506,7 +506,7 @@ final class MiniSubRiver {
                 break;
             }
 
-            double drop = Math.max(0.01, Math.min(0.24, (curWater - bestRaw) * 0.16));
+            double drop = leftOrigin ? Math.max(0.01, Math.min(0.24, (curWater - bestRaw) * 0.16)) : 0.0;
             double nextWater = Math.max(63.0, curWater - drop);
             boolean hitSea = bestRaw <= SEA_STOP_Y || nextWater <= 63.05;
             boolean inMain = drainage.isNearMainChannelWet(bestX, bestZ, bestRaw);
@@ -557,7 +557,7 @@ final class MiniSubRiver {
         if (Double.isFinite(targetWater) && targetWater < pw[steps]) {
             double endDrop = pw[steps] - targetWater;
             if (endDrop > 2.2) return null;
-            int spread = Math.min(steps, 6);
+            int spread = Math.min(steps, 10);
             for (int i = 0; i < spread; i++) {
                 int idx = steps - i;
                 double w = (double)(spread - i) / spread;

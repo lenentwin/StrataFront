@@ -912,22 +912,43 @@ public final class TerrainEngine {
             double riverCut = channel.carve() * (1.0 - basin.interiorBlend());
             surface -= landApron * Math.max(riverCut, lakeCut);
             if (channel.caveCeiling() >= 1.5 && channel.caveDepth() > 0.0) {
-                double lipJitter = TerrainNoise.simplex(this.seed + 733L, x, z, 9.5) * 1.65 + TerrainNoise.simplex(this.seed + 739L, x, z, 3.8) * 0.65;
                 double roofThreshold = basin.interior() ? 5.5 : 3.5;
-                double effectiveCover = surface - vault + lipJitter;
-                if (effectiveCover >= roofThreshold) {
-                    int archLift = (int)Math.round(TerrainNoise.smoother(roofThreshold + 4.5, roofThreshold, effectiveCover) * 1.8);
-                    int maxSafeVault = (int)Math.floor(surface - (basin.interior() ? 4.0 : 2.5));
-                    int carvedVault = Math.min(maxSafeVault, vault + archLift);
-                    if (carvedVault >= head + 2) {
+                if (this.settings.isV3OrLater()) {
+                    double lipJitter = TerrainNoise.simplex(this.seed + 733L, x, z, 18.0) * 0.75
+                        + TerrainNoise.simplex(this.seed + 739L, x, z, 8.5) * 0.25;
+                    double carvedOverburden = surface - head;
+                    int maxSafeVault = (int)Math.floor(surface - (basin.interior() ? 4.0 : 3.0));
+                    int minTunnelVault = head + 3;
+                    // Decide tunnel vs open portal from the actual carved overburden (not raw uncarved roof)
+                    // so narrow tributaries crossing an adjacent river's valley wall never spawn thin 1-block dam
+                    // walls or razor vertical cliff slices driven by high-frequency lip jitter.
+                    if (maxSafeVault >= minTunnelVault && carvedOverburden + lipJitter >= 7.0) {
+                        int clampedVault = Math.min(maxSafeVault, vault);
                         int bed = Math.min(head - 1, (int)Math.floor(resolved - channel.caveDepth()));
-                        underground = new TerrainEngine.UndergroundRiver(bed, head, carvedVault, channel.waterfallDrop());
+                        underground = new TerrainEngine.UndergroundRiver(bed, head, clampedVault, channel.waterfallDrop());
                         channelInfluence = 0.0;
+                    } else if (!basin.interior()) {
+                        double openBlend = TerrainNoise.smoother(8.5, 2.5, carvedOverburden + lipJitter);
+                        double invert = resolved - Math.max(1.0, channel.caveDepth());
+                        surface = TerrainNoise.lerp(surface, Math.min(surface, invert), landApron * openBlend);
                     }
-                } else if (!basin.interior()) {
-                    double openBlend = TerrainNoise.smoother(roofThreshold, roofThreshold - 7.0, effectiveCover);
-                    double invert = resolved - Math.max(1.0, channel.caveDepth());
-                    surface = TerrainNoise.lerp(surface, Math.min(surface, invert), landApron * openBlend);
+                } else {
+                    double lipJitter = TerrainNoise.simplex(this.seed + 733L, x, z, 9.5) * 1.65 + TerrainNoise.simplex(this.seed + 739L, x, z, 3.8) * 0.65;
+                    double effectiveCover = surface - vault + lipJitter;
+                    if (effectiveCover >= roofThreshold) {
+                        int archLift = (int)Math.round(TerrainNoise.smoother(roofThreshold + 4.5, roofThreshold, effectiveCover) * 1.8);
+                        int maxSafeVault = (int)Math.floor(surface - (basin.interior() ? 4.0 : 2.5));
+                        int carvedVault = Math.min(maxSafeVault, vault + archLift);
+                        if (carvedVault >= head + 2) {
+                            int bed = Math.min(head - 1, (int)Math.floor(resolved - channel.caveDepth()));
+                            underground = new TerrainEngine.UndergroundRiver(bed, head, carvedVault, channel.waterfallDrop());
+                            channelInfluence = 0.0;
+                        }
+                    } else if (!basin.interior()) {
+                        double openBlend = TerrainNoise.smoother(roofThreshold, roofThreshold - 7.0, effectiveCover);
+                        double invert = resolved - Math.max(1.0, channel.caveDepth());
+                        surface = TerrainNoise.lerp(surface, Math.min(surface, invert), landApron * openBlend);
+                    }
                 }
             }
 
@@ -1510,6 +1531,40 @@ public final class TerrainEngine {
         return result;
     }
 
+    /**
+     * Smoothly levels sloped river water caps only within 1-3 blocks of an actual wet lake at the same or higher
+     * water level, instead of flattening entire downhill reaches across a large lake's dry outer apron.
+     */
+    public double riverLakeMouthBlend(int x, int z, int waterLevel) {
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                TerrainEngine.Column n = this.sample(x + dx, z + dz);
+                if (n.lake() && n.waterLevel() >= waterLevel) {
+                    return (dx == 0 || dz == 0) ? 1.0 : 0.85;
+                }
+            }
+        }
+        for (int d : new int[]{-2, 2}) {
+            if (isLakeAtLeast(x + d, z, waterLevel) || isLakeAtLeast(x, z + d, waterLevel)) {
+                return 0.55;
+            }
+        }
+        for (int d : new int[]{-3, 3}) {
+            if (isLakeAtLeast(x + d, z, waterLevel) || isLakeAtLeast(x, z + d, waterLevel)) {
+                return 0.22;
+            }
+        }
+        return 0.0;
+    }
+
+    private boolean isLakeAtLeast(int x, int z, int waterLevel) {
+        TerrainEngine.Column n = this.sample(x, z);
+        return n.lake() && n.waterLevel() >= waterLevel;
+    }
+
     private LakeBasins.LakeIndex neighborLakes(int x, int z) {
         return this.runoff(this.cell((x + 0.5) * 15360.0, (z + 0.5) * 15360.0)).lakes();
     }
@@ -1678,7 +1733,9 @@ public final class TerrainEngine {
                         }
                     }
                     if (victimKey != null && victimCell != null && now - oldestNanos >= CELL_IDLE_EVICT_NANOS) {
-                        this.cells.remove(victimKey, victimCell);
+                        if (!this.cells.remove(victimKey, victimCell)) {
+                            break;
+                        }
                     } else {
                         break;
                     }

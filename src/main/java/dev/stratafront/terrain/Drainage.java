@@ -1734,15 +1734,20 @@ final class Drainage {
         if (this.v3Hydrology) {
             double widthBlocks = width * this.scale;
             double brookScale = TerrainNoise.smoother(2.0, 18.0, widthBlocks);
-            slopeRun = TerrainNoise.lerp(Math.min(slopeRun, 12.0 + widthBlocks * 2.2), slopeRun, brookScale);
+            double localGradeHint = Double.isNaN(match.surface) ? 0.0 : Math.max(0.0, match.surface - height);
+            double brookCap = Math.max(12.0 + widthBlocks * 2.2, localGradeHint * 1.45);
+            slopeRun = TerrainNoise.lerp(Math.min(slopeRun, brookCap), slopeRun, brookScale);
         }
         double runWidth = this.riverRework ? 0.5 * (segment.startWidth + segment.endWidth) : width;
         double bankRun = Math.max(runWidth * (this.outer - 1.0), slopeRun / this.scale);
+        double maxBankRun = bankRun;
         if (this.riverRework) {
             double safeBound = Math.max(Math.max(segment.startWidth, segment.endWidth) * 1.32, 108.0 / this.scale) * this.outer;
-            bankRun = Math.min(bankRun, Math.max(runWidth * (this.outer - 1.0), safeBound - width * 1.35 - 0.5));
+            double maxRun = Math.max(runWidth * (this.outer - 1.0), safeBound - width * 1.35 - 0.5);
+            bankRun = Math.min(bankRun, maxRun);
+            maxBankRun = bankRun;
         }
-        if (!(separation >= width * 1.35 + bankRun)) {
+        if (!(separation >= width * 1.35 + maxBankRun)) {
             if (!match.hasGrain) {
                 match.bankGrain = 0.68 * TerrainNoise.simplex(this.island.seed + 581L, x, z, 104.0)
                     + 0.32 * TerrainNoise.simplex(this.island.seed + 583L, x, z, 37.0);
@@ -1752,6 +1757,12 @@ final class Drainage {
                 }
 
                 match.hasGrain = true;
+            }
+            if (this.v3Hydrology) {
+                // Reuse already-cached per-column grain/bed noises (0 extra simplex evaluations and no
+                // expanded search radius) to vary valley wall steepness smoothly within [0.76..1.00].
+                double wallVar = 0.65 * match.bankGrain + 0.35 * match.bedGrain;
+                bankRun = Math.max(runWidth * (this.outer - 1.0), bankRun * TerrainNoise.clamp(0.88 + 0.14 * wallVar, 0.74, 1.0));
             }
 
             double vel = segment.waveVelocityValue(t);
@@ -1781,6 +1792,14 @@ final class Drainage {
                     edgeWarp += (0.76 * meso + 0.24 * micro) * amp * shoreBand * widthOk * gradeOk * tunnelOk;
                 }
             }
+            if (this.v3Hydrology && segment.waterfallSite() < 0.0 && radius > 1.0) {
+                // Keep dry valley walls undulating organically using cached long-wavelength column noises
+                // (0 extra simplex calls, caustic-safe amplitude) while leaving wet shores and tunnels untouched.
+                double dryMask = TerrainNoise.smoother(1.04, 1.42, radius);
+                double tunnelOk = 1.0 - TerrainNoise.smoother(0.02, 0.15, segment.tunnel(t));
+                double wallShape = 0.62 * match.bankGrain + 0.38 * match.bedGrain;
+                edgeWarp += wallShape * 0.11 * dryMask * tunnelOk;
+            }
             double distance = radius / Math.max(0.72, 1.0 + edgeWarp + bend * 0.29);
             double bankDistance = distance * width;
             double influence = 1.0 - TerrainNoise.smoother(1.04 * width, width + bankRun, bankDistance);
@@ -1799,7 +1818,12 @@ final class Drainage {
                     ? TerrainNoise.smooth(0.74, 1.08, distance)
                     : TerrainNoise.smooth(0.84, 1.03, distance);
                 double bedOffset = TerrainNoise.lerp(-0.88 - Math.max(0.0, centerDepth - 0.88) * deepWater - pool, 1.3 + match.bankGrain * 0.58, waterLine);
-                if (distance < 0.2) {
+                if (this.v3Hydrology) {
+                    if (distance < 0.28) {
+                        double coreFloor = 1.0 - TerrainNoise.smoother(0.08, 0.28, distance);
+                        bedOffset = Math.min(bedOffset, TerrainNoise.lerp(bedOffset, -centerDepth, coreFloor));
+                    }
+                } else if (distance < 0.2) {
                     bedOffset = Math.min(bedOffset, -centerDepth);
                 }
 
@@ -1865,7 +1889,9 @@ final class Drainage {
                         valley *= TerrainNoise.smoother(6.0, 18.0, localGrade);
                     }
                     double splice = TerrainNoise.smoother(width, width + bankRun, bankDistance);
-                    double open = 1.0 - TerrainNoise.smooth(0.22, 0.72, tunnel);
+                    double open = this.v3Hydrology
+                        ? 1.0 - TerrainNoise.smooth(0.15, 0.55, tunnel)
+                        : 1.0 - TerrainNoise.smooth(0.22, 0.72, tunnel);
                     double effBedOffset = bedOffset;
                     if (!covers) {
                         double dirLen = Math.max(1.0E-8, Math.hypot(dx, dz));
@@ -1877,8 +1903,20 @@ final class Drainage {
                             : Math.max(1.25, bedOffset);
                     }
 
-                    double bankOffset = effBedOffset + Math.max(0.0, bankDistance - width) * this.scale * 0.24;
-                    double shoulder = Math.max(height + 1.15, surface - valley / (1.0 + localGrade / 140.0));
+                    double bankSlope = 0.24;
+                    double valleyMod = 1.0;
+                    if (this.v3Hydrology) {
+                        double vNoise = 0.60 * match.bedGrain + 0.40 * match.bankGrain;
+                        valleyMod = TerrainNoise.clamp(1.0 + 0.20 * vNoise, 0.78, 1.24);
+                        bankSlope = 0.24 * TerrainNoise.clamp(1.0 + 0.20 * match.bedGrain, 0.80, 1.22);
+                    }
+                    double bankOffset = effBedOffset + Math.max(0.0, bankDistance - width) * this.scale * bankSlope;
+                    double rawShoulder = surface - valley * valleyMod / (1.0 + localGrade / 140.0);
+                    // In v3, floor shoulder monotonically at height + min(localGrade, bankOffset) so lerp(bank, shoulder, splice)
+                    // can never climb above the pinned +1.15 shoulder and drop back into a parallel moat at localGrade >= 18.
+                    double shoulder = this.v3Hydrology
+                        ? Math.max(height + Math.max(1.15, Math.min(localGrade, bankOffset)), rawShoulder)
+                        : Math.max(height + 1.15, rawShoulder);
                     double target = TerrainNoise.lerp(height + bankOffset, shoulder, splice);
                     if (covers
                         && tunnel == 0.0
@@ -1891,7 +1929,7 @@ final class Drainage {
                         && segment.waterfallSite() < 0.0) {
                         double lateral = (distance - 1.0) / (this.outer - 1.0);
                         double broad = TerrainNoise.smoother(0.0, 0.18, lateral) * (1.0 - TerrainNoise.smoother(0.35, 0.9, lateral));
-                        double gentle = (1.0 - TerrainNoise.smoother(8.0, 16.0, localGrade))
+                        double gentle = (1.0 - TerrainNoise.smoother(this.v3Hydrology ? 6.0 : 8.0, this.v3Hydrology ? 14.0 : 16.0, localGrade))
                             * TerrainNoise.smoother(64.0, 69.0, height)
                             * (1.0 - TerrainNoise.smoother(110.0, 140.0, height))
                             * TerrainNoise.smoother(45.0, 130.0, segment.flow);
@@ -1903,7 +1941,9 @@ final class Drainage {
                             * TerrainNoise.smoother(1.15, 1.65, this.outer)
                             * TerrainNoise.smoother(0.03, 0.2, Math.abs(bend))
                             * TerrainNoise.smoother(16.0, 45.0, width * this.scale);
-                        double bench = height + 1.6 + 0.55 * match.bankGrain;
+                        double bench = this.v3Hydrology
+                            ? Math.max(height + Math.max(1.2, Math.min(localGrade, effBedOffset)), height + 1.6 + 0.55 * match.bankGrain)
+                            : height + 1.6 + 0.55 * match.bankGrain;
                         target = TerrainNoise.lerp(target, Math.min(target, bench), strength);
                     }
 

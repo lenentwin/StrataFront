@@ -184,7 +184,8 @@ final class RiverReach {
             return true;
         } else if (!(t <= this.start + 1.0E-7) || !this.source && !(this.start > 0.0)) {
             double along = (x - this.x(t)) * this.directionX(t) + (z - this.z(t)) * this.directionZ(t);
-            return t < 0.5 ? along >= 0.0 : along <= 0.0;
+            double overlap = this.v3Hydrology ? Math.max(0.0, this.width(t) * 0.25) : 0.0;
+            return t < 0.5 ? along >= -overlap : along <= overlap;
         } else {
             return true;
         }

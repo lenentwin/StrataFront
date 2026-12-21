@@ -133,4 +133,60 @@ final class HydrologyV3ArtifactsAndCacheTest {
             assertEquals(null, willows.get(i));
         }
     }
+
+    @Test
+    void liveTrimCachesShrinksProvincesAndCompactsDeferredRunoff() throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        TerrainSettings v3 = loadOverworldPreset();
+        TerrainEngine engine = new TerrainEngine(SEED_NW4, v3);
+        for (int p = 0; p < 5; p++) {
+            int x = p * 62000;
+            TerrainEngine.Column col = engine.sample(x, 0);
+            engine.caves().sample(x, 0, col);
+            engine.entrances().aroundChunk(x, 0);
+            engine.microgeomorphology().springsForChunk(x, 0);
+        }
+
+        Field cellsF = TerrainEngine.class.getDeclaredField("cells");
+        cellsF.setAccessible(true);
+        assertTrue(((Map<?, ?>) cellsF.get(engine)).size() >= 3, "Expected multiple provinces loaded");
+
+        engine.trimCaches(true, true);
+        assertTrue(((Map<?, ?>) cellsF.get(engine)).size() <= 2,
+            "Hard pressure trim must shrink live provinces to <= 2");
+
+        Field colF = TerrainEngine.class.getDeclaredField("columnCache");
+        colF.setAccessible(true);
+        AtomicReferenceArray<?> cols = (AtomicReferenceArray<?>) colF.get(engine);
+        for (int i = 0; i < cols.length(); i++) {
+            assertEquals(null, cols.get(i));
+        }
+
+        Field entF = CaveEntrances.class.getDeclaredField("cache");
+        entF.setAccessible(true);
+        assertTrue(((Map<?, ?>) entF.get(engine.entrances())).isEmpty());
+
+        dev.stratafront.trees.RegionalTrees.clearCaches();
+        dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
+
+        // DeferredRunoff self-compacts once every node in the grid completes.
+        DeferredRunoff dr = new DeferredRunoff(
+            2, 16.0, 0.0, 0.0, 0.5,
+            new double[]{0, 16, 0, 16}, new double[]{0, 0, 16, 16},
+            new int[]{-1, 0, 0, 1}, new int[]{3, 2, 1, 0}, 4,
+            new double[]{1.0, 1.0, 1.0, 1.0}, new double[]{1.0, 2.0, 1.0, 1.0}
+        );
+        float[] r = dr.corners(4.0, 4.0, (xx, zz) -> 0.2);
+        assertEquals(4, r.length);
+        Field completeF = DeferredRunoff.class.getDeclaredField("complete");
+        completeF.setAccessible(true);
+        assertTrue(completeF.getBoolean(dr), "DeferredRunoff must mark complete after all cells finish");
+        Field totalsF = DeferredRunoff.class.getDeclaredField("totals");
+        totalsF.setAccessible(true);
+        assertEquals(null, totalsF.get(dr), "DeferredRunoff must release scratch arrays on completion");
+        Field workF = DeferredRunoff.class.getDeclaredField("work");
+        workF.setAccessible(true);
+        assertEquals(null, workF.get(dr), "DeferredRunoff must release work stack on completion");
+    }
 }

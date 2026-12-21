@@ -10,7 +10,8 @@ final class TsingySupport {
     private static final int[] DZ = new int[]{0, 1, 0, -1};
     private final int limit;
     private final long seed;
-    private final ThreadLocal<TsingySupport.Walk> local = ThreadLocal.withInitial(TsingySupport.Walk::new);
+    private final java.util.concurrent.atomic.AtomicLong trimEpoch = new java.util.concurrent.atomic.AtomicLong();
+    private final ThreadLocal<TsingySupport.Walk> local = ThreadLocal.withInitial(() -> new TsingySupport.Walk(this.trimEpoch.get()));
 
     TsingySupport(long seed, TerrainSettings s) {
         this.seed = seed;
@@ -20,6 +21,7 @@ final class TsingySupport {
     }
 
     void clearCaches() {
+        this.trimEpoch.incrementAndGet();
         this.local.remove();
     }
 
@@ -38,6 +40,11 @@ final class TsingySupport {
 
     BiomeKind resolve(int x, int z, RegionalSupport.Probe source) {
         TsingySupport.Walk w = this.local.get();
+        long currentEpoch = this.trimEpoch.get();
+        if (w.epoch != currentEpoch) {
+            this.local.remove();
+            w = this.local.get();
+        }
         long start = key(x, z);
         BiomeKind known = w.known(start);
         if (known != null) {
@@ -119,6 +126,11 @@ final class TsingySupport {
         private final int[] linked = new int[384];
         private final int[] heads = new int[512];
         private int size;
+        private long epoch;
+
+        Walk(long epoch) {
+            this.epoch = epoch;
+        }
 
         BiomeKind known(long key) {
             int i = (int)TerrainNoise.mix(key) & 4095;

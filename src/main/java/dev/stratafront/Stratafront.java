@@ -16,6 +16,7 @@ import dev.stratafront.world.TreeStudioGenerator;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -49,9 +50,26 @@ public final class Stratafront implements ModInitializer {
         RegionalAtmospherePayloads.register();
         ServerChunkEvents.CHUNK_GENERATE.register(DrySurfaceSurvey::place);
         ServerChunkEvents.CHUNK_GENERATE.register(RegionalPlants::validateNewChunk);
+        TerrainEngine.setPressureCleanupHook(hard -> {
+            dev.stratafront.trees.ForestDecorator.clearCaches();
+            dev.stratafront.trees.RegionalTrees.clearCaches();
+            if (hard) {
+                dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
+            }
+        });
+        int[] tickCounter = new int[1];
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (++tickCounter[0] >= 200) {
+                tickCounter[0] = 0;
+                TerrainEngine.maintainAllCaches();
+            }
+        });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            tickCounter[0] = 0;
             TerrainEngine.clearAllCaches();
             dev.stratafront.trees.ForestDecorator.clearCaches();
+            dev.stratafront.trees.RegionalTrees.clearCaches();
+            dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
         });
         CompatDiagnostics.logStartupDiagnostics();
         if (CompatDiagnostics.isModLoaded("distanthorizons")) {

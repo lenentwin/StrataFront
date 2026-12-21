@@ -1119,6 +1119,10 @@ public final class StrataLodSurfaceDecorator {
         }
 
         public void clearRefs(int size) {
+            if (this.lowerBlock.length > 8192) {
+                OVERLAY_POOL.remove();
+                return;
+            }
             int n = Math.min(size, this.lowerBlock.length);
             Arrays.fill(this.lowerBlock, 0, n, null);
             Arrays.fill(this.upperBlock, 0, n, null);

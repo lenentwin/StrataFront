@@ -58,9 +58,14 @@ public final class CaveEntrances {
                 long key = ((long) gx << 32) | (gz & 0xFFFFFFFFL);
                 List<Passage> tile = cache.get(key);
                 if (tile == null) {
-                    tile = plan(gx, gz);
-                    List<Passage> known = cache.putIfAbsent(key, tile);
-                    if (known == null) {
+                    final int fgx = gx;
+                    final int fgz = gz;
+                    boolean[] created = new boolean[1];
+                    tile = cache.computeIfAbsent(key, k -> {
+                        created[0] = true;
+                        return plan(fgx, fgz);
+                    });
+                    if (created[0]) {
                         ages.add(key);
                         int guard = 0;
                         while (cache.size() > 512 && guard++ < 8) {
@@ -68,7 +73,7 @@ public final class CaveEntrances {
                             if (oldest != null) cache.remove(oldest);
                             else break;
                         }
-                    } else tile = known;
+                    }
                 }
                 for (Passage passage : tile) {
                     if (passage.minX <= maxX && passage.maxX >= minX && passage.minZ <= maxZ && passage.maxZ >= minZ) {

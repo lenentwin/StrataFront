@@ -148,8 +148,19 @@ public final class TerrainEngine {
     private final List<TerrainEngine.Candidate> stream;
     private static final java.util.Map<TerrainEngine, Boolean> LIVE_ENGINES =
         java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final long TRIM_INTERVAL_NANOS = 30_000_000_000L;
+    private static final long PERIODIC_FULL_TRIM_NANOS = 180_000_000_000L;
+    private static final long CELL_IDLE_EVICT_NANOS = 90_000_000_000L;
+    private static final long PRESSURE_CHECK_NANOS = 15_000_000_000L;
+    private static final double SOFT_HEAP_RATIO = 0.85;
+    private static final double HARD_HEAP_RATIO = 0.92;
+    private static volatile java.util.function.Consumer<Boolean> pressureCleanupHook;
+    private static final AtomicLong LAST_GLOBAL_PRESSURE_CHECK_NANOS = new AtomicLong();
     private final ConcurrentHashMap<Long, TerrainEngine.Cell> cells = new ConcurrentHashMap<>();
     private final AtomicLong cellClock = new AtomicLong();
+    private final AtomicLong lastTrimNanos = new AtomicLong(System.nanoTime());
+    private final AtomicLong lastFullTrimNanos = new AtomicLong(System.nanoTime());
+    private final java.util.concurrent.atomic.AtomicBoolean trimming = new java.util.concurrent.atomic.AtomicBoolean();
     private final AtomicReferenceArray<TerrainEngine.CachedColumn> columnCache = new AtomicReferenceArray<>(65536);
     private final AtomicReferenceArray<TerrainEngine.CachedHabitat> habitatCache = new AtomicReferenceArray<>(4096);
     final AtomicLongArray regionCache;
@@ -1526,6 +1537,7 @@ public final class TerrainEngine {
         long id = (long)rx << 32 | rz & 4294967295L;
         TerrainEngine.Cell owner = this.cells.get(id);
         if (owner == null) {
+            this.maybeTrimOnPressure();
             owner = this.cells
                 .computeIfAbsent(
                     id,
@@ -1534,10 +1546,13 @@ public final class TerrainEngine {
                             ? (new TerrainEngine.Province(this.seed, rx, rz, this.settings, this.bounds)).root
                             : new TerrainEngine.Cell(new Island(this.seed, rx, rz, this.settings, this.bounds), null);
                         created.lastUsed = this.cellClock.incrementAndGet();
+                        created.lastUsedNanos = System.nanoTime();
                         return created;
                     }
                 );
-            int capacity = this.groupedRelief ? 8 : 32;
+            double heapRatio = heapUsageRatio();
+            int baseCap = this.groupedRelief ? 8 : 32;
+            int capacity = heapRatio >= HARD_HEAP_RATIO ? 2 : (heapRatio >= SOFT_HEAP_RATIO ? Math.min(baseCap, 4) : baseCap);
             int guard = 0;
             while (this.cells.size() > capacity && guard++ < 16) {
                 if (!this.evictLeastRecentlyUsedCell(id)) {
@@ -1547,6 +1562,7 @@ public final class TerrainEngine {
         }
 
         owner.lastUsed = this.cellClock.incrementAndGet();
+        owner.lastUsedNanos = System.nanoTime();
         TerrainEngine.Cell local = owner.province == null ? owner : owner.province.tile(cellX, cellZ);
         this.lastCell.set(new java.lang.ref.WeakReference<>(local));
         return local;
@@ -1554,26 +1570,135 @@ public final class TerrainEngine {
 
     private boolean evictLeastRecentlyUsedCell(long keepId) {
         Long victimKey = null;
+        TerrainEngine.Cell victimCell = null;
         long oldestStamp = Long.MAX_VALUE;
 
         for (Entry<Long, TerrainEngine.Cell> entry : this.cells.entrySet()) {
             if (entry.getKey() != keepId) {
-                long stamp = entry.getValue().lastUsed;
+                TerrainEngine.Cell candidate = entry.getValue();
+                long stamp = candidate.lastUsed;
                 if (stamp < oldestStamp) {
                     oldestStamp = stamp;
                     victimKey = entry.getKey();
+                    victimCell = candidate;
                 }
             }
         }
 
-        return victimKey != null && this.cells.remove(victimKey) != null;
+        return victimKey != null && victimCell != null && this.cells.remove(victimKey, victimCell);
     }
 
-    /** Clears all cached cells, columns, habitats, sub-system caches, and calling-thread scratch references (e.g. on world exit). */
-    public void clearCaches() {
-        this.cells.clear();
-        for (int i = 0; i < this.columnCache.length(); i++) {
-            this.columnCache.set(i, null);
+    /** Registers a callback (e.g. clearing tree/tent static caches) invoked during live memory-pressure trims. */
+    public static void setPressureCleanupHook(java.util.function.Consumer<Boolean> hook) {
+        pressureCleanupHook = hook;
+    }
+
+    /** Current JVM heap utilization ratio in {@code [0, 1]}, or {@code 0.0} when max heap is unbounded. */
+    public static double heapUsageRatio() {
+        java.lang.management.MemoryUsage usage = java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
+        long max = usage.getMax();
+        return max > 0L ? (double)usage.getUsed() / (double)max : 0.0;
+    }
+
+    private void maybeTrimOnPressure() {
+        long now = System.nanoTime();
+        long prev = LAST_GLOBAL_PRESSURE_CHECK_NANOS.get();
+        if (now - prev < PRESSURE_CHECK_NANOS || !LAST_GLOBAL_PRESSURE_CHECK_NANOS.compareAndSet(prev, now)) {
+            return;
+        }
+        double ratio = heapUsageRatio();
+        if (ratio >= SOFT_HEAP_RATIO) {
+            boolean hard = ratio >= HARD_HEAP_RATIO;
+            trimAllCaches(hard, true);
+            java.util.function.Consumer<Boolean> hook = pressureCleanupHook;
+            if (hook != null) {
+                hook.accept(hard);
+            }
+        }
+    }
+
+    /** Periodic maintenance for long-running Chunky/C2ME/Voxy world generation sessions without stopping the server. */
+    public static void maintainAllCaches() {
+        double ratio = heapUsageRatio();
+        if (ratio >= SOFT_HEAP_RATIO) {
+            boolean hard = ratio >= HARD_HEAP_RATIO;
+            trimAllCaches(hard, true);
+            java.util.function.Consumer<Boolean> hook = pressureCleanupHook;
+            if (hook != null) {
+                hook.accept(hard);
+            }
+        } else {
+            trimAllCaches(false, false);
+        }
+    }
+
+    private static void trimAllCaches(boolean aggressive, boolean pressure) {
+        java.util.List<TerrainEngine> snapshot;
+        synchronized (LIVE_ENGINES) {
+            snapshot = new java.util.ArrayList<>(LIVE_ENGINES.keySet());
+        }
+        for (TerrainEngine engine : snapshot) {
+            engine.trimCaches(aggressive, pressure);
+        }
+    }
+
+    /** Trims idle provinces and periodically clears secondary caches so multi-hour pregen runs do not retain peak RAM. */
+    public void trimCaches(boolean aggressive, boolean pressure) {
+        if (!this.trimming.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            long now = System.nanoTime();
+            boolean duePeriodic = !pressure && (now - this.lastFullTrimNanos.get() >= PERIODIC_FULL_TRIM_NANOS);
+            if (!pressure && !duePeriodic && (now - this.lastTrimNanos.get() < TRIM_INTERVAL_NANOS)) {
+                return;
+            }
+            this.lastTrimNanos.set(now);
+
+            int keepMin = aggressive ? 2 : (pressure ? 4 : 2);
+            if (pressure) {
+                while (this.cells.size() > keepMin) {
+                    if (!this.evictLeastRecentlyUsedCell(Long.MIN_VALUE)) {
+                        break;
+                    }
+                }
+            } else {
+                // Idle eviction: drop provinces unused for >= 90s while keeping at least 2 most recent active.
+                while (this.cells.size() > keepMin) {
+                    Long victimKey = null;
+                    TerrainEngine.Cell victimCell = null;
+                    long oldestNanos = Long.MAX_VALUE;
+                    for (Entry<Long, TerrainEngine.Cell> entry : this.cells.entrySet()) {
+                        TerrainEngine.Cell candidate = entry.getValue();
+                        long stamp = candidate.lastUsedNanos;
+                        if (stamp < oldestNanos) {
+                            oldestNanos = stamp;
+                            victimKey = entry.getKey();
+                            victimCell = candidate;
+                        }
+                    }
+                    if (victimKey != null && victimCell != null && now - oldestNanos >= CELL_IDLE_EVICT_NANOS) {
+                        this.cells.remove(victimKey, victimCell);
+                    } else {
+                        break;
+                    }
+                }
+            }
+
+            if (pressure || duePeriodic) {
+                this.lastFullTrimNanos.set(now);
+                this.clearSecondaryCaches(aggressive);
+            }
+        } finally {
+            this.trimming.set(false);
+        }
+    }
+
+    private void clearSecondaryCaches(boolean clearColumns) {
+        if (clearColumns) {
+            for (int i = 0; i < this.columnCache.length(); i++) {
+                this.columnCache.set(i, null);
+            }
         }
         for (int i = 0; i < this.habitatCache.length(); i++) {
             this.habitatCache.set(i, null);
@@ -1597,6 +1722,12 @@ public final class TerrainEngine {
         if (this.spireSupport != null) {
             this.spireSupport.clearCaches();
         }
+    }
+
+    /** Clears all cached cells, columns, habitats, sub-system caches, and calling-thread scratch references (e.g. on world exit). */
+    public void clearCaches() {
+        this.cells.clear();
+        this.clearSecondaryCaches(true);
         this.lastCell.remove();
         this.reliefGrid.remove();
     }
@@ -1626,6 +1757,7 @@ public final class TerrainEngine {
         private final Island island;
         private volatile Drainage drainage;
         private volatile long lastUsed;
+        private volatile long lastUsedNanos = System.nanoTime();
         private final TerrainEngine.Province province;
 
         private Cell(Island island, TerrainEngine.Province province) {

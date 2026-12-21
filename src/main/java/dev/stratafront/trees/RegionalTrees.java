@@ -23,6 +23,13 @@ public final class RegionalTrees {
     private RegionalTrees() {
     }
 
+    /** Releases cached willow voxel templates so strong references do not linger during pressure trims or world exit. */
+    public static void clearCaches() {
+        for (int i = 0; i < RegionalTrees.Willows.SHAPES.length(); i++) {
+            RegionalTrees.Willows.SHAPES.set(i, null);
+        }
+    }
+
     static RegionalTrees.Policy policy(TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column c) {
         return !terrain.settings().regionalIdentityEnabled() ? RegionalTrees.Policy.VANILLA : policy(RegionalHabitat.classify(terrain, seed, x, z, c));
     }

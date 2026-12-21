@@ -60,6 +60,11 @@ public final class HighlandTerraceDecorator {
 
     private HighlandTerraceDecorator() {}
 
+    /** Clears parsed tent NBT templates during aggressive memory pressure trims or world exit. */
+    public static void clearCaches() {
+        TENT_CACHE.clear();
+    }
+
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed, List<BoundingBox> structureBoxes) {
         int x0 = chunk.getPos().getMinBlockX();
         int z0 = chunk.getPos().getMinBlockZ();

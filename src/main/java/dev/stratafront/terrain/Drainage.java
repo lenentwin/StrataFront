@@ -127,15 +127,19 @@ final class Drainage {
         Drainage.Match probe = MATCH.get();
         probe.reset();
         probe.surface = surface;
-        this.find(this.index, probe, lx, lz);
-        if (probe.reach == null) {
-            return false;
+        try {
+            this.find(this.index, probe, lx, lz);
+            if (probe.reach == null) {
+                return false;
+            }
+            // Exclude buried cave reaches so surface mini-rivers do not falsely terminate over underground tunnels.
+            if (probe.caveCeiling > 0.0 || probe.reach.tunnel(probe.param) >= 0.35) {
+                return false;
+            }
+            return probe.wet || probe.distance <= 1.05;
+        } finally {
+            probe.reach = null;
         }
-        // Exclude buried cave reaches so surface mini-rivers do not falsely terminate over underground tunnels.
-        if (probe.caveCeiling > 0.0 || probe.reach.tunnel(probe.param) >= 0.35) {
-            return false;
-        }
-        return probe.wet || probe.distance <= 1.05;
     }
 
     RiverChute.SurveyStats chuteStats() {
@@ -1396,6 +1400,16 @@ final class Drainage {
         Drainage.Match match = MATCH.get();
         match.reset();
         match.surface = surface;
+        try {
+            return this.evaluateChannelMatch(match, worldX, worldZ, x, z, surface, morphologyAllowed);
+        } finally {
+            match.reach = null;
+        }
+    }
+
+    private Drainage.Channel evaluateChannelMatch(
+        Drainage.Match match, double worldX, double worldZ, double x, double z, double surface, boolean morphologyAllowed
+    ) {
         this.find(this.index, match, x, z);
         if (match.reach == null) {
             if (this.miniBuckets != null) {
@@ -2295,7 +2309,6 @@ final class Drainage {
         float[] gridZ = new float[cells];
         float[] rawGrid = new float[cells];
         float[] channelZGrid = new float[cells];
-        float[] handGrid = new float[cells];
         float[] twiGrid = new float[cells];
         float[] runoffFactorGrid = new float[cells];
         boolean anyRunoffModulation = false;
@@ -2306,10 +2319,8 @@ final class Drainage {
             rawGrid[c] = (float)raw[c];
             if (Double.isFinite(channelZ[c])) {
                 channelZGrid[c] = (float)channelZ[c];
-                handGrid[c] = (float)Math.max(0.0, raw[c] - channelZ[c]);
             } else {
                 channelZGrid[c] = Float.NaN;
-                handGrid[c] = Float.NaN;
             }
 
             if ((isLake == null || !isLake[c]) && !(raw[c] <= 63.0)) {
@@ -2336,7 +2347,7 @@ final class Drainage {
         }
 
         return new Drainage.HydroFields(
-            side, spacing, scale, gridX, gridZ, rawGrid, channelZGrid, handGrid, twiGrid, runoffFactorGrid, receiver, anyRunoffModulation
+            side, spacing, scale, gridX, gridZ, rawGrid, channelZGrid, twiGrid, runoffFactorGrid, receiver, anyRunoffModulation
         );
     }
 
@@ -2408,7 +2419,6 @@ final class Drainage {
         private final float[] gridZ;
         private final float[] rawGrid;
         private final float[] channelZGrid;
-        private final float[] handGrid;
         private final float[] twiGrid;
         private final float[] runoffFactorGrid;
         private final int[] receiverGrid;
@@ -2422,7 +2432,6 @@ final class Drainage {
             float[] gridZ,
             float[] rawGrid,
             float[] channelZGrid,
-            float[] handGrid,
             float[] twiGrid,
             float[] runoffFactorGrid,
             int[] receiverGrid,
@@ -2435,7 +2444,6 @@ final class Drainage {
             this.gridZ = gridZ;
             this.rawGrid = rawGrid;
             this.channelZGrid = channelZGrid;
-            this.handGrid = handGrid;
             this.twiGrid = twiGrid;
             this.runoffFactorGrid = runoffFactorGrid;
             this.receiverGrid = receiverGrid;
@@ -2455,7 +2463,8 @@ final class Drainage {
         }
 
         float handNode(int idx) {
-            return this.handGrid[idx];
+            float ch = this.channelZGrid[idx];
+            return Float.isFinite(ch) ? (float)Math.max(0.0, this.rawGrid[idx] - ch) : Float.NaN;
         }
 
         float twiNode(int idx) {
@@ -2480,7 +2489,9 @@ final class Drainage {
         }
 
         double handAt(double lx, double lz) {
-            return this.blendGrid(this.handGrid, lx, lz, true, 0.0, Double.POSITIVE_INFINITY, Double.NaN);
+            double localRaw = this.blendGrid(this.rawGrid, lx, lz, true, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NaN);
+            double localChannelZ = this.channelZAt(lx, lz);
+            return !Double.isFinite(localRaw) || !Double.isFinite(localChannelZ) ? Double.NaN : Math.max(0.0, localRaw - localChannelZ);
         }
 
         double channelZAt(double lx, double lz) {

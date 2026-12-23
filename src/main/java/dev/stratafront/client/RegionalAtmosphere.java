@@ -293,8 +293,13 @@ public final class RegionalAtmosphere {
 
     static boolean isNativeRegionalBiome(Holder<Biome> holder) {
         return holder != null && holder.unwrapKey()
-            .map(key -> "stratafront_wgo".equals(key.identifier().getNamespace())
-                && RegionalBiomes.isRegionalBiomeKey(key.identifier().getPath()))
+            .map(key -> {
+                if (!"stratafront_wgo".equals(key.identifier().getNamespace())) return false;
+                String path = key.identifier().getPath();
+                return RegionalBiomes.isRegionalBiomeKey(path)
+                    || "alpine_valley".equals(path)
+                    || "alpine_crags".equals(path);
+            })
             .orElse(false);
     }
 

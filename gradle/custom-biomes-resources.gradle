@@ -112,6 +112,32 @@ tasks.register('generateCustomBiomeResources') {
                 foliage: '#5d6346'
             ],
             [
+                id: 'alpine_valley',
+                base: 'meadow',
+                temperature: 0.46,
+                downfall: 0.72,
+                has_precipitation: true,
+                sky: '#7bb0fc',
+                fog: '#c8e0f0',
+                water: '#248fa8',
+                water_fog: '#104659',
+                grass: '#64aa5e',
+                foliage: '#508e48'
+            ],
+            [
+                id: 'alpine_crags',
+                base: 'jagged_peaks',
+                temperature: -0.25,
+                downfall: 0.80,
+                has_precipitation: true,
+                sky: '#89b0e6',
+                fog: '#c3d3e4',
+                water: '#2b6e96',
+                water_fog: '#12364d',
+                grass: '#6e8065',
+                foliage: '#556b52'
+            ],
+            [
                 id: 'steppe',
                 base: 'plains',
                 temperature: 0.90,
@@ -301,7 +327,8 @@ tasks.register('generateCustomBiomeResources') {
         def surface = biomeDefs.collect { "${ns}:${it.id}" }
         def originalLand = [
             'white_cliffs', 'sea_cliffs', 'shield', 'desert_oasis',
-            'bryce_hoodoos', 'yosemite_valley', 'tsingy_spires', 'volcanic_caldera'
+            'bryce_hoodoos', 'yosemite_valley', 'tsingy_spires', 'volcanic_caldera',
+            'alpine_valley', 'alpine_crags'
         ].collect { "${ns}:${it}" }
         def newLand = [
             'steppe', 'prairie', 'mediterranean_scrubland', 'tallgrass_savanna', 'tundra'
@@ -313,9 +340,9 @@ tasks.register('generateCustomBiomeResources') {
         def caves = ["${ns}:wet_caves", "${ns}:dry_caves"]
         def tags = [
             'is_overworld': surface + caves,
-            'is_forest': ["${ns}:white_cliffs", "${ns}:shield", "${ns}:yosemite_valley"],
+            'is_forest': ["${ns}:white_cliffs", "${ns}:shield", "${ns}:yosemite_valley", "${ns}:alpine_valley"],
             'is_taiga': ["${ns}:shield"],
-            'is_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:white_cliffs", "${ns}:volcanic_caldera"],
+            'is_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:white_cliffs", "${ns}:volcanic_caldera", "${ns}:alpine_valley", "${ns}:alpine_crags"],
             'is_hill': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:mediterranean_scrubland"],
             'is_badlands': ["${ns}:bryce_hoodoos"],
             'is_jungle': ["${ns}:tsingy_spires", "${ns}:desert_oasis"],
@@ -327,10 +354,10 @@ tasks.register('generateCustomBiomeResources') {
             'stronghold_biased_to': caves,
             'has_structure/mineshaft_mesa': ["${ns}:bryce_hoodoos"],
             'has_structure/stronghold': landSurface,
-            'has_structure/ruined_portal_standard': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:yosemite_valley", "${ns}:sea_cliffs"] + newLand,
+            'has_structure/ruined_portal_standard': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:alpine_valley"] + newLand,
             'has_structure/ruined_portal_desert': ["${ns}:desert_oasis"],
             'has_structure/ruined_portal_jungle': ["${ns}:tsingy_spires"],
-            'has_structure/ruined_portal_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:volcanic_caldera"],
+            'has_structure/ruined_portal_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:volcanic_caldera", "${ns}:alpine_valley", "${ns}:alpine_crags"],
             'has_structure/ruined_portal_ocean': newOcean,
             'has_structure/ocean_monument': ["${ns}:abyssal_ocean"],
             'has_structure/ocean_ruin_warm': ["${ns}:coral_atoll", "${ns}:barrier_reef"],
@@ -340,8 +367,8 @@ tasks.register('generateCustomBiomeResources') {
             'has_structure/abandoned_camp_savanna': ["${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"],
             'has_structure/pillager_outpost': newLand,
             'has_structure/village_desert': ["${ns}:desert_oasis"],
-            'has_structure/village_taiga': ["${ns}:shield"],
-            'has_structure/village_plains': ["${ns}:yosemite_valley", "${ns}:prairie", "${ns}:steppe"],
+            'has_structure/village_taiga': ["${ns}:shield", "${ns}:alpine_valley"],
+            'has_structure/village_plains': ["${ns}:yosemite_valley", "${ns}:prairie", "${ns}:steppe", "${ns}:alpine_valley"],
             'has_structure/village_savanna': ["${ns}:tallgrass_savanna"],
             'has_structure/village_snowy': ["${ns}:tundra"],
             'produces_corals_from_bonemeal': ["${ns}:coral_atoll"],
@@ -370,7 +397,8 @@ tasks.register('generateCustomBiomeResources') {
             'is_savanna': ["${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"],
             'is_ocean': newOcean,
             'is_deep_ocean': ["${ns}:abyssal_ocean", "${ns}:volcanic_ocean"],
-            'is_cold': ["${ns}:tundra", "${ns}:abyssal_ocean"],
+            'is_cold': ["${ns}:tundra", "${ns}:abyssal_ocean", "${ns}:alpine_crags"],
+            'is_mountain': ["${ns}:alpine_valley", "${ns}:alpine_crags"],
             'is_snowy': ["${ns}:tundra"],
             'is_dry': ["${ns}:steppe", "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"]
         ]

@@ -34,7 +34,8 @@ public final class NaturalTransitions {
         return switch (biome) {
             case PLAINS, MEADOW, FLOWER_FOREST, FOREST, BIRCH_FOREST,
                  DARK_FOREST, DAPPLED_FOREST, TAIGA, OLD_GROWTH_PINE_TAIGA,
-                 CHERRY_GROVE, GROVE, WHITE_CLIFFS, SHIELD, YOSEMITE_VALLEY -> true;
+                 CHERRY_GROVE, GROVE, WHITE_CLIFFS, SHIELD, YOSEMITE_VALLEY,
+                 ALPINE_VALLEY -> true;
             default -> false;
         };
     }

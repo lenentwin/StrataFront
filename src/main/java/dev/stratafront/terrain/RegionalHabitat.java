@@ -251,6 +251,8 @@ public final class RegionalHabitat {
                 case SWAMP:
                 case MANGROVE_SWAMP:
                 case SHIELD:
+                case ALPINE_VALLEY:
+                case ALPINE_CRAGS:
                     break;
                 default:
                     return false;

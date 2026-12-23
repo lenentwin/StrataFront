@@ -39,7 +39,7 @@ final class MeadowFlowers {
                 BiomeKind biome = column.biome();
                 if (biome != BiomeKind.PLAINS && biome != BiomeKind.MEADOW && biome != BiomeKind.FLOWER_FOREST
                     && biome != BiomeKind.YOSEMITE_VALLEY && biome != BiomeKind.DESERT_OASIS
-                    && biome != BiomeKind.WHITE_CLIFFS) continue;
+                    && biome != BiomeKind.WHITE_CLIFFS && biome != BiomeKind.ALPINE_VALLEY) continue;
                 if (column.height() <= column.waterLevel() || column.slope() > 0.46) continue;
                 int bx = x0 + x;
                 int bz = z0 + z;

@@ -221,11 +221,25 @@ final class LakeBasins {
                     double eqSample = targetBlocks / this.scale;
                     double major = Math.min(maxSpanRatio, Math.max(12.0, eqSample / Math.sqrt(aspect)));
                     double minor = major * aspect;
+                    // Avoid placing huge flat lake discs directly slamming into steep mountain walls
+                    // (which otherwise slices the lake into a straight chord against a cliff face).
+                    double wallCheckR = Math.min(major * 0.95, 360.0);
+                    double maxPerimeterRise = 0.0;
+                    for (int dir = 0; dir < 8; dir++) {
+                        double a = dir * (Math.PI * 0.25);
+                        double ph = island.height(wx + Math.cos(a) * wallCheckR, wz + Math.sin(a) * wallCheckR);
+                        if (ph - ground > maxPerimeterRise) {
+                            maxPerimeterRise = ph - ground;
+                        }
+                    }
+                    if (maxPerimeterRise > 48.0) {
+                        continue;
+                    }
                     double rot = TerrainNoise.unit(TerrainNoise.mix(tryLoc + 23L)) * TAU;
                     double lobePhase = TerrainNoise.unit(TerrainNoise.mix(tryLoc + 31L)) * TAU;
                     double beachPhase = TerrainNoise.unit(TerrainNoise.mix(tryLoc + 37L)) * TAU;
                     LakeBasins.Shape shape = new LakeBasins.Shape(
-                        wx, wz, major, minor, Math.cos(rot), Math.sin(rot), lobePhase, beachPhase, tryLoc, this.bays
+                        wx, wz, major, minor, Math.cos(rot), Math.sin(rot), lobePhase, beachPhase, tryLoc, this.bays, this.v3Hierarchy
                     );
                     LakeBasins.Basin basin = this.surveyBasin(island, shape, ground, highland).withMetadata(tryLoc, tier, null);
                     // Compute initial climate-driven water balance (catchment inflow added later by Drainage).
@@ -336,7 +350,7 @@ final class LakeBasins {
         double rotation = TerrainNoise.unit(TerrainNoise.mix(location + 37L)) * (Math.PI * 2);
         double lobePhase = TerrainNoise.unit(TerrainNoise.mix(location + 41L)) * (Math.PI * 2);
         double beachPhase = TerrainNoise.unit(TerrainNoise.mix(location + 43L)) * (Math.PI * 2);
-        LakeBasins.Shape shape = new LakeBasins.Shape(x, z, major, minor, Math.cos(rotation), Math.sin(rotation), lobePhase, beachPhase, location, this.bays);
+        LakeBasins.Shape shape = new LakeBasins.Shape(x, z, major, minor, Math.cos(rotation), Math.sin(rotation), lobePhase, beachPhase, location, this.bays, this.v3Hierarchy);
         return this.surveyBasin(island, shape, ground, highland);
     }
 
@@ -388,7 +402,7 @@ final class LakeBasins {
                 double ground = island.height(cx, cz);
                 if (!(ground < 65.0)) {
                     LakeBasins.Shape shape = new LakeBasins.Shape(
-                        cx, cz, m, n, Math.cos(baseAngle), Math.sin(baseAngle), lobePhase, beachPhase, location, this.bays * 0.75
+                        cx, cz, m, n, Math.cos(baseAngle), Math.sin(baseAngle), lobePhase, beachPhase, location, this.bays * 0.75, this.v3Hierarchy
                     );
                     if (this.v3Hierarchy && existing != null && !isSourceLakeShapeSeparated(shape, existing, this.scale)) {
                         continue;
@@ -431,7 +445,7 @@ final class LakeBasins {
             : this.surveyBasin(
                 island,
                 new LakeBasins.Shape(
-                    movedX, movedZ, shape.major(), shape.minor(), shape.cos(), shape.sin(), shape.lobePhase(), shape.beachPhase(), shape.grain(), this.bays
+                    movedX, movedZ, shape.major(), shape.minor(), shape.cos(), shape.sin(), shape.lobePhase(), shape.beachPhase(), shape.grain(), this.bays, shape.organic()
                 ),
                 ground,
                 TerrainNoise.smooth(175.0, 575.0, ground)
@@ -698,7 +712,7 @@ final class LakeBasins {
     record Sample(double influence, int waterLevel, double bed, double shoreline, double flora, boolean interior, double interiorBlend) {
     }
 
-    record Shape(double x, double z, double major, double minor, double cos, double sin, double lobePhase, double beachPhase, long grain, double bays) {
+    record Shape(double x, double z, double major, double minor, double cos, double sin, double lobePhase, double beachPhase, long grain, double bays, boolean organic) {
         double lobes(double angle) {
             return 1.0
                 + this.bays
@@ -710,16 +724,42 @@ final class LakeBasins {
         }
 
         double reach() {
-            return this.major * (1.56 + 0.47 * this.bays);
+            return this.organic
+                ? this.major * (2.15 + 0.62 * this.bays)
+                : this.major * (1.56 + 0.47 * this.bays);
         }
 
         double radiusAt(double wx, double wz) {
-            double dx = wx - this.x;
-            double dz = wz - this.z;
+            double rawDx = wx - this.x;
+            double rawDz = wz - this.z;
+            if (!this.organic) {
+                double u = (rawDx * this.cos + rawDz * this.sin) / this.major;
+                double v = (rawDz * this.cos - rawDx * this.sin) / this.minor;
+                double detail = 0.075 * TerrainNoise.noise(this.grain + 61L, wx, wz, Math.max(14.0, this.major * 0.35));
+                return Math.hypot(u, v) / (this.lobes(Math.atan2(v, u)) + detail);
+            }
+            // Organic multi-scale domain warp + multi-octave shoreline bays & peninsulas so large lakes
+            // never read as smooth mathematical circles or ellipses, while damping warp to 0 at the basin
+            // core so centers and headwater anchors always stay solidly inside open water.
+            double rawU = (rawDx * this.cos + rawDz * this.sin) / this.major;
+            double rawV = (rawDz * this.cos - rawDx * this.sin) / this.minor;
+            double coreDist = Math.hypot(rawU, rawV);
+            double edgeWeight = TerrainNoise.smoother(0.18, 0.72, coreDist);
+            double warpScale = Math.max(36.0, this.major * 0.55);
+            double warpAmp = this.major * (0.14 + 0.14 * Math.min(1.5, this.bays)) * edgeWeight;
+            double jx = wx + warpAmp * TerrainNoise.simplex(this.grain + 53L, wx, wz, warpScale)
+                + warpAmp * 0.34 * TerrainNoise.simplex(this.grain + 55L, wx, wz, Math.max(18.0, warpScale * 0.36));
+            double jz = wz + warpAmp * TerrainNoise.simplex(this.grain + 57L, wx, wz, warpScale)
+                + warpAmp * 0.34 * TerrainNoise.simplex(this.grain + 59L, wx, wz, Math.max(18.0, warpScale * 0.36));
+            double dx = jx - this.x;
+            double dz = jz - this.z;
             double u = (dx * this.cos + dz * this.sin) / this.major;
             double v = (dz * this.cos - dx * this.sin) / this.minor;
-            double detail = 0.075 * TerrainNoise.noise(this.grain + 61L, wx, wz, Math.max(14.0, this.major * 0.35));
-            return Math.hypot(u, v) / (this.lobes(Math.atan2(v, u)) + detail);
+            double macroBay = 0.16 * edgeWeight * TerrainNoise.simplex(this.grain + 61L, wx, wz, Math.max(28.0, this.major * 0.42));
+            double midCove = 0.095 * edgeWeight * TerrainNoise.simplex(this.grain + 63L, wx, wz, Math.max(16.0, this.major * 0.16));
+            double fineEdge = 0.045 * edgeWeight * TerrainNoise.simplex(this.grain + 65L, wx, wz, 22.0);
+            double denom = Math.max(0.42, this.lobes(Math.atan2(v, u)) + macroBay + midCove + fineEdge);
+            return Math.hypot(u, v) / denom;
         }
     }
 }

@@ -50,6 +50,7 @@ public final class ColumnBlocks {
     static final int DEEP_ORE_ROLL_SHIFT = 24;
     static final long DEEP_ORE_ROLL_MASK = 0xFFFL;
     private static final AtomicReferenceArray<ColumnBlocks.CachedVolcanoAnchor> VOLCANO_CACHE = new AtomicReferenceArray<>(64);
+    private static final ThreadLocal<double[]> PROV_SCRATCH = ThreadLocal.withInitial(() -> new double[2]);
     private static final long NO_LAKE_PROBE = Long.MIN_VALUE;
     private static final int[][] CALDERA_LAKE_RING_1 = new int[][]{{2, 0}, {-2, 0}, {0, 2}, {0, -2}, {2, 2}, {2, -2}, {-2, 2}, {-2, -2}};
     private static final int[][] CALDERA_LAKE_RING_2 = new int[][]{{6, 0}, {-6, 0}, {0, 6}, {0, -6}, {4, 4}, {4, -4}, {-4, 4}, {-4, -4}};
@@ -648,13 +649,27 @@ public final class ColumnBlocks {
             }
 
             if (kind == BiomeKind.YOSEMITE_VALLEY && depth <= 180 && column.slope() > 0.34) {
-                if (contactActive) {
+                boolean v3CleanRock = terrain.settings().isV3OrLater();
+                if (contactActive && !v3CleanRock) {
                     Contact contact = terrain.rockContactAt(x, y, z, column);
                     if (contact.inLens()) {
                         return contact.darkAccent()
                             ? (contact.strength() > 0.52 ? Blocks.TUFF.defaultBlockState() : Blocks.ANDESITE.defaultBlockState())
                             : Blocks.DIORITE.defaultBlockState();
                     }
+                }
+
+                if (v3CleanRock) {
+                    double macro = TerrainNoise.simplex(9301L, x * 0.55 + y * 0.32, z * 0.55 - y * 0.24, 135.0);
+                    double streak = TerrainNoise.simplex(9307L, x * 0.9, z * 0.9 + y * 0.2, 52.0);
+                    double mix = macro * 0.72 + streak * 0.28 - terrain.mountainIncisionAt(x, z) * 0.30;
+                    if (mix < -0.45) {
+                        return Blocks.DEEPSLATE.defaultBlockState();
+                    }
+                    if (mix < -0.12) {
+                        return Blocks.TUFF.defaultBlockState();
+                    }
+                    return mix < 0.26 ? Blocks.ANDESITE.defaultBlockState() : Blocks.STONE.defaultBlockState();
                 }
 
                 double macro = TerrainNoise.simplex(9301L, x * 0.65 + y * 0.35, z * 0.65 - y * 0.25, 58.0);
@@ -796,6 +811,56 @@ public final class ColumnBlocks {
                 && kind != BiomeKind.TSINGY_SPIRES
                 && kind != BiomeKind.YOSEMITE_VALLEY
                 && kind != BiomeKind.SEA_CLIFFS) {
+                if (terrain.settings().isV3OrLater()) {
+                    // v3 Mountain Lithology & 3D Relief Contouring:
+                    // 1) Zero orange/terracotta/granite, zero calcite, zero diorite ("no dalmatian").
+                    // 2) Large coherent 3D batholith + flow strata (~140-200 blk) with subtle edge breakup.
+                    // 3) Smooth continuous blending across geological provinces (no sharp province borders).
+                    // 4) Geomorphological 3D contouring: dark ambient occlusion in eroded couloirs & sheer walls,
+                    //    brighter weathered andesite/stone along exposed pyramidal arêtes and sunlit shoulders.
+                    double[] provBlend = PROV_SCRATCH.get();
+                    terrain.geologicalBlendAt(x, z, provBlend);
+                    double provTone = provBlend[0];
+                    double basaltWeight = provBlend[1];
+
+                    double tiltY = y * 0.44 + x * 0.22 - z * 0.18 + column.strataOffset() * 0.36;
+                    double batholith = TerrainNoise.simplex(9201L, x * 0.52 + tiltY * 0.42, z * 0.52 - tiltY * 0.34, 175.0);
+                    double flow = TerrainNoise.simplex(9207L, x * 0.92, z * 0.92 + y * 0.22, 68.0);
+                    double edgeBreak = TerrainNoise.simplex(9211L, x + y * 0.6, z - y * 0.5, 24.0);
+                    double bedWave = Math.sin(tiltY * 0.085 + batholith * 2.2) * 0.12;
+
+                    double incision = y > 96 ? terrain.mountainIncisionAt(x, z) : 0.0;
+                    double sediment = y > 96 ? terrain.mountainSedimentAt(x, z) : 0.0;
+                    double slope = column.slope();
+                    // Contouring terms: darken deep incised gullies & sheer cliff walls; lighten exposed ridges & high shoulders
+                    double couloirAO = -incision * 0.36;
+                    double ridgeHighlight = (1.0 - incision) * Math.clamp((y - 150.0) / 360.0, 0.0, 0.26);
+                    double wallShade = -Math.clamp((slope - 0.58) * 0.32, 0.0, 0.20);
+                    double talusTone = -sediment * 0.08;
+
+                    double m = batholith * 0.64 + flow * 0.22 + bedWave + edgeBreak * 0.05
+                        + provTone + couloirAO + ridgeHighlight + wallShade + talusTone;
+
+                    if (m < -0.46) {
+                        return Blocks.DEEPSLATE.defaultBlockState();
+                    }
+                    if (m < -0.22) {
+                        if (basaltWeight > 0.35 && batholith < -0.05) {
+                            return Blocks.SMOOTH_BASALT.defaultBlockState();
+                        }
+                        return m < -0.34 && basaltWeight > 0.18
+                            ? Blocks.DEEPSLATE.defaultBlockState()
+                            : Blocks.TUFF.defaultBlockState();
+                    }
+                    if (m < 0.04) {
+                        return Blocks.TUFF.defaultBlockState();
+                    }
+                    if (m < 0.36) {
+                        return Blocks.ANDESITE.defaultBlockState();
+                    }
+                    return Blocks.STONE.defaultBlockState();
+                }
+
                 TerrainEngine.GeologicalProvince prov = terrain.geologicalProvinceAt(x, z);
                 if (contactActive && kind != BiomeKind.VOLCANIC_CALDERA) {
                     Contact contact = terrain.rockContactAt(x, y, z, column);
@@ -829,7 +894,7 @@ public final class ColumnBlocks {
                     case ALPINE_GRANITE -> m < -0.44
                         ? Blocks.TUFF.defaultBlockState()
                         : (
-                            m < -0.1
+                            m < -0.06
                                 ? Blocks.ANDESITE.defaultBlockState()
                                 : (
                                     m > 0.5 && vein > 0.28
@@ -1204,25 +1269,45 @@ public final class ColumnBlocks {
                         ColumnBlocks.SurfaceLayer slopeLayer = computeSlopeBlendedLayer(
                             terrain, column, x, z, height, biome, patches, grains, blendPatch, dither, pick, transition, outcrop, cliff, dryness
                         );
+                        boolean v3Snow = terrain.settings().isV3OrLater();
                         double snowLine = terrain.settings().option(WorldOption.SNOW_LINE_Y)
                             + column.temperature() * 470.0
                             + patches * 87.0
-                            + (kind == BiomeKind.CHERRY_GROVE ? 55.0 : 0.0);
+                            + (kind == BiomeKind.CHERRY_GROVE ? 55.0 : 0.0)
+                            + (v3Snow && kind == BiomeKind.ALPINE_VALLEY ? 105.0 : 0.0)
+                            - (kind == BiomeKind.ALPINE_CRAGS ? (v3Snow ? 55.0 : 95.0) : 0.0);
                         double incision = height > 153 ? terrain.mountainIncisionAt(x, z) : 0.0;
-                        double couloirBonus = incision * 88.0 * (1.0 - Math.clamp((column.slope() - 0.65) / 0.5, 0.0, 1.0));
+                        double couloirScale = v3Snow
+                            ? (kind == BiomeKind.ALPINE_CRAGS ? 74.0 : 48.0)
+                            : (kind == BiomeKind.ALPINE_CRAGS ? 156.0 : 104.0);
+                        // Keep snow couloir tongues strictly in the high alpine belt near snowLine — never
+                        // bleeding down into warm green mountain valleys or subalpine forests.
+                        double alpineZoneMask = v3Snow
+                            ? Math.clamp((height - (snowLine - 90.0)) / 100.0, 0.0, 1.0)
+                            : 1.0;
+                        double couloirBonus = incision * couloirScale * alpineZoneMask * (1.0 - Math.clamp((column.slope() - 0.65) / 0.5, 0.0, 1.0));
                         double volcanoHeat = height > 123 && terrain.isVolcanoActiveAt(x, z) ? terrain.volcanoInfluenceAt(x, z) * 180.0 : 0.0;
                         double snowOver = height + couloirBonus - volcanoHeat - snowLine;
                         if (snowOver > -12.0) {
                             double snowAlt = Math.clamp((snowOver + 12.0) / 30.0, 0.0, 1.0);
-                            double windScour = (1.0 - incision) * Math.clamp((outcrop - 0.56) * 1.35, 0.0, 0.5);
-                            double snowSlope = Math.clamp((0.8 + 0.16 * incision - outcrop) / 0.28, 0.0, 1.0);
-                            double snowChance = snowAlt * snowSlope - windScour + 0.14 * blendPatch + 0.1 * dither;
+                            double windScour = (1.0 - incision) * Math.clamp((outcrop - (kind == BiomeKind.ALPINE_CRAGS ? 0.46 : 0.56)) * 1.55, 0.0, 0.64);
+                            double slopeCap = kind == BiomeKind.ALPINE_CRAGS ? 0.74 + 0.18 * incision : 0.82 + 0.14 * incision;
+                            double snowSlope = Math.clamp((slopeCap - outcrop) / 0.28, 0.0, 1.0);
+                            double snowChance = snowAlt * snowSlope - windScour + 0.16 * blendPatch + (v3Snow ? 0.0 : 0.1 * dither);
                             if (terrain.settings().waterWindTracesEnabled()) {
                                 double ribSignal = splitSnowRibSignal(terrain, seed, column, x, z);
-                                snowChance -= ribSignal * 0.42;
+                                snowChance -= ribSignal * (v3Snow ? 0.28 : 0.42);
                             }
 
                             if (snowChance > 0.5) {
+                                if (v3Snow) {
+                                    // 2-3 blocks of snow depth prevent grey rock side-faces from poking through every
+                                    // 1-block stair step (which otherwise causes severe striped barcode moire on slopes).
+                                    int snowDepth = snowChance > 0.68 ? 3 : 2;
+                                    return new ColumnBlocks.SurfaceLayer(
+                                        Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.SNOW_BLOCK.defaultBlockState(), snowDepth
+                                    );
+                                }
                                 return new ColumnBlocks.SurfaceLayer(
                                     Blocks.SNOW_BLOCK.defaultBlockState(), bedrockMaterial(terrain, x, height - 1, z, column), 0
                                 );
@@ -1308,23 +1393,45 @@ public final class ColumnBlocks {
                         )
                 ))
             .defaultBlockState();
+        boolean v3Smooth = terrain.settings().isV3OrLater();
         double rawSlope = column.weatheredSlope();
-        double alpine = Math.clamp((height - 188) / 150.0, 0.0, 0.45);
+        double alpine;
+        double sediment = 0.0;
+        double erosion = 0.0;
+        if (v3Smooth) {
+            // Respect real climatic treeline: gentle montane/subalpine slopes keep soil & forest up to ~Y=335+
+            // while steep rock faces and true high-alpine elevations expose bare stratified stone.
+            double treelineY = 335.0 + column.temperature() * 140.0 + patches * 35.0;
+            alpine = Math.clamp((height - treelineY) / 145.0, 0.0, 0.46);
+            if (height > 74) {
+                sediment = terrain.mountainSedimentAt(x, z);
+                erosion = terrain.mountainIncisionAt(x, z);
+            }
+        } else {
+            alpine = Math.clamp((height - 188) / 150.0, 0.0, 0.45);
+        }
         if (column.biome() == BiomeKind.CHERRY_GROVE) {
             double gentleValley = 1.0 - Math.clamp((column.slope() - 0.24) / 0.22, 0.0, 1.0);
             alpine *= 1.0 - 0.96 * gentleValley;
             rawSlope *= Math.clamp((column.slope() - 0.24) / 0.2, 0.0, 1.0);
+        } else if (column.biome() == BiomeKind.ALPINE_VALLEY) {
+            // Keep carved alpine river valleys lush green & walkable even at higher elevations.
+            double gentleValley = 1.0 - Math.clamp((column.slope() - 0.26) / 0.22, 0.0, 1.0);
+            alpine *= 1.0 - 0.88 * gentleValley;
+            rawSlope *= Math.clamp((column.slope() - 0.28) / 0.22, 0.0, 1.0);
         }
 
-        double slopeDrive = rawSlope + alpine;
+        double slopeDrive = v3Smooth
+            ? Math.max(0.0, rawSlope + alpine + erosion * 0.14 * rawSlope - sediment * 0.22)
+            : (rawSlope + alpine);
         if (slopeDrive <= 0.025) {
             return new ColumnBlocks.SurfaceLayer(biomeSoil, Blocks.DIRT.defaultBlockState(), 3 + (int)(patches * 2.0));
         }
 
         double slopeMask = Math.clamp(slopeDrive * 3.0, 0.0, 1.0);
-        double rockProgress = slopeDrive + (0.1 * patches + 0.06 * grains) * slopeMask;
-        double baseBlend = Math.clamp((rockProgress - 0.14) / 0.54, 0.0, 1.0);
-        double blended = baseBlend + (0.09 * blendPatch + 0.05 * dither) * slopeMask;
+        double rockProgress = slopeDrive + (v3Smooth ? (0.11 * patches + 0.025 * grains) : (0.1 * patches + 0.06 * grains)) * slopeMask;
+        double baseBlend = Math.clamp((rockProgress - (v3Smooth ? 0.16 : 0.14)) / (v3Smooth ? 0.66 : 0.54), 0.0, 1.0);
+        double blended = baseBlend + (v3Smooth ? (0.10 * blendPatch + 0.025 * dither) : (0.09 * blendPatch + 0.05 * dither)) * slopeMask;
         if (blended < 0.14) {
             return new ColumnBlocks.SurfaceLayer(biomeSoil, Blocks.DIRT.defaultBlockState(), 3 + (int)(patches * 2.0));
         }
@@ -1332,7 +1439,16 @@ public final class ColumnBlocks {
         if (blended < 0.28) {
             double t = (blended - 0.14) / 0.14;
             BlockState surf;
-            if (pick < 0.62 * (1.0 - t)) {
+            if (v3Smooth) {
+                double patchRoll = 0.5 + 0.38 * patches + 0.12 * blendPatch;
+                if (patchRoll < 0.78 * (1.0 - t) + 0.16) {
+                    surf = biomeSoil;
+                } else {
+                    surf = (biome.contains("taiga") || biome.contains("grove") || height > 175
+                        ? Blocks.PODZOL
+                        : Blocks.MOSS_BLOCK).defaultBlockState();
+                }
+            } else if (pick < 0.62 * (1.0 - t)) {
                 surf = biomeSoil;
             } else if (pick > 0.72 + 0.18 * (1.0 - t)) {
                 surf = Blocks.GRAVEL.defaultBlockState();
@@ -1349,7 +1465,17 @@ public final class ColumnBlocks {
             if (blended < 0.52) {
                 double t = (blended - 0.28) / 0.24;
                 BlockState surf;
-                if (t < 0.22 && pick < 0.2 * (1.0 - t / 0.22)) {
+                if (v3Smooth) {
+                    double screeRoll = 0.5 + 0.38 * patches + 0.12 * blendPatch;
+                    double talusBoost = sediment * 0.42;
+                    if (screeRoll < (0.18 + talusBoost) * (1.0 - 0.65 * t)) {
+                        surf = Blocks.GRAVEL.defaultBlockState();
+                    } else if (screeRoll < (0.34 + talusBoost * 0.5) * (1.0 - 0.55 * t)) {
+                        surf = Blocks.ANDESITE.defaultBlockState();
+                    } else {
+                        surf = rock;
+                    }
+                } else if (t < 0.22 && pick < 0.2 * (1.0 - t / 0.22)) {
                     surf = (grains > 0.0 ? Blocks.ROOTED_DIRT : Blocks.COARSE_DIRT).defaultBlockState();
                 } else if (pick < 0.44 * (1.0 - 0.5 * t)) {
                     surf = Blocks.GRAVEL.defaultBlockState();
@@ -1365,7 +1491,9 @@ public final class ColumnBlocks {
             } else if (blended < 0.72 && (!cliff || !(baseBlend > 0.68))) {
                 double t = (blended - 0.52) / 0.2;
                 BlockState surf;
-                if (pick < 0.18 * (1.0 - t)) {
+                if (v3Smooth) {
+                    surf = rock;
+                } else if (pick < 0.18 * (1.0 - t)) {
                     surf = Blocks.GRAVEL.defaultBlockState();
                 } else if (pick < 0.36 * (1.0 - t)) {
                     surf = (grains > 0.05 ? Blocks.ANDESITE : Blocks.TUFF).defaultBlockState();

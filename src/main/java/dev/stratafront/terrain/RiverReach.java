@@ -254,6 +254,10 @@ final class RiverReach {
     }
 
     void setSurface(double[] levels, byte[] anchored, double[] cover) {
+        this.setSurface(levels, anchored, cover, null);
+    }
+
+    void setSurface(double[] levels, byte[] anchored, double[] cover, Island island) {
         this.surface = levels;
         if (this.waterfall) {
             double lip = this.profile.lip();
@@ -270,12 +274,22 @@ final class RiverReach {
             }
         }
 
+        double[] valley = null;
+        if (this.v3Hydrology && island != null) {
+            valley = new double[levels.length];
+            for (int i = 0; i < levels.length; i++) {
+                double t = TerrainNoise.lerp(this.start, 1.0, (double)i / (levels.length - 1));
+                valley[i] = island.mountainValley(island.originX + this.x(t), island.originZ + this.z(t));
+            }
+        }
+
         if (!this.profile.caves) {
             boolean anyMountain = false;
 
             for (int i = 0; i < levels.length; i++) {
                 double t = TerrainNoise.lerp(this.start, 1.0, (double)i / (levels.length - 1));
-                double minForced = this.v3Hydrology ? Drainage.forcedTunnelStart(this.width(t) * this.scale) : 36.0;
+                double mv = valley != null ? valley[i] : 0.0;
+                double minForced = this.v3Hydrology ? Drainage.forcedTunnelStart(this.width(t) * this.scale, mv) : 36.0;
                 if (cover[i] - levels[i] > minForced) {
                     anyMountain = true;
                     break;
@@ -294,10 +308,11 @@ final class RiverReach {
             double overburden = cover[i] - levels[i];
             double t = TerrainNoise.lerp(this.start, 1.0, (double)i / (this.bore.length - 1));
             double widthBlocks = this.width(t) * this.scale;
-            double minForced = this.v3Hydrology ? Drainage.forcedTunnelStart(widthBlocks) : 36.0;
+            double mv = valley != null ? valley[i] : 0.0;
+            double minForced = this.v3Hydrology ? Drainage.forcedTunnelStart(widthBlocks, mv) : 36.0;
             if (anchored[i] == 0 || (this.v3Hydrology ? overburden > minForced : !(overburden <= 48.0))) {
                 double forced = this.v3Hydrology
-                    ? Drainage.forcedTunnel(true, widthBlocks, overburden)
+                    ? Drainage.forcedTunnel(true, widthBlocks, overburden, mv)
                     : TerrainNoise.smoother(36.0, 48.0, overburden);
                 double clearance = overburden - this.vaultHeight;
                 double resurveyed = (1.0 - TerrainNoise.smooth(corridor, corridor + 24.0, this.width(t) * this.scale))

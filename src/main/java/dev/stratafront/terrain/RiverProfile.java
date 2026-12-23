@@ -19,8 +19,10 @@ final class RiverProfile {
         int count = (int) clamp(settings.option(HYDRO_SURVEY_STEPS), 6, 48);
         double[] support = new double[count + 1];
         double[] cover = new double[count + 1];
+        double[] valley = new double[count + 1];
         double[] lengths = new double[count + 1];
         double[] widths = new double[count + 1];
+        boolean v3 = settings.isV3OrLater();
         for (int i = 0; i <= count; i++) {
             double t = (double) i / count;
             double x = island.originX + reach.x(t);
@@ -30,6 +32,7 @@ final class RiverProfile {
             widths[i] = reach.width(t) * scale;
             double radius = Math.max(2.5 / scale, reach.width(t) * 1.10) / Math.max(1e-6, Math.hypot(dx, dz));
             cover[i] = island.height(x, z);
+            valley[i] = v3 ? island.mountainValley(x, z) : 0.0;
             double left = island.height(x - dz * radius, z + dx * radius);
             double right = island.height(x + dz * radius, z - dx * radius);
             double banks = Math.min(cover[i], Math.min(left, right));
@@ -68,9 +71,11 @@ final class RiverProfile {
             double grade = Math.min(maximumGrade, lerp(0.50, 0.10, smoother(20, 115, widths[i])))
                 * lerp(0.11, 1, smooth(80, 305, support[i]));
             // Inside mountains / deep overburden, keep underground rivers flat and navigable
-            // instead of climbing steeply like short underground waterfalls.
-            double mountainCover = smoother(28, 48, cover[i] - head[i + 1]);
-            grade = lerp(grade, Math.min(grade, 0.045), mountainCover);
+            // instead of climbing steeply like short underground waterfalls — except along genuine
+            // carved alpine valleys where open mountain streams descend cleanly with the valley floor.
+            double valleyOpen = v3 ? smoother(0.08, 0.42, valley[i]) : 0.0;
+            double mountainCover = smoother(lerp(28, 72, valleyOpen), lerp(48, 96, valleyOpen), cover[i] - head[i + 1]);
+            grade = lerp(grade, Math.min(grade, lerp(0.045, 0.24, valleyOpen)), mountainCover);
             double localCeiling = corridorCeiling == null ? support[i] : corridorCeiling[i];
             double cut = Math.min(localCeiling - 0.05, wanted);
             head[i] = Math.max(head[i + 1], Math.min(cut, head[i + 1] + lengths[i + 1] * grade));
@@ -80,7 +85,6 @@ final class RiverProfile {
         double drop = 0;
         WaterfallSettings falls = settings.waterfallSettings();
         boolean explicitFalls = settings.waterfalls().isPresent();
-        boolean v3 = settings.isV3OrLater();
         double effectiveFallChance = v3 && !explicitFalls && !settings.options().containsKey(FALL_CHANCE.key())
             ? Math.min(falls.chance(), 0.38)
             : falls.chance();
@@ -132,7 +136,7 @@ final class RiverProfile {
             && unit(mix(seed + 349)) < effectiveCaveChance;
         boolean hasDeepMountain = false;
         for (int i = 0; i <= count; i++) {
-            double minForced = v3 ? Drainage.forcedTunnelStart(widths[i]) : 36.0;
+            double minForced = v3 ? Drainage.forcedTunnelStart(widths[i], valley[i]) : 36.0;
             if (cover[i] - head[i] > minForced) {
                 hasDeepMountain = true;
                 break;
@@ -144,7 +148,7 @@ final class RiverProfile {
             for (int i = 0; i <= count; i++) {
                 double overburden = cover[i] - head[i];
                 double forced = v3
-                    ? Drainage.forcedTunnel(true, widths[i], overburden)
+                    ? Drainage.forcedTunnel(true, widths[i], overburden, valley[i])
                     : smoother(36, forceOverburden, overburden);
                 double thickness = overburden - vault;
                 int prev = Math.max(0, i - 1);

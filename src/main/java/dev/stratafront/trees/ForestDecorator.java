@@ -96,7 +96,8 @@ public final class ForestDecorator {
         "grove",
         "shield",
         "yosemite_valley",
-        "desert_oasis"
+        "desert_oasis",
+        "alpine_valley"
     );
     private static final Map<String, ForestDecorator.Profile> FORESTS = Map.ofEntries(
         Map.entry("plains", new ForestDecorator.Profile(Site.OPEN, 0.045, Wood.OAK, Wood.OAK, Wood.BIRCH)),
@@ -135,7 +136,8 @@ public final class ForestDecorator {
         Map.entry("bryce_hoodoos", new ForestDecorator.Profile(Site.ALPINE, 0.09, Wood.SPRUCE, Wood.OAK)),
         Map.entry("yosemite_valley", new ForestDecorator.Profile(Site.ANCIENT, 0.46, Wood.SPRUCE, Wood.OAK, Wood.BIRCH)),
         Map.entry("tsingy_spires", new ForestDecorator.Profile(Site.TROPICAL, 0.3, Wood.JUNGLE, Wood.JUNGLE, Wood.OAK)),
-        Map.entry("volcanic_caldera", new ForestDecorator.Profile(Site.ALPINE, 0.04, Wood.SPRUCE, Wood.OAK))
+        Map.entry("volcanic_caldera", new ForestDecorator.Profile(Site.ALPINE, 0.04, Wood.SPRUCE, Wood.OAK)),
+        Map.entry("alpine_valley", new ForestDecorator.Profile(Site.ALPINE, 0.22, Wood.SPRUCE, Wood.SPRUCE, Wood.BIRCH))
     );
     private static final int[][] WILLOW_BANK_DIRS = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
 

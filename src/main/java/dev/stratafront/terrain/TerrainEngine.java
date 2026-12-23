@@ -118,6 +118,8 @@ public final class TerrainEngine {
     private final double boundaryWarp;
     private final double temperatureScale;
     private final double humidityScale;
+    private final int temperatureMode;
+    private final double temperatureBandLength;
     private final double cooling;
     private final double altitudeRain;
     private final double continentality;
@@ -210,6 +212,8 @@ public final class TerrainEngine {
         this.boundaryWarp = Math.min(4.0, settings.natural().boundaryWarp());
         this.temperatureScale = TerrainNoise.clamp(settings.option(WorldOption.TEMPERATURE_NOISE_SCALE), 0.02, 100.0);
         this.humidityScale = TerrainNoise.clamp(settings.option(WorldOption.HUMIDITY_NOISE_SCALE), 0.02, 100.0);
+        this.temperatureMode = settings.temperatureMode();
+        this.temperatureBandLength = TerrainNoise.clamp(settings.option(WorldOption.TEMPERATURE_BAND_LENGTH), 2000.0, 120000.0);
         this.cooling = TerrainNoise.clamp(settings.option(WorldOption.ALTITUDE_COOLING), 0.0, 6.0);
         this.altitudeRain = TerrainNoise.clamp(settings.option(WorldOption.ALTITUDE_RAIN), 0.0, 6.0);
         this.continentality = TerrainNoise.clamp(settings.option(WorldOption.CONTINENTALITY), 0.0, 6.0);
@@ -434,6 +438,16 @@ public final class TerrainEngine {
         return this.cell(sx, sz).island.mountainIncision(sx, sz);
     }
 
+    public static void setCoarsePreview(boolean coarse) {
+        Island.setCoarsePreview(coarse);
+    }
+
+    public double mountainSedimentAt(int x, int z) {
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        return this.cell(sx, sz).island.mountainSediment(sx, sz);
+    }
+
     public double volcanoInfluenceAt(int x, int z) {
         double sx = x / this.scale + 6500.0;
         double sz = z / this.scale + 10400.0;
@@ -476,6 +490,27 @@ public final class TerrainEngine {
         } else {
             return b > 0.34 ? TerrainEngine.GeologicalProvince.SLATE_HIGHLANDS : TerrainEngine.GeologicalProvince.ALPINE_GRANITE;
         }
+    }
+
+    /**
+     * Smooth, continuous geological province tone & basaltic character in v3+ mountains so neighboring
+     * rock provinces interleave and fade seamlessly over hundreds of blocks with zero hard cutoff seams.
+     * Writes {@code out[0] = toneBias (-0.34 dark basalt/slate .. +0.26 pale limestone/granite)},
+     * {@code out[1] = basaltWeight (0..1 smooth basalt presence)}.
+     */
+    public void geologicalBlendAt(int x, int z, double[] out) {
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        double wx = sx + 520.0 * TerrainNoise.simplex(this.seed + 1511L, sx, sz, 4200.0);
+        double wz = sz + 520.0 * TerrainNoise.simplex(this.seed + 1513L, sx + 731.0, sz - 419.0, 4200.0);
+        double a = TerrainNoise.simplex(this.seed + 1517L, wx, wz, 5400.0);
+        double b = TerrainNoise.simplex(this.seed + 1519L, wx + 1300.0, wz - 900.0, 4900.0);
+        double wPale = TerrainNoise.smoother(0.10, 0.56, a);
+        double wDarkOrogen = TerrainNoise.smoother(-0.12, -0.56, a) * TerrainNoise.smoother(-0.30, 0.14, b);
+        double wBasalt = TerrainNoise.smoother(-0.10, -0.56, b) * (1.0 - wPale);
+        double wSlate = TerrainNoise.smoother(0.10, 0.56, b) * (1.0 - wPale);
+        out[0] = wPale * 0.24 - wBasalt * 0.30 - wSlate * 0.18 - wDarkOrogen * 0.16;
+        out[1] = TerrainNoise.clamp(wBasalt + 0.35 * wSlate, 0.0, 1.0);
     }
 
     public int[] nearestVolcano(int originBlockX, int originBlockZ, int maxCellRadius) {
@@ -805,6 +840,25 @@ public final class TerrainEngine {
             hNoise = expandClimate(hNoise);
         }
 
+        if (this.temperatureMode != 0) {
+            double latWarp = 1800.0 * TerrainNoise.simplex(this.seed + 521L, x, z, 6400.0)
+                + 520.0 * TerrainNoise.simplex(this.seed + 522L, x, z, 2100.0);
+            double latTemp = switch (this.temperatureMode) {
+                case 1 -> Math.sin(Math.PI * (z + latWarp) / this.temperatureBandLength);
+                case 2 -> Math.tanh((z + latWarp) / (this.temperatureBandLength * 0.55));
+                case 3 -> {
+                    double radial = Math.hypot(x, z) + 1200.0 * TerrainNoise.simplex(this.seed + 521L, x, z, 5200.0);
+                    yield TerrainNoise.lerp(
+                        0.62,
+                        -1.08,
+                        TerrainNoise.smoother(this.temperatureBandLength * 0.18, this.temperatureBandLength * 1.40, radial)
+                    );
+                }
+                default -> 0.0;
+            };
+            tNoise = latTemp * 0.88 + tNoise * 0.24;
+        }
+
         double temperature = TerrainNoise.clamp(
             this.settings.temperature()
                 + tNoise
@@ -985,7 +1039,12 @@ public final class TerrainEngine {
 
                 waterfallX = channel.waterfallX();
                 waterfallZ = channel.waterfallZ();
-                biome = waterfallDrop > 0 ? BiomeKind.RIVER : this.choose(this.stream, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
+                if (this.settings.isV3OrLater() && mountainUplift > 14.0 && head > 70 && waterfallDrop <= 0
+                    && this.settings.rule(BiomeKind.ALPINE_VALLEY).weight() > 0.0) {
+                    biome = BiomeKind.ALPINE_VALLEY;
+                } else {
+                    biome = waterfallDrop > 0 ? BiomeKind.RIVER : this.choose(this.stream, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
+                }
             }
 
             RiverOxbow oxbow = drainage.oxbowAt(sampleX, sampleZ);
@@ -1069,7 +1128,77 @@ public final class TerrainEngine {
                 } else if (surface < shoreLimit && inland <= shoreInlandMax && this.nearOpenSea(x, z, 24, 17)) {
                     biome = this.choose(this.coast, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
                 } else if (surface > summitLimit - 160.0 * TerrainNoise.smoother(0.51, 1.12, slope)) {
-                    biome = this.choose(this.peaks, biome, climateX, climateZ, temperature, humidity, surface, slope).biome();
+                    if (this.settings.isV3OrLater()
+                        && mountainUplift > 85.0
+                        && temperature > -0.45
+                        && this.settings.rule(BiomeKind.ALPINE_CRAGS).weight() > 0.0) {
+                        biome = BiomeKind.ALPINE_CRAGS;
+                    } else {
+                        biome = this.choose(this.peaks, biome, climateX, climateZ, temperature, humidity, surface, slope).biome();
+                    }
+                } else if (this.settings.isV3OrLater() && mountainUplift > 10.0) {
+                    boolean alpineEligible = !(biome == BiomeKind.YOSEMITE_VALLEY && surface < 265.0)
+                        && !(biome == BiomeKind.CHERRY_GROVE && surface < 235.0)
+                        && biome != BiomeKind.DESERT
+                        && biome != BiomeKind.DESERT_OASIS
+                        && biome != BiomeKind.BADLANDS
+                        && biome != BiomeKind.WOODED_BADLANDS
+                        && biome != BiomeKind.BRYCE_HOODOOS
+                        && biome != BiomeKind.TSINGY_SPIRES
+                        && biome != BiomeKind.JUNGLE
+                        && biome != BiomeKind.BAMBOO_JUNGLE
+                        && biome != BiomeKind.SWAMP
+                        && biome != BiomeKind.MANGROVE_SWAMP;
+                    if (alpineEligible) {
+                        double mountainValley = island.mountainValley(sampleX, sampleZ);
+                        double zoneWarp = 58.0 * boundary + 26.0 * cliffWarp;
+                        double effY = surface + zoneWarp;
+                        if (mountainUplift > 110.0 && slope > 0.56 && effY > 235.0
+                            && this.settings.rule(BiomeKind.ALPINE_CRAGS).weight() > 0.0) {
+                            biome = BiomeKind.ALPINE_CRAGS;
+                        } else if ((mountainValley > 0.16 || (channelInfluence > 0.16 && mountainUplift > 24.0))
+                            && slope < 0.46
+                            && surface < summitLimit - 55.0
+                            && this.settings.rule(BiomeKind.ALPINE_VALLEY).weight() > 0.0) {
+                            biome = BiomeKind.ALPINE_VALLEY;
+                        } else if (mountainUplift > 82.0 && effY >= 315.0 && surface < summitLimit - 30.0) {
+                            // Subalpine & alpine-tundra belt: spruce grove / snowy taiga below treeline,
+                            // transitioning to treeless alpine tundra right before bare crags & snow peaks
+                            if (effY >= 380.0 && this.regionalBiomes && this.settings.rule(BiomeKind.TUNDRA).weight() > 0.0) {
+                                biome = BiomeKind.TUNDRA;
+                            } else if (temperature < -0.18 && this.settings.rule(BiomeKind.SNOWY_TAIGA).weight() > 0.0) {
+                                biome = BiomeKind.SNOWY_TAIGA;
+                            } else if (this.settings.rule(BiomeKind.GROVE).weight() > 0.0) {
+                                biome = BiomeKind.GROVE;
+                            } else if (this.settings.rule(BiomeKind.TAIGA).weight() > 0.0) {
+                                biome = BiomeKind.TAIGA;
+                            }
+                        } else if (mountainUplift > 68.0 && effY >= 215.0 && effY < 325.0) {
+                            // Montane conifer belt: dense pine/spruce woodland wrapping mid-mountain flanks
+                            if (humidity > 0.10 && this.settings.rule(BiomeKind.OLD_GROWTH_PINE_TAIGA).weight() > 0.0) {
+                                biome = BiomeKind.OLD_GROWTH_PINE_TAIGA;
+                            } else if (temperature < -0.05 && humidity < 0.05 && this.larchWoodland) {
+                                biome = BiomeKind.LARCH_WOODLAND;
+                            } else if (this.settings.rule(BiomeKind.TAIGA).weight() > 0.0) {
+                                biome = BiomeKind.TAIGA;
+                            }
+                        } else if (mountainUplift > 58.0 && effY >= 162.0 && effY < 224.0 && slope < 0.56) {
+                            // Upper foothill transition: keeps surrounding steppes/plains naturally climbing
+                            // the lower foothills before gradually shifting into montane meadow/woodland.
+                            boolean openLowland = biome == BiomeKind.PLAINS
+                                || biome == BiomeKind.SAVANNA
+                                || biome == BiomeKind.STEPPE
+                                || biome == BiomeKind.PRAIRIE
+                                || biome == BiomeKind.TALLGRASS_SAVANNA;
+                            if (openLowland) {
+                                if (humidity > 0.18 && this.settings.rule(BiomeKind.TAIGA).weight() > 0.0) {
+                                    biome = BiomeKind.TAIGA;
+                                } else if (this.settings.rule(BiomeKind.MEADOW).weight() > 0.0) {
+                                    biome = BiomeKind.MEADOW;
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1774,6 +1903,9 @@ public final class TerrainEngine {
         if (clearColumns) {
             for (int i = 0; i < this.columnCache.length(); i++) {
                 this.columnCache.set(i, null);
+            }
+            for (TerrainEngine.Cell c : this.cells.values()) {
+                c.island.clearErosionTiles();
             }
         }
         for (int i = 0; i < this.habitatCache.length(); i++) {

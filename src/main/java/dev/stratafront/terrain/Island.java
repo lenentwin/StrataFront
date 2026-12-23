@@ -62,6 +62,8 @@ final class Island {
     private final Island.RidgeSpec[] ridges;
     private final Island.MountainRift[] rifts;
     private final MountainErosionField mountainField;
+    private final AlpineErosionTiles erosionTiles;
+    private final boolean v3Mountains;
     private final double dipCos;
     private final double dipSin;
     private final double oceanRelief;
@@ -69,6 +71,15 @@ final class Island {
     private final double resistanceThickness;
     private final Island.VolcanoSpec volcano;
     private static final ThreadLocal<double[]> SAMPLE_SCRATCH = ThreadLocal.withInitial(() -> new double[8]);
+    private static final ThreadLocal<Boolean> COARSE_PREVIEW = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    static void setCoarsePreview(boolean coarse) {
+        if (coarse) {
+            COARSE_PREVIEW.set(Boolean.TRUE);
+        } else {
+            COARSE_PREVIEW.remove();
+        }
+    }
     private final DoubleBinaryOperator siblingHeight;
 
     Island(long worldSeed, int cellX, int cellZ, TerrainSettings settings) {
@@ -152,10 +163,12 @@ final class Island {
         this.gorgeWidth = TerrainNoise.clamp(settings.option(WorldOption.GORGE_WIDTH), 0.08, 3.5);
         this.spurStrength = TerrainNoise.clamp(settings.option(WorldOption.SPUR_STRENGTH), 0.0, 3.0);
         this.terrainDetail = TerrainNoise.clamp(settings.option(WorldOption.TERRAIN_DETAIL), 0.0, 4.0);
-        int minRidges = (int)Math.round(TerrainNoise.clamp(settings.option(WorldOption.RIDGE_COUNT_MIN), 1.0, 4.0));
-        int maxRidges = (int)Math.round(TerrainNoise.clamp(settings.option(WorldOption.RIDGE_COUNT_MAX), minRidges, 4.0));
+        boolean v3 = settings.isV3OrLater();
+        double maxRidgeLimit = v3 ? 5.0 : 4.0;
+        int minRidges = (int)Math.round(TerrainNoise.clamp(settings.option(WorldOption.RIDGE_COUNT_MIN), 1.0, maxRidgeLimit));
+        int maxRidges = (int)Math.round(TerrainNoise.clamp(settings.option(WorldOption.RIDGE_COUNT_MAX), minRidges, maxRidgeLimit));
         int count = minRidges + (maxRidges > minRidges ? (int)Long.remainderUnsigned(TerrainNoise.mix(this.seed + 41L), maxRidges - minRidges + 1L) : 0);
-        double widthBudget = count == 1 ? 1.0 : 1.0 / Math.pow(count, 0.48);
+        double widthBudget = count == 1 ? 1.0 : 1.0 / Math.pow(count, v3 ? 0.42 : 0.48);
         this.ridges = new Island.RidgeSpec[count];
 
         for (int i = 0; i < count; i++) {
@@ -169,25 +182,27 @@ final class Island {
             boolean coastal;
             if (i == 0) {
                 ang = TerrainNoise.signed(TerrainNoise.mix(rSalt + 1L)) * 0.48;
-                offX = TerrainNoise.signed(TerrainNoise.mix(rSalt + 2L)) * this.radiusX * (count == 1 ? 0.3 : 0.38);
-                offZ = TerrainNoise.signed(TerrainNoise.mix(rSalt + 3L)) * this.radiusZ * (count == 1 ? 0.36 : 0.46);
+                offX = TerrainNoise.signed(TerrainNoise.mix(rSalt + 2L)) * this.radiusX * (v3 ? (count == 1 ? 0.28 : 0.36) : (count == 1 ? 0.3 : 0.38));
+                offZ = TerrainNoise.signed(TerrainNoise.mix(rSalt + 3L)) * this.radiusZ * (v3 ? (count == 1 ? 0.32 : 0.42) : (count == 1 ? 0.36 : 0.46));
                 str = 1.0;
-                wScale = count == 1 ? 1.0 : widthBudget * 1.02;
-                lScale = count == 1 ? 1.0 : TerrainNoise.lerp(1.0, 0.72, (count - 1) / 3.0);
+                wScale = count == 1 ? 1.0 : widthBudget * (v3 ? 0.96 : 1.02);
+                lScale = count == 1 ? 1.0 : TerrainNoise.lerp(1.0, v3 ? 0.88 : 0.72, (count - 1) / 3.0);
                 coastal = TerrainNoise.unit(TerrainNoise.mix(rSalt + 4L)) < 0.44;
             } else {
                 double sector = (i - 1) * ((Math.PI * 2) / Math.max(1, count - 1)) + TerrainNoise.unit(TerrainNoise.mix(rSalt + 1L)) * 1.15;
-                double distFrac = 0.38 + 0.36 * TerrainNoise.unit(TerrainNoise.mix(rSalt + 2L));
+                double distFrac = (v3 ? 0.50 : 0.38) + (v3 ? 0.34 : 0.36) * TerrainNoise.unit(TerrainNoise.mix(rSalt + 2L));
                 offX = Math.cos(sector) * this.radiusX * distFrac;
                 offZ = Math.sin(sector) * this.radiusZ * distFrac;
                 ang = sector + (Math.PI / 2) + TerrainNoise.signed(TerrainNoise.mix(rSalt + 3L)) * 0.65;
                 str = 0.68 + 0.3 * TerrainNoise.unit(TerrainNoise.mix(rSalt + 5L));
-                wScale = widthBudget * (0.52 + 0.26 * TerrainNoise.unit(TerrainNoise.mix(rSalt + 6L)));
-                lScale = 0.46 + 0.34 * TerrainNoise.unit(TerrainNoise.mix(rSalt + 7L));
+                wScale = widthBudget * ((v3 ? 0.56 : 0.52) + (v3 ? 0.24 : 0.26) * TerrainNoise.unit(TerrainNoise.mix(rSalt + 6L)));
+                lScale = (v3 ? 0.66 : 0.46) + (v3 ? 0.36 : 0.34) * TerrainNoise.unit(TerrainNoise.mix(rSalt + 7L));
                 coastal = distFrac > 0.48 || TerrainNoise.unit(TerrainNoise.mix(rSalt + 8L)) < 0.55;
             }
 
-            double halfSpan = this.radiusX * (i == 0 ? (count == 1 ? 1.15 : TerrainNoise.lerp(1.05, 0.72, (count - 1) / 3.0)) : 0.38 + 0.28 * lScale);
+            double halfSpan = this.radiusX * (i == 0
+                ? (count == 1 ? (v3 ? 1.24 : 1.15) : TerrainNoise.lerp(v3 ? 1.20 : 1.05, v3 ? 0.96 : 0.72, (count - 1) / 3.0))
+                : (v3 ? 0.52 + 0.32 * lScale : 0.38 + 0.28 * lScale));
             this.ridges[i] = new Island.RidgeSpec(offX, offZ, Math.cos(ang), Math.sin(ang), str, wScale, this.ridgeStretch * lScale, halfSpan, coastal, rSalt);
         }
 
@@ -216,12 +231,18 @@ final class Island {
         this.marineRelief = settings.oceanReworkEnabled() ? new MarineRelief.Config(settings) : null;
         double configuredStrata = TerrainNoise.clamp(settings.option(WorldOption.STRATA_THICKNESS), 8.0, 200.0);
         this.resistanceThickness = settings.isV2OrLater() && settings.waterWindTracesEnabled() ? configuredStrata : 38.0;
+        this.v3Mountains = settings.isV3OrLater();
         if (this.mountains > 0.001) {
             this.mountainField = new MountainErosionField(
-                this.seed, this.originX, this.originZ, this.erosion, this.peakShape, this.scale, this::sampleTectonicUplift, settings.isV2OrLater()
+                this.seed, this.originX, this.originZ, this.erosion, this.peakShape, this.scale,
+                this::sampleTectonicUplift, settings.isV2OrLater(), this.v3Mountains
             );
+            this.erosionTiles = this.v3Mountains && !this.mountainField.isEmpty()
+                ? new AlpineErosionTiles(this.seed, this.originX, this.originZ, this.erosion, this.scale, this.mountainField)
+                : null;
         } else {
             this.mountainField = null;
+            this.erosionTiles = null;
         }
 
         double volcanoFreq = TerrainNoise.clamp(settings.option(WorldOption.VOLCANO_FREQUENCY), 0.0, 1.0);
@@ -281,6 +302,10 @@ final class Island {
         return this.glacialValley;
     }
 
+    AlpineErosionTiles erosionTiles() {
+        return this.erosionTiles;
+    }
+
     int ridgeCount() {
         return this.ridges.length;
     }
@@ -321,7 +346,28 @@ final class Island {
     }
 
     double mountainIncision(double x, double z) {
-        return !(this.mountains <= 0.001) && this.mountainField != null && !this.mountainField.isEmpty() ? this.mountainField.sampleIncisionFast(x, z) : 0.0;
+        if (this.mountains <= 0.001 || this.mountainField == null || this.mountainField.isEmpty()) {
+            return 0.0;
+        }
+        double macro = this.mountainField.sampleIncisionFast(x, z);
+        if (this.erosionTiles != null) {
+            return Math.max(macro, this.erosionTiles.sampleErosionFast(x, z));
+        }
+        return macro;
+    }
+
+    double mountainSediment(double x, double z) {
+        return this.erosionTiles != null ? this.erosionTiles.sampleSedimentFast(x, z) : 0.0;
+    }
+
+    void clearErosionTiles() {
+        if (this.erosionTiles != null) {
+            this.erosionTiles.clear();
+        }
+    }
+
+    double mountainValley(double x, double z) {
+        return !(this.mountains <= 0.001) && this.mountainField != null && !this.mountainField.isEmpty() ? this.mountainField.sampleValleyFast(x, z) : 0.0;
     }
 
     Island.VolcanoSpec volcano() {
@@ -728,13 +774,33 @@ final class Island {
             return this.siblingHeight.applyAsDouble(x, z);
         }
 
-        double ground = this.uncutHeight(x, z);
+        double ground = this.uncutHeight(x, z, false);
+        return this.glacialValley == null ? ground : this.glacialValley.shape(x, z, ground);
+    }
+
+    /** Full-detail height including local hydraulic droplet erosion tiles (used by chunk ReliefGrid, never macro Drainage/Climate). */
+    double detailedHeight(double x, double z) {
+        if (this.siblingHeight != null
+            && (x >= this.originX + 15360.0 || z >= this.originZ + 15360.0)
+            && x >= this.originX
+            && z >= this.originZ
+            && x < this.originX + this.catchmentSize()
+            && z < this.originZ + this.catchmentSize()) {
+            return this.siblingHeight.applyAsDouble(x, z);
+        }
+
+        boolean useTiles = this.erosionTiles != null && !COARSE_PREVIEW.get();
+        double ground = this.uncutHeight(x, z, useTiles);
         return this.glacialValley == null ? ground : this.glacialValley.shape(x, z, ground);
     }
 
     double uncutHeight(double x, double z) {
+        return this.uncutHeight(x, z, false);
+    }
+
+    private double uncutHeight(double x, double z, boolean useErosionTiles) {
         if (this.landProfile != null) {
-            return this.profiledHeight(x, z);
+            return this.profiledHeight(x, z, true, useErosionTiles);
         }
 
         double relativeX = x - this.centerX;
@@ -797,12 +863,18 @@ final class Island {
             double range = 0.0;
             if (this.mountains > 0.0 && this.mountainField != null && !this.mountainField.isEmpty()) {
                 double[] scratch = SAMPLE_SCRATCH.get();
-                this.mountainField.sample(x, z, scratch);
+                if (useErosionTiles && this.erosionTiles != null) {
+                    this.erosionTiles.sample(x, z, scratch);
+                } else {
+                    this.mountainField.sample(x, z, scratch);
+                }
                 double eroded = scratch[0];
                 if (eroded > 0.05) {
                     double dhdx = scratch[1];
                     double dhdz = scratch[2];
-                    double incision = scratch[3];
+                    double incision = (useErosionTiles && this.erosionTiles != null)
+                        ? Math.max(scratch[3], this.mountainField.sampleIncisionFast(x, z))
+                        : scratch[3];
                     range = this.shapeErodedMountain(eroded, dhdx, dhdz, incision, localX, localZ, coastX, coastZ, x, z, apron);
                     if (range > 42.0 && this.rifts.length > 0) {
                         range = this.applyMountainRifts(localX, localZ, range, apron);
@@ -847,10 +919,14 @@ final class Island {
     }
 
     private double profiledHeight(double x, double z) {
-        return this.profiledHeight(x, z, true);
+        return this.profiledHeight(x, z, true, false);
     }
 
     private double profiledHeight(double x, double z, boolean includeRifts) {
+        return this.profiledHeight(x, z, includeRifts, false);
+    }
+
+    private double profiledHeight(double x, double z, boolean includeRifts, boolean useErosionTiles) {
         double sea = 63.0;
         double inland = this.landProfile.inland(x, z);
         if (inland <= 0.0) {
@@ -868,13 +944,20 @@ final class Island {
         double range = 0.0;
         if (local > 0.0 && inland > 0.018 && this.mountains > 0.001 && this.mountainField != null && !this.mountainField.isEmpty()) {
             double[] scratch = SAMPLE_SCRATCH.get();
-            this.mountainField.sample(x, z, scratch);
+            if (useErosionTiles && this.erosionTiles != null) {
+                this.erosionTiles.sample(x, z, scratch);
+            } else {
+                this.mountainField.sample(x, z, scratch);
+            }
             if (scratch[0] > 0.05) {
                 double rx = x - this.centerX;
                 double rz = z - this.centerZ;
                 double lx = rx * this.cosRotation + rz * this.sinRotation;
                 double lz = rz * this.cosRotation - rx * this.sinRotation;
-                double shape = this.shapeErodedMountain(scratch[0], scratch[1], scratch[2], scratch[3], lx, lz, lx, lz, x, z, apron);
+                double incision = (useErosionTiles && this.erosionTiles != null)
+                    ? Math.max(scratch[3], this.mountainField.sampleIncisionFast(x, z))
+                    : scratch[3];
+                double shape = this.shapeErodedMountain(scratch[0], scratch[1], scratch[2], incision, lx, lz, lx, lz, x, z, apron);
                 if (includeRifts && shape > 42.0 && this.rifts.length > 0) {
                     shape = this.applyMountainRifts(lx, lz, shape, apron);
                 }
@@ -1023,15 +1106,37 @@ final class Island {
                 out[1] = 0.5;
                 out[2] = 0.5;
             } else {
-                double warpX = coastX
-                    + 420.0 * TerrainNoise.simplex(this.seed + 711L, localX, localZ, 2350.0)
-                    + 165.0 * TerrainNoise.simplex(this.seed + 712L, localX, localZ, 890.0);
-                double warpZ = coastZ
-                    + 420.0 * TerrainNoise.simplex(this.seed + 713L, localX, localZ, 2350.0)
-                    + 165.0 * TerrainNoise.simplex(this.seed + 714L, localX, localZ, 890.0);
-                double macroRidges = TerrainNoise.ridgedMultifractal(this.seed + 721L, warpX, warpZ, 1950.0, 4, 2.15);
-                double clusterMod = 0.42 + 0.58 * TerrainNoise.smoother(-0.35, 0.55, TerrainNoise.simplex(this.seed + 729L, warpX, warpZ, 2650.0));
-                double alpineWeight = TerrainNoise.smoother(-0.38, 0.48, TerrainNoise.simplex(this.seed + 735L, warpX, warpZ, 3100.0));
+                double warpX = this.v3Mountains
+                    ? coastX
+                        + 620.0 * TerrainNoise.simplex(this.seed + 711L, localX, localZ, 3650.0)
+                        + 235.0 * TerrainNoise.simplex(this.seed + 712L, localX, localZ, 1480.0)
+                    : coastX
+                        + 420.0 * TerrainNoise.simplex(this.seed + 711L, localX, localZ, 2350.0)
+                        + 165.0 * TerrainNoise.simplex(this.seed + 712L, localX, localZ, 890.0);
+                double warpZ = this.v3Mountains
+                    ? coastZ
+                        + 620.0 * TerrainNoise.simplex(this.seed + 713L, localX, localZ, 3650.0)
+                        + 235.0 * TerrainNoise.simplex(this.seed + 714L, localX, localZ, 1480.0)
+                    : coastZ
+                        + 420.0 * TerrainNoise.simplex(this.seed + 713L, localX, localZ, 2350.0)
+                        + 165.0 * TerrainNoise.simplex(this.seed + 714L, localX, localZ, 890.0);
+                double macroRidges = this.v3Mountains
+                    ? TerrainNoise.ridgedMultifractal(this.seed + 721L, warpX, warpZ, 2950.0, 4, 1.95)
+                    : TerrainNoise.ridgedMultifractal(this.seed + 721L, warpX, warpZ, 1950.0, 4, 2.15);
+                double spurRidges = this.v3Mountains
+                    ? TerrainNoise.ridgedMultifractal(this.seed + 725L, warpX * 0.85 - warpZ * 0.52, warpZ * 0.85 + warpX * 0.52, 1480.0, 3, 1.92)
+                    : 0.0;
+                double clusterMod = 0.42
+                    + 0.58 * TerrainNoise.smoother(-0.35, 0.55, TerrainNoise.simplex(this.seed + 729L, warpX, warpZ, this.v3Mountains ? 4150.0 : 2650.0));
+                double alpineWeight = TerrainNoise.smoother(-0.38, 0.48, TerrainNoise.simplex(this.seed + 735L, warpX, warpZ, this.v3Mountains ? 4400.0 : 3100.0));
+                double intermontaneKeep = 1.0;
+                if (this.v3Mountains) {
+                    // Wide longitudinal intermontane troughs separate parallel ranges into breathable alpine valleys
+                    double troughSignal = Math.abs(TerrainNoise.simplex(this.seed + 739L, warpX * 0.82 + warpZ * 0.35, warpZ * 0.82 - warpX * 0.35, 3550.0));
+                    double troughMask = 1.0 - TerrainNoise.smoother(0.06, 0.28, troughSignal);
+                    double troughRegion = TerrainNoise.smoother(-0.15, 0.55, TerrainNoise.simplex(this.seed + 740L, warpX, warpZ, 4800.0));
+                    intermontaneKeep = 1.0 - 0.52 * troughMask * troughRegion;
+                }
                 double headroom = Math.max(140.0, (this.maxSolidY - 63.0 - 90.0) / Math.max(0.25, this.verticalScale));
                 double tierScale = headroom <= 1550.0 ? TerrainNoise.clamp(headroom / 1180.0, 0.18, 1.0) : TerrainNoise.clamp(headroom / 1180.0, 1.0, 3.2);
                 double range = 0.0;
@@ -1044,53 +1149,112 @@ final class Island {
                         double dz = localZ - spec.offZ;
                         double rx = dx * spec.cos + dz * spec.sin;
                         double rz = dz * spec.cos - dx * spec.sin;
-                        double endTaper = 1.0 - TerrainNoise.smoother(spec.halfSpan * 0.65, spec.halfSpan * 1.22, Math.abs(rx));
+                        double endTaper = 1.0 - TerrainNoise.smoother(spec.halfSpan * (this.v3Mountains ? 0.72 : 0.65), spec.halfSpan * (this.v3Mountains ? 1.42 : 1.22), Math.abs(rx));
                         if (!(endTaper <= 0.0)) {
                             long rs = spec.salt;
                             double along = rx / Math.max(0.001, spec.stretch);
-                            double crest = 1080.0 * TerrainNoise.simplex(rs + 120L, along, 410.0, 4200.0)
-                                + 420.0 * TerrainNoise.simplex(rs + 121L, along, 1270.0, 1780.0)
-                                + 190.0 * this.heterogeneity * TerrainNoise.simplex(rs + 125L, along, 270.0, 740.0);
+                            double crest = this.v3Mountains
+                                ? 1480.0 * TerrainNoise.simplex(rs + 120L, along, 410.0, 5800.0)
+                                    + 590.0 * TerrainNoise.simplex(rs + 121L, along, 1270.0, 2450.0)
+                                    + 260.0 * this.heterogeneity * TerrainNoise.simplex(rs + 125L, along, 270.0, 1120.0)
+                                : 1080.0 * TerrainNoise.simplex(rs + 120L, along, 410.0, 4200.0)
+                                    + 420.0 * TerrainNoise.simplex(rs + 121L, along, 1270.0, 1780.0)
+                                    + 190.0 * this.heterogeneity * TerrainNoise.simplex(rs + 125L, along, 270.0, 740.0);
                             double crestOffset = rz - crest;
-                            double maxFoot = 4800.0 * spec.widthScale + 2400.0;
+                            double maxFoot = (this.v3Mountains ? 9800.0 : 4800.0) * spec.widthScale + (this.v3Mountains ? 3400.0 : 2400.0);
                             if (!(Math.abs(crestOffset) > maxFoot)) {
                                 double beltWidth = TerrainNoise.clamp(
-                                    TerrainNoise.lerp(1520.0, 2350.0, TerrainNoise.smoother(0.08, 0.65, inland))
+                                    TerrainNoise.lerp(this.v3Mountains ? 2050.0 : 1520.0, this.v3Mountains ? 3150.0 : 2350.0, TerrainNoise.smoother(0.08, 0.65, inland))
                                         * spec.widthScale
-                                        * Math.exp(-0.22 * this.peakShape),
+                                        * Math.exp((this.v3Mountains ? -0.12 : -0.22) * this.peakShape),
                                     240.0,
-                                    8448.0
+                                    this.v3Mountains ? 8800.0 : 8448.0
                                 );
-                                double asym = TerrainNoise.simplex(rs + 132L, along, crest * 0.45, 2600.0);
-                                double cuestaFactor = (1.0 - alpineWeight) * 0.42;
-                                double effWidth = beltWidth * (1.0 + (0.28 * asym + cuestaFactor) * Math.tanh(crestOffset / 520.0));
+                                double asym = TerrainNoise.simplex(rs + 132L, along, crest * 0.45, this.v3Mountains ? 3600.0 : 2600.0);
+                                double cuestaFactor = (1.0 - alpineWeight) * (this.v3Mountains ? 0.56 : 0.42);
+                                double sideSign = Math.tanh(crestOffset / (this.v3Mountains ? 680.0 : 520.0));
+                                double asymMult;
+                                if (this.v3Mountains) {
+                                    // Tectonic scarp-vs-dip asymmetry (0.72x..1.62x): clearly asymmetric ranges
+                                    // without compressing the steeper side into an abrupt vertical wall against plains.
+                                    double ridgePolarity = TerrainNoise.signed(TerrainNoise.mix(rs + 131L)) * 0.36 + 0.30 * asym;
+                                    asymMult = TerrainNoise.clamp(1.0 + (ridgePolarity + cuestaFactor * 0.45) * sideSign, 0.72, 1.62);
+                                } else {
+                                    asymMult = 1.0 + (0.28 * asym + cuestaFactor) * sideSign;
+                                }
+                                double effWidth = beltWidth * asymMult;
                                 double normDist = Math.abs(crestOffset) / Math.max(180.0, effWidth);
-                                if (!(normDist >= 1.35)) {
-                                    double env = 1.0 - TerrainNoise.smoother(0.0, 1.28, normDist);
-                                    double concaveEnv = env * env * (0.45 + 0.55 * env);
-                                    double massifMask = 0.28
-                                        + 0.72
-                                            * TerrainNoise.smoother(
-                                                -0.3,
-                                                0.58,
-                                                TerrainNoise.simplex(rs + 122L, along, 170.0, 2650.0)
-                                                    + 0.35 * TerrainNoise.simplex(rs + 126L, warpX, warpZ, 1180.0)
-                                            );
-                                    double peakCore = concaveEnv * (0.34 + 0.66 * macroRidges) * massifMask * clusterMod;
-                                    double foothillApron = this.foothills * env * (1.0 - concaveEnv) * (0.45 + 0.55 * macroRidges) * 0.22;
-                                    double candidate = (peakCore * 1120.0 + foothillApron * 420.0)
-                                        * tierScale
-                                        * this.mountains
-                                        * this.ridgeStrength
-                                        * spec.strength
-                                        * interior
-                                        * endTaper;
+                                double maxNorm = this.v3Mountains ? 2.85 : 1.35;
+                                if (!(normDist >= maxNorm)) {
+                                    double candidate;
+                                    if (this.v3Mountains) {
+                                        // Smooth concave alpine-to-lowland transition: pyramidal peaks above,
+                                        // followed by a gentle concave power-law pediment (1-t)^2.7 and rolling foothill
+                                        // undulations that dissolve seamlessly into surrounding steppes/plains/forests.
+                                        double t = TerrainNoise.clamp(normDist / 2.82, 0.0, 1.0);
+                                        double oneMinusT = 1.0 - t;
+                                        double softToe = oneMinusT * oneMinusT * Math.pow(oneMinusT, 0.75);
+                                        double tPeak = Math.sqrt(t * t + 0.0018) - 0.04243;
+                                        double flankExp = TerrainNoise.lerp(2.45, 1.75, TerrainNoise.clamp((asymMult - 0.72) / 0.90, 0.0, 1.0));
+                                        double concaveSpine = Math.exp(-flankExp * Math.max(0.0, tPeak)) * (1.0 - TerrainNoise.smoother(0.38, 0.96, t));
+                                        double massifMask = 0.24
+                                            + 0.76
+                                                * TerrainNoise.smoother(
+                                                    -0.26,
+                                                    0.58,
+                                                    TerrainNoise.simplex(rs + 122L, along, 170.0, 3900.0)
+                                                        + 0.35 * TerrainNoise.simplex(rs + 126L, warpX, warpZ, 1850.0)
+                                                );
+                                        double ridgeShape = Math.pow(macroRidges, 0.92);
+                                        double peakCore = concaveSpine * (0.28 + 0.72 * ridgeShape) * massifMask * clusterMod;
+
+                                        // Wide concave piedmont & rolling foothill transition apron on ALL sides
+                                        double dipFoothillBoost = TerrainNoise.lerp(0.92, 1.32, TerrainNoise.clamp((asymMult - 0.72) / 0.90, 0.0, 1.0));
+                                        double rollingHills = 0.50 + 0.50 * TerrainNoise.smoother(-0.40, 0.55, TerrainNoise.simplex(rs + 139L, warpX, warpZ, 1450.0));
+                                        double spurBlend = 0.34 + 0.66 * (0.50 * macroRidges + 0.50 * spurRidges);
+                                        double foothillApron = this.foothills
+                                            * dipFoothillBoost
+                                            * softToe
+                                            * TerrainNoise.smoother(0.04, 0.32, t)
+                                            * (0.58 * spurBlend + 0.42 * rollingHills)
+                                            * (0.45 + 0.55 * massifMask);
+                                        candidate = (peakCore * 1380.0 + foothillApron * 245.0)
+                                            * intermontaneKeep
+                                            * tierScale
+                                            * this.mountains
+                                            * this.ridgeStrength
+                                            * spec.strength
+                                            * interior
+                                            * endTaper;
+                                    } else {
+                                        double env = 1.0 - TerrainNoise.smoother(0.0, 1.28, normDist);
+                                        double concaveEnv = env * env * (0.45 + 0.55 * env);
+                                        double massifMask = 0.28
+                                            + 0.72
+                                                * TerrainNoise.smoother(
+                                                    -0.3,
+                                                    0.58,
+                                                    TerrainNoise.simplex(rs + 122L, along, 170.0, 2650.0)
+                                                        + 0.35 * TerrainNoise.simplex(rs + 126L, warpX, warpZ, 1180.0)
+                                                );
+                                        double peakCore = concaveEnv * (0.34 + 0.66 * macroRidges) * massifMask * clusterMod;
+                                        double foothillApron = this.foothills * env * (1.0 - concaveEnv) * (0.45 + 0.55 * macroRidges) * 0.22;
+                                        candidate = (peakCore * 1120.0 + foothillApron * 420.0)
+                                            * tierScale
+                                            * this.mountains
+                                            * this.ridgeStrength
+                                            * spec.strength
+                                            * interior
+                                            * endTaper;
+                                    }
                                     if (i == 0 && candidate > 0.0) {
                                         candidate *= this.ridgeConnection(localX - spec.offX, localZ - spec.offZ);
                                     }
 
                                     if (candidate > 0.0) {
-                                        range = range == 0.0 ? candidate : TerrainNoise.smoothMaximum(range, candidate, 75.0 * tierScale);
+                                        // Smaller smoothMaximum radius in v3 preserves deep, spacious intermontane valleys
+                                        // between neighboring ranges instead of fusing them into a raised saddle.
+                                        range = range == 0.0 ? candidate : TerrainNoise.smoothMaximum(range, candidate, (this.v3Mountains ? 48.0 : 75.0) * tierScale);
                                     }
                                 }
                             }
@@ -1134,24 +1298,40 @@ final class Island {
         double advX = warpX + dirX * 14.0;
         double advZ = warpZ + dirZ * 14.0;
         double[] gradScratch = SAMPLE_SCRATCH.get();
-        double ridgeMask = (1.0 - 0.58 * incision) * TerrainNoise.smoother(35.0, 240.0, base);
-        double swiss = TerrainNoise.swissRidged(this.seed + 821L, advX, advZ, 260.0, 3, 10.0, 0.58, gradScratch);
-        double alpineFacets = (swiss - 0.42) * 30.0 * ridgeMask * this.terrainDetail * (0.65 + 0.5 * rock);
-        double buttress = 1.0 - Math.abs(TerrainNoise.simplex(this.seed + 811L, advX, advZ, 175.0));
-        double microChute = 1.0 - Math.abs(TerrainNoise.simplex(this.seed + 812L, advX * 0.92 + advZ * 0.38, advZ * 0.92 - advX * 0.38, 84.0));
-        double couloirDetail = ((buttress * buttress - 0.38) * 12.0 + (microChute * microChute - 0.35) * 4.0)
-            * slopeSteep
-            * this.terrainDetail
-            * (0.55 + 0.55 * rock);
-        double valleyScour = incision * slopeSteep * (9.0 + 13.0 * this.erosion) * (1.1 - 0.5 * rock) * (1.0 - buttress);
+        double shaped;
         double dipFacing = dirX * this.dipCos + dirZ * this.dipSin;
         double scarpExposure = TerrainNoise.smoother(-0.15, 0.65, dipFacing) * slopeSteep;
         double strataBand = TerrainNoise.simplex(this.seed + 831L, warpX * 0.85, warpZ * 0.85, 115.0) * 0.65
             + TerrainNoise.simplex(this.seed + 832L, localX, localZ, 52.0) * 0.25;
-        double strataCrag = rock * scarpExposure * (10.0 + 8.0 * this.terrainDetail) * strataBand;
-        double heightScale = TerrainNoise.clamp(base / 320.0, 0.22, 1.25);
-        double shaped = base + activeSlope * heightScale * (alpineFacets + couloirDetail - valleyScour + strataCrag);
-        double uplands = TerrainNoise.smoother(95.0, 310.0, base);
+        double heightScale = this.v3Mountains
+            ? TerrainNoise.clamp(base / 320.0, 0.24, 1.32)
+            : TerrainNoise.clamp(base / 320.0, 0.22, 1.25);
+        if (this.v3Mountains) {
+            // Fine rock micro-relief ONLY — primary arêtes, gullies, couloirs, and concave talus fans are
+            // physically carved by AlpineErosionTiles. Skip synthetic fault scarps, shelf terraces, and
+            // noise ravines in v3 so cliff faces never look artificially sliced or stepped.
+            double advWorldX = worldX + dirX * 12.0;
+            double advWorldZ = worldZ + dirZ * 12.0;
+            double microRock = (1.0 - Math.abs(TerrainNoise.simplex(this.seed + 812L, advWorldX, advWorldZ, 44.0)) - 0.45) * 3.4
+                + TerrainNoise.simplex(this.seed + 815L, advWorldX, advWorldZ, 19.0) * 1.2;
+            double rockFace = slopeSteep * TerrainNoise.smoother(50.0, 185.0, base) * this.terrainDetail * (0.55 + 0.45 * rock);
+            double strataCrag = rock * scarpExposure * (3.8 + 2.8 * this.terrainDetail) * strataBand * TerrainNoise.smoother(95.0, 240.0, base);
+            return Math.max(0.0, base + activeSlope * heightScale * (microRock * rockFace + strataCrag));
+        } else {
+            double ridgeMask = (1.0 - 0.58 * incision) * TerrainNoise.smoother(35.0, 240.0, base);
+            double swiss = TerrainNoise.swissRidged(this.seed + 821L, advX, advZ, 260.0, 3, 10.0, 0.58, gradScratch);
+            double alpineFacets = (swiss - 0.42) * 30.0 * ridgeMask * this.terrainDetail * (0.65 + 0.5 * rock);
+            double buttress = 1.0 - Math.abs(TerrainNoise.simplex(this.seed + 811L, advX, advZ, 175.0));
+            double microChute = 1.0 - Math.abs(TerrainNoise.simplex(this.seed + 812L, advX * 0.92 + advZ * 0.38, advZ * 0.92 - advX * 0.38, 84.0));
+            double couloirDetail = ((buttress * buttress - 0.38) * 12.0 + (microChute * microChute - 0.35) * 4.0)
+                * slopeSteep
+                * this.terrainDetail
+                * (0.55 + 0.55 * rock);
+            double valleyScour = incision * slopeSteep * (9.0 + 13.0 * this.erosion) * (1.1 - 0.5 * rock) * (1.0 - buttress);
+            double strataCrag = rock * scarpExposure * (10.0 + 8.0 * this.terrainDetail) * strataBand;
+            shaped = base + activeSlope * heightScale * (alpineFacets + couloirDetail - valleyScour + strataCrag);
+        }
+        double uplands = TerrainNoise.smoother(this.v3Mountains ? 175.0 : 95.0, this.v3Mountains ? 390.0 : 310.0, base);
         if (this.cliffFrequency > 0.0 && uplands > 0.0) {
             double fault = TerrainNoise.simplex(this.seed + 153L, warpX * 0.72 + warpZ * 0.36, warpZ * 1.49, 360.0);
             double fracture = TerrainNoise.simplex(this.seed + 154L, warpX, warpZ, 108.0) * 0.1;
@@ -1162,7 +1342,7 @@ final class Island {
                 1.28 - 2.0 * this.cliffFrequency,
                 TerrainNoise.simplex(this.seed + 155L, warpX, warpZ, 1540.0) + (rock - 0.54) * 0.9
             );
-            shaped += uplands * this.cliffHeight * 0.44 * heightScale * wallProvince * scarp * (0.55 + 0.45 * scarpExposure);
+            shaped += uplands * this.cliffHeight * (this.v3Mountains ? 0.28 : 0.44) * heightScale * wallProvince * scarp * (0.55 + 0.45 * scarpExposure);
         }
 
         if (this.shelfHeight >= 1.0 && this.shelfSize > 0.0 && this.shelfFrequency > 0.0 && uplands > 0.0) {
@@ -1189,7 +1369,7 @@ final class Island {
             double line = Math.abs(TerrainNoise.simplex(this.seed + 161L, warpX * 0.6, warpZ + 0.4 * warpX, 520.0) + 0.09 * strataBand);
             double ravine = 1.0 - TerrainNoise.smoother(0.032 * this.gorgeWidth, 0.22 * this.gorgeWidth, line);
             double run = TerrainNoise.smoother(-0.28, 0.43, TerrainNoise.simplex(this.seed + 162L, warpX, warpZ, 870.0));
-            shaped -= uplands * this.gorgeDepth * 0.56 * heightScale * ravine * run * TerrainNoise.lerp(1.0, 0.55, rock);
+            shaped -= uplands * this.gorgeDepth * (this.v3Mountains ? 0.16 : 0.56) * heightScale * ravine * run * TerrainNoise.lerp(1.0, 0.55, rock);
         }
 
         return Math.max(0.0, shaped);
@@ -1220,7 +1400,9 @@ final class Island {
     }
 
     private double applyMountainRifts(double localX, double localZ, double range, double apron) {
-        double mountainMask = TerrainNoise.smoother(42.0, 130.0, range);
+        double mountainMask = this.v3Mountains
+            ? TerrainNoise.smoother(240.0, 480.0, range)
+            : TerrainNoise.smoother(42.0, 130.0, range);
         if (mountainMask <= 0.0) {
             return range;
         }
@@ -1235,14 +1417,20 @@ final class Island {
                 double across = dz * rift.cos - dx * rift.sin;
                 double kink = riftOffset(rift, along);
                 double dist = Math.abs(across - kink);
-                double localHalfW = rift.halfWidth * (0.78 + 0.44 * (0.5 + 0.5 * TerrainNoise.simplex(rift.salt + 14L, along, 41.0, 165.0)));
+                double widthMult = this.v3Mountains ? 2.4 : 1.0;
+                double localHalfW = rift.halfWidth * widthMult * (0.78 + 0.44 * (0.5 + 0.5 * TerrainNoise.simplex(rift.salt + 14L, along, 41.0, 165.0)));
                 if (!(dist > localHalfW * 1.65)) {
                     double endFade = 1.0 - TerrainNoise.smoother(rift.halfLength * 0.68, rift.halfLength * 1.18, Math.abs(along));
                     if (!(endFade <= 0.0)) {
-                        double wall = 1.0 - TerrainNoise.smoother(localHalfW * 0.22, localHalfW * 1.5, dist);
-                        double wallProfile = Math.pow(wall, 1.3);
+                        double wall = 1.0 - TerrainNoise.smoother(
+                            localHalfW * (this.v3Mountains ? 0.18 : 0.22),
+                            localHalfW * (this.v3Mountains ? 1.55 : 1.5),
+                            dist
+                        );
+                        double wallProfile = Math.pow(wall, this.v3Mountains ? 2.6 : 1.3);
                         double floorJagged = 1.0 + 0.14 * TerrainNoise.simplex(rift.salt + 15L, localX, localZ, 38.0);
-                        double cut = rift.depth * wallProfile * endFade * mountainMask * floorJagged;
+                        double depthCap = this.v3Mountains ? Math.min(rift.depth * 0.35, range * 0.22) : rift.depth;
+                        double cut = depthCap * wallProfile * endFade * mountainMask * floorJagged;
                         if (cut > maxCut) {
                             maxCut = cut;
                         }

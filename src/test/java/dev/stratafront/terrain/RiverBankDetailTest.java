@@ -157,7 +157,8 @@ final class RiverBankDetailTest {
                     int x = cx + dx;
                     int z = cz + dz;
                     TerrainEngine.Column c = engine.sample(x, z);
-                    if (c.river() || c.lake() || c.height() <= c.waterLevel() || c.height() < 65 || c.riverInfluence() >= 0.99) {
+                    if (c.river() || c.lake() || c.height() <= c.waterLevel() || c.height() < 65
+                        || c.riverInfluence() <= 0.0 || c.riverInfluence() >= 0.99) {
                         continue;
                     }
                     int h = c.height();

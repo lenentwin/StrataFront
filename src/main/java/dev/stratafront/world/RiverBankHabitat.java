@@ -1104,8 +1104,10 @@ public final class RiverBankHabitat {
         if (b == BiomeKind.SWAMP || b == BiomeKind.ALDER_CARR || b == BiomeKind.MANGROVE_SWAMP) {
             return BankArchetype.REED_MARSH;
         }
-        if (b == BiomeKind.SHIELD || b == BiomeKind.STONY_PEAKS || b == BiomeKind.JAGGED_PEAKS || b == BiomeKind.YOSEMITE_VALLEY) {
-            return macro < -0.25 ? BankArchetype.GRAVEL_BAR : BankArchetype.ROCKY_BOULDER;
+        if (b == BiomeKind.SHIELD || b == BiomeKind.STONY_PEAKS || b == BiomeKind.JAGGED_PEAKS
+            || b == BiomeKind.YOSEMITE_VALLEY || b == BiomeKind.ALPINE_CRAGS
+            || b == BiomeKind.ALPINE_VALLEY) {
+            return macro < -0.15 ? BankArchetype.GRAVEL_BAR : BankArchetype.ROCKY_BOULDER;
         }
 
         // Check regional habitat when enabled for limestone/floodplain/arid coherence

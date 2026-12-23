@@ -2039,6 +2039,19 @@ public final class AtlasScreen extends Screen {
                     this.update(parameter.write(this.effects.base(), key.biome(), profile.intValue()));
                 });
             input.active = !locked;
+        } else if (parameter == AtlasParameter.TEMPERATURE_MODE) {
+            input = CycleButton.builder(id -> {
+                    Component full = temperatureModeName(id);
+                    return this.font.width(full) <= inputWidth - 8 ? full : label("temperature_mode." + id + ".short");
+                }, this.settings.temperatureMode())
+                .withValues(IntStream.rangeClosed(0, WorldOption.MAX_TEMPERATURE_MODE).boxed().toList())
+                .withTooltip(id -> Tooltip.create(this.buildTemperatureModeTooltip(id)))
+                .displayOnlyValue()
+                .create(inputX, y, inputWidth, row - 2, title, (button, mode) -> {
+                    this.markFieldEdited(key);
+                    this.update(parameter.write(this.effects.base(), key.biome(), mode.intValue()));
+                });
+            input.active = !locked;
         } else if (parameter.isToggle()) {
             input = Button.builder(onOff(parameter.read(this.settings, key.biome()) == 1.0), toggle -> {
                 this.markFieldEdited(key);
@@ -2056,7 +2069,7 @@ public final class AtlasScreen extends Screen {
             input.active = false;
         }
 
-        if (parameter != AtlasParameter.ISLAND_PROFILE) {
+        if (parameter != AtlasParameter.ISLAND_PROFILE && parameter != AtlasParameter.TEMPERATURE_MODE) {
             input.setTooltip(Tooltip.create(this.buildFieldTooltip(key, title, inherited, locked)));
         }
 
@@ -2093,6 +2106,25 @@ public final class AtlasScreen extends Screen {
 
         int baseId = TerrainSettings.defaults().islandProfile();
         Component baseName = islandProfileName(baseId);
+        return text.copy()
+            .append("\n")
+            .append(
+                Component.translatable(
+                    id != baseId ? "stratafront_wgo.editor.baseline_modified" : "stratafront_wgo.editor.baseline_default",
+                    new Object[]{baseName}
+                )
+            );
+    }
+
+    private Component buildTemperatureModeTooltip(int id) {
+        Component text = temperatureModeName(id)
+            .copy()
+            .append("\n")
+            .append(label("temperature_mode." + id + ".help"))
+            .append("\n")
+            .append(label("temperature_mode.help"));
+        int baseId = TerrainSettings.defaults().temperatureMode();
+        Component baseName = temperatureModeName(baseId);
         return text.copy()
             .append("\n")
             .append(
@@ -2146,6 +2178,10 @@ public final class AtlasScreen extends Screen {
             return this.buildIslandProfileTooltip(this.settings.islandProfile());
         }
 
+        if (parameter == AtlasParameter.TEMPERATURE_MODE) {
+            return this.buildTemperatureModeTooltip(this.settings.temperatureMode());
+        }
+
         Component unitHelp = unitTooltip(parameter.unit());
         if (unitHelp != null) {
             help = help.copy().append("\n").append(unitHelp);
@@ -2170,7 +2206,10 @@ public final class AtlasScreen extends Screen {
 
     private void refreshFieldTooltip(AtlasParameterSearch.FieldKey key) {
         for (AtlasScreen.FieldLabel field : this.fields) {
-            if (field.key().equals(key) && field.key().parameter() != AtlasParameter.ISLAND_PROFILE && field.widget() != null) {
+            if (field.key().equals(key)
+                && field.key().parameter() != AtlasParameter.ISLAND_PROFILE
+                && field.key().parameter() != AtlasParameter.TEMPERATURE_MODE
+                && field.widget() != null) {
                 field.widget()
                     .setTooltip(Tooltip.create(this.buildFieldTooltip(field.key(), label(field.key().parameter().key()), field.inherited(), field.locked())));
                 break;
@@ -2183,6 +2222,8 @@ public final class AtlasScreen extends Screen {
         double value = parameter.read(source, resolved);
         if (parameter == AtlasParameter.ISLAND_PROFILE) {
             return islandProfileName((int)Math.round(value));
+        } else if (parameter == AtlasParameter.TEMPERATURE_MODE) {
+            return temperatureModeName((int)Math.round(value));
         } else if (parameter.isToggle()) {
             return onOff(value > 0.0);
         } else if (parameter.woodlandWeight(resolved)) {
@@ -2233,6 +2274,10 @@ public final class AtlasScreen extends Screen {
 
     private static Component islandProfileName(int profile) {
         return label("island_profile." + profile);
+    }
+
+    private static Component temperatureModeName(int mode) {
+        return label("temperature_mode." + mode);
     }
 
     private EditBox numericField(AtlasParameterSearch.FieldKey key, Component title, int x, int y, int w, int h) {

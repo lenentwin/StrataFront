@@ -214,8 +214,8 @@ public final class BiomeTransitions {
     private static boolean isUnphysicalHotColdPair(BiomeKind a, BiomeKind b) {
         boolean aHot = a == BiomeKind.DESERT || a == BiomeKind.BADLANDS || a == BiomeKind.WOODED_BADLANDS;
         boolean bHot = b == BiomeKind.DESERT || b == BiomeKind.BADLANDS || b == BiomeKind.WOODED_BADLANDS;
-        boolean aSnow = a == BiomeKind.SNOWY_PLAINS || a == BiomeKind.SNOWY_TAIGA || a == BiomeKind.FROZEN_PEAKS || a == BiomeKind.TUNDRA;
-        boolean bSnow = b == BiomeKind.SNOWY_PLAINS || b == BiomeKind.SNOWY_TAIGA || b == BiomeKind.FROZEN_PEAKS || b == BiomeKind.TUNDRA;
+        boolean aSnow = a == BiomeKind.SNOWY_PLAINS || a == BiomeKind.SNOWY_TAIGA || a == BiomeKind.FROZEN_PEAKS || a == BiomeKind.TUNDRA || a == BiomeKind.ALPINE_CRAGS;
+        boolean bSnow = b == BiomeKind.SNOWY_PLAINS || b == BiomeKind.SNOWY_TAIGA || b == BiomeKind.FROZEN_PEAKS || b == BiomeKind.TUNDRA || b == BiomeKind.ALPINE_CRAGS;
         return (aHot && bSnow) || (bHot && aSnow);
     }
 }

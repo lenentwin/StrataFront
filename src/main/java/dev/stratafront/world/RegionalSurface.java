@@ -39,6 +39,8 @@ public final class RegionalSurface {
                 case SHIELD:
                 case SWAMP:
                 case MANGROVE_SWAMP:
+                case ALPINE_VALLEY:
+                case ALPINE_CRAGS:
                     return existing;
                 default:
                     RegionalHabitat.Region region = BiomeTransitions.resolveSurfaceRegion(terrain, seed, x, z, c);
@@ -78,7 +80,9 @@ public final class RegionalSurface {
 
                             return existing;
                         case HAMADA:
-                            if ((earth || isSand(top) || isStone(top)) && !(slope > 0.76)) {
+                            if ((earth || isSand(top) || isStone(top))
+                                && !(slope > 0.76)
+                                && !(terrain.settings().isV3OrLater() && altitude > 72)) {
                                 double patch = texture(seed, x, z, 42.0);
                                 if (patch < -0.42) {
                                     return existing;
@@ -121,7 +125,10 @@ public final class RegionalSurface {
                             return existing;
                         case MEDITERRANEAN_SCRUBLAND:
                         case LIMESTONE_GRASSLANDS:
-                            if (earth && !(c.lakeInfluence() > 0.083) && !(c.riverInfluence() > 0.1)) {
+                            if (earth
+                                && !(c.lakeInfluence() > 0.083)
+                                && !(c.riverInfluence() > 0.1)
+                                && !(terrain.settings().isV3OrLater() && altitude > 72)) {
                                 double patch = texture(seed, x, z, 29.0);
                                 double rockThreshold = region == RegionalHabitat.Region.LIMESTONE_GRASSLANDS ? 0.28 : 0.42;
                                 double minSlope = region == RegionalHabitat.Region.LIMESTONE_GRASSLANDS ? 0.075 : 0.105;

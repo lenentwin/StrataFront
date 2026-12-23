@@ -7,15 +7,15 @@
         "biome_source": {
           "settings": {
             "algorithm_version": 3,
-            "mountains": 1.44,
+            "mountains": 1.64,
             "landscape": {
               "relief": 1.22,
-              "ridge_length": 7400.0,
-              "peak_sharpness": 2.45
+              "ridge_length": 11200.0,
+              "peak_sharpness": 2.0
             },
             "natural": {
-              "foothills": 1.3,
-              "slope_complexity": 1.15
+              "foothills": 1.65,
+              "slope_complexity": 0.90
             },
             "caves": {
               "roof_cover": 12,
@@ -26,15 +26,15 @@
             },
             "world_options": {
               "vertical_scale": 1.12,
-              "ridge_count_max": 4,
               "massif_variation": 1.25,
-              "cliff_frequency": 0.62,
-              "cliff_height": 118,
-              "gorge_depth": 105,
+              "cliff_frequency": 0.45,
+              "cliff_height": 88,
+              "gorge_depth": 56,
               "gorge_width": 1.15,
-              "spur_strength": 1.25,
-              "snow_line_y": 620,
-              "biome_peak_threshold": 590,
+              "spur_strength": 1.55,
+              "strata_thickness": 76,
+              "snow_line_y": 585,
+              "biome_peak_threshold": 575,
               "karst_entrance_chance": 0.16,
               "mountain_cave_max_y": 1640,
               "mountain_cave_portal_scale": 1.0,

@@ -587,6 +587,23 @@ final class AtlasParameterTest {
         assertEquals(0.08, AtlasParameter.CAVE_ZONE_MEGA_DIAMOND.read(decoded, BiomeKind.PLAINS), 1e-9);
     }
 
+    @Test
+    void temperatureModesAndBandLengthAreSearchableAndValidatedInAtlas() {
+        TerrainSettings base = TerrainSettings.defaults();
+        for (int mode = 0; mode <= 3; mode++) {
+            assertTrue(AtlasParameter.TEMPERATURE_MODE.accepts(mode));
+            TerrainSettings updated = AtlasParameter.TEMPERATURE_MODE.write(base, null, mode);
+            updated = AtlasParameter.TEMPERATURE_BAND_LENGTH.write(updated, null, 12000.0);
+            assertEquals(mode, AtlasParameter.TEMPERATURE_MODE.read(updated, null), 1e-9);
+            assertEquals(12000.0, AtlasParameter.TEMPERATURE_BAND_LENGTH.read(updated, null), 1e-9);
+        }
+        for (double bad : new double[]{-1.0, 0.5, 4.0}) {
+            assertFalse(AtlasParameter.TEMPERATURE_MODE.accepts(bad));
+        }
+        assertEquals(AtlasParameter.TEMPERATURE_MODE, AtlasParameterSearch.search("temperature_mode").getFirst());
+        assertEquals(AtlasParameter.TEMPERATURE_BAND_LENGTH, AtlasParameterSearch.search("temperature_band_length").getFirst());
+    }
+
     private static JsonObject loadLang(String resource) throws Exception {
         try (InputStream stream = AtlasParameterTest.class.getResourceAsStream(resource)) {
             assertNotNull(stream, "Missing resource: " + resource);

@@ -33,7 +33,10 @@ public enum BiomeKind {
     CORAL_ATOLL("stratafront_wgo", 0x28c4cf),
     BARRIER_REEF("stratafront_wgo", 0x2cb3c2),
     ABYSSAL_OCEAN("stratafront_wgo", 0x162d47),
-    VOLCANIC_OCEAN("stratafront_wgo", 0x244d59);
+    VOLCANIC_OCEAN("stratafront_wgo", 0x244d59),
+    // Alpine mountain zonation biomes (v3 mountain overhaul).
+    ALPINE_VALLEY("stratafront_wgo", 0x5d9c66),
+    ALPINE_CRAGS("stratafront_wgo", 0x8c9399);
 
     private final String namespace;
     private final String key = name().toLowerCase(Locale.ROOT);

@@ -1743,7 +1743,8 @@ public final class AmbientClutterDecorator {
             || biome == BiomeKind.SNOWY_TAIGA
             || biome == BiomeKind.GROVE
             || biome == BiomeKind.SHIELD
-            || biome == BiomeKind.YOSEMITE_VALLEY;
+            || biome == BiomeKind.YOSEMITE_VALLEY
+            || biome == BiomeKind.ALPINE_VALLEY;
     }
 
     private static boolean isBroadleafForest(BiomeKind biome) {

@@ -282,7 +282,7 @@ final class AtlasThematic {
                 }
             }
             return switch (biome) {
-                case PLAINS, MEADOW -> VEGETATION[1];
+                case PLAINS, MEADOW, ALPINE_VALLEY -> VEGETATION[1];
                 case SAVANNA, WOODED_BADLANDS -> VEGETATION[2];
                 case SNOWY_PLAINS -> VEGETATION[4];
                 case FOREST, BIRCH_FOREST, FLOWER_FOREST, DARK_FOREST, CHERRY_GROVE, DAPPLED_FOREST -> VEGETATION[5];

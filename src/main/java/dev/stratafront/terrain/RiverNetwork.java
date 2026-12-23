@@ -131,7 +131,7 @@ final class RiverNetwork {
                     anchored[i] = (byte)(course.stations[i].lake ? 1 : 0);
                 }
 
-                course.reach.setSurface(levels, anchored, course.center);
+                course.reach.setSurface(levels, anchored, course.center, island);
             }
         }
 

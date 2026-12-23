@@ -30,9 +30,9 @@ final class ReliefGrid {
         // very enlarged maps, where even a two-unit terrain step would skip over them.
         if (scale > 12) {
             double step = 8 / scale;
-            height = island.height(x, z);
-            double dx = island.height(x + step, z) - height;
-            double dz = island.height(x, z + step) - height;
+            height = island.detailedHeight(x, z);
+            double dx = island.detailedHeight(x + step, z) - height;
+            double dz = island.detailedHeight(x, z + step) - height;
             slope = Math.sqrt(dx * dx + dz * dz) / 8;
             return;
         }
@@ -55,7 +55,7 @@ final class ReliefGrid {
         // mixed cell wet. Resolve the waterline per block, keeping the continuous
         // grid gradient for materials. Lattice points already have exact heights.
         if (crossesWaterline && (u != 0 || v != 0)) {
-            height = island.height(x, z);
+            height = island.detailedHeight(x, z);
         }
         double dx = cubic(gradient(coefficients, 0, u), gradient(coefficients, 4, u),
             gradient(coefficients, 8, u), gradient(coefficients, 12, u), v);
@@ -106,7 +106,7 @@ final class ReliefGrid {
         if (pointX[index] != x || pointZ[index] != z) {
             // Samples just across an island's cell edge are in its submerged margin or
             // on the global fill surface, so either neighboring island gives the same value.
-            heights[index] = island.height((double) x * spacing, (double) z * spacing);
+            heights[index] = island.detailedHeight((double) x * spacing, (double) z * spacing);
             pointX[index] = x;
             pointZ[index] = z;
         }

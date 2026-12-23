@@ -192,35 +192,40 @@ final class AtlasRaster {
         int tilesZ = (rowCount + SAMPLE_TILE - 1) / SAMPLE_TILE;
         AtomicBoolean aborted = new AtomicBoolean(false);
         runParallel(tilesX * tilesZ, tile -> {
-            int tz = tile / tilesX;
-            int tx = tile - tz * tilesX;
-            int x0 = tx * SAMPLE_TILE;
-            int x1 = Math.min(stride, x0 + SAMPLE_TILE);
-            int z0 = tz * SAMPLE_TILE;
-            int z1 = Math.min(rowCount, z0 + SAMPLE_TILE);
+            TerrainEngine.setCoarsePreview(true);
+            try {
+                int tz = tile / tilesX;
+                int tx = tile - tz * tilesX;
+                int x0 = tx * SAMPLE_TILE;
+                int x1 = Math.min(stride, x0 + SAMPLE_TILE);
+                int z0 = tz * SAMPLE_TILE;
+                int z1 = Math.min(rowCount, z0 + SAMPLE_TILE);
 
-            for (int z = z0; z < z1; z++) {
-                if (aborted.get() || canceled.getAsBoolean()) {
-                    aborted.set(true);
-                    return;
-                }
-
-                int bz = view.blockZ(z + 0.5);
-                int rowOff = z * stride;
-
-                for (int x = x0; x < x1; x++) {
-                    int bx = blockXs[x];
-                    int i = rowOff + x;
-                    TerrainEngine.Column col = terrain.sample(bx, bz);
-                    columns[i] = col;
-                    if (surfaceBiomes != null) {
-                        surfaceBiomes[i] = terrain.surfaceBiome(bx, bz, col);
+                for (int z = z0; z < z1; z++) {
+                    if (aborted.get() || canceled.getAsBoolean()) {
+                        aborted.set(true);
+                        return;
                     }
 
-                    if (provinces != null) {
-                        provinces[i] = terrain.geologicalProvinceAt(bx, bz);
+                    int bz = view.blockZ(z + 0.5);
+                    int rowOff = z * stride;
+
+                    for (int x = x0; x < x1; x++) {
+                        int bx = blockXs[x];
+                        int i = rowOff + x;
+                        TerrainEngine.Column col = terrain.sample(bx, bz);
+                        columns[i] = col;
+                        if (surfaceBiomes != null) {
+                            surfaceBiomes[i] = terrain.surfaceBiome(bx, bz, col);
+                        }
+
+                        if (provinces != null) {
+                            provinces[i] = terrain.geologicalProvinceAt(bx, bz);
+                        }
                     }
                 }
+            } finally {
+                TerrainEngine.setCoarsePreview(false);
             }
         }, canceled, aborted);
         return !aborted.get() && !canceled.getAsBoolean() ? shade(terrain, view, columns, provinces, surfaceBiomes, canceled) : null;

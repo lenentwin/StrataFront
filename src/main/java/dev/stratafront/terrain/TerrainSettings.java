@@ -283,6 +283,11 @@ public record TerrainSettings(
         return WorldOption.ISLAND_PROFILE.accepts(value) ? (int)value : 0;
     }
 
+    public int temperatureMode() {
+        double value = this.option(WorldOption.TEMPERATURE_MODE);
+        return WorldOption.TEMPERATURE_MODE.accepts(value) ? (int)value : 0;
+    }
+
     public TerrainSettings withExplicitToggle(WorldOption option, boolean enabled) {
         if (!option.isToggle()) {
             throw new IllegalArgumentException(option.key());

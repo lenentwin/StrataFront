@@ -288,9 +288,37 @@ final class Drainage {
                 for (int i = 0; i < this.side; i++) {
                     int index = this.index(i, j);
                     long location = TerrainNoise.hash(island.seed, i, j);
-                    x[index] = i * spacing + TerrainNoise.signed(TerrainNoise.mix(location + 413L)) * spacing * 0.25;
-                    z[index] = j * spacing + TerrainNoise.signed(TerrainNoise.mix(location + 417L)) * spacing * 0.25;
-                    raw[index] = island.height(island.originX + x[index], island.originZ + z[index]);
+                    double gx = i * spacing + TerrainNoise.signed(TerrainNoise.mix(location + 413L)) * spacing * 0.25;
+                    double gz = j * spacing + TerrainNoise.signed(TerrainNoise.mix(location + 417L)) * spacing * 0.25;
+                    double gh = island.height(island.originX + gx, island.originZ + gz);
+                    if (this.v3Hydrology && i > 0 && i < this.side - 1 && j > 0 && j < this.side - 1
+                        && island.mountainUplift(island.originX + gx, island.originZ + gz) > 14.0) {
+                        // Snap mountain drainage nodes toward the deepest nearby carved MountainErosionField thalweg
+                        // so mountain rivers run right along the eroded valley floor instead of riding ridges.
+                        double bestScore = gh - 42.0 * island.mountainValley(island.originX + gx, island.originZ + gz);
+                        double bestX = gx;
+                        double bestZ = gz;
+                        double bestH = gh;
+                        double step = spacing * 0.34;
+                        for (int dir = 0; dir < 4; dir++) {
+                            double cx = gx + (dir == 0 ? step : (dir == 1 ? -step : 0.0));
+                            double cz = gz + (dir == 2 ? step : (dir == 3 ? -step : 0.0));
+                            double ch = island.height(island.originX + cx, island.originZ + cz);
+                            double score = ch - 42.0 * island.mountainValley(island.originX + cx, island.originZ + cz);
+                            if (score < bestScore) {
+                                bestScore = score;
+                                bestX = cx;
+                                bestZ = cz;
+                                bestH = ch;
+                            }
+                        }
+                        gx = bestX;
+                        gz = bestZ;
+                        gh = bestH;
+                    }
+                    x[index] = gx;
+                    z[index] = gz;
+                    raw[index] = gh;
 
                     double rainfall = 0.94 + humidity * 0.22 + 0.36 * TerrainNoise.noise(island.seed + 420L, x[index], z[index], 1130.0);
                     flow[index] = Math.max(0.24, rainfall);
@@ -1357,21 +1385,43 @@ final class Drainage {
     }
 
     static double forcedTunnelStart(double widthBlocks) {
-        return TerrainNoise.lerp(22.0, 44.0, TerrainNoise.smoother(4.0, 16.0, widthBlocks));
+        return forcedTunnelStart(widthBlocks, 0.0);
+    }
+
+    static double forcedTunnelStart(double widthBlocks, double mountainValley) {
+        double base = TerrainNoise.lerp(22.0, 44.0, TerrainNoise.smoother(4.0, 16.0, widthBlocks));
+        if (mountainValley <= 0.0) {
+            return base;
+        }
+        return TerrainNoise.lerp(base, TerrainNoise.lerp(68.0, 96.0, TerrainNoise.smoother(4.0, 16.0, widthBlocks)),
+            TerrainNoise.smoother(0.08, 0.42, mountainValley));
     }
 
     static double forcedTunnelEnd(double widthBlocks) {
-        return TerrainNoise.lerp(30.0, 50.0, TerrainNoise.smoother(4.0, 16.0, widthBlocks));
+        return forcedTunnelEnd(widthBlocks, 0.0);
+    }
+
+    static double forcedTunnelEnd(double widthBlocks, double mountainValley) {
+        double base = TerrainNoise.lerp(30.0, 50.0, TerrainNoise.smoother(4.0, 16.0, widthBlocks));
+        if (mountainValley <= 0.0) {
+            return base;
+        }
+        return TerrainNoise.lerp(base, TerrainNoise.lerp(82.0, 112.0, TerrainNoise.smoother(4.0, 16.0, widthBlocks)),
+            TerrainNoise.smoother(0.08, 0.42, mountainValley));
     }
 
     static double forcedTunnel(boolean v3, double widthBlocks, double overburden) {
+        return forcedTunnel(v3, widthBlocks, overburden, 0.0);
+    }
+
+    static double forcedTunnel(boolean v3, double widthBlocks, double overburden, double mountainValley) {
         if (!v3) {
             return TerrainNoise.smoother(36.0, 48.0, overburden);
         }
-        return TerrainNoise.smoother(forcedTunnelStart(widthBlocks), forcedTunnelEnd(widthBlocks), overburden);
+        return TerrainNoise.smoother(forcedTunnelStart(widthBlocks, mountainValley), forcedTunnelEnd(widthBlocks, mountainValley), overburden);
     }
 
-    private double carveFadeForOverburden(double surface, double water, double widthBlocks) {
+    private double carveFadeForOverburden(double surface, double water, double widthBlocks, double mountainValley) {
         if (Double.isNaN(surface)) {
             return 1.0;
         }
@@ -1379,7 +1429,7 @@ final class Drainage {
         if (!this.v3Hydrology) {
             return overburden >= 48.0 ? 0.0 : 1.0;
         }
-        return 1.0 - forcedTunnel(true, widthBlocks, overburden);
+        return 1.0 - forcedTunnel(true, widthBlocks, overburden, mountainValley);
     }
 
     Drainage.Channel channel(double worldX, double worldZ) {
@@ -1410,12 +1460,13 @@ final class Drainage {
     private Drainage.Channel evaluateChannelMatch(
         Drainage.Match match, double worldX, double worldZ, double x, double z, double surface, boolean morphologyAllowed
     ) {
+        double mountainValley = this.v3Hydrology ? this.island.mountainValley(worldX, worldZ) : 0.0;
         this.find(this.index, match, x, z);
         if (match.reach == null) {
             if (this.miniBuckets != null) {
                 MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface, this.v3Hydrology);
                 if (mini != null) {
-                    double carve = mini.carve() * this.carveFadeForOverburden(surface, mini.water(), mini.span());
+                    double carve = mini.carve() * this.carveFadeForOverburden(surface, mini.water(), mini.span(), mountainValley);
                     return new Drainage.Channel(
                         mini.influence(),
                         mini.distance(),
@@ -1446,11 +1497,11 @@ final class Drainage {
 
             return NO_CHANNEL;
         } else {
-            double carve = match.carve * this.carveFadeForOverburden(surface, match.water, match.span);
+            double carve = match.carve * this.carveFadeForOverburden(surface, match.water, match.span, mountainValley);
             if (this.miniBuckets != null && !match.wet && match.caveCeiling <= 0.0 && match.score < 1.9) {
                 MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface, this.v3Hydrology);
                 if (mini != null) {
-                    double miniCarve = mini.carve() * this.carveFadeForOverburden(surface, mini.water(), mini.span());
+                    double miniCarve = mini.carve() * this.carveFadeForOverburden(surface, mini.water(), mini.span(), mountainValley);
                     if (mini.wet()) {
                         return new Drainage.Channel(
                             mini.influence(),
@@ -1475,7 +1526,7 @@ final class Drainage {
                 && !match.wet
                 && match.caveCeiling <= 0.0
                 && match.distance > 1.05
-                && surface - match.water < (this.v3Hydrology ? forcedTunnelEnd(match.span) : 48.0)
+                && surface - match.water < (this.v3Hydrology ? forcedTunnelEnd(match.span, mountainValley) : 48.0)
                 && this.chuteBuckets != null) {
                 RiverChute[] bucket = this.chuteBucketAt(worldX, worldZ);
                 if (bucket != null) {
@@ -1594,7 +1645,7 @@ final class Drainage {
             right = this.index(middle, end, !sortX);
         }
 
-        double bound = Math.max(width * 1.32, 108.0 / this.scale);
+        double bound = Math.max(width * 1.32, (this.v3Hydrology ? 192.0 : 108.0) / this.scale);
         return new Drainage.Node(start, end, minX, maxX, minZ, maxZ, 1.0 / (bound * bound), left, right);
     }
 
@@ -1695,7 +1746,7 @@ final class Drainage {
         if (this.riverRework && segment.waterfallSite() < 0.0) {
             double maxReach = -1.0;
             if (segment.delta == null) {
-                double safeBound = Math.max(Math.max(segment.startWidth, segment.endWidth) * 1.32, 108.0 / this.scale) * this.outer;
+                double safeBound = Math.max(Math.max(segment.startWidth, segment.endWidth) * 1.32, (this.v3Hydrology ? 192.0 : 108.0) / this.scale) * this.outer;
                 double runWidth = 0.5 * (segment.startWidth + segment.endWidth);
                 maxReach = Math.max(segment.maxPossibleWidth() * 1.35 + runWidth * (this.outer - 1.0), safeBound - 0.5);
             }
@@ -1731,18 +1782,28 @@ final class Drainage {
             : (this.riverRework
                 ? TerrainNoise.lerp(36.0, 112.0, TerrainNoise.smoother(12.0, 115.0, match.surface - height))
                 : TerrainNoise.lerp(32.0, 112.0, TerrainNoise.smoother(28.0, 230.0, match.surface - height)));
+        double mountainValley = 0.0;
         if (this.v3Hydrology) {
+            double wx = this.island.originX + x;
+            double wz = this.island.originZ + z;
+            mountainValley = this.island.mountainValley(wx, wz);
             double widthBlocks = width * this.scale;
             double brookScale = TerrainNoise.smoother(2.0, 18.0, widthBlocks);
             double localGradeHint = Double.isNaN(match.surface) ? 0.0 : Math.max(0.0, match.surface - height);
             double brookCap = Math.max(12.0 + widthBlocks * 2.2, localGradeHint * 1.45);
             slopeRun = TerrainNoise.lerp(Math.min(slopeRun, brookCap), slopeRun, brookScale);
+            if (mountainValley > 0.05 && height > 70.0) {
+                // Mountain rivers actively broaden their alpine valley into a sweeping U/V corridor
+                // with wide, walkable meadows along the channel floor.
+                double vMask = TerrainNoise.smoother(0.05, 0.42, mountainValley) * TerrainNoise.smoother(70.0, 104.0, height);
+                slopeRun = TerrainNoise.lerp(slopeRun, Math.max(slopeRun, 184.0), vMask);
+            }
         }
         double runWidth = this.riverRework ? 0.5 * (segment.startWidth + segment.endWidth) : width;
         double bankRun = Math.max(runWidth * (this.outer - 1.0), slopeRun / this.scale);
         double maxBankRun = bankRun;
         if (this.riverRework) {
-            double safeBound = Math.max(Math.max(segment.startWidth, segment.endWidth) * 1.32, 108.0 / this.scale) * this.outer;
+            double safeBound = Math.max(Math.max(segment.startWidth, segment.endWidth) * 1.32, (this.v3Hydrology ? 192.0 : 108.0) / this.scale) * this.outer;
             double maxRun = Math.max(runWidth * (this.outer - 1.0), safeBound - width * 1.35 - 0.5);
             bankRun = Math.min(bankRun, maxRun);
             maxBankRun = bankRun;
@@ -1832,7 +1893,7 @@ final class Drainage {
                 // so neither mountain ridges nor narrow hillside headwaters get sliced into trenches or craters.
                 double forcedTunnel = Double.isNaN(match.surface)
                     ? 0.0
-                    : forcedTunnel(this.v3Hydrology, width * this.scale, localOverburden);
+                    : forcedTunnel(this.v3Hydrology, width * this.scale, localOverburden, mountainValley);
                 double tunnel = Math.max(segment.tunnel(t), forcedTunnel);
                 double pocket = this.cavePockets * TerrainNoise.smooth(0.12, 0.74, match.bankGrain);
                 double effectiveCaveWidth = Math.max(this.caveWidth, Math.min(48.0, width * this.scale * 1.18));
@@ -1921,6 +1982,11 @@ final class Drainage {
                         double vNoise = 0.60 * match.bedGrain + 0.40 * match.bankGrain;
                         valleyMod = TerrainNoise.clamp(1.0 + 0.20 * vNoise, 0.78, 1.24);
                         bankSlope = 0.24 * TerrainNoise.clamp(1.0 + 0.20 * match.bedGrain, 0.80, 1.22);
+                        if (mountainValley > 0.06 && height > 72.0) {
+                            double vMask = TerrainNoise.smoother(0.06, 0.44, mountainValley) * TerrainNoise.smoother(72.0, 108.0, height);
+                            valleyMod *= TerrainNoise.lerp(1.0, 1.62, vMask);
+                            bankSlope *= TerrainNoise.lerp(1.0, 0.62, vMask);
+                        }
                     }
                     double bankOffset = effBedOffset + Math.max(0.0, bankDistance - width) * this.scale * bankSlope;
                     double rawShoulder = surface - valley * valleyMod / (1.0 + localGrade / 140.0);
@@ -1934,10 +2000,10 @@ final class Drainage {
                         && tunnel == 0.0
                         && distance > 1.0
                         && segment.delta == null
-                        && segment.flow >= 45.0
+                        && segment.flow >= (this.v3Hydrology && mountainValley > 0.15 ? 12.0 : 45.0)
                         && height > 64.0
-                        && height < 140.0
-                        && localGrade < 16.0
+                        && height < (this.v3Hydrology && mountainValley > 0.15 ? 360.0 : 140.0)
+                        && localGrade < (this.v3Hydrology && mountainValley > 0.15 ? 28.0 : 16.0)
                         && segment.waterfallSite() < 0.0) {
                         double lateral = (distance - 1.0) / (this.outer - 1.0);
                         double broad = TerrainNoise.smoother(0.0, 0.18, lateral) * (1.0 - TerrainNoise.smoother(0.35, 0.9, lateral));

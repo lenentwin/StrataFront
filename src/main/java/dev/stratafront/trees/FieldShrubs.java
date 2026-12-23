@@ -273,7 +273,7 @@ public final class FieldShrubs {
     static BiomeSpec biomeSpec(String biome) {
         return switch (biome) {
             case "plains", "sunflower_plains" -> PLAINS_SPEC;
-            case "meadow" -> MEADOW_SPEC;
+            case "meadow", "alpine_valley" -> MEADOW_SPEC;
             case "flower_forest" -> FLOWER_SPEC;
             case "cherry_grove" -> CHERRY_SPEC;
             case "forest", "river" -> FOREST_SPEC;

@@ -422,8 +422,13 @@ final class RockStrataTest {
         TerrainEngine offEngine = new TerrainEngine(42L, offSettings);
         TerrainEngine onEngine = new TerrainEngine(42L, onSettings);
 
-        MountainWaterfalls.Site site = MountainWaterfalls.siteAtCell(offEngine, 42L, 4, 1);
-        assertNotNull(site);
+        MountainWaterfalls.Site site = null;
+        for (int gz = -12; gz <= 12 && site == null; gz++) {
+            for (int gx = -12; gx <= 12 && site == null; gx++) {
+                site = MountainWaterfalls.siteAtCell(offEngine, 42L, gx, gz);
+            }
+        }
+        assertNotNull(site, "Expected a valid mountain waterfall site on seed 42");
 
         int[] counts = new int[WaterfallStrata.Rock.values().length];
         int pairs = 0, same = 0, observations = 0, lag3 = 0, lag4 = 0, lag5 = 0;

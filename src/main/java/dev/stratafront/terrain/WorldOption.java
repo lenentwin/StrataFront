@@ -189,9 +189,12 @@ public enum WorldOption {
     MIN_BIOME_WIDTH(0.0),
     MIN_BIOME_AREA(0.0),
     // Appended at the end to preserve existing enum ordinals and settingsFingerprint across 1.1.0 -> 1.2.0.
-    REGIONAL_BIOMES(0.0);
+    REGIONAL_BIOMES(0.0),
+    TEMPERATURE_MODE(0.0),
+    TEMPERATURE_BAND_LENGTH(16000.0);
 
     public static final int MAX_ISLAND_PROFILE = 14;
+    public static final int MAX_TEMPERATURE_MODE = 3;
     private final String key = this.name().toLowerCase(Locale.ROOT);
     private final double defaultValue;
     private final boolean signed;
@@ -247,6 +250,8 @@ public enum WorldOption {
             case OCEAN_DEPTH, SHELF_DEPTH, PROFILE_LAND_COVERAGE -> 0.65;
             case LAND_SPACING -> 0.75;
             case CLIMATE_TRANSITION_WIDTH -> 0.25;
+            case TEMPERATURE_MODE -> 0.0;
+            case TEMPERATURE_BAND_LENGTH -> 2000.0;
             default -> this.signed ? -Double.MAX_VALUE : 0.0;
         };
     }
@@ -259,6 +264,8 @@ public enum WorldOption {
             case CLIMATE_TRANSITION_WIDTH -> 3.0;
             case MIN_BIOME_WIDTH -> 512.0;
             case MIN_BIOME_AREA -> 262144.0;
+            case TEMPERATURE_MODE -> MAX_TEMPERATURE_MODE;
+            case TEMPERATURE_BAND_LENGTH -> 120000.0;
             default -> Double.MAX_VALUE;
         };
     }
@@ -268,6 +275,8 @@ public enum WorldOption {
             return value == 0.0 || value == 1.0;
         } else if (this == ISLAND_PROFILE) {
             return value >= 0.0 && value <= 14.0 && value == Math.rint(value);
+        } else if (this == TEMPERATURE_MODE) {
+            return value >= 0.0 && value <= MAX_TEMPERATURE_MODE && value == Math.rint(value);
         } else {
             return this.ordinal() > ISLAND_PROFILE.ordinal()
                 ? value >= this.minimum() && value <= this.maximum()

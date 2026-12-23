@@ -193,7 +193,8 @@ public final class HighlandTerraceDecorator {
                 boolean rockyMountainBiome = switch (biome) {
                     case TAIGA, OLD_GROWTH_PINE_TAIGA, SNOWY_TAIGA, GROVE,
                          JAGGED_PEAKS, STONY_PEAKS, FROZEN_PEAKS,
-                         SHIELD, YOSEMITE_VALLEY -> true;
+                         SHIELD, YOSEMITE_VALLEY,
+                         ALPINE_VALLEY, ALPINE_CRAGS -> true;
                     default -> false;
                 };
                 if (!rockyMountainBiome) continue;

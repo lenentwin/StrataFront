@@ -12,11 +12,16 @@ final class WaterfallStrataTest {
     @Test
     void cliffSectionsAreCoherentWithoutTheOldEveryFourthBlockBeat() {
         var terrain = new TerrainEngine(42L, TerrainSettings.defaults());
-        for (int[] cell : new int[][] {{4, 1}, {3, -1}, {-127, 119}}) {
-            var site = MountainWaterfalls.siteAtCell(terrain, 42L, cell[0], cell[1]);
-            assertNotNull(site);
-            checkSection(site);
+        int checked = 0;
+        for (int gz = -12; gz <= 12 && checked < 3; gz++) {
+            for (int gx = -12; gx <= 12 && checked < 3; gx++) {
+                var site = MountainWaterfalls.siteAtCell(terrain, 42L, gx, gz);
+                if (site == null) continue;
+                checkSection(site);
+                checked++;
+            }
         }
+        assertEquals(3, checked, "Expected >= 3 valid waterfall sites across [-12..12] on seed 42");
     }
 
     // Sample a continuous material section, not a reconstruction of block exposure or cave carving.

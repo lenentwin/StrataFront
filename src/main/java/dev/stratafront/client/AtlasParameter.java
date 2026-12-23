@@ -271,7 +271,9 @@ enum AtlasParameter {
     CLIMATE_TRANSITION_WIDTH(AtlasParameter.Tab.CLIMATE, WorldOption.CLIMATE_TRANSITION_WIDTH),
     REGIONAL_CLIMATE_VARIATION(AtlasParameter.Tab.CLIMATE, WorldOption.REGIONAL_CLIMATE_VARIATION),
     MIN_BIOME_WIDTH(AtlasParameter.Tab.CLIMATE, WorldOption.MIN_BIOME_WIDTH),
-    MIN_BIOME_AREA(AtlasParameter.Tab.CLIMATE, WorldOption.MIN_BIOME_AREA);
+    MIN_BIOME_AREA(AtlasParameter.Tab.CLIMATE, WorldOption.MIN_BIOME_AREA),
+    TEMPERATURE_MODE(AtlasParameter.Tab.CLIMATE, WorldOption.TEMPERATURE_MODE),
+    TEMPERATURE_BAND_LENGTH(AtlasParameter.Tab.CLIMATE, WorldOption.TEMPERATURE_BAND_LENGTH);
 
     private static final double NOMINAL_MOUNTAIN_HEIGHT = 1500.0;
     private final AtlasParameter.Tab tab;
@@ -285,7 +287,7 @@ enum AtlasParameter {
 
     private int displayGroup() {
         return switch (this) {
-            case TEMPERATURE, HUMIDITY, SCALE, LAND_FILL, ALPINE_SHALLOWS, RIVER_WIDTH, RIVER_DEPTH, RIVER_DENSITY, TEMPERATURE_NOISE_SCALE, HUMIDITY_NOISE_SCALE -> 0;
+            case TEMPERATURE, HUMIDITY, TEMPERATURE_MODE, TEMPERATURE_BAND_LENGTH, SCALE, LAND_FILL, ALPINE_SHALLOWS, RIVER_WIDTH, RIVER_DEPTH, RIVER_DENSITY, TEMPERATURE_NOISE_SCALE, HUMIDITY_NOISE_SCALE -> 0;
             case COAST_SHELF_WIDTH, RIVER_WIDTH_VARIATION, RIVER_BANK_IRREGULARITY, RIVER_BRAIDING_FREQUENCY, RIVER_RIPARIAN_DENSITY, OCEAN_DEPTH, SHELF_DEPTH, PROFILE_LAND_COVERAGE, LAND_SPACING, CLIMATE_TRANSITION_WIDTH, REGIONAL_CLIMATE_VARIATION, MIN_BIOME_WIDTH, MIN_BIOME_AREA -> 1;
             case SEAFLOOR_ROUGHNESS, TRENCH_FREQUENCY, SEAMOUNT_FREQUENCY -> 2;
             default -> 3;
@@ -380,7 +382,7 @@ enum AtlasParameter {
                  CAVE_RIVER_ROOF, CAVE_RIVER_AIR, CAVE_RIVER_WIDTH,
                  ENTRANCE_RIVER_RELIEF, ENTRANCE_MEGA_RELIEF, ENTRANCE_MEGA_DIAMETER,
                  MANTLE_LAVA_DEPTH, MEGACAVERN_ROOF_COVER, MEGACAVERN_SCALE, MEGACAVERN_HEIGHT, MEGACAVERN_LAVA_OFFSET,
-                 CAVE_ZONE_ALPINE_RELIEF, HYDRO_GRID_SPACING, MIN_BIOME_WIDTH -> Unit.BLOCKS;
+                 CAVE_ZONE_ALPINE_RELIEF, HYDRO_GRID_SPACING, MIN_BIOME_WIDTH, TEMPERATURE_BAND_LENGTH -> Unit.BLOCKS;
             case MIN_BIOME_AREA -> Unit.BLOCKS_SQ;
             case DEEPSLATE_Y, SNOW_LINE_Y, HIGH_ORE_MIN_Y,
                  FAULT_MIN_Y, FAULT_MAX_Y,
@@ -424,7 +426,7 @@ enum AtlasParameter {
                  CAVE_VINES, CAVE_ICICLES, CAVE_WETNESS, HIGH_ORE_CHANCE, TERRAIN_DETAIL -> Unit.MULTIPLIER;
             case RIDGE_SECTIONS, RIDGE_COUNT_MIN, RIDGE_COUNT_MAX,
                  HYDRO_SURVEY_STEPS, HYDRO_SMOOTH_PASSES -> Unit.COUNT;
-            case ISLAND_PROFILE -> Unit.INDEX;
+            case ISLAND_PROFILE, TEMPERATURE_MODE -> Unit.INDEX;
             default -> Unit.NONE;
         };
     }
@@ -480,7 +482,11 @@ enum AtlasParameter {
             return this.waterfallControl.accepts(value);
         }
 
-        if (this.isToggle() || this.option == WorldOption.ISLAND_PROFILE || this.boundedOption() != null) {
+        if (this.isToggle()
+            || this.option == WorldOption.ISLAND_PROFILE
+            || this.option == WorldOption.TEMPERATURE_MODE
+            || this.option == WorldOption.TEMPERATURE_BAND_LENGTH
+            || this.boundedOption() != null) {
             return this.option.accepts(value);
         }
 
@@ -552,7 +558,13 @@ enum AtlasParameter {
                     default -> s.option(this.option);
                 };
             } else {
-                return this.option == WorldOption.ISLAND_PROFILE ? s.islandProfile() : s.option(this.option);
+                if (this.option == WorldOption.ISLAND_PROFILE) {
+                    return s.islandProfile();
+                } else if (this.option == WorldOption.TEMPERATURE_MODE) {
+                    return s.temperatureMode();
+                } else {
+                    return s.option(this.option);
+                }
             }
         } else {
             TerrainSettings.Landscape l = s.landscape();

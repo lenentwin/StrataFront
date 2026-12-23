@@ -50,9 +50,12 @@ final class RegionalBiomesTest {
 
     @Test
     void worldOptionRegionalBiomesIsAppendedToPreserveLegacyOrdinals() {
-        WorldOption[] values = WorldOption.values();
-        assertEquals(WorldOption.REGIONAL_BIOMES, values[values.length - 1],
-            "REGIONAL_BIOMES must stay at end of WorldOption to preserve settingsFingerprint ordinals");
+        assertEquals(WorldOption.MIN_BIOME_AREA.ordinal() + 1, WorldOption.REGIONAL_BIOMES.ordinal(),
+            "REGIONAL_BIOMES must stay immediately after MIN_BIOME_AREA to preserve settingsFingerprint ordinals");
+        assertTrue(WorldOption.TEMPERATURE_MODE.ordinal() > WorldOption.REGIONAL_BIOMES.ordinal(),
+            "New climate options must be appended after REGIONAL_BIOMES");
+        assertTrue(WorldOption.TEMPERATURE_BAND_LENGTH.ordinal() > WorldOption.TEMPERATURE_MODE.ordinal(),
+            "TEMPERATURE_BAND_LENGTH must stay appended after TEMPERATURE_MODE");
     }
 
     @Test

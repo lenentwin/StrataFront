@@ -572,6 +572,233 @@ public final class ForestDecorator {
         }
     }
 
+    @FunctionalInterface
+    public interface ExactVoxelSink {
+        /**
+         * Receives an exact 3D tree block placed on the identical grid/shape/rotation as {@link #place}.
+         * {@code thinBranch} is true for sub-0.5-block thin branch parts that distant LODs may promote to regular bark.
+         */
+        void accept(int x, int y, int z, BlockState state, boolean leaves, boolean thinBranch);
+    }
+
+    /**
+     * Chunk-free exact 3D tree voxel sampler for near-LOD (stride=1) SGVK rendering.
+     * Reuses the exact {@code FOREST_GRID=7}, {@code WILLOW_GRID=14}, spring-pond willow,
+     * {@link RegionalTrees}, {@link TreeShapes}, {@link EdgeCrown}, and root-grounding logic as {@link #place}.
+     */
+    public static void sampleExactTileTrees(
+        TerrainEngine terrain, long seed, int minX, int minZ, int maxX, int maxZ, ExactVoxelSink sink
+    ) {
+        if (terrain == null || sink == null) {
+            return;
+        }
+        TerrainSettings.Landscape landscape = terrain.settings().landscape();
+        if (landscape.willowDensity() > 0.0) {
+            int scale = TreeShapes.willowScale(landscape.willowSize());
+            sampleExactGrid(terrain, seed ^ WILLOW_SALT, WILLOW_GRID, TreeShapes.willowReach(scale), landscape.willowDensity(), scale, minX, minZ, maxX, maxZ, sink);
+            sampleExactSpringPondWillows(terrain, scale, minX, minZ, maxX, maxZ, sink);
+        }
+        if (landscape.forestDensity() > 0.0) {
+            sampleExactGrid(terrain, seed, FOREST_GRID, 28, landscape.forestDensity(), 0, minX, minZ, maxX, maxZ, sink);
+        }
+    }
+
+    private static void sampleExactGrid(
+        TerrainEngine terrain,
+        long seed,
+        int grid,
+        int reach,
+        double density,
+        int willowScale,
+        int minX,
+        int minZ,
+        int maxX,
+        int maxZ,
+        ExactVoxelSink sink
+    ) {
+        int firstX = Math.floorDiv(minX - reach, grid);
+        int firstZ = Math.floorDiv(minZ - reach, grid);
+        int lastX = Math.floorDiv(maxX + reach, grid);
+        int lastZ = Math.floorDiv(maxZ + reach, grid);
+        int minY = terrain.bounds().minY();
+        int maxY = terrain.bounds().maxY();
+        long worldSeed = terrain.seed();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        ForestDecorator.ForestGrowth growth = willowScale == 0 ? new ForestDecorator.ForestGrowth(terrain) : null;
+
+        for (int gridZ = firstZ; gridZ <= lastZ; gridZ++) {
+            for (int gridX = firstX; gridX <= lastX; gridX++) {
+                long random = coordinateHash(seed, gridX, gridZ);
+                int x = gridX * grid + 1 + index(random, grid - 2);
+                int z = gridZ * grid + 1 + index(random >>> 12, grid - 2);
+                if (x + reach < minX || x - reach > maxX || z + reach < minZ || z - reach > maxZ) {
+                    continue;
+                }
+                TerrainEngine.Column column = terrain.sample(x, z);
+                int y = column.height() + 1;
+                RegionalTrees.Policy regional = RegionalTrees.policy(terrain, worldSeed, x, z, column);
+                ForestDecorator.Plant plant = growth == null
+                    ? (regional == RegionalTrees.Policy.OPEN
+                        ? null
+                        : willow(terrain, column, x, z, density, willowScale, random, terrain.settings().option(WorldOption.WILLOW_SHORE_REACH)))
+                    : (
+                        regional == RegionalTrees.Policy.VANILLA
+                            ? forest(terrain, column, density, growth, seed, x, z, random)
+                            : RegionalTrees.choose(regional, terrain, column, density, seed, x, z, random)
+                    );
+                if (plant == null) {
+                    continue;
+                }
+                boolean mangrove = plant.wood() == Wood.MANGROVE;
+                boolean snowSpruce = plant.wood() == Wood.SPRUCE
+                    && column.height() >= 138
+                    && ColumnBlocks.isSnowSurface(terrain, worldSeed, column, x, z);
+                if (!(snowSpruce || ColumnBlocks.isTreePlantableSurface(terrain, worldSeed, column, x, z, mangrove))
+                    || (column.biome() == BiomeKind.TSINGY_SPIRES && !isClearTsingyCanyonFloor(terrain, x, z, column))
+                    || isCutByCaveEntrance(terrain, column, x, z)
+                    || MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
+                    || terrain.microgeomorphology().blocksTreeAt(x, z)) {
+                    continue;
+                }
+                int rotation = plant.rotation(random);
+                if (terrain.settings().regionalIdentityEnabled()
+                    && ((growth != null && regional != RegionalTrees.Policy.VANILLA)
+                        || column.biome() == BiomeKind.TSINGY_SPIRES
+                        || column.biome() == BiomeKind.SHIELD)
+                    && !RegionalTrees.fits(growth == null ? RegionalTrees.Policy.VANILLA : regional, terrain, worldSeed, x, y, z, rotation, plant)) {
+                    continue;
+                }
+
+                emitExactTreeShape(terrain, plant.wood(), rotation, plant.foliage(), plant.shape(), x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
+            }
+        }
+    }
+
+    private static void sampleExactSpringPondWillows(
+        TerrainEngine terrain, int willowScale, int minX, int minZ, int maxX, int maxZ, ExactVoxelSink sink
+    ) {
+        Microgeomorphology micro = terrain.microgeomorphology();
+        if (!micro.springsEnabled()) {
+            return;
+        }
+        int reach = TreeShapes.willowReach(willowScale);
+        List<Microgeomorphology.SpringSite> springs = micro.springsForRegion(minX - reach, minZ - reach, maxX + reach, maxZ + reach);
+        if (springs.isEmpty()) {
+            return;
+        }
+        int minY = terrain.bounds().minY();
+        int maxY = terrain.bounds().maxY();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        for (int i = 0; i < springs.size(); i++) {
+            Microgeomorphology.SpringSite site = springs.get(i);
+            if (!site.hasWillow()) {
+                continue;
+            }
+            int x = site.willowX();
+            int y = site.willowY();
+            int z = site.willowZ();
+            if (x + reach < minX || x - reach > maxX || z + reach < minZ || z - reach > maxZ) {
+                continue;
+            }
+            long salt = site.willowSalt();
+            Size age = site.pondRadius() >= 4.9
+                ? (index(salt >>> 20, 2) == 0 ? Size.MEDIUM : Size.MEDIUM_LARGE)
+                : (index(salt >>> 20, 3) == 0 ? Size.SMALL : Size.MEDIUM_SMALL);
+            ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(
+                age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale
+            );
+            Voxel[] shape = willowShape(template);
+            int rotation = (int)(salt >>> 62);
+            emitExactTreeShape(terrain, Wood.OAK, rotation, 0, shape, x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
+        }
+    }
+
+    private static void emitExactTreeShape(
+        TerrainEngine terrain,
+        Wood wood,
+        int rotation,
+        int foliage,
+        Voxel[] shape,
+        int trunkX,
+        int trunkY,
+        int trunkZ,
+        int minX,
+        int minZ,
+        int maxX,
+        int maxZ,
+        int minY,
+        int maxY,
+        BlockState air,
+        ExactVoxelSink sink
+    ) {
+        boolean mangrove = wood == Wood.MANGROVE;
+        for (Voxel voxel : shape) {
+            int bx = trunkX + rotateX(voxel.x(), voxel.z(), rotation);
+            int bz = trunkZ + rotateZ(voxel.x(), voxel.z(), rotation);
+            int by = trunkY + voxel.y();
+            if (bx < minX || bx > maxX || bz < minZ || bz > maxZ || by < minY || by > maxY) {
+                continue;
+            }
+            boolean leaves = voxel.material() == Material.LEAVES;
+            boolean thin = !leaves && (voxel.girthEnum() == Girth.W05 || voxel.girthEnum() == Girth.W075);
+            if (voxel.isRoot() && !mangrove) {
+                int colGround = terrain.sample(bx, bz).height();
+                int groundTop = colGround + 1;
+                int drop = by - groundTop;
+                int radial = Math.max(Math.abs(bx - trunkX), Math.abs(bz - trunkZ));
+                if (drop == 0) {
+                    sink.accept(bx, by, bz, state(wood, rotation, foliage, voxel, air), false, thin);
+                } else {
+                    Direction towardTrunk = directionToward(bx, bz, trunkX, trunkZ);
+                    int innerGround = terrain.sample(bx + towardTrunk.getStepX(), bz + towardTrunk.getStepZ()).height();
+                    if (drop < 0) {
+                        if (-drop <= 2 && groundTop >= minY && groundTop <= maxY) {
+                            BlockState part = radial <= 1
+                                ? WoodParts.state(wood, 0, Part.stair(false, toTreeFacing(towardTrunk)))
+                                : WoodParts.state(wood, 0, Part.LOWER_SLAB);
+                            sink.accept(bx, groundTop, bz, part, false, false);
+                        }
+                    } else if (drop <= 6 || radial < 2) {
+                        int actualTop = Math.min(by, Math.max(groundTop, innerGround + 1));
+                        int bridgeMax = Math.min(actualTop, groundTop + 5);
+                        for (int py = groundTop + 1; py <= bridgeMax; py++) {
+                            if (py >= minY && py <= maxY) {
+                                BlockState cling = radial <= 1 && py <= trunkY
+                                    ? WoodParts.bark(wood, Axis.Y)
+                                    : WoodParts.verticalSlab(wood, towardTrunk);
+                                sink.accept(bx, py, bz, cling, false, false);
+                            }
+                        }
+                        if (groundTop >= minY && groundTop <= maxY) {
+                            BlockState foot = innerGround <= colGround && bridgeMax <= groundTop
+                                ? WoodParts.state(wood, 0, Part.LOWER_SLAB)
+                                : WoodParts.state(wood, 0, Part.stair(false, toTreeFacing(towardTrunk)));
+                            sink.accept(bx, groundTop, bz, foot, false, false);
+                        }
+                    }
+                }
+            } else {
+                BlockState placed = state(wood, rotation, foliage, voxel, air);
+                sink.accept(bx, by, bz, placed, leaves, thin);
+                if (!leaves && voxel.y() == 0 && !mangrove) {
+                    int colGround = terrain.sample(bx, bz).height();
+                    int drop = by - 1 - colGround;
+                    if (drop > 0) {
+                        int maxDrop = Math.min(drop, 8);
+                        BlockState pillar = WoodParts.bark(wood, Axis.Y);
+                        for (int dy = 1; dy <= maxDrop; dy++) {
+                            int py = by - dy;
+                            if (py < minY || py > maxY) {
+                                break;
+                            }
+                            sink.accept(bx, py, bz, pillar, false, false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed) {
         place(chunk, terrain, seed, List.of());
     }

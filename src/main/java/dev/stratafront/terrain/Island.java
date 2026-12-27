@@ -350,14 +350,14 @@ final class Island {
             return 0.0;
         }
         double macro = this.mountainField.sampleIncisionFast(x, z);
-        if (this.erosionTiles != null) {
+        if (this.erosionTiles != null && !COARSE_PREVIEW.get()) {
             return Math.max(macro, this.erosionTiles.sampleErosionFast(x, z));
         }
         return macro;
     }
 
     double mountainSediment(double x, double z) {
-        return this.erosionTiles != null ? this.erosionTiles.sampleSedimentFast(x, z) : 0.0;
+        return this.erosionTiles != null && !COARSE_PREVIEW.get() ? this.erosionTiles.sampleSedimentFast(x, z) : 0.0;
     }
 
     void clearErosionTiles() {

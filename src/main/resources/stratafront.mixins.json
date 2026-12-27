@@ -19,6 +19,7 @@
     "PlayerChunkSenderMixin",
     "RandomStateMixin",
     "SerializableChunkDataMixin",
+    "SgvkLodServerMixin",
     "TreeFeatureMixin",
     "TreeGrowerMixin",
     "WoodBlockCollisionsMixin",

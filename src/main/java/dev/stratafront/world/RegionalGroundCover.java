@@ -20,6 +20,45 @@ public final class RegionalGroundCover {
     private RegionalGroundCover() {
     }
 
+    public record GroundPlant(BlockState lower, BlockState upper) {
+        public boolean isTall() {
+            return this.upper != null;
+        }
+    }
+
+    /**
+     * Chunk-free exact deterministic ground cover sampler for LOD/SGVK renderers.
+     * Mirrors {@link #place} without requiring a {@link ChunkAccess}.
+     */
+    public static GroundPlant sampleColumn(
+        TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column col, BlockState ground, boolean canopyScreened
+    ) {
+        if (!terrain.settings().regionalIdentityEnabled() || col == null || ground == null || !canDecorate(col)) {
+            return null;
+        }
+        RegionalHabitat.Region region = BiomeTransitions.resolveSurfaceRegion(terrain, seed, x, z, col);
+        RegionalGroundCover.Cover cover = choose(seed, x, z, col, region, ground);
+        if (cover == RegionalGroundCover.Cover.KEEP
+            || !support(cover, ground)
+            || terrain.microgeomorphology().blocksTreeAt(x, z)) {
+            return null;
+        }
+        if (cover == RegionalGroundCover.Cover.TALL && NaturalTransitions.meadowGlade(terrain, seed, x, z, col) > 0.6) {
+            return null;
+        }
+        if (tall(cover) && wooded(col.biome()) && canopyScreened) {
+            return null;
+        }
+        BlockState plantState = state(cover);
+        if (tall(cover)) {
+            return new GroundPlant(
+                plantState.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.LOWER),
+                plantState.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER)
+            );
+        }
+        return new GroundPlant(plantState, null);
+    }
+
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed, List<BoundingBox> structures) {
         if (terrain.settings().regionalIdentityEnabled()) {
             int x0 = chunk.getPos().getMinBlockX();

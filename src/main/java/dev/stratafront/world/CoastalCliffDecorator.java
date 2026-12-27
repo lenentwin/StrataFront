@@ -17,7 +17,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
  * 2. Sail Rock ("Скала Парус") — tall, thin blade-like fin rock with a wave-cut opening near its base.
  * 3. Twelve Apostles ("Двенадцать Апостолов") — clustered vertical layered sea stacks with ledges.
  */
-final class CoastalCliffDecorator {
+public final class CoastalCliffDecorator {
     private static final int SNAP_MAX = 36;
     private static final int OFFSHORE_SHIFT = 13;
     private static final int SAIL_DISTANCE = 18 + OFFSHORE_SHIFT;
@@ -26,7 +26,7 @@ final class CoastalCliffDecorator {
     private static final int SEA = TerrainEngine.SEA_LEVEL;
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
-    record Top(int y, BlockState block) {}
+    public record Top(int y, BlockState block) {}
 
     private enum RockPalette { CHALK, SANDSTONE, COASTAL_STONE }
 
@@ -36,7 +36,7 @@ final class CoastalCliffDecorator {
      * Read-only predictor matching {@link #place} for a single column {@code (wx, wz)}.
      * Fast-exits when coastal formations are disabled or the column is away from high coastal drops.
      */
-    static Top sampleTop(TerrainEngine terrain, long seed, int wx, int wz, TerrainEngine.Column col) {
+    public static Top sampleTop(TerrainEngine terrain, long seed, int wx, int wz, TerrainEngine.Column col) {
         double freq = Math.clamp(terrain.settings().option(WorldOption.COASTAL_FORMATION_FREQUENCY), 0.0, 3.0);
         if (freq <= 0.001 || col.coastalDrop() < 18.0) return null;
         double heightMul = Math.clamp(terrain.settings().option(WorldOption.COASTAL_FORMATION_HEIGHT), 0.35, 3.0);

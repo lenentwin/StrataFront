@@ -3,7 +3,7 @@ package dev.stratafront.client;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
 
-final class RegionalAtmospherePalette {
+public final class RegionalAtmospherePalette {
     private static final double R_LUMA = 0.2126;
     private static final double G_LUMA = 0.7152;
     private static final double B_LUMA = 0.0722;
@@ -83,7 +83,7 @@ final class RegionalAtmospherePalette {
         }
     }
 
-    static int tintSteppeGrass(int rgb, double weight) {
+    public static int tintSteppeGrass(int rgb, double weight) {
         if (weight <= 0.001) {
             return rgb;
         }
@@ -98,7 +98,7 @@ final class RegionalAtmospherePalette {
         return (rgb & 0xFF000000) | (quantize(nr) << 16) | (quantize(ng) << 8) | quantize(nb);
     }
 
-    static int tintSteppeFoliage(int rgb, double weight) {
+    public static int tintSteppeFoliage(int rgb, double weight) {
         if (weight <= 0.001) {
             return rgb;
         }

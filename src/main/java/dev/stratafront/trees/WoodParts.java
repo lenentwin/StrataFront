@@ -112,7 +112,13 @@ public final class WoodParts {
 
     static Block register(ResourceKey<Block> key, Block block, List<Item> items) {
         Registry.register(BuiltInRegistries.BLOCK, key, block);
-        FlammableBlockRegistry.getDefaultInstance().add(block, 5, 20);
+        try {
+            FlammableBlockRegistry.getDefaultInstance().add(block, 5, 20);
+        } catch (RuntimeException e) {
+            if (e.getMessage() == null || !e.getMessage().contains("Not a hookable fire block")) {
+                throw e;
+            }
+        }
         ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, key.identifier());
         Item.Properties properties = new Item.Properties().setId(itemKey).useBlockDescriptionPrefix();
         items.add(Registry.register(BuiltInRegistries.ITEM, itemKey, new BlockItem(block, properties)));

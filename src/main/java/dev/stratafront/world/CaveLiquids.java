@@ -10,10 +10,12 @@ public final class CaveLiquids {
     private CaveLiquids() {}
     
     public static BlockState water() {
-        return Blocks.WATER.defaultBlockState().setValue(STATIC, true);
+        BlockState base = Blocks.WATER.defaultBlockState();
+        return base.hasProperty(STATIC) ? base.setValue(STATIC, true) : base;
     }
 
     public static BlockState lava() {
-        return Blocks.LAVA.defaultBlockState().setValue(STATIC, true);
+        BlockState base = Blocks.LAVA.defaultBlockState();
+        return base.hasProperty(STATIC) ? base.setValue(STATIC, true) : base;
     }
 }

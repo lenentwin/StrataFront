@@ -66,6 +66,7 @@ public final class ColumnBlocks {
     private final BlockState subsoil;
     private final int soilDepth;
     private final int bedrockThickness;
+    private final boolean includeCaves;
     private final Column tectonic;
     private final Interval entrance;
     private final BlockState caveHanging;
@@ -87,15 +88,34 @@ public final class ColumnBlocks {
     private double deepOreCenterY;
     private int deepOreCellRoll;
 
+    public static ColumnBlocks sampleExact(
+        TerrainEngine terrain, long seed, int x, int z, List<Passage> passages, ChunkCaves chunkCaves
+    ) {
+        return new ColumnBlocks(terrain, seed, x, z, passages, chunkCaves, true);
+    }
+
+    public static ColumnBlocks sampleExact(
+        TerrainEngine terrain, long seed, int x, int z, List<Passage> passages, ChunkCaves chunkCaves, boolean includeCaves
+    ) {
+        return new ColumnBlocks(terrain, seed, x, z, passages, chunkCaves, includeCaves);
+    }
+
     ColumnBlocks(TerrainEngine terrain, long seed, int x, int z, List<Passage> passages) {
-        this(terrain, seed, x, z, passages, null);
+        this(terrain, seed, x, z, passages, null, true);
     }
 
     ColumnBlocks(TerrainEngine terrain, long seed, int x, int z, List<Passage> passages, ChunkCaves chunkCaves) {
+        this(terrain, seed, x, z, passages, chunkCaves, true);
+    }
+
+    ColumnBlocks(
+        TerrainEngine terrain, long seed, int x, int z, List<Passage> passages, ChunkCaves chunkCaves, boolean includeCaves
+    ) {
         this.terrain = terrain;
         this.seed = seed;
         this.x = x;
         this.z = z;
+        this.includeCaves = includeCaves;
         this.column = terrain.sample(x, z);
         int height = this.column.height();
         boolean submerged = this.column.waterLevel() > height;
@@ -109,6 +129,18 @@ public final class ColumnBlocks {
         this.subsoil = layer.subsoil();
         this.soilDepth = layer.soilDepth();
         this.bedrockThickness = 1 + (int)(mix(seed ^ x * 8191L ^ z * 131071L) & 3L);
+        this.highOreChance = Math.clamp(terrain.settings().option(WorldOption.HIGH_ORE_CHANCE), 0.0, 4.0);
+        this.highOreMinY = (int)Math.round(terrain.settings().option(WorldOption.HIGH_ORE_MIN_Y));
+        this.deepOreActive = terrain.bounds().minY() < -64;
+        this.deepOreMinY = terrain.bounds().minY() + 8;
+        if (!includeCaves) {
+            this.tectonic = null;
+            this.entrance = null;
+            this.glacialCave = false;
+            this.caveHanging = ColumnBlocks.Palette.AIR;
+            this.caveMoss = false;
+            return;
+        }
         this.tectonic = terrain.caves().sample(x, z, this.column, chunkCaves);
         Interval opening = null;
 
@@ -121,10 +153,6 @@ public final class ColumnBlocks {
 
         this.entrance = opening;
         CaveZoneSettings zoneSettings = terrain.settings().caves().zones();
-        this.highOreChance = Math.clamp(terrain.settings().option(WorldOption.HIGH_ORE_CHANCE), 0.0, 4.0);
-        this.highOreMinY = (int)Math.round(terrain.settings().option(WorldOption.HIGH_ORE_MIN_Y));
-        this.deepOreActive = terrain.bounds().minY() < -64;
-        this.deepOreMinY = terrain.bounds().minY() + 8;
         this.glacialCave = zoneSettings.enabled()
             && this.column.temperature() <= zoneSettings.coldThreshold()
             && this.column.height() - terrain.bounds().seaLevel() >= zoneSettings.alpineRelief();
@@ -314,11 +342,14 @@ public final class ColumnBlocks {
     }
 
     boolean nearMegacavern(int y) {
+        if (this.tectonic == null) {
+            return false;
+        }
         Interval dome = this.tectonic.chamber();
         return dome != null && y >= dome.bottom() - 2 && y <= dome.top() + 2;
     }
 
-    TerrainEngine.Column terrainColumn() {
+    public TerrainEngine.Column terrainColumn() {
         return this.column;
     }
 
@@ -330,24 +361,37 @@ public final class ColumnBlocks {
         return this.glacialCave;
     }
 
-    BlockState rockAt(int y) {
+    public BlockState rockAt(int y) {
         return this.bedrockMaterial(y);
     }
 
-    BlockState surfaceBlock() {
+    public BlockState surfaceBlock() {
         return this.surface;
     }
 
-    BlockState subsoilBlock() {
+    public BlockState subsoilBlock() {
         return this.subsoil;
     }
 
-    int soilDepthBlocks() {
+    public int soilDepthBlocks() {
         return this.soilDepth;
     }
 
-    boolean isFullWaterCap() {
+    public boolean isFullWaterCap() {
         return this.waterCap.is(Blocks.WATER) && (Integer)this.waterCap.getValue(LiquidBlock.LEVEL) == 0;
+    }
+
+    public int volcanoLavaLevel() {
+        return this.volcanoLavaLevel;
+    }
+
+    public boolean hasCaveCarving() {
+        if (!this.includeCaves) {
+            return false;
+        }
+        return this.entrance != null
+            || this.column.underground().present()
+            || (this.tectonic != null && (this.tectonic.chamber() != null || this.tectonic.faults().length > 0));
     }
 
     private BlockState slopedRiverCap() {
@@ -382,11 +426,11 @@ public final class ColumnBlocks {
         }
     }
 
-    int top() {
+    public int top() {
         return Math.max(Math.max(this.column.waterLevel(), this.volcanoLavaLevel), this.column.height());
     }
 
-    BlockState at(int y) {
+    public BlockState at(int y) {
         int depth = this.column.height() - y;
         if (depth < 0) {
             if (this.volcanoLavaLevel > this.column.height() && y <= this.volcanoLavaLevel) {
@@ -399,6 +443,12 @@ public final class ColumnBlocks {
                 return y >= this.waterfallFoot ? ColumnBlocks.RiverPalette.FALLING_WATER : this.waterSource();
             }
         } else {
+            if (!this.includeCaves) {
+                if (depth == 0) {
+                    return this.surface;
+                }
+                return depth > this.soilDepth ? this.bedrockMaterial(y) : this.subsoil;
+            }
             if (y < this.terrain.bounds().minY() + this.bedrockThickness) {
                 return ColumnBlocks.Palette.BEDROCK;
             }
@@ -2066,21 +2116,27 @@ public final class ColumnBlocks {
 
     /** Lazy holder so dry-column unit tests outside Mixin runtime do not trigger mixin-injected fluid properties. */
     private static final class RiverPalette {
-        static final BlockState RIVER_SOURCE = (BlockState)Palette.WATER.setValue(RiverWater.GENERATED, true);
-        static final BlockState FALLING_WATER = (BlockState)Palette.FALLING_WATER.setValue(RiverWater.GENERATED, true);
-        static final BlockState SPILLING_WATER = (BlockState)((BlockState)Palette.SPILLING_WATER
-                .setValue(RiverWater.GENERATED, true))
-            .setValue(CaveLiquids.STATIC, true);
+        static final BlockState RIVER_SOURCE = withRiverProps(Palette.WATER, true, false);
+        static final BlockState FALLING_WATER = withRiverProps(Palette.FALLING_WATER, true, false);
+        static final BlockState SPILLING_WATER = withRiverProps(Palette.SPILLING_WATER, true, true);
         static final BlockState[] SLOPED_RIVER = new BlockState[8];
+
+        private static BlockState withRiverProps(BlockState base, boolean generated, boolean isStatic) {
+            BlockState out = base;
+            if (generated && out.hasProperty(RiverWater.GENERATED)) {
+                out = out.setValue(RiverWater.GENERATED, true);
+            }
+            if (isStatic && out.hasProperty(CaveLiquids.STATIC)) {
+                out = out.setValue(CaveLiquids.STATIC, true);
+            }
+            return out;
+        }
 
         static {
             SLOPED_RIVER[0] = RIVER_SOURCE;
             for (int level = 1; level <= 7; level++) {
-                SLOPED_RIVER[level] = (BlockState)((BlockState)Fluids.WATER
-                        .getFlowing(8 - level, false)
-                        .createLegacyBlock()
-                        .setValue(RiverWater.GENERATED, true))
-                    .setValue(CaveLiquids.STATIC, true);
+                BlockState flowing = Fluids.WATER.getFlowing(8 - level, false).createLegacyBlock();
+                SLOPED_RIVER[level] = withRiverProps(flowing, true, true);
             }
         }
     }

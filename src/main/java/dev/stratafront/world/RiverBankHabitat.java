@@ -94,6 +94,220 @@ public final class RiverBankHabitat {
         static final EdgeInfo FAR = new EdgeInfo(99.0, Integer.MIN_VALUE, null);
     }
 
+    /**
+     * Chunk-free deterministic riparian flora sampler for LOD/SGVK renderers.
+     * Mirrors {@link #placeShallowWaterDecor} and {@link #placeDryBankDecor} for emergent reeds,
+     * lotuses, sedges, tall grass, ferns, regional bank flora, and sugar cane.
+     */
+    public static void sampleRiparianColumn(
+        TerrainEngine terrain,
+        long seed,
+        int x,
+        int z,
+        TerrainEngine.Column c,
+        BlockState surfaceBlock,
+        boolean fullWaterCap,
+        LakePlantDecorator.LakePlantSink sink
+    ) {
+        if (!terrain.settings().riverReworkEnabled() || c == null || surfaceBlock == null || sink == null) {
+            return;
+        }
+        double density = Math.clamp(terrain.settings().option(WorldOption.RIVER_RIPARIAN_DENSITY), 0.0, 2.0);
+        if (density <= 0.0 || c.waterfall() || c.lake() || c.underground().present() || c.coastalDrop() > 0.1) {
+            return;
+        }
+        int maxY = terrain.bounds().maxY();
+
+        // 1. Shallow river edge emergent reeds, cattails & calm-water lotuses (depth 1..2, source water only)
+        if (c.river() && c.waterLevel() > c.height()) {
+            int depth = c.waterLevel() - c.height();
+            int waterY = c.waterLevel();
+            if (depth < 1 || depth > 2 || !fullWaterCap || waterY + 3 >= maxY || c.lakeInfluence() >= BANK_LAKE_INFLUENCE_LIMIT) {
+                return;
+            }
+            int landDist = distanceToDryLand(terrain, x, z, waterY) <= 3.2 ? 2 : 9;
+            if (landDist > 3) {
+                return;
+            }
+            if (terrain.settings().waterWindTracesEnabled() && LakePlantDecorator.isBoatLandingGap(seed, x, z)) {
+                return;
+            }
+            double macro = reachNoise(seed, x, z);
+            double grain = detailNoise(seed, x, z);
+            RiverMorphology.Type style = terrain.riverTypeAt(x, z, c);
+            BankArchetype arch = classifyArchetype(terrain, seed, x, z, c, style, macro);
+            long bits = TerrainNoise.hash(seed ^ 0x3C79AC492BA7B653L, x, z);
+            double roll = TerrainNoise.unit(bits);
+
+            if (depth == 1 && landDist <= 2 && c.temperature() > -0.22 && WetlandBlocks.suitableSediment(surfaceBlock)) {
+                double reedChance = switch (arch) {
+                    case REED_MARSH -> 0.44;
+                    case MOSSY_WOODLAND -> 0.16;
+                    case CLAY_BLUFF, LIMESTONE_CHALK -> 0.10;
+                    case ARID_WADI -> 0.14;
+                    case SANDY_BEACH, GRAVEL_BAR -> 0.05;
+                    default -> 0.0;
+                };
+                double clump = smoothstep(-0.08, 0.42, grain);
+                if (reedChance > 0.0 && roll < reedChance * clump * density) {
+                    int age = 1 + (int) ((bits >>> 16) & 1L);
+                    if (arch == BankArchetype.REED_MARSH && ((bits >>> 18) & 3L) == 0L) {
+                        age = 2;
+                    }
+                    int count = 1 + (int) Long.remainderUnsigned(bits >>> 20, 3L);
+                    Block plant = (arch == BankArchetype.REED_MARSH && ((bits >>> 22) & 3L) < 2L)
+                        ? WetlandBlocks.CATTAIL
+                        : WetlandBlocks.REED;
+                    int rStyle = WetlandBlocks.reedStyle(x, z);
+                    for (int i = 0; i <= age; i++) {
+                        sink.accept(waterY + i, WetlandBlocks.reedSegment(plant, age, i, count, rStyle));
+                    }
+                    return;
+                }
+            }
+
+            boolean calm = style == RiverMorphology.Type.QUIET || style == RiverMorphology.Type.LOWLAND
+                || style == RiverMorphology.Type.MOUTH || style == RiverMorphology.Type.WOODED
+                || arch == BankArchetype.REED_MARSH;
+            if (calm && c.temperature() > -0.05 && WetlandBlocks.suitableSediment(surfaceBlock)) {
+                double lotusChance = arch == BankArchetype.REED_MARSH ? 0.14 : (arch == BankArchetype.MOSSY_WOODLAND ? 0.05 : 0.025);
+                double padCluster = smoothstep(0.18, 0.58, TerrainNoise.simplex(seed ^ 0x1A2B3C4D5E6FL, x, z, 18.0));
+                if (roll > 0.55 && (roll - 0.55) < lotusChance * padCluster * density) {
+                    int pick = (int) ((bits >>> 24) & 7L);
+                    Block blossom = switch (pick) {
+                        case 0 -> c.temperature() > 0.18 ? WetlandBlocks.PINK_LOTUS : WetlandBlocks.BLOOMING_LILY_PAD;
+                        case 1 -> WetlandBlocks.WHITE_LOTUS;
+                        case 2, 3 -> WetlandBlocks.BLOOMING_LILY_PAD;
+                        default -> Blocks.LILY_PAD;
+                    };
+                    sink.accept(waterY + 1, blossom.defaultBlockState());
+                }
+            }
+            return;
+        }
+
+        // 2. Dry riparian bank flora (within ~8.4 blocks of river waterline)
+        if (c.riverInfluence() < 0.28 || c.lakeInfluence() >= BANK_LAKE_INFLUENCE_LIMIT || c.height() + 2 >= maxY) {
+            return;
+        }
+        if (!isDecorGround(surfaceBlock)) {
+            return;
+        }
+        EdgeInfo edge = probeWaterEdge(terrain, x, z);
+        int y = c.height();
+        if (edge.dist > 8.4 || (y - edge.waterY) > 6) {
+            return;
+        }
+        double macro = reachNoise(seed, x, z);
+        double grain = detailNoise(seed, x, z);
+        BankArchetype arch = classifyArchetype(terrain, seed, x, z, c, edge.style, macro);
+        long bits = TerrainNoise.hash(seed ^ 0x517CC1B727220A95L, x, z);
+        double roll = TerrainNoise.unit(bits);
+        boolean soil = grassSoil(surfaceBlock);
+        boolean sand = surfaceBlock.is(Blocks.SAND) || surfaceBlock.is(Blocks.RED_SAND);
+        boolean stone = surfaceBlock.is(Blocks.STONE) || surfaceBlock.is(Blocks.ANDESITE) || surfaceBlock.is(Blocks.COBBLESTONE)
+            || surfaceBlock.is(Blocks.MOSSY_COBBLESTONE) || surfaceBlock.is(Blocks.TUFF) || surfaceBlock.is(Blocks.CALCITE)
+            || surfaceBlock.is(Blocks.DIORITE) || surfaceBlock.is(Blocks.COBBLED_DEEPSLATE);
+        boolean rim = edge.dist <= 2.1 && (y - edge.waterY) <= 1;
+        double fade = 1.0 - smoothstep(2.0, 8.2, edge.dist);
+        double d = density * (0.45 + 0.55 * fade);
+
+        // Sugar cane strictly adjacent to water
+        if ((arch == BankArchetype.REED_MARSH || arch == BankArchetype.SANDY_BEACH || arch == BankArchetype.ARID_WADI)
+            && edge.dist <= 1.45 && (soil || sand) && c.temperature() > -0.15
+            && roll < (arch == BankArchetype.ARID_WADI ? 0.09 : 0.055) * d) {
+            int h = 1 + (int) ((bits >>> 20) % 3L);
+            for (int i = 1; i <= h && y + i < maxY; i++) {
+                sink.accept(y + i, Blocks.SUGAR_CANE.defaultBlockState());
+            }
+            return;
+        }
+
+        BlockState decor = null;
+        switch (arch) {
+            case SANDY_BEACH -> {
+                if (sand && edge.dist >= 3 && roll < 0.29 * d && grain < -0.15) {
+                    decor = Blocks.SHORT_DRY_GRASS.defaultBlockState();
+                }
+            }
+            case GRAVEL_BAR -> {
+                if (soil && edge.dist >= 3 && roll < 0.38 * d && grain < -0.1) {
+                    decor = sedgeState();
+                }
+            }
+            case REED_MARSH -> {
+                if (soil && roll < 0.34 * d && grain > -0.25) {
+                    if (roll < 0.16 * d) {
+                        decor = sedgeState();
+                    } else if (roll < 0.25 * d && y + 2 < maxY) {
+                        sink.accept(y + 1, Blocks.TALL_GRASS.defaultBlockState().setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.LOWER));
+                        sink.accept(y + 2, Blocks.TALL_GRASS.defaultBlockState().setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER));
+                        return;
+                    } else if (roll < 0.30 * d) {
+                        decor = Blocks.FERN.defaultBlockState();
+                    } else {
+                        decor = c.temperature() > 0.18 ? Blocks.BLUE_ORCHID.defaultBlockState() : Blocks.FIREFLY_BUSH.defaultBlockState();
+                    }
+                }
+            }
+            case MOSSY_WOODLAND -> {
+                if (roll < 0.12 * d && grain > 0.05) {
+                    decor = Blocks.MOSS_CARPET.defaultBlockState();
+                } else if (soil && roll < 0.22 * d) {
+                    decor = (bits & 1L) == 0L ? Blocks.FERN.defaultBlockState() : woodlandShootsState();
+                }
+            }
+            case ROCKY_BOULDER -> {
+                if (stone && roll < 0.27 * d && grain > 0.05) {
+                    decor = c.humidity() > 0.05 ? Blocks.MOSS_CARPET.defaultBlockState() : stoneLichenState();
+                } else if (soil && roll < 0.32 * d) {
+                    decor = c.temperature() < -0.15 ? alpineTuftState() : Blocks.FERN.defaultBlockState();
+                }
+            }
+            case LIMESTONE_CHALK -> {
+                if (soil && roll < 0.29 * d) {
+                    int p = (int) ((bits >>> 16) & 3L);
+                    decor = switch (p) {
+                        case 0 -> Blocks.OXEYE_DAISY.defaultBlockState();
+                        case 1 -> Blocks.AZURE_BLUET.defaultBlockState();
+                        case 2 -> heatherState();
+                        default -> sedgeState();
+                    };
+                }
+            }
+            case CLAY_BLUFF -> {
+                if ((soil || sand) && roll < 0.27 * d) {
+                    boolean desertDry = isTrueDesertDryGrass(terrain, seed, x, z, c);
+                    decor = (bits & 1L) == 0L
+                        ? (desertDry ? Blocks.SHORT_DRY_GRASS.defaultBlockState() : (soil ? Blocks.SHORT_GRASS.defaultBlockState() : null))
+                        : wormwoodState();
+                }
+            }
+            case ARID_WADI -> {
+                if (rim && soil && roll < 0.26 * d) {
+                    decor = (bits & 1L) == 0L ? Blocks.SHORT_GRASS.defaultBlockState() : sedgeState();
+                } else if ((soil || sand) && roll < 0.25 * d) {
+                    boolean desertDry = isTrueDesertDryGrass(terrain, seed, x, z, c);
+                    int p = (int) ((bits >>> 16) & 3L);
+                    decor = switch (p) {
+                        case 0 -> desertDry ? Blocks.DEAD_BUSH.defaultBlockState() : wormwoodState();
+                        case 1 -> thornScrubState();
+                        case 2 -> wormwoodState();
+                        default -> desertDry ? Blocks.SHORT_DRY_GRASS.defaultBlockState() : (soil ? Blocks.SHORT_GRASS.defaultBlockState() : null);
+                    };
+                }
+            }
+            case TUNDRA_FROST -> {
+                if (soil && roll < 0.28 * d) {
+                    decor = (bits & 1L) == 0L ? tundraShrubState() : alpineTuftState();
+                }
+            }
+        }
+        if (decor != null) {
+            sink.accept(y + 1, decor);
+        }
+    }
+
     public static ColumnBlocks.SurfaceLayer adjust(
         TerrainEngine terrain, long seed, TerrainEngine.Column c, int x, int z, ColumnBlocks.SurfaceLayer existing
     ) {

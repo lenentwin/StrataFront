@@ -96,7 +96,15 @@ public final class StratafrontClient implements ClientModInitializer {
                 }
             })
         );
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> RegionalAtmosphere.clearState());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            RegionalAtmosphere.clearState();
+            if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {
+                dev.stratafront.compat.sgvk.StrataSgvkCompat.onClientDisconnect();
+            }
+        });
+        if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {
+            dev.stratafront.compat.sgvk.StrataSgvkCompat.initializeClient();
+        }
     }
 
     private static int startPanorama(FabricClientCommandSource source, int warmupTicks) {
@@ -118,6 +126,9 @@ public final class StratafrontClient implements ClientModInitializer {
     }
 
     private static void onClientTick(Minecraft mc) {
+        if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {
+            dev.stratafront.compat.sgvk.StrataSgvkCompat.onClientTick();
+        }
         PanoramaSession s = activeSession;
         if (s == null) return;
         if (mc.player == null || mc.level == null) {

@@ -37,6 +37,9 @@ public final class StratafrontMixinPlugin implements IMixinConfigPlugin {
             return FabricLoader.getInstance().isModLoaded("voxyseedgen")
                 && FabricLoader.getInstance().isModLoaded("voxy");
         }
+        if (mixinClassName.endsWith("SgvkLodServerMixin")) {
+            return FabricLoader.getInstance().isModLoaded("sgvulkanite");
+        }
         return true;
     }
 

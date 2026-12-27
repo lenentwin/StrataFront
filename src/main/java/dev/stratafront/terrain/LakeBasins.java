@@ -29,6 +29,14 @@ final class LakeBasins {
     private final boolean v3Hierarchy;
     private static final LakeBasins.LakeIndex EMPTY = new LakeBasins.LakeIndex(List.of(), List.of());
 
+    static LakeBasins.Sample drySample() {
+        return DRY;
+    }
+
+    static LakeBasins.LakeIndex emptyIndex() {
+        return EMPTY;
+    }
+
     LakeBasins(long seed, TerrainSettings settings) {
         this.seed = seed;
         this.temperature = TerrainNoise.clamp(settings.temperature(), -1.5, 1.5);

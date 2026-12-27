@@ -135,9 +135,10 @@ final class RiverProfile {
         boolean randomCaves = settings.option(CAVE_RIVER_WIDTH) >= 3
             && unit(mix(seed + 349)) < effectiveCaveChance;
         boolean hasDeepMountain = false;
+        boolean ultraWideRivers = settings.landscape().riverWidth() > 260.0;
         for (int i = 0; i <= count; i++) {
-            double minForced = v3 ? Drainage.forcedTunnelStart(widths[i], valley[i]) : 36.0;
-            if (cover[i] - head[i] > minForced) {
+            double overburden = cover[i] - head[i];
+            if (v3 ? Drainage.forcedTunnel(true, widths[i], overburden, valley[i], ultraWideRivers) > 0.001 : overburden > 36.0) {
                 hasDeepMountain = true;
                 break;
             }
@@ -148,7 +149,7 @@ final class RiverProfile {
             for (int i = 0; i <= count; i++) {
                 double overburden = cover[i] - head[i];
                 double forced = v3
-                    ? Drainage.forcedTunnel(true, widths[i], overburden, valley[i])
+                    ? Drainage.forcedTunnel(true, widths[i], overburden, valley[i], ultraWideRivers)
                     : smoother(36, forceOverburden, overburden);
                 double thickness = overburden - vault;
                 int prev = Math.max(0, i - 1);

@@ -31,6 +31,7 @@ final class RiverReach {
     private final double minimumFall;
     private final boolean v2WaterfallMath;
     private final boolean v3Hydrology;
+    private final boolean ultraWideRivers;
     private final double caveWidth;
     private final double coverRequired;
     private final double vaultHeight;
@@ -50,6 +51,7 @@ final class RiverReach {
     private double[] surface;
     private double[] bore;
     private boolean springPool;
+    private boolean connectsDownstream;
     private int fallStation = -1;
     final double flow;
     RiverDelta delta;
@@ -90,6 +92,7 @@ final class RiverReach {
         double drop = Math.max(0.0, island.height(island.originX + x, island.originZ + z) - outlet);
         double grade = drop / Math.max(9.0, length * scale);
         this.v3Hydrology = settings.isV3OrLater();
+        this.ultraWideRivers = settings.landscape().riverWidth() > 260.0;
         double meander = TerrainNoise.lerp(this.v3Hydrology ? 0.22 : 0.3, 1.0, 1.0 - TerrainNoise.smoother(this.v3Hydrology ? 0.015 : 0.032, this.v3Hydrology ? 0.14 : 0.27, grade));
         double resistance = island.resistance(island.originX + (x + endX) * 0.5, (int)outlet, island.originZ + (z + endZ) * 0.5, scale);
         double grain = TerrainNoise.noise(island.seed + 621L, x, z, 510.0);
@@ -167,6 +170,14 @@ final class RiverReach {
         this.inverseWidthSquared = 1.0 / (bound * bound);
     }
 
+    void setConnectsDownstream(boolean connectsDownstream) {
+        this.connectsDownstream = connectsDownstream;
+    }
+
+    boolean connectsDownstream() {
+        return this.connectsDownstream;
+    }
+
     long morphologySeed() {
         return this.morphologySeed;
     }
@@ -182,15 +193,23 @@ final class RiverReach {
     boolean coversStation(double t, double x, double z) {
         if (t > this.start + 1.0E-7 && t < 0.9999999) {
             return true;
-        } else if (!(t <= this.start + 1.0E-7) || !this.source && !(this.start > 0.0)) {
-            double dx = this.directionX(t);
-            double dz = this.directionZ(t);
-            double along = (x - this.x(t)) * dx + (z - this.z(t)) * dz;
-            double overlap = this.v3Hydrology ? Math.max(0.0, this.width(t) * 0.18 * Math.sqrt(dx * dx + dz * dz)) : 0.0;
-            return t < 0.5 ? along >= -overlap : along <= overlap;
-        } else {
+        }
+        boolean atStart = t <= this.start + 1.0E-7;
+        if (this.v3Hydrology) {
+            // Round join on all interior segment junctions (start is always either headwater or upstream join;
+            // end is interior whenever another segment continues downstream). Eliminates giant pie-slice wedges
+            // on outer bends of wide rivers (up to 500+ blocks) while keeping flat mouth clipping at sea outlets.
+            if (atStart || this.connectsDownstream) {
+                return true;
+            }
+        } else if (atStart && (this.source || this.start > 0.0)) {
             return true;
         }
+        double dx = this.directionX(t);
+        double dz = this.directionZ(t);
+        double along = (x - this.x(t)) * dx + (z - this.z(t)) * dz;
+        double overlap = this.v3Hydrology ? Math.max(0.0, this.width(t) * 0.18 * Math.sqrt(dx * dx + dz * dz)) : 0.0;
+        return t < 0.5 ? along >= -overlap : along <= overlap;
     }
 
     double limitLength(double available, double scale) {
@@ -289,8 +308,13 @@ final class RiverReach {
             for (int i = 0; i < levels.length; i++) {
                 double t = TerrainNoise.lerp(this.start, 1.0, (double)i / (levels.length - 1));
                 double mv = valley != null ? valley[i] : 0.0;
-                double minForced = this.v3Hydrology ? Drainage.forcedTunnelStart(this.width(t) * this.scale, mv) : 36.0;
-                if (cover[i] - levels[i] > minForced) {
+                double overburden = cover[i] - levels[i];
+                if (this.v3Hydrology) {
+                    if (Drainage.forcedTunnel(true, this.width(t) * this.scale, overburden, mv, this.ultraWideRivers) > 0.001) {
+                        anyMountain = true;
+                        break;
+                    }
+                } else if (overburden > 36.0) {
                     anyMountain = true;
                     break;
                 }
@@ -309,13 +333,12 @@ final class RiverReach {
             double t = TerrainNoise.lerp(this.start, 1.0, (double)i / (this.bore.length - 1));
             double widthBlocks = this.width(t) * this.scale;
             double mv = valley != null ? valley[i] : 0.0;
-            double minForced = this.v3Hydrology ? Drainage.forcedTunnelStart(widthBlocks, mv) : 36.0;
-            if (anchored[i] == 0 || (this.v3Hydrology ? overburden > minForced : !(overburden <= 48.0))) {
-                double forced = this.v3Hydrology
-                    ? Drainage.forcedTunnel(true, widthBlocks, overburden, mv)
-                    : TerrainNoise.smoother(36.0, 48.0, overburden);
+            double forced = this.v3Hydrology
+                ? Drainage.forcedTunnel(true, widthBlocks, overburden, mv, this.ultraWideRivers)
+                : TerrainNoise.smoother(36.0, 48.0, overburden);
+            if (anchored[i] == 0 || (this.v3Hydrology ? forced > 0.001 : !(overburden <= 48.0))) {
                 double clearance = overburden - this.vaultHeight;
-                double resurveyed = (1.0 - TerrainNoise.smooth(corridor, corridor + 24.0, this.width(t) * this.scale))
+                double resurveyed = (1.0 - TerrainNoise.smooth(corridor, corridor + 24.0, widthBlocks))
                     * TerrainNoise.smoother(this.coverRequired, this.coverRequired + 10.0, clearance)
                     * TerrainNoise.smoother(63.0, 65.0, levels[i]);
                 this.bore[i] = Math.max(forced, Math.max(resurveyed, this.profile.tunnel(t)));

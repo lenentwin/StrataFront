@@ -580,6 +580,13 @@ final class Drainage {
                 keepCoastalAndViableBasinsV3(segments, raw, downstream, distanceFromMouth);
             }
 
+            for (int i = 0; i < segments.length; i++) {
+                if (segments[i] != null) {
+                    int d = downstream[i];
+                    segments[i].setConnectsDownstream(d >= 0 && segments[d] != null);
+                }
+            }
+
             this.indexedSegments = Arrays.stream(segments).filter(segment -> segment != null).toArray(RiverReach[]::new);
             this.index = this.indexedSegments.length == 0 ? null : this.index(0, this.indexedSegments.length, true);
             this.checkWaterfallClearance();
@@ -1411,14 +1418,26 @@ final class Drainage {
     }
 
     static double forcedTunnel(boolean v3, double widthBlocks, double overburden) {
-        return forcedTunnel(v3, widthBlocks, overburden, 0.0);
+        return forcedTunnel(v3, widthBlocks, overburden, 0.0, false);
     }
 
     static double forcedTunnel(boolean v3, double widthBlocks, double overburden, double mountainValley) {
+        return forcedTunnel(v3, widthBlocks, overburden, mountainValley, false);
+    }
+
+    static double forcedTunnel(boolean v3, double widthBlocks, double overburden, double mountainValley, boolean ultraWideRivers) {
         if (!v3) {
             return TerrainNoise.smoother(36.0, 48.0, overburden);
         }
-        return TerrainNoise.smoother(forcedTunnelStart(widthBlocks, mountainValley), forcedTunnelEnd(widthBlocks, mountainValley), overburden);
+        double widthFade = ultraWideRivers ? (1.0 - TerrainNoise.smoother(28.0, 56.0, widthBlocks)) : 1.0;
+        if (widthFade <= 0.0) {
+            return 0.0;
+        }
+        return widthFade * TerrainNoise.smoother(forcedTunnelStart(widthBlocks, mountainValley), forcedTunnelEnd(widthBlocks, mountainValley), overburden);
+    }
+
+    private boolean ultraWideRivers() {
+        return this.maximumWidth * 2.0 * this.scale > 260.0;
     }
 
     private double carveFadeForOverburden(double surface, double water, double widthBlocks, double mountainValley) {
@@ -1429,7 +1448,7 @@ final class Drainage {
         if (!this.v3Hydrology) {
             return overburden >= 48.0 ? 0.0 : 1.0;
         }
-        return 1.0 - forcedTunnel(true, widthBlocks, overburden, mountainValley);
+        return 1.0 - forcedTunnel(true, widthBlocks, overburden, mountainValley, this.ultraWideRivers());
     }
 
     Drainage.Channel channel(double worldX, double worldZ) {
@@ -1497,11 +1516,12 @@ final class Drainage {
 
             return NO_CHANNEL;
         } else {
-            double carve = match.carve * this.carveFadeForOverburden(surface, match.water, match.span, mountainValley);
+            double halfWidthBlocks = match.span * 0.5;
+            double carve = match.carve;
             if (this.miniBuckets != null && !match.wet && match.caveCeiling <= 0.0 && match.score < 1.9) {
                 MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface, this.v3Hydrology);
                 if (mini != null) {
-                    double miniCarve = mini.carve() * this.carveFadeForOverburden(surface, mini.water(), mini.span(), mountainValley);
+                    double miniCarve = mini.carve() * this.carveFadeForOverburden(surface, mini.water(), mini.span() * 0.5, mountainValley);
                     if (mini.wet()) {
                         return new Drainage.Channel(
                             mini.influence(),
@@ -1526,7 +1546,7 @@ final class Drainage {
                 && !match.wet
                 && match.caveCeiling <= 0.0
                 && match.distance > 1.05
-                && surface - match.water < (this.v3Hydrology ? forcedTunnelEnd(match.span, mountainValley) : 48.0)
+                && surface - match.water < (this.v3Hydrology ? forcedTunnelEnd(halfWidthBlocks, mountainValley) : 48.0)
                 && this.chuteBuckets != null) {
                 RiverChute[] bucket = this.chuteBucketAt(worldX, worldZ);
                 if (bucket != null) {
@@ -1893,7 +1913,7 @@ final class Drainage {
                 // so neither mountain ridges nor narrow hillside headwaters get sliced into trenches or craters.
                 double forcedTunnel = Double.isNaN(match.surface)
                     ? 0.0
-                    : forcedTunnel(this.v3Hydrology, width * this.scale, localOverburden, mountainValley);
+                    : forcedTunnel(this.v3Hydrology, width * this.scale, localOverburden, mountainValley, this.ultraWideRivers());
                 double tunnel = Math.max(segment.tunnel(t), forcedTunnel);
                 double pocket = this.cavePockets * TerrainNoise.smooth(0.12, 0.74, match.bankGrain);
                 double effectiveCaveWidth = Math.max(this.caveWidth, Math.min(48.0, width * this.scale * 1.18));
@@ -2025,11 +2045,16 @@ final class Drainage {
                         target = TerrainNoise.lerp(target, Math.min(target, bench), strength);
                     }
 
-                    match.carve = Math.max(match.carve, (surface - target) * open);
+                    double segOverburdenFade = this.carveFadeForOverburden(surface, height, width * this.scale, mountainValley);
+                    match.carve = Math.max(match.carve, (surface - target) * open * segOverburdenFade);
                 }
 
-                boolean wet = (bedOffset < 0.0 && tunnel < 0.55 || core || bore > 0.0 && bedOffset < 0.0) && covers;
-                double priority = wet ? 2.0 + 1.0 / (1.0 + separation) : Math.min(1.9, score);
+                boolean openWet = bedOffset < 0.0 && tunnel < 0.55 && covers;
+                boolean tunnelWet = !openWet && (core || bore > 0.0 && bedOffset < 0.0) && covers;
+                boolean wet = openWet || tunnelWet;
+                double priority = openWet
+                    ? (this.v3Hydrology ? 3.0 : 2.0) + 1.0 / (1.0 + separation)
+                    : (tunnelWet ? 2.0 + 1.0 / (1.0 + separation) : Math.min(1.9, score));
                 match.competitor = Math.max(match.competitor, Math.min(match.score, priority));
                 if (!(priority < match.score) && (priority != match.score || !(height >= match.water))) {
                     match.score = priority;

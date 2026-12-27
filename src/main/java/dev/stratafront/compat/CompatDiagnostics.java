@@ -15,6 +15,7 @@ public final class CompatDiagnostics {
     private static final String MOD_WARPGEN = "warpgen";
     private static final String MOD_VOXY = "voxy";
     private static final String MOD_VOXY_SEEDGEN = "voxyseedgen";
+    private static final String MOD_SGVK = "sgvulkanite";
 
     private CompatDiagnostics() {}
 
@@ -24,6 +25,7 @@ public final class CompatDiagnostics {
         Optional<String> warpgen = modVersion(loader, MOD_WARPGEN);
         Optional<String> voxy = modVersion(loader, MOD_VOXY);
         Optional<String> voxySeedGen = modVersion(loader, MOD_VOXY_SEEDGEN);
+        Optional<String> sgvk = modVersion(loader, MOD_SGVK);
 
         if (dh.isPresent() && warpgen.isPresent()) {
             Stratafront.LOGGER.warn(
@@ -58,6 +60,14 @@ public final class CompatDiagnostics {
                     voxySeedGen.get()
                 );
             }
+        }
+
+        if (sgvk.isPresent()) {
+            Stratafront.LOGGER.info(
+                "[StrataFront Compat] SeedGen Vulkanite {} detected; StrataFront native TerrainSource bridge ready "
+                    + "(exact surface, rock strata, caves, sloped water, 3D trees, grass & regional flora, structures, regional tints).",
+                sgvk.get()
+            );
         }
     }
 

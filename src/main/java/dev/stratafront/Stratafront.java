@@ -80,6 +80,10 @@ public final class Stratafront implements ModInitializer {
             initOptionalCompat("dev.stratafront.compat.voxy.StrataVoxyBridge");
         }
 
+        if (CompatDiagnostics.isModLoaded("sgvulkanite")) {
+            initOptionalCompat("dev.stratafront.compat.sgvk.StrataSgvkCompat");
+        }
+
         LOGGER.info("Registered StrataFront: WorldGen Overhaul generator");
     }
 

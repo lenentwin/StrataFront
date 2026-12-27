@@ -244,6 +244,27 @@ public final class StrataLodSurfaceDecorator {
     }
 
     /**
+     * Populates a pooled {@link TileOverlay} with surface structure proxies and exclusion masks only
+     * (without proxy trees), used when the caller places exact 3D trees at stride = 1.
+     */
+    public TileOverlay decorateStructuresOnly(
+        int originX,
+        int originZ,
+        int width,
+        int stepBlocks,
+        byte detailLevel
+    ) {
+        int size = width * width;
+        TileOverlay overlay = OVERLAY_POOL.get();
+        overlay.reset(size);
+        if (detailLevel <= 2 && !this.structureSets.isEmpty()) {
+            int spanBlocks = width * stepBlocks;
+            decorateStructures(originX, originZ, originX + spanBlocks - 1, originZ + spanBlocks - 1, width, stepBlocks, detailLevel, overlay);
+        }
+        return overlay;
+    }
+
+    /**
      * O(1) coarse canopy proxy overlay for large strides ({@code stepBlocks > 16}).
      * Invokes {@code sink} strictly when returning {@code true}.
      */

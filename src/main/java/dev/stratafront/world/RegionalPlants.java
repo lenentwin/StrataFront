@@ -89,6 +89,10 @@ public final class RegionalPlants {
         }
     }
 
+    public static boolean isRegionalTerrestrial(BlockState state) {
+        return state != null && state.getBlock() instanceof RegionalPlants.Rooted;
+    }
+
     public static boolean substrate(RegionalPlants.Kind kind, BlockState s) {
         if (kind.marine) {
             return !s.isAir() && s.getFluidState().isEmpty() && !s.is(Blocks.MAGMA_BLOCK) && !s.is(Blocks.ICE) && !s.is(Blocks.FROSTED_ICE);

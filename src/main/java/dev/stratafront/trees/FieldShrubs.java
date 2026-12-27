@@ -126,6 +126,111 @@ public final class FieldShrubs {
 
     private FieldShrubs() { }
 
+    @FunctionalInterface
+    public interface ShrubVoxelSink {
+        void accept(int x, int y, int z, BlockState state, boolean thinStem);
+    }
+
+    /**
+     * Chunk-free deterministic field shrub sampler for LOD/SGVK renderers.
+     * Mirrors {@link #place} on the exact same {@code GRID = 8} grid without requiring a {@link ChunkAccess}.
+     */
+    public static void sampleExactTileShrubs(
+        TerrainEngine terrain, long seed, int minX, int minZ, int maxX, int maxZ, ShrubVoxelSink sink
+    ) {
+        double density = terrain.settings().fieldShrubDensity();
+        if (density <= 0.0 || sink == null) {
+            return;
+        }
+        int endX = Math.floorDiv(maxX + REACH, GRID);
+        int endZ = Math.floorDiv(maxZ + REACH, GRID);
+        int patchScale = NaturalTransitions.forestPatchScale(terrain);
+        double gaps = NaturalTransitions.forestGaps(terrain);
+        double edgeThreshold = NaturalTransitions.forestEdgeThreshold(terrain);
+        double gapsOption = terrain.settings().option(WorldOption.FOREST_GAPS);
+        int minY = terrain.bounds().minY();
+        int maxY = terrain.bounds().maxY();
+
+        for (int gz = Math.floorDiv(minZ - REACH, GRID); gz <= endZ; gz++) {
+            for (int gx = Math.floorDiv(minX - REACH, GRID); gx <= endX; gx++) {
+                long bits = hash(seed, gx, gz);
+                int x = gx * GRID + 1 + (int) Long.remainderUnsigned(bits, GRID - 2);
+                int z = gz * GRID + 1 + (int) Long.remainderUnsigned(bits >>> 10, GRID - 2);
+                if (x + REACH < minX || x - REACH > maxX || z + REACH < minZ || z - REACH > maxZ) {
+                    continue;
+                }
+
+                TerrainEngine.Column anchor = terrain.sample(x, z);
+                BiomeSpec spec = biomeSpec(anchor.biome().key());
+                if (spec == null || anchor.waterLevel() > anchor.height() || anchor.slope() > 0.50) {
+                    continue;
+                }
+                if (anchor.biome() == dev.stratafront.terrain.BiomeKind.TSINGY_SPIRES
+                    && terrain.tsingyLiftAt(x, z, anchor) >= 1.1) {
+                    continue;
+                }
+                if (terrain.settings().regionalIdentityEnabled()
+                    && RegionalTrees.policy(terrain, seed, x, z, anchor) == RegionalTrees.Policy.OPEN) {
+                    continue;
+                }
+                boolean woodland = ForestDecorator.isWoodlandBiome(anchor.biome().key());
+                boolean openPlains = NaturalTransitions.isOpenPlains(anchor.biome());
+                double cover = NaturalTransitions.vegetationCover(seed, x, z, patchScale, gaps);
+                double glade = NaturalTransitions.meadowGlade(seed, x, z, anchor, gapsOption);
+                double edge = NaturalTransitions.edgeBelt(cover, edgeThreshold, anchor.ecotone(), glade, woodland, openPlains);
+                double headland = NaturalTransitions.headlandExposure(terrain, x, z, anchor);
+                double ecoMult = NaturalTransitions.shrubDensityMultiplier(anchor, glade, edge, headland, woodland, openPlains);
+                if (ecoMult <= 0.001) {
+                    continue;
+                }
+                double patch = patch(seed, x, z);
+                double chance = -Math.expm1(-spec.density() * ecoMult * (0.16 + patch * patch * 2.35) * density);
+                if (unit(TreeShapes.mix(bits)) >= chance) {
+                    continue;
+                }
+
+                Palette palette = spec.pick(bits >>> 22);
+                Shape shape = pickShape(spec, NaturalTransitions.preferWindSweptShrub(headland), bits >>> 31);
+                int directionX = (bits & (1L << 59)) == 0 ? 1 : -1;
+                int directionZ = (bits & (1L << 60)) == 0 ? 1 : -1;
+                boolean swapAxes = (bits & (1L << 61)) == 0;
+                BlockState stem = palette.thinStem();
+                for (Column sprig : shape.columns()) {
+                    int bx = x + directionX * (swapAxes ? sprig.z() : sprig.x());
+                    int bz = z + directionZ * (swapAxes ? sprig.x() : sprig.z());
+                    if (bx < minX || bx > maxX || bz < minZ || bz > maxZ) {
+                        continue;
+                    }
+                    TerrainEngine.Column ground = bx == x && bz == z ? anchor : terrain.sample(bx, bz);
+                    if (ground.waterLevel() > ground.height() || Math.abs(ground.height() - anchor.height()) > 1) {
+                        continue;
+                    }
+                    int y = ground.height() + 1;
+                    if (y < minY || y + sprig.height() - 1 > maxY) {
+                        continue;
+                    }
+                    BlockState below = dev.stratafront.world.ColumnBlocks.computeSurfaceLayer(terrain, seed, ground, bx, bz).surface();
+                    boolean soil = below.is(BlockTags.DIRT) || below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.PODZOL)
+                        || below.is(Blocks.COARSE_DIRT) || below.is(Blocks.ROOTED_DIRT) || below.is(Blocks.DIRT) || below.is(Blocks.MUD);
+                    boolean aridGround = below.is(Blocks.SAND) || below.is(Blocks.RED_SAND) || below.is(Blocks.TERRACOTTA);
+                    if (!soil && !(palette.arid && aridGround)) {
+                        continue;
+                    }
+                    for (int level = 0; level < sprig.height(); level++) {
+                        boolean isStem = (sprig.form() == 's' || sprig.form() == 't') && level + 1 < sprig.height();
+                        BlockState part = switch (sprig.form()) {
+                            case 'p' -> (soil || (palette.arid && aridGround && palette.sprig.is(Blocks.DEAD_BUSH)))
+                                ? palette.sprig : palette.leaf;
+                            case 's', 't' -> level + 1 == sprig.height() ? palette.tip : stem;
+                            default -> level > 0 && level + 1 == sprig.height() ? palette.tip : palette.leaf;
+                        };
+                        sink.accept(bx, y + level, bz, part, isStem);
+                    }
+                }
+            }
+        }
+    }
+
     static void place(ChunkAccess chunk, TerrainEngine terrain, long seed) {
         place(chunk, terrain, seed, List.of());
     }

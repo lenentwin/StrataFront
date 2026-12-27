@@ -1167,9 +1167,31 @@ public final class StrataGenerator extends ChunkGenerator {
         return this.source.bounds().seaLevel();
     }
 
+    private static final ThreadLocal<BaseHeightCache> BASE_HEIGHT_CACHE = ThreadLocal.withInitial(BaseHeightCache::new);
+
+    private static final class BaseHeightCache {
+        long seed = Long.MIN_VALUE;
+        int x = Integer.MIN_VALUE;
+        int z = Integer.MIN_VALUE;
+        int oceanFloor = Integer.MIN_VALUE;
+        int worldSurface = Integer.MIN_VALUE;
+    }
+
     public int getBaseHeight(int x, int z, Types type, LevelHeightAccessor bounds, RandomState state) {
-        TerrainEngine.Column c = this.source.terrain(state.seed()).sample(x, z);
-        int y = type != Types.OCEAN_FLOOR && type != Types.OCEAN_FLOOR_WG ? Math.max(c.height(), c.waterLevel()) : c.height();
+        long seed = state.seed();
+        BaseHeightCache cache = BASE_HEIGHT_CACHE.get();
+        int y;
+        if (cache.seed == seed && cache.x == x && cache.z == z) {
+            y = type != Types.OCEAN_FLOOR && type != Types.OCEAN_FLOOR_WG ? cache.worldSurface : cache.oceanFloor;
+        } else {
+            TerrainEngine.Column c = this.source.terrain(seed).sample(x, z);
+            cache.seed = seed;
+            cache.x = x;
+            cache.z = z;
+            cache.oceanFloor = c.height();
+            cache.worldSurface = Math.max(c.height(), c.waterLevel());
+            y = type != Types.OCEAN_FLOOR && type != Types.OCEAN_FLOOR_WG ? cache.worldSurface : cache.oceanFloor;
+        }
         return Math.clamp(y + 1, bounds.getMinY(), bounds.getMaxY() + 1);
     }
 

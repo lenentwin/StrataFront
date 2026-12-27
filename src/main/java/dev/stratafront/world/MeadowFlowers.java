@@ -8,7 +8,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 
-final class MeadowFlowers {
+public final class MeadowFlowers {
     private static final int CURVATURE_STEP = 6;
 
     // Lazy holder so pure unit tests calling hollowCue(...) do not initialize Minecraft Blocks.
@@ -20,6 +20,35 @@ final class MeadowFlowers {
     }
 
     private MeadowFlowers() {}
+
+    /**
+     * Chunk-free deterministic meadow flower sampler for LOD/SGVK renderers.
+     * Mirrors {@link #place} including V05 hollow meadow drifts.
+     */
+    public static BlockState sampleColumn(
+        TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column column, BlockState ground
+    ) {
+        double density = terrain.settings().option(WorldOption.MEADOW_FLOWERS);
+        if (density == 0.0 || column == null || ground == null || !ground.is(Blocks.GRASS_BLOCK)) {
+            return null;
+        }
+        BiomeKind biome = column.biome();
+        if (biome != BiomeKind.PLAINS && biome != BiomeKind.MEADOW && biome != BiomeKind.FLOWER_FOREST
+            && biome != BiomeKind.YOSEMITE_VALLEY && biome != BiomeKind.DESERT_OASIS
+            && biome != BiomeKind.WHITE_CLIFFS && biome != BiomeKind.ALPINE_VALLEY) {
+            return null;
+        }
+        if (column.height() <= column.waterLevel() || column.slope() > 0.46) {
+            return null;
+        }
+        boolean drifts = terrain.settings().naturalMeadowsEnabled();
+        MeadowPatches patches = new MeadowPatches(seed, density, drifts);
+        boolean hollowDrifts = drifts && terrain.settings().waterWindTracesEnabled();
+        int flower = hollowDrifts
+            ? patches.flower(x, z, column.slope(), hollowCue(terrain, x, z, column))
+            : patches.flower(x, z, column.slope());
+        return flower == MeadowPatches.NONE ? null : Palette.MIX[flower];
+    }
 
     static void place(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns, long seed) {
         place(chunk, terrain, columns, seed, false);

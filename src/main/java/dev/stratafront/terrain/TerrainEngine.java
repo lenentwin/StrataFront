@@ -283,7 +283,8 @@ public final class TerrainEngine {
 
         double sx = x / this.scale + 6500.0;
         double sz = z / this.scale + 10400.0;
-        return this.runoff(this.cell(sx, sz)).terraceGravelAt(sx, sz);
+        Drainage drainage = this.runoffOrCached(this.cell(sx, sz));
+        return drainage == null ? 0.0 : drainage.terraceGravelAt(sx, sz);
     }
 
     public double handAt(int x, int z) {
@@ -294,8 +295,8 @@ public final class TerrainEngine {
         double sx = x / this.scale + 6500.0;
         double sz = z / this.scale + 10400.0;
         TerrainEngine.Cell cell = this.cell(sx, sz);
-        Drainage drainage = this.runoff(cell);
-        return drainage.handAt(sx, sz, cell.island.height(sx, sz));
+        Drainage drainage = this.runoffOrCached(cell);
+        return drainage == null ? Double.NaN : drainage.handAt(sx, sz, cell.island.height(sx, sz));
     }
 
     public double twiAt(int x, int z) {
@@ -311,7 +312,10 @@ public final class TerrainEngine {
             return Double.NaN;
         }
 
-        Drainage drainage = this.runoff(cell);
+        Drainage drainage = this.runoffOrCached(cell);
+        if (drainage == null) {
+            return Double.NaN;
+        }
         return this.isLakeSurface(sx, sz, raw, cell.island, drainage) ? Double.NaN : drainage.twiGridAt(sx, sz);
     }
 
@@ -322,7 +326,8 @@ public final class TerrainEngine {
 
         double sx = x / this.scale + 6500.0;
         double sz = z / this.scale + 10400.0;
-        return this.runoff(this.cell(sx, sz)).orographicRunoffFactorAt(sx, sz, this.orographicMoisture);
+        Drainage drainage = this.runoffOrCached(this.cell(sx, sz));
+        return drainage == null ? 1.0 : drainage.orographicRunoffFactorAt(sx, sz, this.orographicMoisture);
     }
 
     public RockMix upstreamRockMixAt(int x, int z) {
@@ -332,7 +337,8 @@ public final class TerrainEngine {
 
         double sx = x / this.scale + 6500.0;
         double sz = z / this.scale + 10400.0;
-        return this.runoff(this.cell(sx, sz)).upstreamRockMixAt(sx, sz);
+        Drainage drainage = this.runoffOrCached(this.cell(sx, sz));
+        return drainage == null ? RockMix.NONE : drainage.upstreamRockMixAt(sx, sz);
     }
 
     public double wetlandSoilCueAt(int x, int z) {
@@ -348,8 +354,8 @@ public final class TerrainEngine {
             return 0.0;
         }
 
-        Drainage drainage = this.runoff(cell);
-        if (this.isLakeSurface(sx, sz, raw, cell.island, drainage)) {
+        Drainage drainage = this.runoffOrCached(cell);
+        if (drainage == null || this.isLakeSurface(sx, sz, raw, cell.island, drainage)) {
             return 0.0;
         }
 
@@ -411,9 +417,13 @@ public final class TerrainEngine {
             double sx = x / this.scale + 6500.0;
             double sz = z / this.scale + 10400.0;
             TerrainEngine.Cell cell = this.cell(sx, sz);
+            Drainage drainage = this.runoffOrCached(cell);
+            if (drainage == null) {
+                return null;
+            }
             ReliefGrid relief = this.reliefGrid.get();
             relief.sample(cell.island, sx, sz, this.scale);
-            return this.runoff(cell).riverTypeAt(sx, sz, relief.height());
+            return drainage.riverTypeAt(sx, sz, relief.height());
         } else {
             return null;
         }
@@ -423,7 +433,8 @@ public final class TerrainEngine {
     public HydrologyGraph hydrologyGraphAt(int x, int z) {
         double sx = x / this.scale + 6500.0;
         double sz = z / this.scale + 10400.0;
-        return this.runoff(this.cell(sx, sz)).hydrologyGraph();
+        Drainage drainage = this.runoffOrCached(this.cell(sx, sz));
+        return drainage == null ? null : drainage.hydrologyGraph();
     }
 
     public double mountainUpliftAt(int x, int z) {
@@ -438,8 +449,27 @@ public final class TerrainEngine {
         return this.cell(sx, sz).island.mountainIncision(sx, sz);
     }
 
+    private static final ThreadLocal<Boolean> HORIZON_FAST = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<TerrainEngine.CachedColumn> HORIZON_LAST = new ThreadLocal<>();
+
     public static void setCoarsePreview(boolean coarse) {
         Island.setCoarsePreview(coarse);
+    }
+
+    /**
+     * Enables ultra-fast horizon LOD mode on the calling worker thread:
+     * skips cold multi-second {@link Drainage} watershed builds for unvisited distant islands
+     * (still using already-cached {@code Drainage} whenever available) and skips droplet erosion tiles,
+     * without polluting {@link #columnCache}.
+     */
+    public static void setHorizonFastMode(boolean fast) {
+        if (fast) {
+            HORIZON_FAST.set(Boolean.TRUE);
+        } else {
+            HORIZON_FAST.remove();
+            HORIZON_LAST.remove();
+        }
+        Island.setCoarsePreview(fast);
     }
 
     public double mountainSedimentAt(int x, int z) {
@@ -720,6 +750,13 @@ public final class TerrainEngine {
     }
 
     public TerrainEngine.Column sample(int x, int z) {
+        boolean horizon = HORIZON_FAST.get();
+        if (horizon) {
+            TerrainEngine.CachedColumn last = HORIZON_LAST.get();
+            if (last != null && last.x() == x && last.z() == z) {
+                return last.column();
+            }
+        }
         int h = (x * 0x9E3779B9) ^ (z * 0x85EBCA6B);
         int slot = (h ^ (h >>> 16)) & 0xFFFF;
         TerrainEngine.CachedColumn cached = this.columnCache.get(slot);
@@ -728,7 +765,11 @@ public final class TerrainEngine {
         }
 
         TerrainEngine.Column computed = this.computeColumn(x, z);
-        this.columnCache.set(slot, new TerrainEngine.CachedColumn(x, z, computed));
+        if (horizon) {
+            HORIZON_LAST.set(new TerrainEngine.CachedColumn(x, z, computed));
+        } else {
+            this.columnCache.set(slot, new TerrainEngine.CachedColumn(x, z, computed));
+        }
         return computed;
     }
 
@@ -898,9 +939,13 @@ public final class TerrainEngine {
             waterLevel = 63;
             biome = this.choose(this.water, BiomeKind.OCEAN, climateX, climateZ, temperature, humidity, raw, slope).biome();
         } else {
-            Drainage drainage = this.runoff(cell);
-            LakeBasins.Sample basin = this.lakes.sample(sampleX, sampleZ, raw, drainage.catchment(), drainage.lakes(), this::neighborLakes);
-            Drainage.Channel channel = drainage.channel(sampleX, sampleZ, raw, this.settings.riverReworkEnabled() && basin.influence() <= 0.0);
+            Drainage drainage = this.runoffOrCached(cell);
+            LakeBasins.Sample basin = drainage != null
+                ? this.lakes.sample(sampleX, sampleZ, raw, drainage.catchment(), drainage.lakes(), this::neighborLakes)
+                : LakeBasins.drySample();
+            Drainage.Channel channel = drainage != null
+                ? drainage.channel(sampleX, sampleZ, raw, this.settings.riverReworkEnabled() && basin.influence() <= 0.0)
+                : Drainage.NO_CHANNEL;
             if (this.settings.riverReworkEnabled()) {
                 basin = RiverLakeContact.resolve(basin, channel, raw, this.settings.isV2OrLater(), this.settings.isV3OrLater());
             }
@@ -1047,7 +1092,7 @@ public final class TerrainEngine {
                 }
             }
 
-            RiverOxbow oxbow = drainage.oxbowAt(sampleX, sampleZ);
+            RiverOxbow oxbow = drainage != null ? drainage.oxbowAt(sampleX, sampleZ) : null;
             if (oxbow != null && waterLevel == Integer.MIN_VALUE && !underground.present() && !basin.interior()) {
                 double distance = oxbow.distance(sampleX, sampleZ);
                 if (distance < 3.75) {
@@ -1065,7 +1110,8 @@ public final class TerrainEngine {
             }
 
             boolean emergedEstuarySpit = false;
-            if (this.settings.oceanReworkEnabled()
+            if (drainage != null
+                && this.settings.oceanReworkEnabled()
                 && this.settings.option(WorldOption.OCEAN_RELIEF) > 0.001
                 && raw < 63.0
                 && waterLevel == Integer.MIN_VALUE
@@ -1208,7 +1254,7 @@ public final class TerrainEngine {
                     * TerrainNoise.smoother(0.12, 0.0, vs.influence())
                     * TerrainNoise.smoother(0.04, 0.084, inland)
                     * TerrainNoise.smoother(133.0, 259.0, surface);
-                if (dry > 0.0) {
+                if (dry > 0.0 && drainage != null) {
                     dry *= drainage.scenicClearance(sampleX, sampleZ);
                 }
 
@@ -1714,11 +1760,20 @@ public final class TerrainEngine {
     }
 
     private LakeBasins.LakeIndex neighborLakes(int x, int z) {
-        return this.runoff(this.cell((x + 0.5) * 15360.0, (z + 0.5) * 15360.0)).lakes();
+        Drainage d = this.runoffOrCached(this.cell((x + 0.5) * 15360.0, (z + 0.5) * 15360.0));
+        return d != null ? d.lakes() : LakeBasins.emptyIndex();
     }
 
     private static int rootTile(int tile) {
         return Math.floorDiv(tile, 2) * 2;
+    }
+
+    private Drainage runoffOrCached(TerrainEngine.Cell local) {
+        TerrainEngine.Cell owner = local.province == null ? local : local.province.root;
+        if (HORIZON_FAST.get()) {
+            return owner.drainage;
+        }
+        return owner.drainage(this.settings, this.lakes, this.orographicMoisture);
     }
 
     private Drainage runoff(TerrainEngine.Cell local) {
@@ -1754,14 +1809,10 @@ public final class TerrainEngine {
                     }
                 );
             double heapRatio = heapUsageRatio();
-            int baseCap = this.groupedRelief ? 8 : 32;
-            int capacity = heapRatio >= HARD_HEAP_RATIO ? 2 : (heapRatio >= SOFT_HEAP_RATIO ? Math.min(baseCap, 4) : baseCap);
-            int guard = 0;
-            while (this.cells.size() > capacity && guard++ < 16) {
-                if (!this.evictLeastRecentlyUsedCell(id)) {
-                    break;
-                }
-            }
+            int baseHeavyCap = this.groupedRelief ? 8 : 32;
+            int heavyCap = heapRatio >= HARD_HEAP_RATIO ? 2 : (heapRatio >= SOFT_HEAP_RATIO ? Math.min(baseHeavyCap, 4) : baseHeavyCap);
+            int lightCap = heapRatio >= HARD_HEAP_RATIO ? 12 : (heapRatio >= SOFT_HEAP_RATIO ? 28 : 48);
+            this.enforceCellCaps(id, heavyCap, lightCap, HORIZON_FAST.get());
         }
 
         owner.lastUsed = this.cellClock.incrementAndGet();
@@ -1771,7 +1822,35 @@ public final class TerrainEngine {
         return local;
     }
 
-    private boolean evictLeastRecentlyUsedCell(long keepId) {
+    private void enforceCellCaps(long keepId, int heavyCap, int lightCap, boolean horizonOnly) {
+        int heavyCount = 0;
+        int lightCount = 0;
+        for (TerrainEngine.Cell c : this.cells.values()) {
+            if (c.drainage != null) {
+                heavyCount++;
+            } else {
+                lightCount++;
+            }
+        }
+        int guard = 0;
+        while (lightCount > lightCap && guard++ < 32) {
+            if (!this.evictLeastRecentlyUsedCell(keepId, false)) {
+                break;
+            }
+            lightCount--;
+        }
+        if (!horizonOnly) {
+            guard = 0;
+            while (heavyCount > heavyCap && guard++ < 16) {
+                if (!this.evictLeastRecentlyUsedCell(keepId, true)) {
+                    break;
+                }
+                heavyCount--;
+            }
+        }
+    }
+
+    private boolean evictLeastRecentlyUsedCell(long keepId, boolean heavyOnly) {
         Long victimKey = null;
         TerrainEngine.Cell victimCell = null;
         long oldestStamp = Long.MAX_VALUE;
@@ -1779,6 +1858,10 @@ public final class TerrainEngine {
         for (Entry<Long, TerrainEngine.Cell> entry : this.cells.entrySet()) {
             if (entry.getKey() != keepId) {
                 TerrainEngine.Cell candidate = entry.getValue();
+                boolean isHeavy = candidate.drainage != null;
+                if (isHeavy != heavyOnly) {
+                    continue;
+                }
                 long stamp = candidate.lastUsed;
                 if (stamp < oldestStamp) {
                     oldestStamp = stamp;
@@ -1789,6 +1872,20 @@ public final class TerrainEngine {
         }
 
         return victimKey != null && victimCell != null && this.cells.remove(victimKey, victimCell);
+    }
+
+    public int cachedCellCount() {
+        return this.cells.size();
+    }
+
+    public int cachedDrainageCount() {
+        int count = 0;
+        for (TerrainEngine.Cell c : this.cells.values()) {
+            if (c.drainage != null) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /** Registers a callback (e.g. clearing tree/tent static caches) invoked during live memory-pressure trims. */
@@ -1860,11 +1957,8 @@ public final class TerrainEngine {
 
             int keepMin = aggressive ? 2 : (pressure ? 4 : 2);
             if (pressure) {
-                while (this.cells.size() > keepMin) {
-                    if (!this.evictLeastRecentlyUsedCell(Long.MIN_VALUE)) {
-                        break;
-                    }
-                }
+                int lightKeep = aggressive ? 8 : 24;
+                this.enforceCellCaps(Long.MIN_VALUE, keepMin, lightKeep, false);
             } else {
                 // Idle eviction: drop provinces unused for >= 90s while keeping at least 2 most recent active.
                 while (this.cells.size() > keepMin) {

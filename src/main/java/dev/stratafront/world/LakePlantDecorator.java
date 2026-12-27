@@ -113,6 +113,76 @@ public final class LakePlantDecorator {
         return new LakePlantDecorator.LakeArcSurvey(shallow, gaps, maxRun);
     }
 
+    @FunctionalInterface
+    public interface LakePlantSink {
+        void accept(int y, BlockState state);
+    }
+
+    /**
+     * Chunk-free deterministic lake/wetland plant sampler for LOD/SGVK renderers.
+     * Mirrors {@link #place} including reeds, cattails, lotuses, lily pads, seagrass, and V06 landing gaps.
+     */
+    public static void sampleColumn(
+        TerrainEngine terrain,
+        long seed,
+        int x,
+        int z,
+        TerrainEngine.Column column,
+        BlockState bedBlock,
+        boolean fullWaterCap,
+        LakePlantSink sink
+    ) {
+        TerrainSettings settings = terrain.settings();
+        if (settings.landscape().lakePlantDensity() == 0.0 || column == null || bedBlock == null || sink == null) {
+            return;
+        }
+        if (!column.lake() && !column.river() && !LakePlants.wetland(column.biome())) {
+            return;
+        }
+        int depth = column.waterLevel() - column.height();
+        if (depth < 1 || depth > 4 || !WetlandBlocks.suitableSediment(bedBlock)) {
+            return;
+        }
+        int maxY = terrain.bounds().maxY();
+        boolean waterWindTraces = settings.waterWindTracesEnabled();
+        LakePlants.Patch patch = settings.riverReworkEnabled() && depth == 1 && column.river()
+            ? LakePlants.sample(
+                settings,
+                seed,
+                x,
+                z,
+                column,
+                () -> fullWaterCap && (
+                    LakePlants.riverFringe(column.waterLevel(), off -> terrain.sample(x + off, z))
+                        || LakePlants.riverFringe(column.waterLevel(), off -> terrain.sample(x, z + off))
+                )
+            )
+            : LakePlants.sample(settings, seed, x, z, column);
+        boolean landingGap = waterWindTraces && isCalmShallowLakeShore(column) && isBoatLandingGap(seed, x, z);
+        if (!landingGap && patch.rush() && fullWaterCap && column.waterLevel() + patch.age() <= maxY) {
+            Block plant = patch.cattail() ? WetlandBlocks.CATTAIL : WetlandBlocks.REED;
+            int style = WetlandBlocks.reedStyle(x, z);
+            for (int i = 0; i <= patch.age(); i++) {
+                sink.accept(column.waterLevel() + i, WetlandBlocks.reedSegment(plant, patch.age(), i, patch.count(), style));
+            }
+            return;
+        }
+        Block flower = switch (patch.flower()) {
+            case PINK -> WetlandBlocks.PINK_LOTUS;
+            case WHITE -> WetlandBlocks.WHITE_LOTUS;
+            case BLOOM -> WetlandBlocks.BLOOMING_LILY_PAD;
+            case LILY -> Blocks.LILY_PAD;
+            case NONE -> null;
+        };
+        boolean slopedRiverCap = settings.isV3OrLater() && column.river() && !column.lake() && !fullWaterCap;
+        if (flower != null && !slopedRiverCap && column.waterLevel() + 1 <= maxY) {
+            sink.accept(column.waterLevel() + 1, flower.defaultBlockState());
+        }
+        if (patch.greens() && (!slopedRiverCap || depth > 1) && column.height() + 1 <= maxY) {
+            sink.accept(column.height() + 1, Blocks.SEAGRASS.defaultBlockState());
+        }
+    }
+
     static void place(ChunkAccess chunk, TerrainEngine terrain, ColumnBlocks[] columns, long seed) {
         TerrainSettings settings = terrain.settings();
         if (settings.landscape().lakePlantDensity() != 0.0) {

@@ -52,7 +52,7 @@ public final class StrataWelcomeScreen extends Screen {
         new ModEntry("Distant Horizons", "stratafront_wgo.welcome.mod.dh",
             new String[]{"distanthorizons"}),
         new ModEntry("SeedGen Vulkanite", "stratafront_wgo.welcome.mod.seedgen_vulkanite",
-            new String[]{"seedgen_vulkanite", "seedgen-vulkanite", "seedgen", "vulkanite"}),
+            new String[]{"sgvulkanite", "seedgen_vulkanite", "seedgen-vulkanite", "seedgen", "vulkanite"}),
         new ModEntry("Chunky", "stratafront_wgo.welcome.mod.chunky",
             new String[]{"chunky"}),
         new ModEntry("C2ME", "stratafront_wgo.welcome.mod.c2me",

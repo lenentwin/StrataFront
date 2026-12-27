@@ -1009,6 +1009,18 @@ public final class TerrainEngine {
             double landApron = TerrainNoise.smoother(54.0, 65.0, raw);
             double lakeCut = lakeInfluence == 0.0 ? 0.0 : raw - basin.bed();
             double riverCut = channel.carve() * (1.0 - basin.interiorBlend());
+            if (this.settings.isV3OrLater()
+                && lakeInfluence > 0.08
+                && !channel.wet()
+                && Double.isFinite(resolved)
+                && resolved < basin.waterLevel() - 0.5) {
+                // Keep a natural containment rim around elevated lakes when a lower wide river's dry
+                // valley slope passes nearby, preventing hanging "aquarium" lakes with sheared-off banks.
+                double rimProtect = TerrainNoise.smoother(0.08, 0.52, lakeInfluence);
+                double minRimY = Math.min(raw, basin.waterLevel() + 2.0);
+                double maxSafeRiverCut = Math.max(0.0, raw - minRimY);
+                riverCut = TerrainNoise.lerp(riverCut, Math.min(riverCut, maxSafeRiverCut), rimProtect);
+            }
             surface -= landApron * Math.max(riverCut, lakeCut);
             if (channel.caveCeiling() >= 1.5 && (channel.caveDepth() > 0.0 || this.settings.isV3OrLater())) {
                 double roofThreshold = basin.interior() ? 5.5 : 3.5;

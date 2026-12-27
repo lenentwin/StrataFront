@@ -139,4 +139,69 @@ class WideRiverContinuityTest {
         assertEquals(0, dryCenterlineDamViolations, "Wide 500b rivers must have 0 dry centerline dams");
         assertEquals(0, tunnelViolations, "Wide 500b rivers must never trigger forced underground tunnels");
     }
+
+    @Test
+    void wide500BlockRiversDoNotShearOffElevatedLakeRimsOrCreateHangingAquariums() {
+        TerrainSettings settings = wideRiver500Settings();
+        WorldBounds bounds = new WorldBounds(-64, 1728, 63);
+        TerrainEngine engine = new TerrainEngine(-618812823561301092L, settings, bounds);
+
+        HydrologyGraph graph = engine.hydrologyGraphAt(0, 0);
+        assertNotNull(graph);
+        double scale = graph.scale();
+        double originX = graph.cellX() * 15360.0;
+        double originZ = graph.cellZ() * 15360.0;
+
+        int lakesChecked = 0;
+        int hangingWaterWalls = 0;
+        int lakeWetCols = 0;
+        int maxDryDrop = 0;
+        for (HydrologyGraph.Node node : graph.nodes()) {
+            if (node.kind() != HydrologyGraph.NodeKind.LAKE || node.waterY() <= 66.0) {
+                continue;
+            }
+            lakesChecked++;
+            int cx = (int) Math.round((originX + node.sampleX() - 6500.0) * scale);
+            int cz = (int) Math.round((originZ + node.sampleZ() - 10400.0) * scale);
+            for (int dz = -140; dz <= 140; dz += 6) {
+                for (int dx = -140; dx <= 140; dx += 6) {
+                    int x = cx + dx;
+                    int z = cz + dz;
+                    TerrainEngine.Column c = engine.sample(x, z);
+                    if (!c.lake() || c.waterLevel() <= 66 || c.height() >= c.waterLevel()) {
+                        continue;
+                    }
+                    lakeWetCols++;
+                    int wl = c.waterLevel();
+                    int[][] dirs = {{6, 0}, {-6, 0}, {0, 6}, {0, -6}};
+                    for (int[] d : dirs) {
+                        TerrainEngine.Column n = engine.sample(x + d[0], z + d[1]);
+                        // A dry bank directly adjacent to lake water must never be sheared >8 blocks below lake waterLevel
+                        if (!n.lake() && !n.river() && n.waterLevel() == TerrainEngine.NO_WATER) {
+                            int drop = wl - n.height();
+                            if (drop > maxDryDrop) {
+                                maxDryDrop = drop;
+                            }
+                            if (drop > 8) {
+                                hangingWaterWalls++;
+                                if (hangingWaterWalls <= 5) {
+                                    System.out.printf("  HANGING_LAKE at (%d,%d) lakeWl=%d dryNeighborH=%d drop=%d%n",
+                                        x, z, wl, n.height(), drop);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (lakesChecked >= 12) {
+                break;
+            }
+        }
+        System.out.printf(
+            "[WideRiverContinuityTest] Elevated lake rim audit: lakesChecked=%d, lakeWetCols=%d, hangingWaterWalls=%d, maxDryDrop=%d%n",
+            lakesChecked, lakeWetCols, hangingWaterWalls, maxDryDrop
+        );
+        assertTrue(lakeWetCols > 50, "Test must sample real elevated lake columns, got " + lakeWetCols);
+        assertEquals(0, hangingWaterWalls, "Elevated lake water must never hang >8 blocks above an eroded dry bank");
+    }
 }

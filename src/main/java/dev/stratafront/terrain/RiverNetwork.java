@@ -345,10 +345,12 @@ final class RiverNetwork {
                     double width = course.widths[i] * 1.07 + margin;
                     double centerRadius = shape.radiusAt(x, z);
                     double radius = centerRadius;
-
-                    for (int side = -2; side <= 2; side++) {
+                    // Sample densely enough across ultra-wide rivers (up to 500 blocks) so smaller lakes
+                    // cannot fall between lateral rays and end up suspended above a wide river channel.
+                    int lateralSteps = Math.clamp((int)Math.ceil(width / Math.max(10.0, shape.minor() * 0.45)), 2, 16);
+                    for (int side = -lateralSteps; side <= lateralSteps; side++) {
                         if (side != 0) {
-                            double offset = side * width * 0.5;
+                            double offset = side * (width / lateralSteps);
                             radius = Math.min(radius, shape.radiusAt(x - dz * normal * offset, z + dx * normal * offset));
                         }
                     }

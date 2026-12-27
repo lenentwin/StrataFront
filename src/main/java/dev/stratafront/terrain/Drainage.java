@@ -1517,7 +1517,11 @@ final class Drainage {
             return NO_CHANNEL;
         } else {
             double halfWidthBlocks = match.span * 0.5;
-            double carve = match.carve;
+            // When the winning reach is an open wet channel, do not let a distant lower river's dry
+            // valley slope excavate beneath this elevated tributary's own water/bed (prevents floating water columns).
+            double carve = (this.v3Hydrology && match.wet && match.caveCeiling <= 0.0 && match.wetCarve > 0.0)
+                ? match.wetCarve
+                : match.carve;
             if (this.miniBuckets != null && !match.wet && match.caveCeiling <= 0.0 && match.score < 1.9) {
                 MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface, this.v3Hydrology);
                 if (mini != null) {
@@ -2046,7 +2050,11 @@ final class Drainage {
                     }
 
                     double segOverburdenFade = this.carveFadeForOverburden(surface, height, width * this.scale, mountainValley);
-                    match.carve = Math.max(match.carve, (surface - target) * open * segOverburdenFade);
+                    double segCarve = (surface - target) * open * segOverburdenFade;
+                    match.carve = Math.max(match.carve, segCarve);
+                    if (bedOffset < 0.0 && tunnel < 0.55 && covers) {
+                        match.wetCarve = Math.max(match.wetCarve, segCarve);
+                    }
                 }
 
                 boolean openWet = bedOffset < 0.0 && tunnel < 0.55 && covers;
@@ -2763,6 +2771,7 @@ final class Drainage {
         private double competitor;
         private double surface;
         private double carve;
+        private double wetCarve;
         private double influence;
         private double distance;
         private double water;
@@ -2790,6 +2799,7 @@ final class Drainage {
             this.competitor = 0.0;
             this.surface = Double.NaN;
             this.carve = 0.0;
+            this.wetCarve = 0.0;
             this.wet = false;
             this.bench = 0.0;
             this.hasGrain = false;

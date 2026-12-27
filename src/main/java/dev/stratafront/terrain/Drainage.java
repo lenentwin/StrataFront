@@ -590,7 +590,7 @@ final class Drainage {
             this.indexedSegments = Arrays.stream(segments).filter(segment -> segment != null).toArray(RiverReach[]::new);
             this.index = this.indexedSegments.length == 0 ? null : this.index(0, this.indexedSegments.length, true);
             this.checkWaterfallClearance();
-            this.lakes = lakeSurvey.index(island, RiverNetwork.solve(island, settings, segments, downstream, lakeSurvey));
+            this.lakes = lakeSurvey.index(island, RiverNetwork.solve(island, settings, segments, downstream, lakeSurvey, this));
 
             for (int i = 0; i < segments.length; i++) {
                 if (segments[i] != null && downstream[i] >= 0 && downstream[downstream[i]] < 0) {
@@ -1517,11 +1517,7 @@ final class Drainage {
             return NO_CHANNEL;
         } else {
             double halfWidthBlocks = match.span * 0.5;
-            // When the winning reach is an open wet channel, do not let a distant lower river's dry
-            // valley slope excavate beneath this elevated tributary's own water/bed (prevents floating water columns).
-            double carve = (this.v3Hydrology && match.wet && match.caveCeiling <= 0.0 && match.wetCarve > 0.0)
-                ? match.wetCarve
-                : match.carve;
+            double carve = match.carve;
             if (this.miniBuckets != null && !match.wet && match.caveCeiling <= 0.0 && match.score < 1.9) {
                 MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface, this.v3Hydrology);
                 if (mini != null) {
@@ -1749,6 +1745,97 @@ final class Drainage {
         return best;
     }
 
+    boolean hasOtherSegmentNear(RiverReach exclude, double wx, double wz) {
+        return this.hasOtherSegmentNear(exclude, wx, wz, 0.0);
+    }
+
+    boolean hasOtherSegmentNear(RiverReach exclude, double wx, double wz, double pad) {
+        if (this.index == null) {
+            return false;
+        }
+        return this.hasOtherSegmentNear(this.index, exclude, wx - this.island.originX, wz - this.island.originZ, pad);
+    }
+
+    private boolean hasOtherSegmentNear(Drainage.Node node, RiverReach exclude, double x, double z, double pad) {
+        if (pad <= 0.0) {
+            if (node.distanceSquared(x, z) >= this.searchLimit) {
+                return false;
+            }
+        } else {
+            double dx = Math.max(0.0, Math.max(node.minX - pad - x, x - (node.maxX + pad)));
+            double dz = Math.max(0.0, Math.max(node.minZ - pad - z, z - (node.maxZ + pad)));
+            if ((dx * dx + dz * dz) * node.invWidthSquared >= this.searchLimit) {
+                return false;
+            }
+        }
+        if (node.left != null) {
+            return this.hasOtherSegmentNear(node.left, exclude, x, z, pad)
+                || this.hasOtherSegmentNear(node.right, exclude, x, z, pad);
+        }
+        for (int i = node.start; i < node.end; i++) {
+            RiverReach segment = this.indexedSegments[i];
+            if (segment != exclude) {
+                double lb = pad <= 0.0 ? segment.lowerBound(x, z) : segment.lowerBoundPadded(x, z, pad);
+                if (lb < this.searchLimit) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    boolean hasSegmentNearLake(double wx, double wz, double lakeReach) {
+        if (this.index == null) {
+            return false;
+        }
+        return this.hasSegmentNearBox(this.index, wx - this.island.originX, wz - this.island.originZ, lakeReach);
+    }
+
+    private boolean hasSegmentNearBox(Drainage.Node node, double x, double z, double pad) {
+        double dx = Math.max(0.0, Math.max(node.minX - pad - x, x - (node.maxX + pad)));
+        double dz = Math.max(0.0, Math.max(node.minZ - pad - z, z - (node.maxZ + pad)));
+        double bound = (dx * dx + dz * dz) * node.invWidthSquared;
+        if (bound >= this.searchLimit) {
+            return false;
+        }
+        if (node.left != null) {
+            return this.hasSegmentNearBox(node.left, x, z, pad)
+                || this.hasSegmentNearBox(node.right, x, z, pad);
+        }
+        for (int i = node.start; i < node.end; i++) {
+            if (this.indexedSegments[i].lowerBoundPadded(x, z, pad) < this.searchLimit) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    double lowerValleySurface(RiverReach exclude, double wx, double wz, double raw, double waterCeiling) {
+        if (this.index == null || raw <= 54.0) {
+            return Double.NaN;
+        }
+        double lx = wx - this.island.originX;
+        double lz = wz - this.island.originZ;
+        Drainage.Match probe = MATCH.get();
+        probe.reset();
+        probe.surface = raw;
+        probe.excludeReach = exclude;
+        probe.maxWaterCeiling = waterCeiling;
+        try {
+            this.find(this.index, probe, lx, lz);
+            if (probe.carve <= 0.5) {
+                return Double.NaN;
+            }
+            double landApron = TerrainNoise.smoother(54.0, 65.0, raw);
+            double cut = landApron * probe.carve;
+            return cut <= 0.5 ? Double.NaN : raw - cut;
+        } finally {
+            probe.reach = null;
+            probe.excludeReach = null;
+            probe.maxWaterCeiling = Double.POSITIVE_INFINITY;
+        }
+    }
+
     private void find(Drainage.Node node, Drainage.Match match, double x, double z) {
         if (!(node.distanceSquared(x, z) >= this.searchLimit)) {
             if (node.left != null) {
@@ -1757,7 +1844,7 @@ final class Drainage {
             } else {
                 for (int i = node.start; i < node.end; i++) {
                     RiverReach segment = this.indexedSegments[i];
-                    if (segment.lowerBound(x, z) < this.searchLimit) {
+                    if (segment != match.excludeReach && segment.lowerBound(x, z) < this.searchLimit) {
                         this.accumulate(segment, match, x, z);
                     }
                 }
@@ -1782,6 +1869,9 @@ final class Drainage {
             t = segment.project(x, z);
         }
         double height = segment.water(t);
+        if (height >= match.maxWaterCeiling) {
+            return;
+        }
         double width = segment.width(t);
         double deltaFade = 0.0;
         if (segment.delta != null && height >= 63.0 && segment.tunnel(t) < 0.01) {
@@ -2050,11 +2140,7 @@ final class Drainage {
                     }
 
                     double segOverburdenFade = this.carveFadeForOverburden(surface, height, width * this.scale, mountainValley);
-                    double segCarve = (surface - target) * open * segOverburdenFade;
-                    match.carve = Math.max(match.carve, segCarve);
-                    if (bedOffset < 0.0 && tunnel < 0.55 && covers) {
-                        match.wetCarve = Math.max(match.wetCarve, segCarve);
-                    }
+                    match.carve = Math.max(match.carve, (surface - target) * open * segOverburdenFade);
                 }
 
                 boolean openWet = bedOffset < 0.0 && tunnel < 0.55 && covers;
@@ -2771,7 +2857,8 @@ final class Drainage {
         private double competitor;
         private double surface;
         private double carve;
-        private double wetCarve;
+        private RiverReach excludeReach;
+        private double maxWaterCeiling = Double.POSITIVE_INFINITY;
         private double influence;
         private double distance;
         private double water;
@@ -2799,7 +2886,8 @@ final class Drainage {
             this.competitor = 0.0;
             this.surface = Double.NaN;
             this.carve = 0.0;
-            this.wetCarve = 0.0;
+            this.excludeReach = null;
+            this.maxWaterCeiling = Double.POSITIVE_INFINITY;
             this.wet = false;
             this.bench = 0.0;
             this.hasGrain = false;

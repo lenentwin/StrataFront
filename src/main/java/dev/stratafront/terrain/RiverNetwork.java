@@ -11,6 +11,12 @@ final class RiverNetwork {
     private static final double STATION_LENGTH = 10.0;
 
     static List<LakeBasins.Basin> solve(Island island, TerrainSettings settings, RiverReach[] reaches, int[] downstream, LakeBasins lakeSurvey) {
+        return solve(island, settings, reaches, downstream, lakeSurvey, null);
+    }
+
+    static List<LakeBasins.Basin> solve(
+        Island island, TerrainSettings settings, RiverReach[] reaches, int[] downstream, LakeBasins lakeSurvey, Drainage drainage
+    ) {
         double scale = settings.effectiveScale();
         double maximumGrade = settings.option(WorldOption.RIVER_MAX_GRADE);
         double margin = 12.5 / scale;
@@ -121,25 +127,157 @@ final class RiverNetwork {
 
         settle(stations);
 
+        applySurfaces(courses, island, null);
+
+        boolean v3 = settings.isV3OrLater();
+        if (v3 && drainage != null) {
+            // Pass 2A: Cap open tributary stations that cross a lower/wider river's carved dry valley slope
+            // so tributaries descend naturally down the excavated hillside instead of hanging as aqueducts.
+            for (int pass = 0; pass < 2; pass++) {
+                boolean lowered = false;
+                for (RiverNetwork.Course course : courses) {
+                    if (course == null) {
+                        continue;
+                    }
+                    for (int i = 0; i < course.stations.length; i++) {
+                        double t = course.parameter(i);
+                        if (course.reach.tunnel(t) > 0.45) {
+                            continue;
+                        }
+                        RiverNetwork.Station st = course.stations[i];
+                        if (st.level <= 63.5) {
+                            continue;
+                        }
+                        double wx = island.originX + course.x[i];
+                        double wz = island.originZ + course.z[i];
+                        double width = course.widths[i];
+                        if (!drainage.hasOtherSegmentNear(course.reach, wx, wz, width * 1.55)) {
+                            continue;
+                        }
+                        double dx = course.reach.directionX(t);
+                        double dz = course.reach.directionZ(t);
+                        double normal = 1.0 / Math.max(1.0E-8, Math.hypot(dx, dz));
+                        double waterCeiling = st.level - 1.0;
+
+                        double minCarved = Double.POSITIVE_INFINITY;
+                        if (drainage.hasOtherSegmentNear(course.reach, wx, wz)) {
+                            double cCenter = drainage.lowerValleySurface(course.reach, wx, wz, course.center[i], waterCeiling);
+                            if (!Double.isNaN(cCenter)) {
+                                minCarved = cCenter;
+                            }
+                        }
+                        for (int side = -1; side <= 1; side += 2) {
+                            for (double mult : new double[]{1.22, 1.52}) {
+                                double bx = wx - dz * normal * side * mult * width;
+                                double bz = wz + dx * normal * side * mult * width;
+                                if (!drainage.hasOtherSegmentNear(course.reach, bx, bz)) {
+                                    continue;
+                                }
+                                double bRaw = island.height(bx, bz);
+                                double bCarved = drainage.lowerValleySurface(course.reach, bx, bz, bRaw, waterCeiling);
+                                if (!Double.isNaN(bCarved) && bCarved < minCarved) {
+                                    minCarved = bCarved;
+                                }
+                            }
+                        }
+                        if (Double.isFinite(minCarved)) {
+                            double cap = Math.max(63.0, minCarved - 1.5);
+                            if (cap < st.level - 0.25) {
+                                st.level = cap;
+                                lowered = true;
+                            }
+                        }
+                    }
+                }
+                if (!lowered) {
+                    break;
+                }
+                settle(stations);
+                for (RiverNetwork.Station lake : lakeHeads) {
+                    lake.level = Math.floor(lake.level + 1.0E-8);
+                }
+                settle(stations);
+                applySurfaces(courses, island, drainage);
+            }
+        }
+
+        List<LakeBasins.Basin> result = new ArrayList<>(aligned.size());
+        for (int i = 0; i < aligned.size(); i++) {
+            LakeBasins.Basin original = aligned.get(i);
+            int lakeWater = (int)lakeHeads.get(i).level;
+            LakeBasins.Basin settled = original.atWater(lakeWater);
+            if (v3 && drainage != null && lakeWater > 63 && isLakeRimBreachedByLowerValley(island, drainage, settled, lakeWater)) {
+                continue;
+            }
+            result.add(settled);
+        }
+
+        return result;
+    }
+
+    private static void applySurfaces(RiverNetwork.Course[] courses, Island island, Drainage drainage) {
         for (RiverNetwork.Course course : courses) {
             if (course != null) {
                 double[] levels = new double[course.stations.length];
                 byte[] anchored = new byte[levels.length];
+                double[] cover = course.center;
+                if (drainage != null) {
+                    cover = new double[course.stations.length];
+                    for (int i = 0; i < levels.length; i++) {
+                        double wx = island.originX + course.x[i];
+                        double wz = island.originZ + course.z[i];
+                        double carved = drainage.lowerValleySurface(course.reach, wx, wz, course.center[i], course.stations[i].level - 1.0);
+                        cover[i] = Double.isNaN(carved) ? course.center[i] : Math.min(course.center[i], carved);
+                    }
+                }
 
                 for (int i = 0; i < levels.length; i++) {
                     levels[i] = course.stations[i].level;
                     anchored[i] = (byte)(course.stations[i].lake ? 1 : 0);
                 }
 
-                course.reach.setSurface(levels, anchored, course.center, island);
+                course.reach.setSurface(levels, anchored, cover, island);
             }
         }
+    }
 
-        for (int i = 0; i < aligned.size(); i++) {
-            aligned.set(i, aligned.get(i).atWater((int)lakeHeads.get(i).level));
+    private static boolean isLakeRimBreachedByLowerValley(Island island, Drainage drainage, LakeBasins.Basin basin, int lakeWater) {
+        LakeBasins.Shape shape = basin.shape();
+        if (!drainage.hasSegmentNearLake(shape.x(), shape.z(), shape.reach())) {
+            return false;
         }
-
-        return aligned;
+        double waterCeiling = lakeWater - 1.0;
+        double[] rings = {0.90, 1.15, 1.45};
+        boolean isMajor = basin.tier() == LakeBasins.Tier.MAJOR;
+        int breached = 0;
+        double maxDrop = 0.0;
+        for (int a = 0; a < 20; a++) {
+            double ang = a * (Math.PI * 2.0 / 20.0);
+            double ca = Math.cos(ang);
+            double sa = Math.sin(ang);
+            for (double rf : rings) {
+                double u = ca * rf * shape.major();
+                double v = sa * rf * shape.minor();
+                double px = shape.x() + (u * shape.cos() - v * shape.sin());
+                double pz = shape.z() + (u * shape.sin() + v * shape.cos());
+                if (shape.radiusAt(px, pz) > 1.28 || !drainage.hasOtherSegmentNear(null, px, pz)) {
+                    continue;
+                }
+                double raw = island.height(px, pz);
+                double carved = drainage.lowerValleySurface(null, px, pz, raw, waterCeiling);
+                if (!Double.isNaN(carved) && carved < lakeWater - 1.5) {
+                    breached++;
+                    double drop = lakeWater - carved;
+                    if (drop > maxDrop) {
+                        maxDrop = drop;
+                    }
+                    if (!isMajor || (breached >= 2 && maxDrop >= 3.0)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return isMajor ? (breached >= 2 && maxDrop >= 3.0) : (breached >= 1 && maxDrop >= 1.5);
     }
 
     private static void joinCrossingCourses(RiverNetwork.Course[] courses, double margin) {

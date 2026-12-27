@@ -477,6 +477,12 @@ final class RiverReach {
         return (dx * dx + dz * dz) * this.inverseWidthSquared;
     }
 
+    double lowerBoundPadded(double px, double pz, double pad) {
+        double dx = Math.max(0.0, Math.max(this.minX - pad - px, px - (this.maxX + pad)));
+        double dz = Math.max(0.0, Math.max(this.minZ - pad - pz, pz - (this.maxZ + pad)));
+        return (dx * dx + dz * dz) * this.inverseWidthSquared;
+    }
+
     double overlapRadius(double margin) {
         double base = Math.max(this.startWidth, this.endWidth);
         if (this.waterfall) {

@@ -146,62 +146,194 @@ class WideRiverContinuityTest {
         WorldBounds bounds = new WorldBounds(-64, 1728, 63);
         TerrainEngine engine = new TerrainEngine(-618812823561301092L, settings, bounds);
 
-        HydrologyGraph graph = engine.hydrologyGraphAt(0, 0);
-        assertNotNull(graph);
-        double scale = graph.scale();
-        double originX = graph.cellX() * 15360.0;
-        double originZ = graph.cellZ() * 15360.0;
-
         int lakesChecked = 0;
         int hangingWaterWalls = 0;
+        int cliffPedestals = 0;
         int lakeWetCols = 0;
         int maxDryDrop = 0;
-        for (HydrologyGraph.Node node : graph.nodes()) {
-            if (node.kind() != HydrologyGraph.NodeKind.LAKE || node.waterY() <= 66.0) {
+        int maxRimStep = 0;
+        int[][] regions = {{0, 0}, {22000, 4500}};
+        for (int[] region : regions) {
+            HydrologyGraph graph = engine.hydrologyGraphAt(region[0], region[1]);
+            if (graph == null) {
                 continue;
             }
-            lakesChecked++;
-            int cx = (int) Math.round((originX + node.sampleX() - 6500.0) * scale);
-            int cz = (int) Math.round((originZ + node.sampleZ() - 10400.0) * scale);
-            for (int dz = -140; dz <= 140; dz += 6) {
-                for (int dx = -140; dx <= 140; dx += 6) {
-                    int x = cx + dx;
-                    int z = cz + dz;
-                    TerrainEngine.Column c = engine.sample(x, z);
-                    if (!c.lake() || c.waterLevel() <= 66 || c.height() >= c.waterLevel()) {
-                        continue;
-                    }
-                    lakeWetCols++;
-                    int wl = c.waterLevel();
-                    int[][] dirs = {{6, 0}, {-6, 0}, {0, 6}, {0, -6}};
-                    for (int[] d : dirs) {
-                        TerrainEngine.Column n = engine.sample(x + d[0], z + d[1]);
-                        // A dry bank directly adjacent to lake water must never be sheared >8 blocks below lake waterLevel
-                        if (!n.lake() && !n.river() && n.waterLevel() == TerrainEngine.NO_WATER) {
-                            int drop = wl - n.height();
-                            if (drop > maxDryDrop) {
-                                maxDryDrop = drop;
-                            }
-                            if (drop > 8) {
-                                hangingWaterWalls++;
-                                if (hangingWaterWalls <= 5) {
-                                    System.out.printf("  HANGING_LAKE at (%d,%d) lakeWl=%d dryNeighborH=%d drop=%d%n",
-                                        x, z, wl, n.height(), drop);
+            double scale = graph.scale();
+            double originX = graph.cellX() * 15360.0;
+            double originZ = graph.cellZ() * 15360.0;
+
+            int regionLakes = 0;
+            for (HydrologyGraph.Node node : graph.nodes()) {
+                if (node.kind() != HydrologyGraph.NodeKind.LAKE || node.waterY() <= 66.0) {
+                    continue;
+                }
+                lakesChecked++;
+                regionLakes++;
+                int cx = (int) Math.round((originX + node.sampleX() - 6500.0) * scale);
+                int cz = (int) Math.round((originZ + node.sampleZ() - 10400.0) * scale);
+                for (int dz = -140; dz <= 140; dz += 6) {
+                    for (int dx = -140; dx <= 140; dx += 6) {
+                        int x = cx + dx;
+                        int z = cz + dz;
+                        TerrainEngine.Column c = engine.sample(x, z);
+                        if (!c.lake() || c.waterLevel() <= 66 || c.height() >= c.waterLevel()) {
+                            continue;
+                        }
+                        lakeWetCols++;
+                        int wl = c.waterLevel();
+                        int[][] dirs = {{6, 0}, {-6, 0}, {0, 6}, {0, -6}};
+                        for (int[] d : dirs) {
+                            TerrainEngine.Column n = engine.sample(x + d[0], z + d[1]);
+                            if (!n.lake() && !n.river() && n.waterLevel() == TerrainEngine.NO_WATER) {
+                                int drop = wl - n.height();
+                                if (drop > maxDryDrop) {
+                                    maxDryDrop = drop;
+                                }
+                                if (drop > 8) {
+                                    hangingWaterWalls++;
+                                    if (hangingWaterWalls <= 5) {
+                                        System.out.printf("  HANGING_LAKE at (%d,%d) lakeWl=%d dryNeighborH=%d drop=%d%n",
+                                            x, z, wl, n.height(), drop);
+                                    }
+                                }
+                                // Also check outer rim (6 -> 18 blocks out) so we never mask a hanging lake with a sheer cliff pedestal
+                                TerrainEngine.Column outer = engine.sample(x + d[0] * 3, z + d[1] * 3);
+                                if (!outer.lake() && !outer.river() && outer.waterLevel() == TerrainEngine.NO_WATER) {
+                                    int rimDrop = n.height() - outer.height();
+                                    if (rimDrop > maxRimStep) {
+                                        maxRimStep = rimDrop;
+                                    }
+                                    if (rimDrop >= 22 && outer.height() < wl - 12) {
+                                        cliffPedestals++;
+                                        if (cliffPedestals <= 5) {
+                                            System.out.printf("  CLIFF_PEDESTAL at (%d,%d) lakeWl=%d bank6H=%d outer18H=%d rimDrop=%d%n",
+                                                x, z, wl, n.height(), outer.height(), rimDrop);
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            if (lakesChecked >= 12) {
-                break;
+                if (regionLakes >= 12) {
+                    break;
+                }
             }
         }
         System.out.printf(
-            "[WideRiverContinuityTest] Elevated lake rim audit: lakesChecked=%d, lakeWetCols=%d, hangingWaterWalls=%d, maxDryDrop=%d%n",
-            lakesChecked, lakeWetCols, hangingWaterWalls, maxDryDrop
+            "[WideRiverContinuityTest] Elevated lake rim audit: lakesChecked=%d, lakeWetCols=%d, hangingWaterWalls=%d, maxDryDrop=%d, cliffPedestals=%d, maxRimStep=%d%n",
+            lakesChecked, lakeWetCols, hangingWaterWalls, maxDryDrop, cliffPedestals, maxRimStep
         );
         assertTrue(lakeWetCols > 50, "Test must sample real elevated lake columns, got " + lakeWetCols);
         assertEquals(0, hangingWaterWalls, "Elevated lake water must never hang >8 blocks above an eroded dry bank");
+        assertEquals(0, cliffPedestals, "Elevated lake rims must never form sheer >=22b cliff pedestals above lower river valleys");
+    }
+
+    @Test
+    void tributariesOnWideRiverValleysDoNotFormElevatedAqueducts() {
+        TerrainSettings settings = wideRiver500Settings();
+        WorldBounds bounds = new WorldBounds(-64, 1728, 63);
+        TerrainEngine engine = new TerrainEngine(-618812823561301092L, settings, bounds);
+
+        int wetSamples = 0;
+        int aqueductViolations = 0;
+        int maxAqueductDrop = 0;
+        int[][] regions = {{0, 0}, {22000, 4500}};
+        for (int[] region : regions) {
+            HydrologyGraph graph = engine.hydrologyGraphAt(region[0], region[1]);
+            if (graph == null) {
+                continue;
+            }
+            double scale = graph.scale();
+            double originX = graph.cellX() * 15360.0;
+            double originZ = graph.cellZ() * 15360.0;
+
+            for (HydrologyGraph.Edge e : graph.edges()) {
+                if (e.kind() != HydrologyGraph.EdgeKind.TRIBUTARY && e.kind() != HydrologyGraph.EdgeKind.MAIN) {
+                    continue;
+                }
+                double maxW = Math.max(e.widthStartBlocks(), e.widthEndBlocks());
+                if (maxW > 80.0) {
+                    continue;
+                }
+                HydrologyGraph.Node from = graph.nodes().get(e.fromNode());
+                HydrologyGraph.Node to = graph.nodes().get(e.toNode());
+                if (Math.max(from.waterY(), to.waterY()) <= 70.0) {
+                    continue;
+                }
+                double tx = to.sampleX() - from.sampleX();
+                double tz = to.sampleZ() - from.sampleZ();
+                double tLen = Math.max(1.0e-6, Math.hypot(tx, tz));
+                double nx = -tz / tLen;
+                double nz = tx / tLen;
+                for (int s = 1; s <= 3; s++) {
+                    double frac = s * 0.25;
+                    int x = (int) Math.round((originX + TerrainNoise.lerp(from.sampleX(), to.sampleX(), frac) - 6500.0) * scale);
+                    int z = (int) Math.round((originZ + TerrainNoise.lerp(from.sampleZ(), to.sampleZ(), frac) - 10400.0) * scale);
+                    TerrainEngine.Column c = engine.sample(x, z);
+                    if (!c.river() || c.underground().present() || c.waterfallDrop() > 0 || c.waterLevel() <= 68 || c.height() >= c.waterLevel()) {
+                        continue;
+                    }
+                    wetSamples++;
+                    int maxSearch = Math.max(12, (int) Math.ceil(maxW * 0.85) + 10);
+                    for (int side = -1; side <= 1; side += 2) {
+                        int lastWetWl = c.waterLevel();
+                        boolean sawWaterfall = false;
+                        // Walk perpendicular from wet river center to the first dry bank column
+                        for (int step = 2; step <= maxSearch; step += 2) {
+                            int bx = x + (int) Math.round(nx * side * step);
+                            int bz = z + (int) Math.round(nz * side * step);
+                            TerrainEngine.Column bank = engine.sample(bx, bz);
+                            if (bank.waterfallDrop() > 0) {
+                                sawWaterfall = true;
+                                break;
+                            }
+                            if (bank.river() && bank.waterLevel() != TerrainEngine.NO_WATER && bank.height() < bank.waterLevel()) {
+                                lastWetWl = bank.waterLevel();
+                                continue;
+                            }
+                            if (!bank.river() && !bank.lake() && bank.waterLevel() == TerrainEngine.NO_WATER) {
+                                int drop = lastWetWl - bank.height();
+                                if (drop > maxAqueductDrop) {
+                                    maxAqueductDrop = drop;
+                                }
+                                if (drop > 6) {
+                                    aqueductViolations++;
+                                    if (aqueductViolations <= 8) {
+                                        System.out.printf("  AQUEDUCT at (%d,%d) wetWl=%d bank(%d,%d)H=%d drop=%d maxW=%.1f%n",
+                                            x, z, lastWetWl, bx, bz, bank.height(), drop, maxW);
+                                    }
+                                }
+                                // Check 6 blocks further perpendicular past the first dry bank for sheer aqueduct retaining walls
+                                int ox = x + (int) Math.round(nx * side * (step + 6));
+                                int oz = z + (int) Math.round(nz * side * (step + 6));
+                                TerrainEngine.Column outer = engine.sample(ox, oz);
+                                if (!outer.river() && !outer.lake() && outer.waterLevel() == TerrainEngine.NO_WATER && outer.waterfallDrop() == 0) {
+                                    int outerDrop = lastWetWl - outer.height();
+                                    int wallCliff = bank.height() - outer.height();
+                                    if (outerDrop > 8 && wallCliff >= 12) {
+                                        aqueductViolations++;
+                                        if (aqueductViolations <= 8) {
+                                            System.out.printf("  AQUEDUCT_WALL at (%d,%d) wetWl=%d bankH=%d outer6H=%d cliff=%d outerDrop=%d%n",
+                                                x, z, lastWetWl, bank.height(), outer.height(), wallCliff, outerDrop);
+                                        }
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                        if (sawWaterfall) {
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        System.out.printf(
+            "[WideRiverContinuityTest] Tributary aqueduct audit: wetSamples=%d, aqueductViolations=%d, maxAqueductDrop=%d%n",
+            wetSamples, aqueductViolations, maxAqueductDrop
+        );
+        assertTrue(wetSamples > 10, "Should sample elevated open tributary columns, got " + wetSamples);
+        assertEquals(0, aqueductViolations, "Open tributaries must not hover >8 blocks above adjacent dry valley slopes");
     }
 }

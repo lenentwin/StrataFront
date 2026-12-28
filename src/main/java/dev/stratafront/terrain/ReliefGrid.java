@@ -28,7 +28,9 @@ final class ReliefGrid {
     void sample(Island island, double x, double z, double scale) {
         // The geology field uses world block coordinates. Preserve narrow outcrops on
         // very enlarged maps, where even a two-unit terrain step would skip over them.
-        if (scale > 12) {
+        // In far-horizon LOD mode (stride >= 8), adjacent samples jump past the bicubic cell
+        // anyway, so direct 3-point evaluation avoids 16x cache-miss evaluations per column.
+        if (scale > 12 || TerrainEngine.isHorizonFastMode()) {
             double step = 8 / scale;
             height = island.detailedHeight(x, z);
             double dx = island.detailedHeight(x + step, z) - height;

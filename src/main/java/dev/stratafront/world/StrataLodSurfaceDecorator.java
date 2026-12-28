@@ -275,11 +275,22 @@ public final class StrataLodSurfaceDecorator {
         StrataSurfaceProvider.SurfaceSample sample,
         CoarseColumnSink sink
     ) {
+        return decorateCoarseColumn(cellX0, cellZ0, stepBlocks, sample, null, sink);
+    }
+
+    public boolean decorateCoarseColumn(
+        int cellX0,
+        int cellZ0,
+        int stepBlocks,
+        StrataSurfaceProvider.SurfaceSample sample,
+        TerrainEngine.Column col,
+        CoarseColumnSink sink
+    ) {
         if (!this.forestSampler.hasTrees() || sample == null || sample.hasLiquid()) {
             return false;
         }
         int half = stepBlocks >> 1;
-        return computeCoarseColumn(cellX0 + half, cellZ0 + half, stepBlocks, sample, sink);
+        return computeCoarseColumn(cellX0 + half, cellZ0 + half, stepBlocks, sample, col, sink);
     }
 
     private void decorateStructures(
@@ -978,7 +989,7 @@ public final class StrataLodSurfaceDecorator {
                     continue;
                 }
                 int wx = ox + lx * step + half;
-                if (computeCoarseColumn(wx, wz, step, s, (lBot, lTop, lBlock, uBot, uTop, uBlock) -> {
+                if (computeCoarseColumn(wx, wz, step, s, null, (lBot, lTop, lBlock, uBot, uTop, uBlock) -> {
                     if (lBlock != null) {
                         ov.putLower(idx, lBot, lTop, lBlock);
                     }
@@ -993,11 +1004,11 @@ public final class StrataLodSurfaceDecorator {
     }
 
     private boolean computeCoarseColumn(
-        int wx, int wz, int step, StrataSurfaceProvider.SurfaceSample sample, CoarseColumnSink sink
+        int wx, int wz, int step, StrataSurfaceProvider.SurfaceSample sample, TerrainEngine.Column col, CoarseColumnSink sink
     ) {
         int baseY = sample.topSolidY() + 1;
         boolean[] emitted = {false};
-        this.forestSampler.sampleCoarseCanopy(wx, wz, step, sample.biome(), sample.topSolidY(), false, sample.slope(),
+        this.forestSampler.sampleCoarseCanopy(wx, wz, step, sample.biome(), sample.topSolidY(), false, sample.slope(), col,
             (log, leaves, woodOrdinal, crownShape, variantHash, crownBot, totalH) -> {
                 int macroScale = Math.max(24, step * 4);
                 int detailScale = Math.max(12, step * 2);

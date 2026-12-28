@@ -1,5 +1,8 @@
 package dev.stratafront.terrain;
 
+import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+
 /**
  * Deterministic pure-(x, z) geothermal micro-landforms inside {@link BiomeKind#YELLOWSTONE_BASIN} (v4+):
  * <ul>
@@ -20,6 +23,30 @@ public final class YellowstoneGeothermal {
     public static final int MAT_GEYSER_VENT = 7;
 
     private static final int CELL = 72;
+    private static final byte KIND_EMPTY = 0;
+    private static final byte KIND_SPRING = 1;
+    private static final byte KIND_GEYSER = 2;
+    private static final int CELL_CACHE_SIZE = 2048;
+    private static final int CELL_CACHE_MASK = CELL_CACHE_SIZE - 1;
+    private static final AtomicReferenceArray<CachedCell> CELL_CACHE = new AtomicReferenceArray<>(CELL_CACHE_SIZE);
+
+    private record CachedCell(
+        WeakReference<Island> islandRef,
+        long seed,
+        boolean hasDrainage,
+        boolean hasZoneCheck,
+        long scaleBits,
+        int cxCell,
+        int czCell,
+        byte kind,
+        double refRaw
+    ) {}
+
+    public static void clearCaches() {
+        for (int i = 0; i < CELL_CACHE_SIZE; i++) {
+            CELL_CACHE.set(i, null);
+        }
+    }
 
     public record Sample(
         double influence,
@@ -65,6 +92,9 @@ public final class YellowstoneGeothermal {
     ) {
         int gx = Math.floorDiv(x, CELL);
         int gz = Math.floorDiv(z, CELL);
+        boolean hasDrainage = drainage != null;
+        boolean hasZoneCheck = zoneCheck != null;
+        long scaleBits = Double.doubleToLongBits(scale);
 
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
@@ -79,132 +109,23 @@ public final class YellowstoneGeothermal {
                 int centerZ = czCell * CELL + 24 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 5L)) * (CELL - 48));
                 double ldx = x - centerX;
                 double ldz = z - centerZ;
-                if (Math.abs(ldx) > 24.0 || Math.abs(ldz) > 24.0) {
+                boolean springCandidate = roll < 0.48;
+                double maxReach = springCandidate ? 24.0 : 13.0;
+                if (Math.abs(ldx) > maxReach || Math.abs(ldz) > maxReach) {
                     continue;
                 }
 
-                // Verify the cell center is far from Natural Wonders, carved river valleys, lakes, biome borders, and coastal drops
-                double csx = centerX / scale + 6500.0;
-                double csz = centerZ / scale + 10400.0;
-                if (island.inlandAt(csx, csz) < 0.14 || island.hasWonderNear(csx, csz, 28.0)) {
-                    continue;
-                }
-                if (zoneCheck != null && !zoneCheck.inside(centerX, centerZ)) {
-                    continue;
-                }
-                double cRaw = island.height(csx, csz);
-                if (cRaw < 84.0 || cRaw > 228.0) {
-                    continue;
-                }
-                if (drainage != null && (drainage.scenicClearance(csx, csz) < 0.99 || drainage.isNearLake(csx, csz, cRaw))) {
-                    continue;
-                }
-
-                if (roll < 0.48) {
-                    double step = 21.0 / scale;
-                    double diag = step * 0.7071067811865476;
-                    int diagBlocks = 15;
-                    if (zoneCheck != null
-                        && (!zoneCheck.inside(centerX + 21, centerZ)
-                            || !zoneCheck.inside(centerX - 21, centerZ)
-                            || !zoneCheck.inside(centerX, centerZ + 21)
-                            || !zoneCheck.inside(centerX, centerZ - 21)
-                            || !zoneCheck.inside(centerX + diagBlocks, centerZ + diagBlocks)
-                            || !zoneCheck.inside(centerX + diagBlocks, centerZ - diagBlocks)
-                            || !zoneCheck.inside(centerX - diagBlocks, centerZ + diagBlocks)
-                            || !zoneCheck.inside(centerX - diagBlocks, centerZ - diagBlocks))) {
-                        continue;
-                    }
-                    if (island.inlandAt(csx + step, csz) < 0.12
-                        || island.inlandAt(csx - step, csz) < 0.12
-                        || island.inlandAt(csx, csz + step) < 0.12
-                        || island.inlandAt(csx, csz - step) < 0.12
-                        || island.inlandAt(csx + diag, csz + diag) < 0.12
-                        || island.inlandAt(csx + diag, csz - diag) < 0.12
-                        || island.inlandAt(csx - diag, csz + diag) < 0.12
-                        || island.inlandAt(csx - diag, csz - diag) < 0.12) {
-                        continue;
-                    }
-                    double hE = island.height(csx + step, csz);
-                    double hW = island.height(csx - step, csz);
-                    double hS = island.height(csx, csz + step);
-                    double hN = island.height(csx, csz - step);
-                    double hNE = island.height(csx + diag, csz - diag);
-                    double hNW = island.height(csx - diag, csz - diag);
-                    double hSE = island.height(csx + diag, csz + diag);
-                    double hSW = island.height(csx - diag, csz + diag);
-                    if (drainage != null
-                        && (drainage.isNearLake(csx + step, csz, hE)
-                            || drainage.isNearLake(csx - step, csz, hW)
-                            || drainage.isNearLake(csx, csz + step, hS)
-                            || drainage.isNearLake(csx, csz - step, hN)
-                            || drainage.isNearLake(csx + diag, csz - diag, hNE)
-                            || drainage.isNearLake(csx - diag, csz - diag, hNW)
-                            || drainage.isNearLake(csx + diag, csz + diag, hSE)
-                            || drainage.isNearLake(csx - diag, csz + diag, hSW))) {
-                        continue;
-                    }
-                    double minRim = Math.min(cRaw, Math.min(Math.min(Math.min(hE, hW), Math.min(hS, hN)),
-                        Math.min(Math.min(hNE, hNW), Math.min(hSE, hSW))));
-                    double maxRim = Math.max(cRaw, Math.max(Math.max(Math.max(hE, hW), Math.max(hS, hN)),
-                        Math.max(Math.max(hNE, hNW), Math.max(hSE, hSW))));
-                    if (minRim < 83.0 || maxRim > 230.0 || maxRim - minRim > 7.5) {
-                        continue;
-                    }
-                    Sample spring = sampleHotSpring(salt, ldx, ldz, raw, minRim);
+                CachedCell site = resolveCell(
+                    seed, island, drainage, zoneCheck, hasDrainage, hasZoneCheck, scale, scaleBits,
+                    cxCell, czCell, centerX, centerZ, springCandidate
+                );
+                if (site.kind() == KIND_SPRING) {
+                    Sample spring = sampleHotSpring(salt, ldx, ldz, raw, site.refRaw());
                     if (spring.present()) {
                         return spring;
                     }
-                } else {
-                    if (Math.abs(ldx) > 13.0 || Math.abs(ldz) > 13.0) {
-                        continue;
-                    }
-                    if (zoneCheck != null
-                        && (!zoneCheck.inside(centerX + 11, centerZ)
-                            || !zoneCheck.inside(centerX - 11, centerZ)
-                            || !zoneCheck.inside(centerX, centerZ + 11)
-                            || !zoneCheck.inside(centerX, centerZ - 11)
-                            || !zoneCheck.inside(centerX + 8, centerZ + 8)
-                            || !zoneCheck.inside(centerX + 8, centerZ - 8)
-                            || !zoneCheck.inside(centerX - 8, centerZ + 8)
-                            || !zoneCheck.inside(centerX - 8, centerZ - 8))) {
-                        continue;
-                    }
-                    double step = 10.0 / scale;
-                    double diag = step * 0.7071067811865476;
-                    if (island.inlandAt(csx + step, csz) < 0.12
-                        || island.inlandAt(csx - step, csz) < 0.12
-                        || island.inlandAt(csx, csz + step) < 0.12
-                        || island.inlandAt(csx, csz - step) < 0.12) {
-                        continue;
-                    }
-                    double hE = island.height(csx + step, csz);
-                    double hW = island.height(csx - step, csz);
-                    double hS = island.height(csx, csz + step);
-                    double hN = island.height(csx, csz - step);
-                    double hNE = island.height(csx + diag, csz - diag);
-                    double hNW = island.height(csx - diag, csz - diag);
-                    double hSE = island.height(csx + diag, csz + diag);
-                    double hSW = island.height(csx - diag, csz + diag);
-                    if (drainage != null
-                        && (drainage.isNearLake(csx + step, csz, hE)
-                            || drainage.isNearLake(csx - step, csz, hW)
-                            || drainage.isNearLake(csx, csz + step, hS)
-                            || drainage.isNearLake(csx, csz - step, hN)
-                            || drainage.isNearLake(csx + diag, csz - diag, hNE)
-                            || drainage.isNearLake(csx - diag, csz - diag, hNW)
-                            || drainage.isNearLake(csx + diag, csz + diag, hSE)
-                            || drainage.isNearLake(csx - diag, csz + diag, hSW))) {
-                        continue;
-                    }
-                    double maxDiff = Math.max(
-                        Math.max(Math.abs(hE - cRaw), Math.abs(hW - cRaw)),
-                        Math.max(Math.abs(hS - cRaw), Math.abs(hN - cRaw))
-                    );
-                    if (maxDiff > 5.0) {
-                        continue;
-                    }
-                    Sample geyser = sampleGeyserCone(salt, ldx, ldz, raw, cRaw);
+                } else if (site.kind() == KIND_GEYSER) {
+                    Sample geyser = sampleGeyserCone(salt, ldx, ldz, raw, site.refRaw());
                     if (geyser.present()) {
                         return geyser;
                     }
@@ -212,6 +133,178 @@ public final class YellowstoneGeothermal {
             }
         }
         return Sample.NONE;
+    }
+
+    private static CachedCell resolveCell(
+        long seed,
+        Island island,
+        Drainage drainage,
+        ZoneCheck zoneCheck,
+        boolean hasDrainage,
+        boolean hasZoneCheck,
+        double scale,
+        long scaleBits,
+        int cxCell,
+        int czCell,
+        int centerX,
+        int centerZ,
+        boolean springCandidate
+    ) {
+        int slot = ((cxCell * 73856093) ^ (czCell * 19349663) ^ (int) (seed ^ (seed >>> 32))
+            ^ (hasDrainage ? 0x27D4EB2D : 0) ^ (hasZoneCheck ? 0x165667B1 : 0)) & CELL_CACHE_MASK;
+        CachedCell cached = CELL_CACHE.get(slot);
+        if (cached != null
+            && cached.cxCell() == cxCell
+            && cached.czCell() == czCell
+            && cached.seed() == seed
+            && cached.hasDrainage() == hasDrainage
+            && cached.hasZoneCheck() == hasZoneCheck
+            && cached.scaleBits() == scaleBits
+            && cached.islandRef().refersTo(island)) {
+            return cached;
+        }
+
+        CachedCell computed = validateCell(
+            seed, island, drainage, zoneCheck, hasDrainage, hasZoneCheck, scale, scaleBits,
+            cxCell, czCell, centerX, centerZ, springCandidate
+        );
+        CELL_CACHE.set(slot, computed);
+        return computed;
+    }
+
+    private static CachedCell validateCell(
+        long seed,
+        Island island,
+        Drainage drainage,
+        ZoneCheck zoneCheck,
+        boolean hasDrainage,
+        boolean hasZoneCheck,
+        double scale,
+        long scaleBits,
+        int cxCell,
+        int czCell,
+        int centerX,
+        int centerZ,
+        boolean springCandidate
+    ) {
+        WeakReference<Island> ref = new WeakReference<>(island);
+        // Verify the cell center is far from Natural Wonders, carved river valleys, lakes, biome borders, and coastal drops
+        double csx = centerX / scale + 6500.0;
+        double csz = centerZ / scale + 10400.0;
+        if (island.inlandAt(csx, csz) < 0.14 || island.hasWonderNear(csx, csz, 28.0)) {
+            return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+        }
+        if (zoneCheck != null && !zoneCheck.inside(centerX, centerZ)) {
+            return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+        }
+        double cRaw = island.height(csx, csz);
+        if (cRaw < 84.0 || cRaw > 228.0) {
+            return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+        }
+        if (drainage != null && (drainage.scenicClearance(csx, csz) < 0.99 || drainage.isNearLake(csx, csz, cRaw))) {
+            return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+        }
+
+        if (springCandidate) {
+            double step = 21.0 / scale;
+            double diag = step * 0.7071067811865476;
+            int diagBlocks = 15;
+            if (zoneCheck != null
+                && (!zoneCheck.inside(centerX + 21, centerZ)
+                    || !zoneCheck.inside(centerX - 21, centerZ)
+                    || !zoneCheck.inside(centerX, centerZ + 21)
+                    || !zoneCheck.inside(centerX, centerZ - 21)
+                    || !zoneCheck.inside(centerX + diagBlocks, centerZ + diagBlocks)
+                    || !zoneCheck.inside(centerX + diagBlocks, centerZ - diagBlocks)
+                    || !zoneCheck.inside(centerX - diagBlocks, centerZ + diagBlocks)
+                    || !zoneCheck.inside(centerX - diagBlocks, centerZ - diagBlocks))) {
+                return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+            }
+            if (island.inlandAt(csx + step, csz) < 0.12
+                || island.inlandAt(csx - step, csz) < 0.12
+                || island.inlandAt(csx, csz + step) < 0.12
+                || island.inlandAt(csx, csz - step) < 0.12
+                || island.inlandAt(csx + diag, csz + diag) < 0.12
+                || island.inlandAt(csx + diag, csz - diag) < 0.12
+                || island.inlandAt(csx - diag, csz + diag) < 0.12
+                || island.inlandAt(csx - diag, csz - diag) < 0.12) {
+                return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+            }
+            double hE = island.height(csx + step, csz);
+            double hW = island.height(csx - step, csz);
+            double hS = island.height(csx, csz + step);
+            double hN = island.height(csx, csz - step);
+            double hNE = island.height(csx + diag, csz - diag);
+            double hNW = island.height(csx - diag, csz - diag);
+            double hSE = island.height(csx + diag, csz + diag);
+            double hSW = island.height(csx - diag, csz + diag);
+            if (drainage != null
+                && (drainage.isNearLake(csx + step, csz, hE)
+                    || drainage.isNearLake(csx - step, csz, hW)
+                    || drainage.isNearLake(csx, csz + step, hS)
+                    || drainage.isNearLake(csx, csz - step, hN)
+                    || drainage.isNearLake(csx + diag, csz - diag, hNE)
+                    || drainage.isNearLake(csx - diag, csz - diag, hNW)
+                    || drainage.isNearLake(csx + diag, csz + diag, hSE)
+                    || drainage.isNearLake(csx - diag, csz + diag, hSW))) {
+                return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+            }
+            double minRim = Math.min(cRaw, Math.min(Math.min(Math.min(hE, hW), Math.min(hS, hN)),
+                Math.min(Math.min(hNE, hNW), Math.min(hSE, hSW))));
+            double maxRim = Math.max(cRaw, Math.max(Math.max(Math.max(hE, hW), Math.max(hS, hN)),
+                Math.max(Math.max(hNE, hNW), Math.max(hSE, hSW))));
+            if (minRim < 83.0 || maxRim > 230.0 || maxRim - minRim > 7.5) {
+                return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+            }
+            return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_SPRING, minRim);
+        } else {
+            if (zoneCheck != null
+                && (!zoneCheck.inside(centerX + 11, centerZ)
+                    || !zoneCheck.inside(centerX - 11, centerZ)
+                    || !zoneCheck.inside(centerX, centerZ + 11)
+                    || !zoneCheck.inside(centerX, centerZ - 11)
+                    || !zoneCheck.inside(centerX + 8, centerZ + 8)
+                    || !zoneCheck.inside(centerX + 8, centerZ - 8)
+                    || !zoneCheck.inside(centerX - 8, centerZ + 8)
+                    || !zoneCheck.inside(centerX - 8, centerZ - 8))) {
+                return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+            }
+            double step = 10.0 / scale;
+            double diag = step * 0.7071067811865476;
+            if (island.inlandAt(csx + step, csz) < 0.12
+                || island.inlandAt(csx - step, csz) < 0.12
+                || island.inlandAt(csx, csz + step) < 0.12
+                || island.inlandAt(csx, csz - step) < 0.12) {
+                return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+            }
+            double hE = island.height(csx + step, csz);
+            double hW = island.height(csx - step, csz);
+            double hS = island.height(csx, csz + step);
+            double hN = island.height(csx, csz - step);
+            double hNE = island.height(csx + diag, csz - diag);
+            double hNW = island.height(csx - diag, csz - diag);
+            double hSE = island.height(csx + diag, csz + diag);
+            double hSW = island.height(csx - diag, csz + diag);
+            if (drainage != null
+                && (drainage.isNearLake(csx + step, csz, hE)
+                    || drainage.isNearLake(csx - step, csz, hW)
+                    || drainage.isNearLake(csx, csz + step, hS)
+                    || drainage.isNearLake(csx, csz - step, hN)
+                    || drainage.isNearLake(csx + diag, csz - diag, hNE)
+                    || drainage.isNearLake(csx - diag, csz - diag, hNW)
+                    || drainage.isNearLake(csx + diag, csz + diag, hSE)
+                    || drainage.isNearLake(csx - diag, csz + diag, hSW))) {
+                return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+            }
+            double maxDiff = Math.max(
+                Math.max(Math.abs(hE - cRaw), Math.abs(hW - cRaw)),
+                Math.max(Math.abs(hS - cRaw), Math.abs(hN - cRaw))
+            );
+            if (maxDiff > 5.0) {
+                return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
+            }
+            return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_GEYSER, cRaw);
+        }
     }
 
     private static Sample sampleHotSpring(long salt, double dx, double dz, double raw, double minRimRaw) {

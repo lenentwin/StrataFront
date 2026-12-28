@@ -526,11 +526,13 @@ public final class StrataSgvkTileBuilder {
         }
         try {
             // 1. Sample 32x32 surface grid.
-            // At stride <= 4 use StrataSurfaceProvider.sampleTile (ridge/coast supersampling);
-            // at stride >= 8 sample 1 center point per unlocked column for instant 4k-chunk horizon streaming.
+            // - stride >= 8: fused single-pass inside the emit loop below (avoids computing terrain.sample twice!)
+            // - stride == 2: exact single center point per unlocked column, caching TerrainEngine.Column for Pass 2
+            // - stride == 4: StrataSurfaceProvider.sampleTile (ridge/coast supersampling)
             StrataSurfaceProvider.SurfaceSample[] samples = sc.samples;
+            TerrainEngine.Column[] cols = sc.columns;
             int half = stride >> 1;
-            if (stride >= 8) {
+            if (stride == 2) {
                 for (int lz = 0; lz < TILE_SIDE; lz++) {
                     int bz = z0 + lz * stride + half;
                     int row = lz << 5;
@@ -538,13 +540,16 @@ public final class StrataSgvkTileBuilder {
                         int colIdx = row | lx;
                         if (sc.locked[colIdx]) {
                             samples[colIdx] = null;
+                            cols[colIdx] = null;
                             continue;
                         }
                         int bx = x0 + lx * stride + half;
-                        samples[colIdx] = this.surfaceProvider.sample(bx, bz);
+                        TerrainEngine.Column col = this.terrain.sample(bx, bz);
+                        cols[colIdx] = col;
+                        samples[colIdx] = this.surfaceProvider.sampleFromColumn(bx, bz, col);
                     }
                 }
-            } else {
+            } else if (!horizonFast) {
                 this.surfaceProvider.sampleTile(x0, z0, TILE_SIDE, TILE_SIDE, stride, (lx, lz, bx, bz, sample) -> {
                     samples[(lz << 5) | lx] = sample;
                 });
@@ -592,14 +597,21 @@ public final class StrataSgvkTileBuilder {
                 if (sc.locked[colIdx]) {
                     continue;
                 }
-                StrataSurfaceProvider.SurfaceSample sample = samples[colIdx];
-                if (sample == null) {
-                    continue;
-                }
                 int cellX0 = x0 + lx * stride;
                 int bx = cellX0 + half;
-                TerrainEngine.Column tCol = this.terrain.sample(bx, bz);
-                int biomeIdx = resolveBiomeIdx(sink, bx, bz, tCol);
+                TerrainEngine.Column tCol;
+                StrataSurfaceProvider.SurfaceSample sample;
+                if (horizonFast) {
+                    tCol = this.terrain.sample(bx, bz);
+                    sample = this.surfaceProvider.sampleFromColumn(bx, bz, tCol);
+                } else {
+                    sample = samples[colIdx];
+                    if (sample == null) {
+                        continue;
+                    }
+                    tCol = stride == 2 ? cols[colIdx] : this.terrain.sample(bx, bz);
+                }
+                int biomeIdx = resolveBiomeIdx(sink, bx, bz, tCol, sample.biome(), horizonFast);
 
                 int topSolidY = Math.clamp(sample.topSolidY(), minY, maxY - 1);
                 int soilDepth = Math.max(1, sample.soilDepth());
@@ -649,12 +661,11 @@ public final class StrataSgvkTileBuilder {
                                 sink.appendSpan(colIdx, cursor, bandStart, stoneModel, biomeIdx, 0);
                                 cursor = bandStart;
                             }
-                            ColumnBlocks rockProbe = ColumnBlocks.sampleExact(this.terrain, this.seed, bx, bz, List.of(), null, false);
                             int stepY = stride <= 4 ? 4 : 8;
                             int runStart = cursor;
-                            int runModel = sink.idFor(rockProbe.rockAt(cursor));
+                            int runModel = sink.idFor(ColumnBlocks.bedrockAt(this.terrain, bx, cursor, bz, tCol));
                             for (int y = cursor + stepY; y < subsoilBot; y += stepY) {
-                                int m = sink.idFor(rockProbe.rockAt(y));
+                                int m = sink.idFor(ColumnBlocks.bedrockAt(this.terrain, bx, y, bz, tCol));
                                 if (m != runModel) {
                                     if (runModel != 0 && y > runStart) {
                                         sink.appendSpan(colIdx, runStart, y, runModel, biomeIdx, 15);
@@ -781,7 +792,7 @@ public final class StrataSgvkTileBuilder {
                     emitOverlayPair(sink, colIdx, overlay, cursor, maxY, biomeIdx, 15);
                 } else if (this.proxyFeaturesEnabled && stride >= 8) {
                     int[] curRef = new int[]{cursor};
-                    this.lodDecorator.decorateCoarseColumn(cellX0, cellZ0, stride, sample, (lBot, lTop, lBlock, uBot, uTop, uBlock) -> {
+                    this.lodDecorator.decorateCoarseColumn(cellX0, cellZ0, stride, sample, tCol, (lBot, lTop, lBlock, uBot, uTop, uBlock) -> {
                         if (lBot != StrataLodSurfaceDecorator.EMPTY_Y && lBlock != null) {
                             int b = Math.max(curRef[0], lBot);
                             int t = Math.min(maxY, lTop);
@@ -850,6 +861,12 @@ public final class StrataSgvkTileBuilder {
 
     private int resolveBiomeIdx(SgvkReflect.ColumnSink sink, int x, int z, TerrainEngine.Column col) {
         BiomeKind surfaceBiome = BiomeTransitions.resolveSurfaceBiome(this.terrain, this.seed, x, z, col);
+        return resolveBiomeIdx(sink, x, z, col, surfaceBiome, false);
+    }
+
+    private int resolveBiomeIdx(
+        SgvkReflect.ColumnSink sink, int x, int z, TerrainEngine.Column col, BiomeKind surfaceBiome, boolean horizonFast
+    ) {
         Holder<Biome> holder = this.biomeHolders.getOrDefault(surfaceBiome, this.fallbackBiome);
         if (holder == null) {
             return 0;
@@ -867,6 +884,9 @@ public final class StrataSgvkTileBuilder {
             int foliage = steppeW > 0.05 ? RegionalAtmospherePalette.tintSteppeFoliage(b.getFoliageColor(), steppeW) : b.getFoliageColor();
             int water = glacialW > 0.05 ? RegionalAtmospherePalette.tintGlacialWater(b.getWaterColor(), glacialW) : b.getWaterColor();
             return sink.biomeDirectSlot(holder, grass, foliage, water);
+        }
+        if (horizonFast) {
+            return baseSlot;
         }
         return sink.biomeSlotAt(holder, baseSlot, x, z);
     }
@@ -930,6 +950,7 @@ public final class StrataSgvkTileBuilder {
         final boolean[] locked = new boolean[TILE_COLS];
         final boolean[] canopyShaded = new boolean[TILE_COLS];
         final StrataSurfaceProvider.SurfaceSample[] samples = new StrataSurfaceProvider.SurfaceSample[TILE_COLS];
+        final TerrainEngine.Column[] columns = new TerrainEngine.Column[TILE_COLS];
 
         // Linked-list overlay voxel pool per column (for exact stride=1 trees & shrubs)
         final int[] head = new int[TILE_COLS];

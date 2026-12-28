@@ -79,7 +79,7 @@ public final class StrataSgvkVegetationSampler {
             return false;
         }
         if (terrain != null && terrain.settings().isV4OrLater()
-            && (terrain.wonderAt(x, z).present() || terrain.yellowstoneAt(x, z).present())) {
+            && (terrain.wonderAt(x, z).present() || terrain.yellowstoneAt(x, z, col).present())) {
             return false;
         }
         BiomeKind b = col.biome();
@@ -152,7 +152,7 @@ public final class StrataSgvkVegetationSampler {
 
         // 2. Dry land snow cover check (never snow over geothermal features or Natural Wonders)
         boolean snowy = shouldSnowOnColumn(terrain, x, z, col, surfaceBlock);
-        if (terrain.wonderSuppressesTrees(x, z)) {
+        if (terrain.wonderSuppressesTrees(x, z, col)) {
             return;
         }
 

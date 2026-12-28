@@ -57,6 +57,8 @@ public final class Stratafront implements ModInitializer {
             dev.stratafront.trees.RegionalTrees.clearCaches();
             if (hard) {
                 dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
+                dev.stratafront.world.RiverBridgeDecorator.clearCaches();
+                dev.stratafront.world.CoastalCliffDecorator.clearCaches();
             }
         });
         int[] tickCounter = new int[1];
@@ -72,6 +74,8 @@ public final class Stratafront implements ModInitializer {
             dev.stratafront.trees.ForestDecorator.clearCaches();
             dev.stratafront.trees.RegionalTrees.clearCaches();
             dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
+            dev.stratafront.world.RiverBridgeDecorator.clearCaches();
+            dev.stratafront.world.CoastalCliffDecorator.clearCaches();
         });
         CompatDiagnostics.logStartupDiagnostics();
         if (CompatDiagnostics.isModLoaded("distanthorizons")) {

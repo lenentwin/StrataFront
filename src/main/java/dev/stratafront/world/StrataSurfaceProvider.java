@@ -19,6 +19,10 @@ public interface StrataSurfaceProvider extends AutoCloseable {
 
     StrataSurfaceProvider.SurfaceSample sample(int var1, int var2);
 
+    default StrataSurfaceProvider.SurfaceSample sampleFromColumn(int blockX, int blockZ, TerrainEngine.Column column) {
+        return this.sample(blockX, blockZ);
+    }
+
     boolean sampleTile(int var1, int var2, int var3, int var4, int var5, StrataSurfaceProvider.SurfaceSink var6);
 
     StrataSurfaceProvider.SurfaceSample[] sampleTileCoalesced(int var1, int var2, int var3, int var4, int var5);
@@ -110,6 +114,11 @@ public interface StrataSurfaceProvider extends AutoCloseable {
         @Override
         public StrataSurfaceProvider.SurfaceSample sample(int blockX, int blockZ) {
             return this.sampleExact(blockX, blockZ);
+        }
+
+        @Override
+        public StrataSurfaceProvider.SurfaceSample sampleFromColumn(int blockX, int blockZ, TerrainEngine.Column column) {
+            return this.sampleExact(blockX, blockZ, column != null ? column : this.terrain.sample(blockX, blockZ));
         }
 
         @Override
@@ -245,10 +254,16 @@ public interface StrataSurfaceProvider extends AutoCloseable {
         }
 
         private StrataSurfaceProvider.SurfaceSample sampleExact(int x, int z) {
+            return this.sampleExact(x, z, this.terrain.sample(x, z));
+        }
+
+        private StrataSurfaceProvider.SurfaceSample sampleExact(int x, int z, TerrainEngine.Column column) {
             WorldBounds bounds = this.identity.bounds();
             int minY = bounds.minY();
             int maxY = bounds.maxY();
-            TerrainEngine.Column column = this.terrain.sample(x, z);
+            dev.stratafront.terrain.NaturalWonders.Sample wonder = this.terrain.settings().isV4OrLater()
+                ? this.terrain.wonderAt(x, z)
+                : dev.stratafront.terrain.NaturalWonders.Sample.NONE;
             CoastalCliffDecorator.Top cliffTop = CoastalCliffDecorator.sampleTop(this.terrain, this.identity.seed(), x, z, column);
             int rawHeight = cliffTop != null ? Math.max(column.height(), cliffTop.y()) : column.height();
             int topSolidY = Math.clamp(rawHeight, minY, maxY);
@@ -277,7 +292,7 @@ public interface StrataSurfaceProvider extends AutoCloseable {
                     liquidTopY = clampedWater;
                     liquidBlock = WATER;
                     BiomeKind b = column.biome();
-                    boolean wonderWater = this.terrain.settings().isV4OrLater() && this.terrain.wonderAt(x, z).present();
+                    boolean wonderWater = wonder.present();
                     boolean forecast = this.terrain.settings().regionalIdentityEnabled() && column.lake()
                         || this.terrain.settings().oceanReworkEnabled() && column.seaWater();
                     frozenCap = wonderWater
@@ -300,21 +315,18 @@ public interface StrataSurfaceProvider extends AutoCloseable {
             ColumnBlocks.SurfaceLayer layer = cliffTop != null && cliffTop.y() > column.height()
                 ? new ColumnBlocks.SurfaceLayer(cliffTop.block(), cliffTop.block(), 1)
                 : ColumnBlocks.computeSurfaceLayer(this.terrain, this.identity.seed(), column, x, z);
-            if (this.terrain.settings().isV4OrLater()) {
-                dev.stratafront.terrain.NaturalWonders.Sample w = this.terrain.wonderAt(x, z);
-                if (w.hasOverhang() && w.overhangTopY() > topSolidY) {
-                    topSolidY = Math.clamp(w.overhangTopY(), minY, maxY);
-                    hasLiquid = false;
-                    liquidTopY = topSolidY;
-                    liquidBlock = AIR;
-                    frozenCap = false;
-                    firstAirY = Math.min(maxY + 1, topSolidY + 1);
-                    layer = new ColumnBlocks.SurfaceLayer(
-                        net.minecraft.world.level.block.Blocks.MOSS_BLOCK.defaultBlockState(),
-                        net.minecraft.world.level.block.Blocks.MOSSY_COBBLESTONE.defaultBlockState(),
-                        3
-                    );
-                }
+            if (wonder.hasOverhang() && wonder.overhangTopY() > topSolidY) {
+                topSolidY = Math.clamp(wonder.overhangTopY(), minY, maxY);
+                hasLiquid = false;
+                liquidTopY = topSolidY;
+                liquidBlock = AIR;
+                frozenCap = false;
+                firstAirY = Math.min(maxY + 1, topSolidY + 1);
+                layer = new ColumnBlocks.SurfaceLayer(
+                    net.minecraft.world.level.block.Blocks.MOSS_BLOCK.defaultBlockState(),
+                    net.minecraft.world.level.block.Blocks.MOSSY_COBBLESTONE.defaultBlockState(),
+                    3
+                );
             }
             if (this.terrain.settings().oceanReworkEnabled() && column.seaWater() && hasLiquid && !hasLava && column.waterLevel() - rawHeight >= 44) {
                 MarineKarst.Site site = MarineKarst.nearby(this.terrain, this.identity.seed(), x, z);

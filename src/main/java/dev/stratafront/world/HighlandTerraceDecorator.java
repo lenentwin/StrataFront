@@ -112,7 +112,7 @@ public final class HighlandTerraceDecorator {
                 TerrainEngine.Column center = terrain.sample(ax, az);
                 if (isRiverTerraceCenter(terrain, center, sea)
                     && !terrain.hasWonderNear(ax, az)
-                    && !terrain.yellowstoneAt(ax, az).present()) {
+                    && !terrain.yellowstoneAt(ax, az, center).present()) {
                     return true;
                 }
             }
@@ -155,7 +155,7 @@ public final class HighlandTerraceDecorator {
             && center.slope() >= 0.34
             && center.slope() <= 0.85
             && !terrain.hasWonderNear(ax, az)
-            && !terrain.yellowstoneAt(ax, az).present()
+            && !terrain.yellowstoneAt(ax, az, center).present()
             && !MountainWaterfalls.carvesColumn(terrain, seed, ax, az);
     }
 

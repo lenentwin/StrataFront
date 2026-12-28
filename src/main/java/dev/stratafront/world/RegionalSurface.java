@@ -251,7 +251,7 @@ public final class RegionalSurface {
             - 0.33 * c.weatheredSlope()
             + altitude * 0.41
             + coldFloor;
-        if (sheltered > 0.3 && sheltered < 0.9 && slope > 0.05 && y > 75) {
+        if (!TerrainEngine.isHorizonFastMode() && sheltered > 0.3 && sheltered < 0.9 && slope > 0.05 && y > 75) {
             int north = terrain.sample(x, z - 7).height();
             int south = terrain.sample(x, z + 7).height();
             double relief = Math.clamp((north + south - 2.0 * y) / 12.0, -0.24, 0.24);

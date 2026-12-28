@@ -462,6 +462,10 @@ public final class TerrainEngine {
      * (still using already-cached {@code Drainage} whenever available) and skips droplet erosion tiles,
      * without polluting {@link #columnCache}.
      */
+    public static boolean isHorizonFastMode() {
+        return HORIZON_FAST.get();
+    }
+
     public static void setHorizonFastMode(boolean fast) {
         if (fast) {
             HORIZON_FAST.set(Boolean.TRUE);
@@ -639,13 +643,20 @@ public final class TerrainEngine {
     }
 
     public boolean wonderSuppressesTrees(int x, int z) {
+        return this.wonderSuppressesTrees(x, z, null);
+    }
+
+    public boolean wonderSuppressesTrees(int x, int z, TerrainEngine.Column preSampled) {
         if (!this.settings.isV4OrLater()) {
             return false;
         }
         if (this.wonderAt(x, z).suppressTrees()) {
             return true;
         }
-        return this.yellowstoneAt(x, z).suppressTrees();
+        if (preSampled != null && preSampled.biome() != BiomeKind.YELLOWSTONE_BASIN) {
+            return false;
+        }
+        return (preSampled != null ? this.yellowstoneAt(x, z, preSampled) : this.yellowstoneAt(x, z)).suppressTrees();
     }
 
     private boolean isYellowstoneFieldAt(Island island, int bx, int bz) {
@@ -723,7 +734,13 @@ public final class TerrainEngine {
         if (!this.settings.isV4OrLater()) {
             return YellowstoneGeothermal.Sample.NONE;
         }
-        TerrainEngine.Column c = this.sample(x, z);
+        return this.yellowstoneAt(x, z, this.sample(x, z));
+    }
+
+    public YellowstoneGeothermal.Sample yellowstoneAt(int x, int z, TerrainEngine.Column c) {
+        if (!this.settings.isV4OrLater() || c == null) {
+            return YellowstoneGeothermal.Sample.NONE;
+        }
         if (c.biome() != BiomeKind.YELLOWSTONE_BASIN
             || c.river()
             || c.underground().present()
@@ -2227,7 +2244,7 @@ public final class TerrainEngine {
             double heapRatio = heapUsageRatio();
             int baseHeavyCap = this.groupedRelief ? 8 : 32;
             int heavyCap = heapRatio >= HARD_HEAP_RATIO ? 2 : (heapRatio >= SOFT_HEAP_RATIO ? Math.min(baseHeavyCap, 4) : baseHeavyCap);
-            int lightCap = heapRatio >= HARD_HEAP_RATIO ? 12 : (heapRatio >= SOFT_HEAP_RATIO ? 28 : 48);
+            int lightCap = heapRatio >= HARD_HEAP_RATIO ? 12 : (heapRatio >= SOFT_HEAP_RATIO ? 32 : (heapRatio >= 0.70 ? 96 : 192));
             this.enforceCellCaps(id, heavyCap, lightCap, HORIZON_FAST.get());
         }
 
@@ -2437,6 +2454,7 @@ public final class TerrainEngine {
         }
         this.entrances.clearCaches();
         this.caves.clearCaches();
+        YellowstoneGeothermal.clearCaches();
         if (this.spireSupport != null) {
             this.spireSupport.clearCaches();
         }

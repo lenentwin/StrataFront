@@ -46,7 +46,8 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 public final class ForestDecorator {
     private static final int FOREST_GRID = 7;
     private static final int WILLOW_GRID = 14;
-    private static final int SHAPE_CACHE_SIZE = 512;
+    private static final int SHAPE_CACHE_SIZE = 2048;
+    private static final int SHAPE_CACHE_MASK = SHAPE_CACHE_SIZE - 1;
     private static final int WILLOW_CACHE_SIZE = 512;
     static final long FOREST_SALT = 5874168249939762173L;
     private static final long WILLOW_SALT = -185490688800412163L;
@@ -313,7 +314,7 @@ public final class ForestDecorator {
                         if (this.regionalEnabled && RegionalTrees.policy(this.terrain, this.seed, x, z, col) == RegionalTrees.Policy.OPEN) {
                             continue;
                         }
-                        if (this.terrain.wonderSuppressesTrees(x, z)
+                        if (this.terrain.wonderSuppressesTrees(x, z, col)
                             || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(this.terrain, this.seed, x, z)
                             || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(this.terrain, col, this.seed, x, z)) {
                             continue;
@@ -339,7 +340,7 @@ public final class ForestDecorator {
         }
 
         private void emitForestLod(TerrainEngine.Column col, int x, int z, long random, LodTreeSinkV2 sink) {
-            if (this.terrain.wonderSuppressesTrees(x, z)
+            if (this.terrain.wonderSuppressesTrees(x, z, col)
                 || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(this.terrain, this.seed, x, z)
                 || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(this.terrain, col, this.seed, x, z)) {
                 return;
@@ -520,10 +521,16 @@ public final class ForestDecorator {
         }
 
         public boolean sampleCoarseCanopy(int x, int z, int stepBlocks, BiomeKind biome, int topSolidY, boolean hasLiquid, double slope, LodCanopySinkV2 sink) {
+            return sampleCoarseCanopy(x, z, stepBlocks, biome, topSolidY, hasLiquid, slope, null, sink);
+        }
+
+        public boolean sampleCoarseCanopy(
+            int x, int z, int stepBlocks, BiomeKind biome, int topSolidY, boolean hasLiquid, double slope, TerrainEngine.Column preSampledCol, LodCanopySinkV2 sink
+        ) {
             if (this.growth == null || hasLiquid || slope > 1.0) {
                 return false;
             }
-            if (this.terrain.wonderSuppressesTrees(x, z)) {
+            if (this.terrain.wonderSuppressesTrees(x, z, preSampledCol)) {
                 return false;
             }
             String key = biome.key();
@@ -558,7 +565,7 @@ public final class ForestDecorator {
             if (!woodland && base < 0.055 && cover < 0.56) {
                 return false;
             }
-            TerrainEngine.Column col = this.terrain.sample(x, z);
+            TerrainEngine.Column col = preSampledCol != null ? preSampledCol : this.terrain.sample(x, z);
             Wood wood;
             if (this.regionalEnabled) {
                 RegionalTrees.Policy p = RegionalTrees.policy(this.terrain, this.seed, x, z, col);
@@ -689,7 +696,7 @@ public final class ForestDecorator {
                     || isCutByCaveEntrance(terrain, column, x, z)
                     || MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
                     || terrain.microgeomorphology().blocksTreeAt(x, z)
-                    || terrain.wonderSuppressesTrees(x, z)
+                    || terrain.wonderSuppressesTrees(x, z, column)
                     || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)
                     || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, column, worldSeed, x, z)) {
                     continue;
@@ -937,7 +944,7 @@ public final class ForestDecorator {
                                 && !isCutByCaveEntrance(terrain, column, x, z)
                                 && !MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
                                 && !terrain.microgeomorphology().blocksTreeAt(x, z)
-                                && !terrain.wonderSuppressesTrees(x, z)
+                                && !terrain.wonderSuppressesTrees(x, z, column)
                                 && !dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)
                                 && !dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, column, worldSeed, x, z)) {
                                 int rotation = plant.rotation(random);
@@ -2285,7 +2292,7 @@ public final class ForestDecorator {
     }
 
     record Silhouette(ForestDecorator.Template template, Voxel[] shape, int height, int reach) {
-        private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.Silhouette>> CACHE = new AtomicReferenceArray<>(512);
+        private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.Silhouette>> CACHE = new AtomicReferenceArray<>(SHAPE_CACHE_SIZE);
 
         static ForestDecorator.Silhouette measure(ForestDecorator.Template template, Voxel[] shape) {
             int height = 0;
@@ -2305,7 +2312,7 @@ public final class ForestDecorator {
     }
 
     record Template(Wood wood, Site site, Size size, int biome, int variant, boolean v4Upgrades) {
-        private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.CachedTree>> SHAPES = new AtomicReferenceArray<>(512);
+        private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.CachedTree>> SHAPES = new AtomicReferenceArray<>(SHAPE_CACHE_SIZE);
 
         Template(Wood wood, Site site, Size size, int biome, int variant) {
             this(wood, site, size, biome, variant, true);
@@ -2313,7 +2320,7 @@ public final class ForestDecorator {
 
         private int slot() {
             int hash = this.hashCode();
-            return (hash ^ hash >>> 16) & 511;
+            return (hash ^ hash >>> 16) & SHAPE_CACHE_MASK;
         }
 
         Voxel[] legacy() {

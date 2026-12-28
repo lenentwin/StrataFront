@@ -26,9 +26,15 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 public final class RiverBridgeDecorator {
     private static final int GRID = 112;
     private static final int REACH = 12;
-    private static final int CELL_CACHE_SIZE = 512;
+    private static final int CELL_CACHE_SIZE = 2048;
     private static final int CELL_CACHE_MASK = CELL_CACHE_SIZE - 1;
     private static final AtomicReferenceArray<CachedCell> CELL_CACHE = new AtomicReferenceArray<>(CELL_CACHE_SIZE);
+
+    public static void clearCaches() {
+        for (int i = 0; i < CELL_CACHE_SIZE; i++) {
+            CELL_CACHE.set(i, null);
+        }
+    }
 
     private record CachedCell(WeakReference<TerrainEngine> terrainRef, long seed, int gx, int gz, BridgeSpec spec) {}
 

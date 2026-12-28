@@ -821,6 +821,10 @@ public final class ColumnBlocks {
         return u < 0.28 ? Blocks.CALCITE.defaultBlockState() : (u < 0.60 ? Blocks.STONE.defaultBlockState() : Blocks.DRIPSTONE_BLOCK.defaultBlockState());
     }
 
+    public static BlockState bedrockAt(TerrainEngine terrain, int x, int y, int z, TerrainEngine.Column column) {
+        return bedrockMaterial(terrain, x, y, z, column);
+    }
+
     static BlockState bedrockMaterial(TerrainEngine terrain, int x, int y, int z, TerrainEngine.Column column) {
         if (terrain.settings().isV4OrLater()) {
             dev.stratafront.terrain.NaturalWonders.Sample w = terrain.wonderAt(x, z);
@@ -1339,7 +1343,7 @@ public final class ColumnBlocks {
     private static ColumnBlocks.SurfaceLayer yellowstoneSurfaceLayer(
         TerrainEngine terrain, long seed, TerrainEngine.Column column, int x, int z
     ) {
-        dev.stratafront.terrain.YellowstoneGeothermal.Sample ys = terrain.yellowstoneAt(x, z);
+        dev.stratafront.terrain.YellowstoneGeothermal.Sample ys = terrain.yellowstoneAt(x, z, column);
         double n = noise(seed ^ 0x59534745L, x / 8.0, z / 8.0);
         double p = unit01(hash(seed ^ 0x59534746L, x, column.height(), z));
         if (ys.present() && ys.materialCode() != dev.stratafront.terrain.YellowstoneGeothermal.MAT_NONE) {

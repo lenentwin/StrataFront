@@ -165,7 +165,7 @@ public final class FieldShrubs {
                 if (spec == null || anchor.waterLevel() > anchor.height() || anchor.slope() > 0.50) {
                     continue;
                 }
-                if (terrain.wonderSuppressesTrees(x, z)
+                if (terrain.wonderSuppressesTrees(x, z, anchor)
                     || terrain.microgeomorphology().blocksTreeAt(x, z)
                     || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, seed, x, z)
                     || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, anchor, seed, x, z)) {
@@ -266,7 +266,7 @@ public final class FieldShrubs {
                 TerrainEngine.Column anchor = terrain.sample(x, z);
                 BiomeSpec spec = biomeSpec(anchor.biome().key());
                 if (spec == null || anchor.waterLevel() > anchor.height() || anchor.slope() > 0.50) continue;
-                if (terrain.wonderSuppressesTrees(x, z)
+                if (terrain.wonderSuppressesTrees(x, z, anchor)
                     || terrain.microgeomorphology().blocksTreeAt(x, z)
                     || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, seed, x, z)
                     || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, anchor, seed, x, z)) continue;

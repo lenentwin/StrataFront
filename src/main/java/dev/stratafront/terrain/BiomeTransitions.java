@@ -43,6 +43,9 @@ public final class BiomeTransitions {
      */
     public static BiomeKind resolveSurfaceBiome(TerrainEngine engine, long seed, int x, int z, TerrainEngine.Column exact) {
         BiomeKind exactBiome = engine.surfaceBiome(x, z, exact);
+        if (TerrainEngine.isHorizonFastMode()) {
+            return exactBiome;
+        }
         TerrainSettings settings = engine.settings();
         if (settings.isLegacyAlgorithmVersion()
             || (!settings.regionalBiomesEnabled() && !settings.regionalIdentityEnabled() && !settings.oceanReworkEnabled())) {
@@ -84,7 +87,7 @@ public final class BiomeTransitions {
         TerrainEngine engine, long seed, int x, int z, TerrainEngine.Column exact
     ) {
         TerrainSettings settings = engine.settings();
-        if (settings.isLegacyAlgorithmVersion() || !settings.regionalIdentityEnabled()) {
+        if (TerrainEngine.isHorizonFastMode() || settings.isLegacyAlgorithmVersion() || !settings.regionalIdentityEnabled()) {
             return RegionalHabitat.classify(engine, seed, x, z, exact);
         }
 

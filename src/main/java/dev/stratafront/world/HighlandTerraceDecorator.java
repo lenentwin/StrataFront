@@ -80,9 +80,9 @@ public final class HighlandTerraceDecorator {
     }
 
     private static final int RIVER_TERRACE_GRID = 160;
-    private static final int RIVER_TERRACE_REACH = 18;
+    private static final int RIVER_TERRACE_REACH = 22;
     private static final int CLIFF_LEDGE_GRID = 224;
-    private static final int CLIFF_LEDGE_REACH = 18;
+    private static final int CLIFF_LEDGE_REACH = 20;
 
     /**
      * Suppresses tree placement on flat v4+ river base terraces AND mid-cliff castle ledges

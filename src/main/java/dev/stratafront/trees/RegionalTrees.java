@@ -195,7 +195,7 @@ public final class RegionalTrees {
                     RegionalTrees.Willows.SHAPES.compareAndSet(variant, null, shape);
                 }
             } else {
-                ForestDecorator.Template template = new ForestDecorator.Template(wood, site, size, c.biome().key().hashCode(), variant);
+                ForestDecorator.Template template = new ForestDecorator.Template(wood, site, size, c.biome().key().hashCode(), variant, terrain.settings().isV4OrLater());
                 shape = template.wild(c.biome(), terrain.settings().treeSilhouettesEnabled(), y, terrain.bounds().maxY());
             }
 

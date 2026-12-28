@@ -476,4 +476,104 @@ final class Strata130V4SuiteTest {
         System.out.printf("[Strata130V4] Yellowstone watertight check: wetCols=%d, leaks=%d%n", wetCols, leaks);
         assertEquals(0, leaks, "Yellowstone hot springs must be 100% watertight with zero rim leaks");
     }
+
+    @Test
+    void thirdPassAuditRegressionsAreFixed() {
+        TerrainSettings settings = v4OverworldSettings();
+        long seed = 5145329789208801956L;
+        TerrainEngine engine = new TerrainEngine(seed, settings, new WorldBounds(-64, 1728, 63));
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+        // 1. Cenote must have ZERO dry air trench columns below its water level around the pool perimeter
+        int[] cenote = engine.nearestWonder(NaturalWonders.Kind.CENOTE, 0, 0, 3);
+        assertNotNull(cenote, "Need Cenote");
+        int cenoteWaterY = Integer.MIN_VALUE;
+        for (int dz = -10; dz <= 10 && cenoteWaterY == Integer.MIN_VALUE; dz++) {
+            for (int dx = -10; dx <= 10; dx++) {
+                NaturalWonders.Sample s = engine.wonderAt(cenote[0] + dx, cenote[2] + dz);
+                if (s.kind() == NaturalWonders.Kind.CENOTE && s.waterY() != TerrainEngine.NO_WATER) {
+                    cenoteWaterY = s.waterY();
+                    break;
+                }
+            }
+        }
+        assertTrue(cenoteWaterY > 0, "Cenote must have valid waterY");
+        int dryTrenches = 0;
+        for (int dz = -44; dz <= 44; dz++) {
+            for (int dx = -44; dx <= 44; dx++) {
+                int x = cenote[0] + dx;
+                int z = cenote[2] + dz;
+                NaturalWonders.Sample s = engine.wonderAt(x, z);
+                if (s.kind() == NaturalWonders.Kind.CENOTE && s.waterY() == TerrainEngine.NO_WATER) {
+                    TerrainEngine.Column col = engine.sample(x, z);
+                    if (col.height() < cenoteWaterY) {
+                        dryTrenches++;
+                    }
+                }
+            }
+        }
+        assertEquals(0, dryTrenches, "Cenote must never leave a dry air trench below pool waterY around its perimeter");
+
+        // 2. Travertine terrace perimeter must fit real hillside smoothly (no 15-50b upslope craters or sheer rim cliffs)
+        int[] trav = engine.nearestWonder(NaturalWonders.Kind.TRAVERTINE, 0, 0, 3);
+        assertNotNull(trav, "Need Travertine");
+        int maxRimStep = 0;
+        for (int dz = -60; dz <= 60; dz += 2) {
+            for (int dx = -60; dx <= 60; dx += 2) {
+                int x = trav[0] + dx;
+                int z = trav[2] + dz;
+                NaturalWonders.Sample s = engine.wonderAt(x, z);
+                if (s.kind() != NaturalWonders.Kind.TRAVERTINE) continue;
+                int h = engine.sample(x, z).height();
+                for (int[] d : dirs) {
+                    int nh = engine.sample(x + d[0], z + d[1]).height();
+                    maxRimStep = Math.max(maxRimStep, Math.abs(h - nh));
+                }
+            }
+        }
+        System.out.printf("[Strata130V4] 3rd-pass checks: cenoteDryTrenches=%d, travertineMaxAdjacentStep=%d%n",
+            dryTrenches, maxRimStep);
+        assertTrue(maxRimStep <= 10, "Travertine terrace must blend smoothly without sheer upslope/downslope cliffs, got maxStep=" + maxRimStep);
+
+        // 3. Glacial Ocean 2.0 normalized triangular floes must reach PACKED_ICE & keelDepth > 0 in mid-pack
+        TerrainSettings coldBase = v4OverworldSettings().withOption(WorldOption.TEMPERATURE_MODE, 0);
+        TerrainSettings cold = new TerrainSettings(
+            -0.65, coldBase.humidity(), coldBase.erosion(), coldBase.scale(), coldBase.mountains(),
+            coldBase.biomeRules(), coldBase.landscape(), coldBase.fieldShrubDensity(), coldBase.natural(),
+            coldBase.options(), coldBase.waterfalls(), coldBase.caves(), coldBase.algorithmVersion()
+        );
+        TerrainEngine coldEngine = new TerrainEngine(42L, cold, new WorldBounds(-64, 1728, 63));
+        int midPackedTri = 0;
+        int midKeelTri = 0;
+        TerrainEngine.setHorizonFastMode(true);
+        try {
+            for (int z = -14000; z <= 14000; z += 140) {
+                for (int x = -14000; x <= 14000; x += 140) {
+                    TerrainEngine.Column c = coldEngine.sample(x, z);
+                    if (!c.seaWater() || c.biome() != BiomeKind.FROZEN_OCEAN) continue;
+                    double offshore = -coldEngine.inlandAt(x, z);
+                    if (offshore < 0.09 || offshore > 0.17) continue;
+                    RegionalIce.FloeSample floe = RegionalIce.sampleFloe(coldEngine, 42L, x, z, c);
+                    if (floe.frozen()) {
+                        if (floe.surfaceBlock().is(Blocks.PACKED_ICE)) midPackedTri++;
+                        if (floe.keelDepth() > 0) midKeelTri++;
+                    }
+                }
+            }
+        } finally {
+            TerrainEngine.setHorizonFastMode(false);
+        }
+        System.out.printf("[Strata130V4] Mid-pack triangular floe cores: packedIce=%d, keel=%d%n", midPackedTri, midKeelTri);
+        assertTrue(midPackedTri > 0, "Normalized triangularFloeEdge must produce PACKED_ICE cores in mid-pack");
+        assertTrue(midKeelTri > 0, "Normalized triangularFloeEdge must produce keelDepth > 0 in mid-pack");
+
+        // 4. Glaciers 2.0 GlacialValley must be active on v4 profiled landmasses (Pangaea ISLAND_PROFILE=5), not dead code!
+        TerrainSettings pangaeaV4 = v4OverworldSettings()
+            .withOption(WorldOption.ISLAND_PROFILE, 5.0)
+            .withOption(WorldOption.FJORD_FREQUENCY, 1.0);
+        TerrainEngine pangaeaEngine = new TerrainEngine(5145329789208801956L, pangaeaV4, new WorldBounds(-64, 1728, 63));
+        int[] fjord = pangaeaEngine.nearestGlacialValley(0, 0, 4);
+        assertNotNull(fjord, "GlacialValley must be active on v4 default profiled (Pangaea) preset");
+        System.out.printf("[Strata130V4] Profiled v4 Pangaea GlacialValley active -> /tp @s %d %d %d%n", fjord[0], fjord[1], fjord[2]);
+    }
 }

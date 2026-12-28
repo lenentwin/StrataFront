@@ -127,10 +127,12 @@ public final class StratafrontClient implements ClientModInitializer {
     }
 
     private static int steamTickCounter = 0;
-    private static final int MAX_CACHED_VENTS = 16;
-    private static final long[] cachedVentPos = new long[MAX_CACHED_VENTS];
-    private static final boolean[] cachedVentDry = new boolean[MAX_CACHED_VENTS];
-    private static int cachedVentCount = 0;
+    private static final int MAX_DRY_VENTS = 16;
+    private static final int MAX_WET_VENTS = 16;
+    private static final long[] dryVentPos = new long[MAX_DRY_VENTS];
+    private static int dryVentCount = 0;
+    private static final long[] wetVentPos = new long[MAX_WET_VENTS];
+    private static int wetVentCount = 0;
     private static int ventCacheScanTick = 0;
     private static int ventCachePlayerX = Integer.MIN_VALUE;
     private static int ventCachePlayerY = Integer.MIN_VALUE;
@@ -138,7 +140,8 @@ public final class StratafrontClient implements ClientModInitializer {
     private static net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> ventCacheDimension = null;
 
     private static void clearGeothermalVentCache() {
-        cachedVentCount = 0;
+        dryVentCount = 0;
+        wetVentCount = 0;
         ventCacheScanTick = 0;
         ventCachePlayerX = Integer.MIN_VALUE;
         ventCachePlayerY = Integer.MIN_VALUE;
@@ -206,7 +209,7 @@ public final class StratafrontClient implements ClientModInitializer {
         var level = mc.level;
         var player = mc.player;
         if (!net.minecraft.world.level.Level.OVERWORLD.equals(level.dimension())) {
-            if (cachedVentCount > 0) {
+            if (dryVentCount > 0 || wetVentCount > 0) {
                 clearGeothermalVentCache();
             }
             return;
@@ -232,10 +235,10 @@ public final class StratafrontClient implements ClientModInitializer {
             ventCachePlayerX = px;
             ventCachePlayerY = py;
             ventCachePlayerZ = pz;
-            // Prune stale or out-of-range cached vents
-            int kept = 0;
-            for (int i = 0; i < cachedVentCount; i++) {
-                long packed = cachedVentPos[i];
+            // Prune stale or out-of-range cached dry geyser vents
+            int keptDry = 0;
+            for (int i = 0; i < dryVentCount; i++) {
+                long packed = dryVentPos[i];
                 int vx = net.minecraft.core.BlockPos.getX(packed);
                 int vy = net.minecraft.core.BlockPos.getY(packed);
                 int vz = net.minecraft.core.BlockPos.getZ(packed);
@@ -247,27 +250,44 @@ public final class StratafrontClient implements ClientModInitializer {
                     above.set(vx, vy + 1, vz);
                     if (level.isLoaded(pos) && level.getBlockState(above).isAir()) {
                         var st = level.getBlockState(pos);
-                        if ((cachedVentDry[i] && isDryGeyserVent(level, vx, vy, vz, st, probe))
-                            || (!cachedVentDry[i] && st.is(net.minecraft.world.level.block.Blocks.WATER))) {
-                            cachedVentPos[kept] = packed;
-                            cachedVentDry[kept] = cachedVentDry[i];
-                            kept++;
+                        if (isDryGeyserVent(level, vx, vy, vz, st, probe)) {
+                            dryVentPos[keptDry++] = packed;
                         }
                     }
                 }
             }
-            cachedVentCount = kept;
+            dryVentCount = keptDry;
+            // Prune stale or out-of-range cached wet hot-spring magma vents (re-verify underwater MAGMA_BLOCK still exists!)
+            int keptWet = 0;
+            for (int i = 0; i < wetVentCount; i++) {
+                long packed = wetVentPos[i];
+                int vx = net.minecraft.core.BlockPos.getX(packed);
+                int vy = net.minecraft.core.BlockPos.getY(packed);
+                int vz = net.minecraft.core.BlockPos.getZ(packed);
+                int dx = vx - px;
+                int dy = vy - py;
+                int dz = vz - pz;
+                if (dx * dx + dz * dz <= 32 * 32 && Math.abs(dy) <= 18) {
+                    pos.set(vx, vy, vz);
+                    above.set(vx, vy + 1, vz);
+                    if (level.isLoaded(pos) && level.getBlockState(above).isAir()
+                        && level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.WATER)
+                        && hasUnderwaterMagmaVent(level, vx, vy, vz, probe)) {
+                        wetVentPos[keptWet++] = packed;
+                    }
+                }
+            }
+            wetVentCount = keptWet;
         }
 
-        for (int i = 0; i < cachedVentCount; i++) {
-            long packed = cachedVentPos[i];
-            int vx = net.minecraft.core.BlockPos.getX(packed);
-            int vy = net.minecraft.core.BlockPos.getY(packed);
-            int vz = net.minecraft.core.BlockPos.getZ(packed);
-            if (cachedVentDry[i]) {
-                emitDryGeyserPlume(level, rand, vx, vy, vz);
-            } else if (rand.nextFloat() < 0.72F) {
-                emitHotSpringVentSteam(level, rand, vx, vy, vz);
+        for (int i = 0; i < dryVentCount; i++) {
+            long packed = dryVentPos[i];
+            emitDryGeyserPlume(level, rand, net.minecraft.core.BlockPos.getX(packed), net.minecraft.core.BlockPos.getY(packed), net.minecraft.core.BlockPos.getZ(packed));
+        }
+        for (int i = 0; i < wetVentCount; i++) {
+            if (rand.nextFloat() < 0.72F) {
+                long packed = wetVentPos[i];
+                emitHotSpringVentSteam(level, rand, net.minecraft.core.BlockPos.getX(packed), net.minecraft.core.BlockPos.getY(packed), net.minecraft.core.BlockPos.getZ(packed));
             }
         }
 
@@ -365,18 +385,43 @@ public final class StratafrontClient implements ClientModInitializer {
             || dev.stratafront.world.StrataSpecialBlocks.isTravertine(level.getBlockState(probe.set(bx, by, bz - 1)));
     }
 
-    private static void registerCachedVent(int x, int y, int z, boolean dry) {
-        long packed = net.minecraft.core.BlockPos.asLong(x, y, z);
-        for (int i = 0; i < cachedVentCount; i++) {
-            if (cachedVentPos[i] == packed) {
-                cachedVentDry[i] = dry;
-                return;
+    private static boolean hasUnderwaterMagmaVent(
+        net.minecraft.world.level.Level level,
+        int bx,
+        int by,
+        int bz,
+        net.minecraft.core.BlockPos.MutableBlockPos probe
+    ) {
+        for (int d = 1; d <= 6; d++) {
+            probe.set(bx, by - d, bz);
+            var sub = level.getBlockState(probe);
+            if (!sub.is(net.minecraft.world.level.block.Blocks.WATER)) {
+                return sub.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK);
             }
         }
-        if (cachedVentCount < MAX_CACHED_VENTS) {
-            cachedVentPos[cachedVentCount] = packed;
-            cachedVentDry[cachedVentCount] = dry;
-            cachedVentCount++;
+        return false;
+    }
+
+    private static void registerCachedVent(int x, int y, int z, boolean dry) {
+        long packed = net.minecraft.core.BlockPos.asLong(x, y, z);
+        if (dry) {
+            for (int i = 0; i < dryVentCount; i++) {
+                if (dryVentPos[i] == packed) {
+                    return;
+                }
+            }
+            if (dryVentCount < MAX_DRY_VENTS) {
+                dryVentPos[dryVentCount++] = packed;
+            }
+        } else {
+            for (int i = 0; i < wetVentCount; i++) {
+                if (wetVentPos[i] == packed) {
+                    return;
+                }
+            }
+            if (wetVentCount < MAX_WET_VENTS) {
+                wetVentPos[wetVentCount++] = packed;
+            }
         }
     }
 
@@ -402,8 +447,8 @@ public final class StratafrontClient implements ClientModInitializer {
     private static void emitDryGeyserPlume(
         net.minecraft.world.level.Level level, net.minecraft.util.RandomSource rand, int bx, int by, int bz
     ) {
-        // Quantized per-geyser phase with floorMod so negative coords work and all 5 throat blocks erupt in unison
-        long geyserKey = ((bx >> 2) * 31L) ^ ((bz >> 2) * 17L);
+        // Quantize by YellowstoneGeothermal.CELL (72) where geyser centers are padded to [24..48] -> 100% unison per geyser!
+        long geyserKey = (Math.floorDiv(bx, 72) * 31L) ^ (Math.floorDiv(bz, 72) * 17L);
         long phase = Math.floorMod(level.getGameTime() + geyserKey, 220L);
         boolean erupting = phase < 55L;
         int count = erupting ? 3 : 1;

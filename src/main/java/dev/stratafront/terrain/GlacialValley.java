@@ -8,37 +8,78 @@ record GlacialValley(double mouthX, double mouthZ, double dx, double dz,
     private static final int SEA = TerrainEngine.SEA_LEVEL;
 
     static GlacialValley survey(Island island, double frequency) {
+        return survey(island, frequency, false);
+    }
+
+    static GlacialValley survey(Island island, double frequency, boolean v4Profiled) {
         if (frequency <= 0 || unit(mix(island.seed + 3086)) >= frequency) return null;
         double cx = island.originX + Island.SIZE * 0.5;
         double cz = island.originZ + Island.SIZE * 0.5;
+        if (!v4Profiled || island.inlandAt(cx, cz) > 0.0) {
+            GlacialValley direct = surveyFromAnchor(island, cx, cz, 256, 7800.0, v4Profiled);
+            if (direct != null || !v4Profiled) {
+                return direct;
+            }
+        }
+        // On v4+ profiled landmasses (Pangaea/Continents), the cell center may be deep inland or open ocean:
+        // probe inland anchors across the cell interior to locate coastal glacial outlets strictly inside cell bounds.
+        double bestScore = 0;
+        GlacialValley chosen = null;
+        int anchorsTried = 0;
+        for (int gz = 0; gz < 4 && anchorsTried < 6; gz++) {
+            for (int gx = 0; gx < 4 && anchorsTried < 6; gx++) {
+                double ax = island.originX + 2560.0 + gx * 3413.0;
+                double az = island.originZ + 2560.0 + gz * 3413.0;
+                if (island.inlandAt(ax, az) <= 0.01) continue;
+                anchorsTried++;
+                GlacialValley cand = surveyFromAnchor(island, ax, az, 64, 5200.0, true);
+                if (cand != null) {
+                    double s = cand.score(island, 0.45, true);
+                    if (s > bestScore) {
+                        bestScore = s;
+                        chosen = cand;
+                    }
+                }
+            }
+        }
+        return chosen;
+    }
+
+    private static GlacialValley surveyFromAnchor(
+        Island island, double anchorX, double anchorZ, int rays, double maxDist, boolean strictCellMargin
+    ) {
+        double cellMidX = island.originX + Island.SIZE * 0.5;
+        double cellMidZ = island.originZ + Island.SIZE * 0.5;
+        double maxMouthOffset = strictCellMargin ? 6200.0 : 7160.0;
         double best = 0;
         GlacialValley chosen = null;
-        for (int ray = 0; ray < 256; ray++) {
-            double theta = ray * Math.PI / 128;
+        for (int ray = 0; ray < rays; ray++) {
+            double theta = ray * (Math.PI * 2.0) / rays;
             double vx = Math.cos(theta), vz = Math.sin(theta);
-            double lo = 0, hi = 7800;
-            if (island.inlandAt(cx - hi * vx, cz - hi * vz) >= 0) continue;
+            double lo = 0, hi = maxDist;
+            if (island.inlandAt(anchorX - hi * vx, anchorZ - hi * vz) >= 0) continue;
             for (int j = 0; j < 14; j++) {
                 double d = (lo + hi) / 2;
-                if (island.inlandAt(cx - d * vx, cz - d * vz) < 0) hi = d;
+                if (island.inlandAt(anchorX - d * vx, anchorZ - d * vz) < 0) hi = d;
                 else lo = d;
             }
-            double x = cx - lo * vx, z = cz - lo * vz;
+            double x = anchorX - lo * vx, z = anchorZ - lo * vz;
             // Keep the entire footprint inside a single island and clear of established cliffs.
-            if (Math.abs(x - cx) > 7160 || Math.abs(z - cz) > 7160 || island.coastalCliffDrop(x, z) > 25) continue;
+            if (Math.abs(x - cellMidX) > maxMouthOffset || Math.abs(z - cellMidZ) > maxMouthOffset
+                || island.coastalCliffDrop(x, z) > 25) continue;
             for (int turn = -2; turn <= 2; turn++) {
                 double dx = Math.cos(theta + turn * 0.28), dz = Math.sin(theta + turn * 0.28);
                 double uplift = 0, ice = 0;
                 for (int i = 3; i <= 9; i++) {
                     double px = x + dx * 100 * i, pz = z + dz * 100 * i;
                     uplift = Math.max(uplift, island.mountainUplift(px, pz));
-                    ice = Math.max(ice, island.mountainIncision(px, pz));
+                    ice = Math.max(ice, island.macroMountainIncision(px, pz));
                 }
                 if (uplift < 140 || ice < 0.30) continue;
                 long bits = hash(island.seed + 3087, ray, turn);
                 var site = new GlacialValley(x, z, dx, dz, 930 + unit(bits) * 145,
                     122 + unit(mix(bits + 1)) * 56, bits);
-                double score = site.score(island, ice);
+                double score = site.score(island, ice, strictCellMargin);
                 if (score > best) {
                     best = score;
                     chosen = site;
@@ -48,12 +89,17 @@ record GlacialValley(double mouthX, double mouthZ, double dx, double dz,
         return chosen;
     }
 
-    private double score(Island island, double ice) {
+    private double score(Island island, double ice, boolean strictCellMargin) {
         double relief = 0;
         int steep = 0;
+        double cellMargin = strictCellMargin ? width * 2.4 + 60.0 : 0.0;
         for (int i = -4; i <= 20; i++) {
             double along = i * length / 20;
             double cx = centerX(along), cz = centerZ(along);
+            if (strictCellMargin && (cx < island.originX + cellMargin || cx > island.originX + Island.SIZE - cellMargin
+                || cz < island.originZ + cellMargin || cz > island.originZ + Island.SIZE - cellMargin)) {
+                return 0;
+            }
             double h = island.uncutHeight(cx, cz);
             if (i < 0) {
                 if (h >= SEA || island.inlandAt(cx, cz) >= 0) return 0;

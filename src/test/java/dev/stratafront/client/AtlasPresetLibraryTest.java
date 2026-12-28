@@ -395,12 +395,29 @@ final class AtlasPresetLibraryTest {
         String sf2 = AtlasPresetLibrary.encodeShareCode(builtin, AtlasHeightTier.TALL);
         String sf13 = AtlasPresetLibrary.encodeShortShareCode(builtin, AtlasHeightTier.TALL);
         assertTrue(sf13.startsWith("SF13-"), "Short share code must start with SF13-: " + sf13);
-        assertTrue(sf13.length() < 48, "Unmodified built-in SF13 code should be ultra-short (<48 chars), got " + sf13.length() + ": " + sf13);
+        assertTrue(sf13.length() < 64, "Unmodified built-in SF13 code should be ultra-short (<64 chars), got " + sf13.length() + ": " + sf13);
         assertTrue(sf13.length() < sf2.length() / 4, "SF13 must be much shorter than SF2 (" + sf13.length() + " vs " + sf2.length() + ")");
 
         AtlasPresetLibrary.Preset decoded = AtlasPresetLibrary.decodeShareCode(sf13);
         assertEquals(builtin, decoded.effects());
         assertEquals(AtlasHeightTier.TALL, decoded.resolveHeight(AtlasHeightTier.STANDARD));
+
+        // Verify legacy integer-ordinal SF13 codes remain decodable alongside stable string IDs
+        var deflater = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_COMPRESSION, true);
+        byte[] legacyJson = "{\"b\":0,\"t\":2}".getBytes(StandardCharsets.UTF_8);
+        deflater.setInput(legacyJson);
+        deflater.finish();
+        var baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[128];
+        while (!deflater.finished()) {
+            int n = deflater.deflate(buf);
+            if (n > 0) baos.write(buf, 0, n);
+        }
+        deflater.end();
+        String legacyOrdinalSf13 = "SF13-" + Base64.getUrlEncoder().withoutPadding().encodeToString(baos.toByteArray());
+        AtlasPresetLibrary.Preset decodedLegacy = AtlasPresetLibrary.decodeShareCode(legacyOrdinalSf13);
+        assertEquals(AtlasPreset.values()[0].settings(), decodedLegacy.settings());
+        assertEquals(AtlasHeightTier.values()[2], decodedLegacy.resolveHeight(AtlasHeightTier.STANDARD));
 
         TerrainSettings tweaked = AtlasPreset.EXTENDED.settings()
             .withOption(WorldOption.FJORD_FREQUENCY, 0.85)

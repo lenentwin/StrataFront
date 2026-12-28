@@ -1467,13 +1467,7 @@ public final class AtlasScreen extends Screen {
             this.refreshValidationGuide();
             if (!this.customPresetTab) {
                 AtlasPreset[] presets = AtlasPreset.values();
-                int reservedBottom = this.height >= 265 ? 104 : 44;
-                int perPage = Math.max(2, (this.height - 75 - reservedBottom) / 23 * 2);
-                if (presets.length > perPage) {
-                    reservedBottom = this.height >= 290 ? 128 : 66;
-                    perPage = Math.max(2, (this.height - 75 - reservedBottom) / 23 * 2);
-                }
-
+                int perPage = this.builtinPresetPerPage();
                 int lastPage = (presets.length - 1) / perPage;
                 this.presetPage = Math.min(this.presetPage, lastPage);
 
@@ -1591,7 +1585,7 @@ public final class AtlasScreen extends Screen {
         }
     }
 
-    private int builtinPresetLastPage() {
+    private int builtinPresetPerPage() {
         AtlasPreset[] presets = AtlasPreset.values();
         int reservedBottom = this.height >= 288 ? 128 : 68;
         int perPage = Math.max(2, (this.height - 75 - reservedBottom) / 23 * 2);
@@ -1599,8 +1593,11 @@ public final class AtlasScreen extends Screen {
             reservedBottom = this.height >= 312 ? 152 : 92;
             perPage = Math.max(2, (this.height - 75 - reservedBottom) / 23 * 2);
         }
+        return perPage;
+    }
 
-        return (presets.length - 1) / perPage;
+    private int builtinPresetLastPage() {
+        return (AtlasPreset.values().length - 1) / this.builtinPresetPerPage();
     }
 
     private void selectPresetTab(boolean custom) {

@@ -347,8 +347,8 @@ final class AtlasPresetLibrary {
         }
 
         JsonObject compact = new JsonObject();
-        compact.addProperty("b", bestBase);
-        compact.addProperty("t", tier.ordinal());
+        compact.addProperty("b", builtins[bestBase].name());
+        compact.addProperty("t", tier.dimensionPath());
         if (bestDelta != null && !bestDelta.isEmpty()) {
             compact.add("d", bestDelta);
         }
@@ -400,19 +400,11 @@ final class AtlasPresetLibrary {
             String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString();
             JsonObject compact = JsonParser.parseString(text).getAsJsonObject();
 
-            int baseIdx = compact.get("b").getAsInt();
-            AtlasPreset[] builtins = AtlasPreset.values();
-            if (baseIdx < 0 || baseIdx >= builtins.length) {
-                throw new IOException("Unknown base preset index: " + baseIdx);
-            }
-            int tierIdx = compact.get("t").getAsInt();
-            AtlasHeightTier[] tiers = AtlasHeightTier.values();
-            if (tierIdx < 0 || tierIdx >= tiers.length) {
-                throw new IOException("Unknown height tier index: " + tierIdx);
-            }
+            AtlasPreset basePreset = resolveSf13BasePreset(compact.get("b"));
+            AtlasHeightTier heightTier = resolveSf13HeightTier(compact.get("t"));
 
             JsonObject reconstructed = TerrainSettings.CODEC
-                .encodeStart(JsonOps.INSTANCE, builtins[baseIdx].settings())
+                .encodeStart(JsonOps.INSTANCE, basePreset.settings())
                 .result()
                 .orElseThrow(() -> new IOException("Invalid built-in preset"))
                 .getAsJsonObject()
@@ -423,7 +415,7 @@ final class AtlasPresetLibrary {
 
             JsonObject item = new JsonObject();
             item.add("settings", reconstructed);
-            item.addProperty("height_tier", tiers[tierIdx].dimensionPath());
+            item.addProperty("height_tier", heightTier.dimensionPath());
             if (compact.has("l")) {
                 item.add("living_effects", compact.get("l"));
             }
@@ -431,6 +423,49 @@ final class AtlasPresetLibrary {
         } catch (RuntimeException e) {
             throw new IOException("Invalid StrataFront SF13 share code", e);
         }
+    }
+
+    private static AtlasPreset resolveSf13BasePreset(JsonElement elem) throws IOException {
+        if (elem == null || !elem.isJsonPrimitive()) {
+            throw new IOException("Missing base preset identifier");
+        }
+        var prim = elem.getAsJsonPrimitive();
+        if (prim.isString()) {
+            String name = prim.getAsString();
+            try {
+                return AtlasPreset.valueOf(name);
+            } catch (IllegalArgumentException e) {
+                throw new IOException("Unknown base preset name: " + name, e);
+            }
+        }
+        int baseIdx = prim.getAsInt();
+        AtlasPreset[] builtins = AtlasPreset.values();
+        if (baseIdx < 0 || baseIdx >= builtins.length) {
+            throw new IOException("Unknown base preset index: " + baseIdx);
+        }
+        return builtins[baseIdx];
+    }
+
+    private static AtlasHeightTier resolveSf13HeightTier(JsonElement elem) throws IOException {
+        if (elem == null || !elem.isJsonPrimitive()) {
+            throw new IOException("Missing height tier identifier");
+        }
+        var prim = elem.getAsJsonPrimitive();
+        if (prim.isString()) {
+            String path = prim.getAsString();
+            for (AtlasHeightTier t : AtlasHeightTier.values()) {
+                if (t.dimensionPath().equals(path) || t.name().equals(path)) {
+                    return t;
+                }
+            }
+            throw new IOException("Unknown height tier id: " + path);
+        }
+        int tierIdx = prim.getAsInt();
+        AtlasHeightTier[] tiers = AtlasHeightTier.values();
+        if (tierIdx < 0 || tierIdx >= tiers.length) {
+            throw new IOException("Unknown height tier index: " + tierIdx);
+        }
+        return tiers[tierIdx];
     }
 
     private static JsonObject computeJsonDelta(JsonObject base, JsonObject target) {

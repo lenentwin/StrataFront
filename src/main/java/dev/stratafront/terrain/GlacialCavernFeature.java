@@ -129,17 +129,24 @@ final class GlacialCavernFeature implements CaveFeature {
             double floorY = g.baseFloor + (10 + 0.02 * g.aboveSnow) * r2 * r2
                 + Math.pow(Math.max(0, 1.0 - r2 * 1.5), 1.6) * (4.5 + 4.5 * unit(mix(g.bits + 8)))
                 + 2.2 * wallRough;
-            // Glaciers 2.0 (v4+): meandering subglacial meltwater river channel along ice cathedral floor
+            // Glaciers 2.0 (v4+): meandering subglacial meltwater river channel along dry-floor ice cathedrals
+            // (never slice an air trench through higher frozen cavern lakes, and hold solid banks >= baseFloor + 2)
             boolean subglacialChannel = false;
-            if (ctx.v4 && r2 < 0.82) {
+            if (ctx.v4 && !g.hasLake && r2 < 0.82) {
                 double riverWave = Math.sin(lx * 0.055 + unit(mix(g.bits + 61)) * Math.PI * 2.0) * (g.rz * 0.24)
                     + Math.cos(lx * 0.11 - 0.8) * 3.8;
                 double distToChannel = Math.abs(lz - riverWave);
                 double channelHalfW = 4.2 + 1.8 * unit(mix(g.bits + 67));
                 if (distToChannel < channelHalfW) {
                     double tChan = 1.0 - smoother(0.0, channelHalfW, distToChannel);
-                    floorY = Math.min(floorY, g.baseFloor - 2.6 * tChan + 0.8 * wallRough);
-                    subglacialChannel = tChan > 0.18;
+                    if (tChan > 0.18) {
+                        floorY = Math.min(floorY, g.baseFloor - 2.6 * tChan + 0.6 * wallRough);
+                        subglacialChannel = true;
+                    } else {
+                        floorY = Math.max(floorY, g.baseFloor + 2.0);
+                    }
+                } else if (distToChannel < channelHalfW + 3.5) {
+                    floorY = Math.max(floorY, g.baseFloor + 2.0);
                 }
             }
             double roofY = g.baseFloor + g.domeH * arch + 4.5 * wallRough;

@@ -187,16 +187,14 @@ public final class NaturalWonders {
                     double rad = TerrainNoise.lerp(84.0, 128.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 29L)));
                     int flatY = Math.clamp((int) Math.floor(raw) - 2, 66, 144);
                     candidate = new Spec(Kind.SALT_FLAT, sx, sz, rad, rad * 0.78, flatY, flatY, 1.0, 0.0, cellSalt);
-                } else if (raw >= 84.0 && raw <= 172.0 && slope >= 0.08 && slope <= 0.34 && tNoise > -0.35) {
+                } else if (raw >= 84.0 && raw <= 172.0 && slope >= 0.08 && slope <= 0.36 && tNoise > -0.35) {
                     // Geothermal hillside Travertine Terraces (fallback when no volcano is nearby)
                     double invLen = 1.0 / Math.max(1.0E-6, slope);
                     double downX = -gradX * invLen;
                     double downZ = -gradZ * invLen;
                     double rad = TerrainNoise.lerp(38.0, 52.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 31L)));
                     double aux = rad * TerrainNoise.lerp(0.62, 0.76, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 37L)));
-                    int topY = (int) Math.floor(raw) + 2;
-                    int stepDrop = slope >= 0.22 ? 2 : 1;
-                    candidate = new Spec(Kind.TRAVERTINE, sx, sz, rad, aux, topY, topY - stepDrop, downX, downZ, cellSalt);
+                    candidate = tryBuildTravertine(island, sx, sz, raw, downX, downZ, rad, aux, scale, cellSalt);
                 }
 
                 if (candidate != null) {
@@ -209,13 +207,60 @@ public final class NaturalWonders {
         return found.isEmpty() ? List.of() : List.copyOf(found);
     }
 
+    private static Spec tryBuildTravertine(
+        Island island,
+        double sx,
+        double sz,
+        double centerRaw,
+        double downX,
+        double downZ,
+        double rad,
+        double aux,
+        double scale,
+        long salt
+    ) {
+        double probeSpan = (rad * 0.85) / scale;
+        double topX = sx - downX * probeSpan;
+        double topZ = sz - downZ * probeSpan;
+        double botX = sx + downX * probeSpan;
+        double botZ = sz + downZ * probeSpan;
+        if (island.inlandAt(topX, topZ) < 0.06 || island.inlandAt(botX, botZ) < 0.06) {
+            return null;
+        }
+        double topRaw = island.height(topX, topZ);
+        double botRaw = island.height(botX, botZ);
+        if (botRaw < 68.0 || topRaw > 246.0) {
+            return null;
+        }
+        double spanDrop = topRaw - botRaw;
+        double spanTiers = (1.70 * rad) / 8.0;
+        int stepDrop = Math.clamp((int) Math.round(spanDrop / spanTiers), 1, 3);
+        double expectedDrop = spanTiers * stepDrop;
+        if (spanDrop < 5.0 || spanDrop > spanTiers * 3.0 + 5.0 || Math.abs(spanDrop - expectedDrop) > 7.5) {
+            return null;
+        }
+        double midExpected = 0.5 * (topRaw + botRaw);
+        if (Math.abs(centerRaw - midExpected) > 7.5) {
+            return null;
+        }
+        double latSpan = (aux * 0.70) / scale;
+        double hL = island.height(sx - downZ * latSpan, sz + downX * latSpan);
+        double hR = island.height(sx + downZ * latSpan, sz - downX * latSpan);
+        if (Math.abs(hL - centerRaw) > 9.5 || Math.abs(hR - centerRaw) > 9.5) {
+            return null;
+        }
+        // Anchor tier 0 at along = -rad so tier at along = -0.85*rad aligns right at topRaw
+        int baseY = Math.max(67, (int) Math.round(topRaw + (0.15 * rad / 8.0) * stepDrop));
+        return new Spec(Kind.TRAVERTINE, sx, sz, rad, aux, baseY, baseY - stepDrop, downX, downZ, salt);
+    }
+
     private static Spec placeVolcanoTravertine(Island island, Island.VolcanoSpec v, double scale) {
         long salt = TerrainNoise.mix(v.salt() ^ 0x747261766572L);
         double bestScore = Double.NEGATIVE_INFINITY;
         Spec best = null;
-        for (int k = 0; k < 8; k++) {
-            double ang = v.notchAngle() + Math.PI * 0.5 + k * (Math.PI * 0.25);
-            double dist = v.radius() * (0.48 + 0.14 * TerrainNoise.unit(TerrainNoise.mix(salt + k * 7L)));
+        for (int k = 0; k < 12; k++) {
+            double ang = v.notchAngle() + Math.PI * 0.5 + k * (Math.PI / 6.0);
+            double dist = v.radius() * (0.46 + 0.18 * TerrainNoise.unit(TerrainNoise.mix(salt + k * 7L)));
             double sx = v.worldX() + Math.cos(ang) * dist;
             double sz = v.worldZ() + Math.sin(ang) * dist;
             Island.VolcanoSample vs = island.sampleVolcano(sx, sz);
@@ -249,18 +294,18 @@ public final class NaturalWonders {
             }
             double downX = Math.cos(ang);
             double downZ = Math.sin(ang);
-            double ahead = island.height(sx + downX * (28.0 / scale), sz + downZ * (28.0 / scale));
-            double drop = raw - ahead;
-            if (drop < 4.0 || drop > 26.0) {
+            double aux = rad * TerrainNoise.lerp(0.64, 0.78, TerrainNoise.unit(TerrainNoise.mix(salt + 43L)));
+            Spec candidate = tryBuildTravertine(island, sx, sz, raw, downX, downZ, rad, aux, scale, salt);
+            if (candidate == null) {
                 continue;
             }
-            double score = 20.0 - Math.abs(drop - 12.0) - Math.abs(vs.influence() - 0.36) * 25.0;
+            double probeSpan = (rad * 0.85) / scale;
+            double spanDrop = island.height(sx - downX * probeSpan, sz - downZ * probeSpan)
+                - island.height(sx + downX * probeSpan, sz + downZ * probeSpan);
+            double score = 24.0 - Math.abs(spanDrop - 20.0) * 0.5 - Math.abs(vs.influence() - 0.36) * 25.0;
             if (score > bestScore) {
                 bestScore = score;
-                double aux = rad * TerrainNoise.lerp(0.64, 0.78, TerrainNoise.unit(TerrainNoise.mix(salt + 43L)));
-                int baseY = (int) Math.floor(raw) + 2;
-                int stepDrop = drop >= 16.0 ? 3 : (drop >= 9.0 ? 2 : 1);
-                best = new Spec(Kind.TRAVERTINE, sx, sz, rad, aux, baseY, baseY - stepDrop, downX, downZ, salt);
+                best = candidate;
             }
         }
         return best;
@@ -407,10 +452,14 @@ public final class NaturalWonders {
         double bedRipple = 1.6 * TerrainNoise.simplex(spec.salt() + 109L, dx, dz, 14.0);
 
         if (r <= 1.04) {
-            // Deep turquoise cenote pool extending under the overhanging limestone rim
-            double wallRise = TerrainNoise.smoother(0.68, 1.04, r);
+            // Deep turquoise cenote pool extending under the overhanging limestone rim;
+            // wall reaches waterY + 1.5 right at r = 0.96 so zero dry air trench can form around the pool
+            double wallRise = TerrainNoise.smoother(0.64, 0.96, r);
             double poolBed = TerrainNoise.lerp(bedCenter + bedRipple, waterY + 1.5, wallRise * wallRise);
-            boolean wet = r < 0.96 && poolBed < waterY;
+            boolean wet = r < 0.98 && poolBed < waterY;
+            if (!wet) {
+                poolBed = Math.max(poolBed, waterY + 1.0);
+            }
             int outWater = wet ? waterY : TerrainEngine.NO_WATER;
 
             // 3D Overhanging oculus roof ring (r in [oculusRatio..1.04]) so diagonal sunlight beams pour through center
@@ -476,10 +525,16 @@ public final class NaturalWonders {
             // back step wall (frac < 0.14), and outer flank wall (ellR >= 0.78) so water NEVER leaks!
             boolean isRim = frac >= 0.66 || frac < 0.14 || ellR >= 0.78;
             if (isRim) {
-                double lipH = tierWaterY + 1.0 + (frac >= 0.66 && frac < 0.84 ? 0.35 : 0.0);
+                double bump = (frac >= 0.66 && frac < 0.84 && ellR < 0.90) ? 0.35 : 0.0;
+                double lipH = tierWaterY + 1.0 + bump;
                 // Keep back/flank rim raised cleanly above higher adjacent tier too
                 if (frac < 0.14 && tier > 0) {
                     lipH = Math.max(lipH, Math.max(65, spec.baseY() - (tier - 1) * stepDrop) + 1.0);
+                }
+                if (ellR > 0.88) {
+                    double edgeT = TerrainNoise.smoother(0.88, 0.98, ellR);
+                    double outerRim = Math.max(tierWaterY + 1.0, TerrainNoise.lerp(tierWaterY + 1.0, raw, 0.55));
+                    lipH = TerrainNoise.lerp(lipH, outerRim, edgeT);
                 }
                 return new Sample(
                     Kind.TRAVERTINE, 1.0, lipH, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
@@ -499,8 +554,8 @@ public final class NaturalWonders {
 
         // Smooth terraced travertine apron blending cleanly back into surrounding volcano/hillside terrain
         double skirt = 1.0 - TerrainNoise.smoother(0.98, 1.24, ellR);
-        double rimTarget = Math.max(raw, tierWaterY + 1.0);
-        double outY = TerrainNoise.lerp(raw, rimTarget, skirt);
+        double outerRim = Math.max(tierWaterY + 1.0, TerrainNoise.lerp(tierWaterY + 1.0, raw, 0.55));
+        double outY = TerrainNoise.lerp(raw, outerRim, skirt);
         return new Sample(
             Kind.TRAVERTINE, skirt, outY, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
             ellR < 1.12 ? MAT_TRAVERTINE_RIM : MAT_NONE, true, ellR < 1.10, false, spec.salt()

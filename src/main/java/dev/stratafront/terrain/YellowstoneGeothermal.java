@@ -39,11 +39,30 @@ public final class YellowstoneGeothermal {
     private YellowstoneGeothermal() {
     }
 
+    @FunctionalInterface
+    interface ZoneCheck {
+        boolean inside(int blockX, int blockZ);
+    }
+
     public static Sample sample(long seed, Island island, double scale, int x, int z, double raw, double slope) {
-        return sample(seed, island, null, scale, x, z, raw, slope);
+        return sample(seed, island, null, null, scale, x, z, raw, slope);
     }
 
     static Sample sample(long seed, Island island, Drainage drainage, double scale, int x, int z, double raw, double slope) {
+        return sample(seed, island, drainage, null, scale, x, z, raw, slope);
+    }
+
+    static Sample sample(
+        long seed,
+        Island island,
+        Drainage drainage,
+        ZoneCheck zoneCheck,
+        double scale,
+        int x,
+        int z,
+        double raw,
+        double slope
+    ) {
         int gx = Math.floorDiv(x, CELL);
         int gz = Math.floorDiv(z, CELL);
 
@@ -64,23 +83,33 @@ public final class YellowstoneGeothermal {
                     continue;
                 }
 
-                // Verify the cell center is far from carved river valleys and coastal drops so no canyon can shear off a rim
+                // Verify the cell center is far from carved river valleys, lakes, biome borders, and coastal drops
                 double csx = centerX / scale + 6500.0;
                 double csz = centerZ / scale + 10400.0;
                 if (island.inlandAt(csx, csz) < 0.14) {
                     continue;
                 }
-                if (drainage != null && drainage.scenicClearance(csx, csz) < 0.99) {
+                if (zoneCheck != null && !zoneCheck.inside(centerX, centerZ)) {
                     continue;
                 }
                 double cRaw = island.height(csx, csz);
                 if (cRaw < 82.0 || cRaw > 236.0) {
                     continue;
                 }
+                if (drainage != null && (drainage.scenicClearance(csx, csz) < 0.99 || drainage.isNearLake(csx, csz, cRaw))) {
+                    continue;
+                }
 
                 if (roll < 0.48) {
                     double step = 21.0 / scale;
                     double diag = step * 0.7071067811865476;
+                    if (zoneCheck != null
+                        && (!zoneCheck.inside(centerX + 21, centerZ)
+                            || !zoneCheck.inside(centerX - 21, centerZ)
+                            || !zoneCheck.inside(centerX, centerZ + 21)
+                            || !zoneCheck.inside(centerX, centerZ - 21))) {
+                        continue;
+                    }
                     if (island.inlandAt(csx + step, csz) < 0.12
                         || island.inlandAt(csx - step, csz) < 0.12
                         || island.inlandAt(csx, csz + step) < 0.12
@@ -91,6 +120,13 @@ public final class YellowstoneGeothermal {
                     double hW = island.height(csx - step, csz);
                     double hS = island.height(csx, csz + step);
                     double hN = island.height(csx, csz - step);
+                    if (drainage != null
+                        && (drainage.isNearLake(csx + step, csz, hE)
+                            || drainage.isNearLake(csx - step, csz, hW)
+                            || drainage.isNearLake(csx, csz + step, hS)
+                            || drainage.isNearLake(csx, csz - step, hN))) {
+                        continue;
+                    }
                     double hNE = island.height(csx + diag, csz - diag);
                     double hNW = island.height(csx - diag, csz - diag);
                     double hSE = island.height(csx + diag, csz + diag);
@@ -110,6 +146,13 @@ public final class YellowstoneGeothermal {
                     if (Math.abs(ldx) > 13.0 || Math.abs(ldz) > 13.0) {
                         continue;
                     }
+                    if (zoneCheck != null
+                        && (!zoneCheck.inside(centerX + 11, centerZ)
+                            || !zoneCheck.inside(centerX - 11, centerZ)
+                            || !zoneCheck.inside(centerX, centerZ + 11)
+                            || !zoneCheck.inside(centerX, centerZ - 11))) {
+                        continue;
+                    }
                     double step = 10.0 / scale;
                     if (island.inlandAt(csx + step, csz) < 0.12
                         || island.inlandAt(csx - step, csz) < 0.12
@@ -121,6 +164,13 @@ public final class YellowstoneGeothermal {
                     double hW = island.height(csx - step, csz);
                     double hS = island.height(csx, csz + step);
                     double hN = island.height(csx, csz - step);
+                    if (drainage != null
+                        && (drainage.isNearLake(csx + step, csz, hE)
+                            || drainage.isNearLake(csx - step, csz, hW)
+                            || drainage.isNearLake(csx, csz + step, hS)
+                            || drainage.isNearLake(csx, csz - step, hN))) {
+                        continue;
+                    }
                     double maxDiff = Math.max(
                         Math.max(Math.abs(hE - cRaw), Math.abs(hW - cRaw)),
                         Math.max(Math.abs(hS - cRaw), Math.abs(hN - cRaw))

@@ -70,6 +70,9 @@ public final class ForestDecorator {
         for (int i = 0; i < ForestDecorator.Template.JungleCache.TREES.length(); i++) {
             ForestDecorator.Template.JungleCache.TREES.set(i, null);
         }
+        for (int i = 0; i < KRUMMHOLZ_CACHE.length(); i++) {
+            KRUMMHOLZ_CACHE.set(i, null);
+        }
     }
     private static final BlockState[][] LOGS = new BlockState[Wood.values().length][3];
     private static final BlockState[][] LEAVES = new BlockState[Wood.values().length * 3][8];
@@ -520,6 +523,9 @@ public final class ForestDecorator {
             if (this.growth == null || hasLiquid || slope > 1.0) {
                 return false;
             }
+            if (this.terrain.wonderSuppressesTrees(x, z)) {
+                return false;
+            }
             String key = biome.key();
             ForestDecorator.Profile profile = FORESTS.get(key);
             boolean alpineHigh = topSolidY >= 138
@@ -729,6 +735,11 @@ public final class ForestDecorator {
             int y = site.willowY();
             int z = site.willowZ();
             if (x + reach < minX || x - reach > maxX || z + reach < minZ || z - reach > maxZ) {
+                continue;
+            }
+            if (terrain.wonderSuppressesTrees(x, z)
+                || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, terrain.seed(), x, z)
+                || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, terrain.seed(), x, z)) {
                 continue;
             }
             long salt = site.willowSalt();
@@ -1037,7 +1048,14 @@ public final class ForestDecorator {
                         int x = site.willowX();
                         int y = site.willowY();
                         int z = site.willowZ();
-                        if (x + reach >= minX && x - reach <= maxX && z + reach >= minZ && z - reach <= maxZ && !blockedByStructure(structureBoxes, x, y, z)) {
+                        if (x + reach >= minX
+                            && x - reach <= maxX
+                            && z + reach >= minZ
+                            && z - reach <= maxZ
+                            && !blockedByStructure(structureBoxes, x, y, z)
+                            && !terrain.wonderSuppressesTrees(x, z)
+                            && !dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, terrain.seed(), x, z)
+                            && !dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, terrain.seed(), x, z)) {
                             long salt = site.willowSalt();
                             Size age = site.pondRadius() >= 4.9
                                 ? (index(salt >>> 20, 2) == 0 ? Size.MEDIUM : Size.MEDIUM_LARGE)
@@ -1075,6 +1093,25 @@ public final class ForestDecorator {
                                         boolean replaceable = isReplaceableSurface(previous);
                                         if (replaceable || !leaves && previous.is(BlockTags.LEAVES)) {
                                             chunk.setBlockState(position, state(Wood.OAK, rotation, 0, voxel, previous));
+                                            if (!leaves && voxel.y() == 0) {
+                                                int colGround = terrain.sample(blockX, blockZ).height();
+                                                int drop = blockY - 1 - colGround;
+                                                if (drop > 0) {
+                                                    int maxDrop = Math.min(drop, 8);
+                                                    BlockState pillar = WoodParts.bark(Wood.OAK, Axis.Y);
+                                                    for (int dy = 1; dy <= maxDrop; dy++) {
+                                                        int py = blockY - dy;
+                                                        if (chunk.isOutsideBuildHeight(py) || insideStructureVoxel(structureBoxes, blockX, py, blockZ)) {
+                                                            break;
+                                                        }
+                                                        position.set(blockX, py, blockZ);
+                                                        BlockState prev = chunk.getBlockState(position);
+                                                        if (isReplaceableSurface(prev) || prev.is(Blocks.WATER)) {
+                                                            chunk.setBlockState(position, pillar);
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1416,7 +1453,7 @@ public final class ForestDecorator {
 
             double sizeRoll = unit(TreeShapes.mix(random + 409L));
             Size size = sizeRoll < 0.38 ? Size.SMALL : (sizeRoll < 0.8 ? Size.MEDIUM_SMALL : Size.MEDIUM);
-            ForestDecorator.Template template = new ForestDecorator.Template(Wood.SPRUCE, Site.ALPINE, size, biome.hashCode(), variant);
+            ForestDecorator.Template template = new ForestDecorator.Template(Wood.SPRUCE, Site.ALPINE, size, biome.hashCode(), variant, terrain.settings().isV4OrLater());
             return new ForestDecorator.Plant(Wood.SPRUCE, 0, template.legacy());
         } else {
             ForestDecorator.Profile profile = FORESTS.get(biome);
@@ -1524,7 +1561,7 @@ public final class ForestDecorator {
             }
 
             Size size = forestSize(maturity, growth.oldShare, random);
-            ForestDecorator.Template template = new ForestDecorator.Template(wood, profile.site(), size, biome.hashCode(), variant);
+            ForestDecorator.Template template = new ForestDecorator.Template(wood, profile.site(), size, biome.hashCode(), variant, terrain.settings().isV4OrLater());
             ForestDecorator.Silhouette mixed = growth.woodlandMix && woodland
                 ? template.substitute(HabitatMix.choose(seed, x, z, column, wood), column.height() + 1, terrain.bounds().maxY())
                 : null;
@@ -1627,8 +1664,8 @@ public final class ForestDecorator {
             Size age = size < 24 ? Size.SMALL : (size < 52 ? Size.MEDIUM_SMALL : (size < 78 ? Size.MEDIUM : (size < 94 ? Size.MEDIUM_LARGE : Size.LARGE)));
             ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(age, biome.hashCode(), index(random >>> 33, 30), scale);
             Voxel[] shape = willowShape(template);
-            // Lean willow trunk & weeping curtains directly toward the detected river water!
-            return new ForestDecorator.Plant(Wood.OAK, 0, shape, 0.0, 0.0, 0.0, 0.90, riverTarget.dirX(), riverTarget.dirZ());
+            // Lean willow trunk & weeping curtains directly toward the detected river water (headland >= 1.5 guarantees alignRotation)!
+            return new ForestDecorator.Plant(Wood.OAK, 0, shape, 0.0, 0.0, 0.0, 2.0, riverTarget.dirX(), riverTarget.dirZ());
         } else {
             return null;
         }
@@ -2257,8 +2294,12 @@ public final class ForestDecorator {
         }
     }
 
-    record Template(Wood wood, Site site, Size size, int biome, int variant) {
+    record Template(Wood wood, Site site, Size size, int biome, int variant, boolean v4Upgrades) {
         private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.CachedTree>> SHAPES = new AtomicReferenceArray<>(512);
+
+        Template(Wood wood, Site site, Size size, int biome, int variant) {
+            this(wood, site, size, biome, variant, true);
+        }
 
         private int slot() {
             int hash = this.hashCode();
@@ -2273,7 +2314,7 @@ public final class ForestDecorator {
                 return cached.shape();
             }
 
-            Voxel[] shape = TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant);
+            Voxel[] shape = TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant, false, false, this.v4Upgrades);
             SHAPES.set(slot, new java.lang.ref.SoftReference<>(new ForestDecorator.CachedTree(this, shape)));
             return shape;
         }
@@ -2289,7 +2330,7 @@ public final class ForestDecorator {
                 java.lang.ref.SoftReference<ForestDecorator.Silhouette> ref = ForestDecorator.Template.JungleCache.TREES.get(slot);
                 ForestDecorator.Silhouette candidate = ref == null ? null : ref.get();
                 if (candidate == null || !candidate.template().equals(this)) {
-                    candidate = ForestDecorator.Silhouette.measure(this, TreeShapes.rainforest(this.size, this.biome, this.variant, bamboo));
+                    candidate = ForestDecorator.Silhouette.measure(this, TreeShapes.rainforest(this.size, this.biome, this.variant, bamboo, this.v4Upgrades));
                     ForestDecorator.Template.JungleCache.TREES.set(slot, new java.lang.ref.SoftReference<>(candidate));
                 }
 
@@ -2311,7 +2352,7 @@ public final class ForestDecorator {
         ForestDecorator.Silhouette substitute(Wood alternative, int trunkY, int maxYExclusive) {
             return alternative != Wood.ALDER && alternative != Wood.LARCH
                 ? null
-                : new ForestDecorator.Template(alternative, this.site, this.size, this.biome, this.variant).bounded(trunkY, maxYExclusive);
+                : new ForestDecorator.Template(alternative, this.site, this.size, this.biome, this.variant, this.v4Upgrades).bounded(trunkY, maxYExclusive);
         }
 
         private ForestDecorator.Silhouette bounded(int trunkY, int maxYExclusive) {
@@ -2319,7 +2360,7 @@ public final class ForestDecorator {
             java.lang.ref.SoftReference<ForestDecorator.Silhouette> ref = ForestDecorator.Silhouette.CACHE.get(slot);
             ForestDecorator.Silhouette cached = ref == null ? null : ref.get();
             if (cached == null || !cached.template().equals(this)) {
-                cached = ForestDecorator.Silhouette.measure(this, TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant, false, true));
+                cached = ForestDecorator.Silhouette.measure(this, TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant, false, true, this.v4Upgrades));
                 ForestDecorator.Silhouette.CACHE.set(slot, new java.lang.ref.SoftReference<>(cached));
             }
 

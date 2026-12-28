@@ -115,21 +115,24 @@ public final class RegionalGlacialMelt {
                     continue;
                 }
 
-                // Watertight check: require all 4 neighbors >= y so recessed meltwater never exposes a 1-block vertical side face
+                // Watertight incised channel check: require all 4 neighbors >= y - 1 and recess water to y - 1
+                // so braided meltwater runs continuously down gently sloped glacial valleys with zero exposed side faces!
                 int minNeighborY = Math.min(
                     Math.min(terrain.sample(x + 1, z).height(), terrain.sample(x - 1, z).height()),
                     Math.min(terrain.sample(x, z + 1).height(), terrain.sample(x, z - 1).height())
                 );
                 long h = TerrainNoise.hash(seed ^ 0x4753494CL, x, z);
-                if (braid < 0.068 && minNeighborY >= y) {
-                    // Shallow turquoise braided meltwater channel over pale GLACIAL_SILT bed
+                if (braid < 0.068 && minNeighborY >= y - 1 && y - 2 >= chunk.getMinY()) {
+                    // Shallow recessed turquoise braided meltwater channel over pale GLACIAL_SILT bed
                     BlockState siltBed = (h & 3L) == 0L
                         ? Blocks.CALCITE.defaultBlockState()
                         : ((h & 3L) == 1L ? Blocks.CLAY.defaultBlockState() : Blocks.ANDESITE.defaultBlockState());
-                    pos.set(x, y - 1, z);
+                    pos.set(x, y - 2, z);
                     chunk.setBlockState(pos, siltBed);
-                    pos.set(x, y, z);
+                    pos.set(x, y - 1, z);
                     chunk.setBlockState(pos, water);
+                    pos.set(x, y, z);
+                    chunk.setBlockState(pos, Blocks.AIR.defaultBlockState());
                     pos.set(x, y + 1, z);
                     if (!chunk.getBlockState(pos).isAir() && !chunk.getBlockState(pos).isSolid()) {
                         chunk.setBlockState(pos, Blocks.AIR.defaultBlockState());

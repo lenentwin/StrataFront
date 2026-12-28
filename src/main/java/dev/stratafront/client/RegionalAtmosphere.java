@@ -376,11 +376,8 @@ public final class RegionalAtmosphere {
                     return base;
                 }
                 RegionalAtmospherePalette.Climate k = this.climates.get(biome);
-                if (k == null) {
-                    return base;
-                }
-                int tinted = RegionalAtmospherePalette.tint(base, surface, k);
-                if (steppeFoliage) {
+                int tinted = k == null ? base : RegionalAtmospherePalette.tint(base, surface, k);
+                if (steppeFoliage && k != null) {
                     return tintFoliageColor(x, z, tinted);
                 }
                 if (surface == RegionalAtmospherePalette.Surface.WATER) {

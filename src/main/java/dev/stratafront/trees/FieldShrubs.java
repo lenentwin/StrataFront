@@ -165,6 +165,9 @@ public final class FieldShrubs {
                 if (spec == null || anchor.waterLevel() > anchor.height() || anchor.slope() > 0.50) {
                     continue;
                 }
+                if (terrain.wonderSuppressesTrees(x, z)) {
+                    continue;
+                }
                 if (anchor.biome() == dev.stratafront.terrain.BiomeKind.TSINGY_SPIRES
                     && terrain.tsingyLiftAt(x, z, anchor) >= 1.1) {
                     continue;
@@ -260,6 +263,7 @@ public final class FieldShrubs {
                 TerrainEngine.Column anchor = terrain.sample(x, z);
                 BiomeSpec spec = biomeSpec(anchor.biome().key());
                 if (spec == null || anchor.waterLevel() > anchor.height() || anchor.slope() > 0.50) continue;
+                if (terrain.wonderSuppressesTrees(x, z)) continue;
                 if (blockedByStructure(structureBoxes, x, anchor.height() + 1, z, 2)) continue;
                 if (anchor.biome() == dev.stratafront.terrain.BiomeKind.TSINGY_SPIRES
                     && terrain.tsingyLiftAt(x, z, anchor) >= 1.1) {

@@ -43,8 +43,9 @@ public final class RegionalIce {
     }
 
     public static FloeSample sampleFloe(TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column c) {
-        // 1. Cold freshwater alpine/polar lakes (unchanged)
+        // 1. Cold freshwater alpine/polar lakes (never freeze Natural Wonders such as Cenotes!)
         if (terrain.settings().regionalIdentityEnabled()
+            && !(terrain.settings().isV4OrLater() && terrain.wonderAt(x, z).present())
             && lakeInterior(c, c.waterLevel())
             && c.temperature() < -0.67
             && floe(seed ^ LAKE_SALT, x, z, 48, 9.0, 0.3)) {
@@ -234,11 +235,15 @@ public final class RegionalIce {
                     double eCA = sign * ((ax - cx) * (pz - cz) - (az - cz) * (px - cx)) / Math.max(1.0E-4, Math.hypot(ax - cx, az - cz));
                     double minEdge = Math.min(eAB, Math.min(eBC, eCA));
 
-                    // Deterministic margin shrink so adjacent triangular floes have clean dark-water leads between them
+                    // Deterministic margin shrink so adjacent triangular floes have clean dark-water leads between them;
+                    // normalize by equilateral triangle inradius scale (~0.19) so output spans [0..1] for core/keel thresholds.
                     double shrink = 0.09 + 0.14 * (((triHash >>> 16) & 255L) / 255.0);
-                    double val = minEdge - shrink + bevel;
-                    if (val > best) {
-                        best = val;
+                    double rawEdge = minEdge - shrink + bevel;
+                    if (rawEdge > 0.0) {
+                        double val = Math.clamp(rawEdge / 0.19, 0.0, 1.0);
+                        if (val > best) {
+                            best = val;
+                        }
                     }
                 }
             }
@@ -389,16 +394,17 @@ public final class RegionalIce {
                     int z = z0 + dz;
                     TerrainEngine.Column c = terrain.sample(x, z);
                     boolean coldLake = freshwater && c.lake() && c.temperature() < -0.67;
-                    // In v4+, cover ALL cold/frozen sea water (including shallow nearshore depth 1..20) so
-                    // vanilla freeze_top_layer sheet ice along beaches is actively cleared back to open water!
+                    // In v4+, cover ALL cold/frozen sea water (including shallow nearshore depth 1..20 and glacial fjord mouths)
+                    // so vanilla freeze_top_layer sheet ice along beaches is actively cleared back to open water AND fjord brash spawns!
                     boolean polarSea = polar && c.seaWater() && (v4
-                        ? (c.biome() == BiomeKind.FROZEN_OCEAN || c.temperature() < -0.58)
+                        ? (c.biome() == BiomeKind.FROZEN_OCEAN || c.temperature() < -0.58 || terrain.glacialFjordBrashAt(x, z) > 0.14)
                         : (c.biome() == BiomeKind.FROZEN_OCEAN && polarOpen(c, 21)));
                     if (coldLake || polarSea) {
                         int y = c.waterLevel();
                         if (y > c.height() && y > chunk.getMinY() && y + 2 < chunk.getMaxY()) {
                             BlockState base = chunk.getBlockState(pos.set(x, y, z));
-                            if (chunk.getBlockState(pos.set(x, y + 1, z)).isAir()
+                            BlockState above = chunk.getBlockState(pos.set(x, y + 1, z));
+                            if ((above.isAir() || above.is(Blocks.SNOW))
                                 && !RegionalGroundCover.protectedBy(protectedStructures, x, y, z)) {
                                 FloeSample floe = sampleFloe(terrain, seed, x, z, c);
                                 if (floe.frozen()) {
@@ -409,6 +415,9 @@ public final class RegionalIce {
                                             chunk.setBlockState(pos.set(x, y + 1, z), floe.surfaceBlock());
                                         } else {
                                             chunk.setBlockState(pos.set(x, y, z), floe.surfaceBlock());
+                                            if (above.is(Blocks.SNOW)) {
+                                                chunk.setBlockState(pos.set(x, y + 1, z), Blocks.AIR.defaultBlockState());
+                                            }
                                         }
                                         // Submerged pack-ice keel beneath thick tabular floes
                                         int maxKeel = Math.min(floe.keelDepth(), y - c.height() - 1);
@@ -420,9 +429,12 @@ public final class RegionalIce {
                                         }
                                     }
                                 } else if (polarSea && base.is(Blocks.ICE)) {
-                                    // Clear solid vanilla freeze_top_layer ice along beaches & between open-sea floes
+                                    // Clear solid vanilla freeze_top_layer ice (and any snow cap on it) along beaches & between open-sea floes
                                     // so actual chunks match DH/Voxy/SGVK LODs and keep coastal waters ice-free.
                                     chunk.setBlockState(pos.set(x, y, z), Blocks.WATER.defaultBlockState());
+                                    if (above.is(Blocks.SNOW)) {
+                                        chunk.setBlockState(pos.set(x, y + 1, z), Blocks.AIR.defaultBlockState());
+                                    }
                                 }
                             }
                         }

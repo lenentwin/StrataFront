@@ -1811,25 +1811,74 @@ final class Drainage {
     }
 
     static final class ValleyCarverGrid {
-        private static final int SHIFT = 8; // 256 sample units per cell
-        private static final int MIN_CELL = -16;
-        private static final int DIM = 96; // covers [-4096 .. +20480]
+        private static final int MAX_CELLS = 16384;
+        private final int shift;
+        private final int minCellX;
+        private final int minCellZ;
+        private final int dimX;
+        private final int dimZ;
         private final RiverReach[][] buckets;
         private final boolean empty;
 
         @SuppressWarnings("unchecked")
         ValleyCarverGrid(RiverReach[] segments, double scale, double outer) {
-            ArrayList<RiverReach>[] temp = new ArrayList[DIM * DIM];
-            boolean any = false;
+            if (segments == null || segments.length == 0) {
+                this.shift = 8;
+                this.minCellX = 0;
+                this.minCellZ = 0;
+                this.dimX = 0;
+                this.dimZ = 0;
+                this.buckets = null;
+                this.empty = true;
+                return;
+            }
+            double minX = Double.POSITIVE_INFINITY;
+            double maxX = Double.NEGATIVE_INFINITY;
+            double minZ = Double.POSITIVE_INFINITY;
+            double maxZ = Double.NEGATIVE_INFINITY;
             for (RiverReach seg : segments) {
-                any = true;
                 double r = outer / Math.sqrt(seg.inverseWidthSquared) + 1.0;
-                int x0 = Math.clamp((Math.floorDiv((int) Math.floor(seg.minX - r), 1 << SHIFT)) - MIN_CELL, 0, DIM - 1);
-                int x1 = Math.clamp((Math.floorDiv((int) Math.ceil(seg.maxX + r), 1 << SHIFT)) - MIN_CELL, 0, DIM - 1);
-                int z0 = Math.clamp((Math.floorDiv((int) Math.floor(seg.minZ - r), 1 << SHIFT)) - MIN_CELL, 0, DIM - 1);
-                int z1 = Math.clamp((Math.floorDiv((int) Math.ceil(seg.maxZ + r), 1 << SHIFT)) - MIN_CELL, 0, DIM - 1);
+                if (seg.minX - r < minX) minX = seg.minX - r;
+                if (seg.maxX + r > maxX) maxX = seg.maxX + r;
+                if (seg.minZ - r < minZ) minZ = seg.minZ - r;
+                if (seg.maxZ + r > maxZ) maxZ = seg.maxZ + r;
+            }
+            int s = 8;
+            int minCX;
+            int maxCX;
+            int minCZ;
+            int maxCZ;
+            int dx;
+            int dz;
+            while (true) {
+                int cellSize = 1 << s;
+                minCX = Math.floorDiv((int) Math.floor(minX), cellSize);
+                maxCX = Math.floorDiv((int) Math.ceil(maxX), cellSize);
+                minCZ = Math.floorDiv((int) Math.floor(minZ), cellSize);
+                maxCZ = Math.floorDiv((int) Math.ceil(maxZ), cellSize);
+                dx = Math.max(1, maxCX - minCX + 1);
+                dz = Math.max(1, maxCZ - minCZ + 1);
+                if ((long) dx * (long) dz <= MAX_CELLS || s >= 12) {
+                    break;
+                }
+                s++;
+            }
+            this.shift = s;
+            this.minCellX = minCX;
+            this.minCellZ = minCZ;
+            this.dimX = dx;
+            this.dimZ = dz;
+            int total = dx * dz;
+            ArrayList<RiverReach>[] temp = new ArrayList[total];
+            int cellSize = 1 << s;
+            for (RiverReach seg : segments) {
+                double r = outer / Math.sqrt(seg.inverseWidthSquared) + 1.0;
+                int x0 = Math.clamp(Math.floorDiv((int) Math.floor(seg.minX - r), cellSize) - minCX, 0, dx - 1);
+                int x1 = Math.clamp(Math.floorDiv((int) Math.ceil(seg.maxX + r), cellSize) - minCX, 0, dx - 1);
+                int z0 = Math.clamp(Math.floorDiv((int) Math.floor(seg.minZ - r), cellSize) - minCZ, 0, dz - 1);
+                int z1 = Math.clamp(Math.floorDiv((int) Math.ceil(seg.maxZ + r), cellSize) - minCZ, 0, dz - 1);
                 for (int gz = z0; gz <= z1; gz++) {
-                    int row = gz * DIM;
+                    int row = gz * dx;
                     for (int gx = x0; gx <= x1; gx++) {
                         int idx = row + gx;
                         ArrayList<RiverReach> list = temp[idx];
@@ -1841,13 +1890,11 @@ final class Drainage {
                     }
                 }
             }
-            this.empty = !any;
-            this.buckets = any ? new RiverReach[DIM * DIM][] : null;
-            if (any) {
-                for (int i = 0; i < temp.length; i++) {
-                    if (temp[i] != null) {
-                        this.buckets[i] = temp[i].toArray(RiverReach[]::new);
-                    }
+            this.empty = false;
+            this.buckets = new RiverReach[total][];
+            for (int i = 0; i < total; i++) {
+                if (temp[i] != null) {
+                    this.buckets[i] = temp[i].toArray(RiverReach[]::new);
                 }
             }
         }
@@ -1857,12 +1904,12 @@ final class Drainage {
         }
 
         RiverReach[] bucketAt(double lx, double lz) {
-            int gx = (Math.floorDiv((int) Math.floor(lx), 1 << SHIFT)) - MIN_CELL;
-            int gz = (Math.floorDiv((int) Math.floor(lz), 1 << SHIFT)) - MIN_CELL;
-            if (gx < 0 || gx >= DIM || gz < 0 || gz >= DIM) {
+            int gx = Math.floorDiv((int) Math.floor(lx), 1 << this.shift) - this.minCellX;
+            int gz = Math.floorDiv((int) Math.floor(lz), 1 << this.shift) - this.minCellZ;
+            if (gx < 0 || gx >= this.dimX || gz < 0 || gz >= this.dimZ) {
                 return null;
             }
-            return this.buckets[gz * DIM + gx];
+            return this.buckets[gz * this.dimX + gx];
         }
     }
 
@@ -1893,12 +1940,20 @@ final class Drainage {
             }
             return false;
         }
-        int x0 = Math.clamp((Math.floorDiv((int) Math.floor(lx - pad), 1 << ValleyCarverGrid.SHIFT)) - ValleyCarverGrid.MIN_CELL, 0, ValleyCarverGrid.DIM - 1);
-        int x1 = Math.clamp((Math.floorDiv((int) Math.ceil(lx + pad), 1 << ValleyCarverGrid.SHIFT)) - ValleyCarverGrid.MIN_CELL, 0, ValleyCarverGrid.DIM - 1);
-        int z0 = Math.clamp((Math.floorDiv((int) Math.floor(lz - pad), 1 << ValleyCarverGrid.SHIFT)) - ValleyCarverGrid.MIN_CELL, 0, ValleyCarverGrid.DIM - 1);
-        int z1 = Math.clamp((Math.floorDiv((int) Math.ceil(lz + pad), 1 << ValleyCarverGrid.SHIFT)) - ValleyCarverGrid.MIN_CELL, 0, ValleyCarverGrid.DIM - 1);
+        int cellSize = 1 << grid.shift;
+        int rawX0 = Math.floorDiv((int) Math.floor(lx - pad), cellSize) - grid.minCellX;
+        int rawX1 = Math.floorDiv((int) Math.ceil(lx + pad), cellSize) - grid.minCellX;
+        int rawZ0 = Math.floorDiv((int) Math.floor(lz - pad), cellSize) - grid.minCellZ;
+        int rawZ1 = Math.floorDiv((int) Math.ceil(lz + pad), cellSize) - grid.minCellZ;
+        if (rawX1 < 0 || rawX0 >= grid.dimX || rawZ1 < 0 || rawZ0 >= grid.dimZ) {
+            return false;
+        }
+        int x0 = Math.max(0, rawX0);
+        int x1 = Math.min(grid.dimX - 1, rawX1);
+        int z0 = Math.max(0, rawZ0);
+        int z1 = Math.min(grid.dimZ - 1, rawZ1);
         for (int gz = z0; gz <= z1; gz++) {
-            int row = gz * ValleyCarverGrid.DIM;
+            int row = gz * grid.dimX;
             for (int gx = x0; gx <= x1; gx++) {
                 RiverReach[] bucket = grid.buckets[row + gx];
                 if (bucket == null) {
@@ -2530,6 +2585,28 @@ final class Drainage {
 
     static float runoffRatio(double flow, double base) {
         return base > 0.0 && Double.isFinite(flow) && flow != base ? (float)TerrainNoise.clamp(flow / Math.max(1.0E-6, base), 0.8, 1.2) : 1.0F;
+    }
+
+    boolean isNearLake(double worldX, double worldZ, double rawY) {
+        if (this.lakes == null) {
+            return false;
+        }
+        List<List<LakeBasins.Basin>> buckets = this.lakes.buckets();
+        if (buckets.isEmpty()) {
+            return false;
+        }
+        int bucketSide = (int) Math.round(Math.sqrt(buckets.size()));
+        double bucketSize = (double) this.island.catchmentSize() / bucketSide;
+        int bi = Math.clamp((int) Math.floor((worldX - this.island.originX) / bucketSize), 0, bucketSide - 1);
+        int bj = Math.clamp((int) Math.floor((worldZ - this.island.originZ) / bucketSize), 0, bucketSide - 1);
+        List<LakeBasins.Basin> cellBasins = buckets.get(bj * bucketSide + bi);
+        for (int i = 0; i < cellBasins.size(); i++) {
+            LakeBasins.Sample sample = cellBasins.get(i).sample(worldX, worldZ, rawY);
+            if (sample.interior() || sample.influence() >= 0.04 || sample.shoreline() >= 0.04) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isInsideOwnLake(double worldX, double worldZ, double rawY) {

@@ -60,6 +60,7 @@ public final class StrataBiomeSource extends BiomeSource {
             // Old sources need neither holder and must not advertise disabled children.
             if (WoodlandBiomes.isWoodland(biome) && !settings.woodlandBiomeEnabled(biome)) continue;
             if (RegionalBiomes.isRegionalBiome(biome) && !settings.regionalBiomesEnabled()) continue;
+            if (biome == BiomeKind.YELLOWSTONE_BASIN && !settings.isV4OrLater()) continue;
             ResourceKey<Biome> key = ResourceKey.create(Registries.BIOME, Identifier.parse(biome.id()));
             found.put(biome, registry.getOrThrow(key));
         }

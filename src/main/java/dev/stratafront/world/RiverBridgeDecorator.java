@@ -216,8 +216,18 @@ public final class RiverBridgeDecorator {
 
         TerrainEngine.Column bankCol = terrain.sample(cx + stepX * posBank, cz + stepZ * posBank);
         if (bankCol.slope() > 0.42) return null;
-        boolean stoneStyle = (salt & 3L) == 0L || bankCol.biome() == BiomeKind.STONY_SHORE || bankCol.biome() == BiomeKind.ALPINE_VALLEY;
         int deckBaseY = Math.max(waterY + 1, bankMax);
+        // Verify lateral abutment shoulders (side = +-1) on both banks aren't sheer cliffs, lakes, or waterfalls
+        for (int endSign : new int[]{-1, 1}) {
+            for (int side : new int[]{-1, 1}) {
+                int ax = midX + (alongX ? endSign * halfSpan : side);
+                int az = midZ + (alongX ? side : endSign * halfSpan);
+                TerrainEngine.Column shoulder = terrain.sample(ax, az);
+                if (shoulder.lake() || shoulder.waterfall() || shoulder.underground().present()) return null;
+                if (shoulder.height() > deckBaseY + 2 || shoulder.height() < waterY - 1) return null;
+            }
+        }
+        boolean stoneStyle = (salt & 3L) == 0L || bankCol.biome() == BiomeKind.STONY_SHORE || bankCol.biome() == BiomeKind.ALPINE_VALLEY;
         return new BridgeSpec(midX, midZ, alongX, halfSpan, deckBaseY, waterY, bankCol.biome(), stoneStyle);
     }
 
@@ -314,7 +324,8 @@ public final class RiverBridgeDecorator {
                         ? (along < 0 ? Direction.EAST : Direction.WEST)
                         : (along < 0 ? Direction.SOUTH : Direction.NORTH);
                     pos.set(wx, deckY, wz);
-                    if (chunk.getBlockState(pos).isAir()) {
+                    BlockState approachCur = chunk.getBlockState(pos);
+                    if (approachCur.isAir() || (!approachCur.isSolid() && approachCur.getFluidState().isEmpty())) {
                         chunk.setBlockState(pos, stairBlock.setValue(StairBlock.FACING, rampDir).setValue(StairBlock.HALF, Half.BOTTOM));
                         for (int py = deckY - 1; py >= Math.max(minY, spec.waterY() - 2); py--) {
                             pos.set(wx, py, wz);

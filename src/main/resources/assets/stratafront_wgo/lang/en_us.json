@@ -690,7 +690,7 @@
   "stratafront_wgo.editor.ocean_relief.help": "Ocean floor relief from 0 to 2. Zero keeps the shelf and disables trenches, seamounts and atolls.",
   "stratafront_wgo.editor.preset_copy_code": "Copy Code",
   "stratafront_wgo.editor.preset_paste_code": "Paste Code",
-  "stratafront_wgo.editor.preset_code_copied": "Preset share code (SF2:...) copied to clipboard!",
+  "stratafront_wgo.editor.preset_code_copied": "Preset share code (SF13-...) copied to clipboard!",
   "stratafront_wgo.editor.preset_code_loaded": "Preset loaded from clipboard code!",
   "stratafront_wgo.editor.preset_code_invalid": "Invalid or corrupted SF1/SF2 preset code in clipboard.",
   "stratafront_wgo.editor.spawn_pinned": "Spawn (%s, %s)",

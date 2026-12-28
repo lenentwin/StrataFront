@@ -690,7 +690,7 @@
   "stratafront_wgo.editor.ocean_relief.help": "Сила рельефа океанского дна от 0 до 2. При 0 остаётся шельф без впадин, подводных гор и атоллов.",
   "stratafront_wgo.editor.preset_copy_code": "Копировать код",
   "stratafront_wgo.editor.preset_paste_code": "Вставить код",
-  "stratafront_wgo.editor.preset_code_copied": "Код пресета (SF2:...) скопирован в буфер!",
+  "stratafront_wgo.editor.preset_code_copied": "Код пресета (SF13-...) скопирован в буфер!",
   "stratafront_wgo.editor.preset_code_loaded": "Пресет загружен из буфера обмена!",
   "stratafront_wgo.editor.preset_code_invalid": "Некорректный код пресета SF1/SF2 в буфере.",
   "stratafront_wgo.editor.spawn_pinned": "Спавн (%s, %s)",

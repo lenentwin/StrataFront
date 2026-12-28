@@ -611,10 +611,35 @@ public final class StrataGenerator extends ChunkGenerator {
         return start;
     }
 
+    private static boolean overlapsWonderOrYellowstone(TerrainEngine terrain, BoundingBox pb) {
+        if (!terrain.settings().isV4OrLater()) {
+            return false;
+        }
+        int x0 = pb.minX();
+        int x1 = pb.maxX();
+        int z0 = pb.minZ();
+        int z1 = pb.maxZ();
+        int xm = (x0 + x1) / 2;
+        int zm = (z0 + z1) / 2;
+        int[] xs = x1 - x0 <= 2 ? new int[]{xm} : new int[]{x0, xm, x1};
+        int[] zs = z1 - z0 <= 2 ? new int[]{zm} : new int[]{z0, zm, z1};
+        for (int pz : zs) {
+            for (int px : xs) {
+                if (terrain.wonderAt(px, pz).present() || terrain.yellowstoneAt(px, pz).present()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     static boolean fitsSurfaceTerrain(TerrainEngine terrain, StructureStart start, Identifier id) {
         BoundingBox box = start.getBoundingBox();
         int cx = (box.minX() + box.maxX()) / 2;
         int cz = (box.minZ() + box.maxZ()) / 2;
+        if (overlapsWonderOrYellowstone(terrain, box)) {
+            return false;
+        }
         TerrainEngine.Column centerCol = terrain.sample(cx, cz);
         boolean vanilla = StructurePlacementRules.isVanillaStructure(id);
         String path = id == null ? "" : id.getPath();
@@ -672,6 +697,9 @@ public final class StrataGenerator extends ChunkGenerator {
                 for (StructurePiece piece : pieces) {
                     BoundingBox pb = piece.getBoundingBox();
                     if (pb.getYSpan() >= 5) {
+                        if (overlapsWonderOrYellowstone(terrain, pb)) {
+                            return false;
+                        }
                         buildings++;
                         StrataGenerator.PieceFit fit = measurePieceFit(terrain, pb);
                         if (fit.waterHits > 2) {
@@ -703,6 +731,9 @@ public final class StrataGenerator extends ChunkGenerator {
                 for (StructurePiece piece : pieces) {
                     BoundingBox pb = piece.getBoundingBox();
                     if (!isIgloo || pb.maxY() >= centerCol.height() - 4) {
+                        if (overlapsWonderOrYellowstone(terrain, pb)) {
+                            return false;
+                        }
                         StrataGenerator.PieceFit fit = measurePieceFit(terrain, pb);
                         if (!isSwampHut && fit.waterHits > 0) {
                             return false;
@@ -746,7 +777,14 @@ public final class StrataGenerator extends ChunkGenerator {
                     waterHits++;
                 }
 
-                int h = Math.max(col.height(), col.waterLevel());
+                int topSolid = col.height();
+                if (terrain.settings().isV4OrLater()) {
+                    var w = terrain.wonderAt(px, pz);
+                    if (w.hasOverhang()) {
+                        topSolid = Math.max(topSolid, w.overhangTopY());
+                    }
+                }
+                int h = Math.max(topSolid, col.waterLevel());
                 if (h < minH) {
                     minH = h;
                 }
@@ -755,8 +793,8 @@ public final class StrataGenerator extends ChunkGenerator {
                     maxH = h;
                 }
 
-                int bury = col.height() - pb.minY();
-                int drop = pb.minY() - col.height();
+                int bury = topSolid - pb.minY();
+                int drop = pb.minY() - topSolid;
                 if (bury > maxBury) {
                     maxBury = bury;
                 }
@@ -1187,12 +1225,20 @@ public final class StrataGenerator extends ChunkGenerator {
         if (cache.seed == seed && cache.x == x && cache.z == z) {
             y = type != Types.OCEAN_FLOOR && type != Types.OCEAN_FLOOR_WG ? cache.worldSurface : cache.oceanFloor;
         } else {
-            TerrainEngine.Column c = this.source.terrain(seed).sample(x, z);
+            TerrainEngine terrain = this.source.terrain(seed);
+            TerrainEngine.Column c = terrain.sample(x, z);
+            int topSolid = c.height();
+            if (terrain.settings().isV4OrLater()) {
+                var w = terrain.wonderAt(x, z);
+                if (w.hasOverhang()) {
+                    topSolid = Math.max(topSolid, w.overhangTopY());
+                }
+            }
             cache.seed = seed;
             cache.x = x;
             cache.z = z;
-            cache.oceanFloor = c.height();
-            cache.worldSurface = Math.max(c.height(), c.waterLevel());
+            cache.oceanFloor = topSolid;
+            cache.worldSurface = Math.max(topSolid, c.waterLevel());
             y = type != Types.OCEAN_FLOOR && type != Types.OCEAN_FLOOR_WG ? cache.worldSurface : cache.oceanFloor;
         }
         return Math.clamp(y + 1, bounds.getMinY(), bounds.getMaxY() + 1);

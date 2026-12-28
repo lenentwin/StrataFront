@@ -291,14 +291,14 @@ final class Island {
             this.volcano = null;
         }
 
-        this.glacialValley = this.landProfile == null
+        this.v4Glaciers = settings.isV4OrLater();
+        this.glacialValley = (this.landProfile == null || this.v4Glaciers)
                 && this.landFill == 0.0
                 && this.scale >= 0.25
                 && this.mountainField != null
                 && !this.mountainField.isEmpty()
-            ? GlacialValley.survey(this, settings.option(WorldOption.FJORD_FREQUENCY))
+            ? GlacialValley.survey(this, settings.option(WorldOption.FJORD_FREQUENCY), this.v4Glaciers)
             : null;
-        this.v4Glaciers = settings.isV4OrLater();
         this.wonders = NaturalWonders.survey(this, settings);
         this.siblingHeight = siblingHeight;
     }
@@ -402,6 +402,14 @@ final class Island {
         } else {
             return 0.0;
         }
+    }
+
+    /** Fast macro-only incision from MountainField (never triggers per-chunk AlpineErosionTiles droplet builds). */
+    double macroMountainIncision(double x, double z) {
+        if (this.mountains <= 0.001 || this.mountainField == null || this.mountainField.isEmpty()) {
+            return 0.0;
+        }
+        return this.mountainField.sampleIncisionFast(x, z);
     }
 
     double mountainIncision(double x, double z) {

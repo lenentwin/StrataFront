@@ -181,18 +181,26 @@ final class TreeShapes {
     }
 
     static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega, boolean silhouettes) {
-        return create(wood, site, size, biomeSalt, variant, mega, silhouettes, Jungle.NONE);
+        return create(wood, site, size, biomeSalt, variant, mega, silhouettes, true);
+    }
+
+    static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega, boolean silhouettes, boolean v4Upgrades) {
+        return create(wood, site, size, biomeSalt, variant, mega, silhouettes, Jungle.NONE, v4Upgrades);
     }
 
     private enum Jungle { NONE, GROVE, BAMBOO }
 
     static Voxel[] rainforest(Size size, int biomeSalt, int variant, boolean bamboo) {
+        return rainforest(size, biomeSalt, variant, bamboo, true);
+    }
+
+    static Voxel[] rainforest(Size size, int biomeSalt, int variant, boolean bamboo, boolean v4Upgrades) {
         return create(Wood.JUNGLE, Site.TROPICAL, size, biomeSalt, variant, false, false,
-            bamboo ? Jungle.BAMBOO : Jungle.GROVE);
+            bamboo ? Jungle.BAMBOO : Jungle.GROVE, v4Upgrades);
     }
 
     private static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega,
-                                  boolean silhouettes, Jungle jungle) {
+                                  boolean silhouettes, Jungle jungle, boolean v4Upgrades) {
         boolean shaped = silhouettes && !mega && supportsSilhouette(wood, site, size);
         boolean birch = shaped && wood == Wood.BIRCH;
         SplittableRandom random = new SplittableRandom(mix(biomeSalt * 0x759B6A113224F923L
@@ -256,8 +264,8 @@ final class TreeShapes {
             double progress = (double) y / height;
             double bend = (giantSpruce ? lean * 0.25 : lean) * progress * progress;
             double sway = (!giantSpruce && (scaffold == 2 || scaffold == 5)) ? Math.sin(progress * Math.PI) * 1.2 : 0;
-            // Subtle organic S-curve for ancient/mature trunks so trunks read as living trees, not straight poles
-            if (!giantSpruce && !woodland && size.ordinal() >= Size.MEDIUM_LARGE.ordinal() && site != Site.ALPINE && height >= 10) {
+            // Subtle organic S-curve for ancient/mature trunks (v4+ only to preserve v1..v3 determinism)
+            if (v4Upgrades && !giantSpruce && !woodland && size.ordinal() >= Size.MEDIUM_LARGE.ordinal() && site != Site.ALPINE && height >= 10) {
                 double sCurve = Math.sin(progress * Math.PI * 2.0) * (birch ? 0.42 : 0.78);
                 sway += sCurve;
             }
@@ -287,7 +295,7 @@ final class TreeShapes {
             }
         }
         tree.trunkLength = tree.wood.size();
-        boolean buttressEligible = !woodland
+        boolean buttressEligible = v4Upgrades && !woodland
             && (wood == Wood.OAK || wood == Wood.DARK_OAK || wood == Wood.SPRUCE || wood == Wood.BIRCH || wood == Wood.PALE_OAK)
             && size.ordinal() >= Size.MEDIUM.ordinal();
         if (wood == Wood.MANGROVE || giantSpruce || fat2x2 || buttressEligible) {

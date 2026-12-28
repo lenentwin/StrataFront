@@ -330,6 +330,9 @@ public final class StrataSgvkTileBuilder {
                     int revealDepth = tCol.slope() > 0.35
                         ? Math.max(cb.soilDepthBlocks() + 10, tCol.slope() > 0.8 ? 48 : 24)
                         : Math.max(cb.soilDepthBlocks() + 4, 8);
+                    if (this.terrain.settings().isV4OrLater() && this.terrain.wonderAt(bx, bz).present()) {
+                        revealDepth = Math.max(revealDepth, 28);
+                    }
                     int strataFloor = Math.clamp(solidTopY - revealDepth, minY, topClamp + 1);
                     if (strataFloor > minY) {
                         runStart = minY;
@@ -683,7 +686,7 @@ public final class StrataSgvkTileBuilder {
                 }
 
                 // Emit surface block
-                boolean snowy = !sample.hasLiquid() && StrataSgvkVegetationSampler.shouldSnowOnColumn(tCol, sample.surfaceBlock());
+                boolean snowy = !sample.hasLiquid() && StrataSgvkVegetationSampler.shouldSnowOnColumn(this.terrain, bx, bz, tCol, sample.surfaceBlock());
                 BlockState surf = StrataSgvkVegetationSampler.withSnowyIfSupported(sample.surfaceBlock(), snowy);
                 int surfLight = sample.hasLiquid()
                     ? Math.max(2, 15 - Math.max(1, sample.liquidTopY() - topSolidY) * 2)
@@ -856,7 +859,7 @@ public final class StrataSgvkTileBuilder {
         int qz = z & ~31;
         double steppeW = this.legacySteppeTint ? RegionalHabitat.steppeYellowing(this.terrain, this.seed, qx, qz) : 0.0;
         double glacialW = this.terrain.settings().isV4OrLater() && col.waterLevel() > col.height()
-            ? Math.round(this.terrain.glacialWaterTintWeight(qx, qz, col) * 4.0) * 0.25
+            ? Math.round(this.terrain.glacialWaterTintWeight(x, z, col) * 4.0) * 0.25
             : 0.0;
         if (steppeW > 0.05 || glacialW > 0.05) {
             Biome b = holder.value();
@@ -869,6 +872,9 @@ public final class StrataSgvkTileBuilder {
     }
 
     private boolean isFrozenWater(int x, int z, TerrainEngine.Column col) {
+        if (this.terrain.settings().isV4OrLater() && this.terrain.wonderAt(x, z).present()) {
+            return false;
+        }
         BiomeKind b = col.biome();
         boolean forecast = (this.terrain.settings().regionalIdentityEnabled() && col.lake())
             || (this.terrain.settings().oceanReworkEnabled() && col.seaWater());

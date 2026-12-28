@@ -62,6 +62,10 @@ public final class StrataSgvkVegetationSampler {
      * Adjusts surface block {@code SNOWY=true} property when a column should receive snow cover.
      */
     public static boolean shouldSnowOnColumn(TerrainEngine.Column col, BlockState surface) {
+        return shouldSnowOnColumn(null, 0, 0, col, surface);
+    }
+
+    public static boolean shouldSnowOnColumn(TerrainEngine terrain, int x, int z, TerrainEngine.Column col, BlockState surface) {
         if (col == null || surface == null || col.waterLevel() > col.height() || col.slope() > 0.72) {
             return false;
         }
@@ -69,7 +73,13 @@ public final class StrataSgvkVegetationSampler {
             || surface.is(Blocks.POWDER_SNOW)
             || surface.is(Blocks.ICE)
             || surface.is(Blocks.PACKED_ICE)
-            || surface.is(Blocks.BLUE_ICE)) {
+            || surface.is(Blocks.BLUE_ICE)
+            || surface.is(Blocks.MAGMA_BLOCK)
+            || dev.stratafront.world.StrataSpecialBlocks.isTravertine(surface)) {
+            return false;
+        }
+        if (terrain != null && terrain.settings().isV4OrLater()
+            && (terrain.wonderAt(x, z).present() || terrain.yellowstoneAt(x, z).present())) {
             return false;
         }
         BiomeKind b = col.biome();
@@ -140,8 +150,11 @@ public final class StrataSgvkVegetationSampler {
             return;
         }
 
-        // 2. Dry land snow cover check
-        boolean snowy = shouldSnowOnColumn(col, surfaceBlock);
+        // 2. Dry land snow cover check (never snow over geothermal features or Natural Wonders)
+        boolean snowy = shouldSnowOnColumn(terrain, x, z, col, surfaceBlock);
+        if (terrain.wonderSuppressesTrees(x, z)) {
+            return;
+        }
 
         // 3. Dry riparian bank flora (reeds, sedge, tall grass, ferns, sugar cane, regional bank plants)
         if (col.riverInfluence() >= 0.28 && col.slope() <= 0.55) {

@@ -477,7 +477,7 @@ public final class ColumnBlocks {
             if (y < this.terrain.bounds().minY() + this.bedrockThickness) {
                 return ColumnBlocks.Palette.BEDROCK;
             }
-            if (!this.includeCaves || this.tectonic == null || this.wonder.suppressCaves()) {
+            if (!this.includeCaves || this.tectonic == null) {
                 if (depth == 0) {
                     return this.surface;
                 }
@@ -485,7 +485,7 @@ public final class ColumnBlocks {
             }
 
             TerrainEngine.UndergroundRiver river = this.column.underground();
-            if (river.present() && y > river.bed() && y <= river.ceiling()) {
+            if (!this.wonder.suppressCaves() && river.present() && y > river.bed() && y <= river.ceiling()) {
                 if (y <= river.water()) {
                     return y < river.water() && river.waterfallDrop() > 0 && y > river.water() - river.waterfallDrop()
                         ? ColumnBlocks.RiverPalette.FALLING_WATER
@@ -631,6 +631,10 @@ public final class ColumnBlocks {
 
     private BlockState alluvialGoldDeposit(int y, BlockState host) {
         // Placer gold pay-streaks concentrated in highland river gravel/sand bars & point-bar bends
+        BlockState oreHost = resolveAlluvialGoldHost(host);
+        if (oreHost == null) {
+            return null;
+        }
         double streak = TerrainNoise.simplex(this.seed ^ 0x414C4C5556L, this.x, this.z, 15.0);
         if (streak < 0.42) {
             return null;
@@ -638,15 +642,44 @@ public final class ColumnBlocks {
         long cell = organicCell(this.seed ^ 0x474F4C44L, this.x, y, this.z, 2);
         double chance = 0.085 * Math.clamp((streak - 0.42) / 0.45, 0.25, 1.0);
         if (unit01(hash(this.seed ^ 0x504C4143L, this.x, y, this.z)) < chance && (cell & 3L) == 0L) {
-            BlockState oreHost = (host.is(Blocks.GRAVEL) || host.is(Blocks.SAND) || host.is(Blocks.DIRT) || host.is(Blocks.CLAY))
-                ? Blocks.COBBLESTONE.defaultBlockState()
-                : host;
             return StrataOreBlocks.forHost(oreHost, StrataOreBlocks.Ore.GOLD, y);
         }
         return null;
     }
 
+    private static BlockState resolveAlluvialGoldHost(BlockState host) {
+        if (host.is(Blocks.GRAVEL)
+            || host.is(Blocks.SAND)
+            || host.is(Blocks.RED_SAND)
+            || host.is(Blocks.DIRT)
+            || host.is(Blocks.COARSE_DIRT)
+            || host.is(Blocks.ROOTED_DIRT)
+            || host.is(Blocks.CLAY)
+            || host.is(Blocks.MUD)) {
+            return Blocks.COBBLESTONE.defaultBlockState();
+        }
+        if (host.is(Blocks.STONE)
+            || host.is(Blocks.COBBLESTONE)
+            || host.is(Blocks.ANDESITE)
+            || host.is(Blocks.DIORITE)
+            || host.is(Blocks.GRANITE)
+            || host.is(Blocks.DEEPSLATE)
+            || host.is(Blocks.COBBLED_DEEPSLATE)
+            || host.is(Blocks.TUFF)) {
+            return host;
+        }
+        return null;
+    }
+
     private BlockState volcanogenicDeposit(int y, BlockState host) {
+        // Never pollute Yellowstone geothermal crusts/pools or incompatible volcanic/ice/wonder hosts
+        if (this.column.biome() == BiomeKind.YELLOWSTONE_BASIN && this.column.height() - y <= 16) {
+            return null;
+        }
+        BlockState oreHost = resolveVolcanicOreHost(host);
+        if (oreHost == null) {
+            return null;
+        }
         // Inclined hydrothermal Cu/Fe veins concentrated in volcanic edifices (volcanoInfluence > 0.20)
         double veinPlane = Math.abs(TerrainNoise.simplex(this.seed ^ 0x564F4C434FL, this.x + y * 0.42, this.z - y * 0.35, 18.0));
         if (veinPlane > 0.085) {
@@ -667,7 +700,25 @@ public final class ColumnBlocks {
         } else {
             ore = r < 0.24 ? StrataOreBlocks.Ore.IRON : (r < 0.36 ? StrataOreBlocks.Ore.COPPER : StrataOreBlocks.Ore.REDSTONE);
         }
-        return StrataOreBlocks.forHost(host, ore, y);
+        return StrataOreBlocks.forHost(oreHost, ore, y);
+    }
+
+    private static BlockState resolveVolcanicOreHost(BlockState host) {
+        if (host.is(Blocks.BASALT) || host.is(Blocks.SMOOTH_BASALT) || host.is(Blocks.BLACKSTONE)) {
+            return Blocks.DEEPSLATE.defaultBlockState();
+        }
+        if (host.is(Blocks.STONE)
+            || host.is(Blocks.COBBLESTONE)
+            || host.is(Blocks.ANDESITE)
+            || host.is(Blocks.DIORITE)
+            || host.is(Blocks.GRANITE)
+            || host.is(Blocks.DEEPSLATE)
+            || host.is(Blocks.COBBLED_DEEPSLATE)
+            || host.is(Blocks.TUFF)
+            || host.is(Blocks.DRIPSTONE_BLOCK)) {
+            return host;
+        }
+        return null;
     }
 
     private BlockState karstGemDeposit(int y) {

@@ -577,7 +577,8 @@ public final class AmbientClutterDecorator {
             TerrainEngine.Column col = terrain.sample(bx, bz);
             int surfaceY = col.height();
             if (col.waterLevel() <= surfaceY && surfaceY >= chunk.getMinY() + 4 && surfaceY < chunk.getMaxY() - 8) {
-                if (!inStructure(structureBoxes, bx, surfaceY + 1, bz)) {
+                if (!inStructure(structureBoxes, bx, surfaceY + 1, bz)
+                    && !(terrain.settings().isV4OrLater() && (terrain.wonderAt(bx, bz).present() || terrain.yellowstoneAt(bx, bz).present()))) {
                     BiomeKind biome = col.biome();
                     if (biome != BiomeKind.TSINGY_SPIRES || !(terrain.tsingyLiftAt(bx, bz, col) >= 1.2) && !(pick >= 0.24)) {
                         if (biome == BiomeKind.BEACH && col.slope() <= 0.24 && pick < 0.28) {
@@ -1402,6 +1403,9 @@ public final class AmbientClutterDecorator {
         if (!terrain.settings().waterWindTracesEnabled()) {
             return false;
         } else {
+            if (terrain.settings().isV4OrLater() && (terrain.wonderAt(x, z).present() || terrain.yellowstoneAt(x, z).present())) {
+                return false;
+            }
             TerrainEngine.Column col = terrain.sample(x, z);
             if (!isLakeshoreSnagColumn(seed, x, z, col)) {
                 return false;
@@ -1749,7 +1753,8 @@ public final class AmbientClutterDecorator {
             || biome == BiomeKind.GROVE
             || biome == BiomeKind.SHIELD
             || biome == BiomeKind.YOSEMITE_VALLEY
-            || biome == BiomeKind.ALPINE_VALLEY;
+            || biome == BiomeKind.ALPINE_VALLEY
+            || biome == BiomeKind.YELLOWSTONE_BASIN;
     }
 
     private static boolean isBroadleafForest(BiomeKind biome) {

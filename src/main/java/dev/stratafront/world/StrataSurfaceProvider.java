@@ -277,11 +277,14 @@ public interface StrataSurfaceProvider extends AutoCloseable {
                     liquidTopY = clampedWater;
                     liquidBlock = WATER;
                     BiomeKind b = column.biome();
+                    boolean wonderWater = this.terrain.settings().isV4OrLater() && this.terrain.wonderAt(x, z).present();
                     boolean forecast = this.terrain.settings().regionalIdentityEnabled() && column.lake()
                         || this.terrain.settings().oceanReworkEnabled() && column.seaWater();
-                    frozenCap = forecast
-                        ? RegionalIce.kind(this.terrain, this.identity.seed(), x, z, column) != RegionalIce.Kind.NONE
-                        : b == BiomeKind.FROZEN_OCEAN || b == BiomeKind.FROZEN_RIVER || column.temperature() < -0.58 && column.lake();
+                    frozenCap = wonderWater
+                        ? false
+                        : (forecast
+                            ? RegionalIce.kind(this.terrain, this.identity.seed(), x, z, column) != RegionalIce.Kind.NONE
+                            : b == BiomeKind.FROZEN_OCEAN || b == BiomeKind.FROZEN_RIVER || column.temperature() < -0.58 && column.lake());
                 } else {
                     hasLiquid = false;
                     liquidTopY = topSolidY;

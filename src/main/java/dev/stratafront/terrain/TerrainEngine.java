@@ -627,7 +627,9 @@ public final class TerrainEngine {
             return TerrainNoise.clamp(fjord * 0.92, 0.0, 0.92);
         }
         if (c.temperature() < -0.22 && (c.lake() || c.river() || c.waterLevel() > c.height())) {
-            double inc = this.mountainIncisionAt(x, z);
+            double sx = x / this.scale + 6500.0;
+            double sz = z / this.scale + 10400.0;
+            double inc = this.cell(sx, sz).island.macroMountainIncision(sx, sz);
             double alt = TerrainNoise.smoother(125.0, 240.0, Math.max(c.height(), c.waterLevel()));
             double cold = TerrainNoise.smoother(-0.22, -0.58, c.temperature());
             double w = cold * Math.max(alt * 0.85, TerrainNoise.smoother(0.24, 0.52, inc));
@@ -644,6 +646,38 @@ public final class TerrainEngine {
             return true;
         }
         return this.yellowstoneAt(x, z).suppressTrees();
+    }
+
+    private boolean isYellowstoneFieldAt(Island island, int bx, int bz) {
+        double sx = bx / this.scale + 6500.0;
+        double sz = bz / this.scale + 10400.0;
+        Island.VolcanoSample vs = island.sampleVolcano(sx, sz);
+        if (vs.influence() >= 0.30) {
+            return false;
+        }
+        double haloWeight = vs.influence() > 0.05
+            ? TerrainNoise.smoother(0.05, 0.12, vs.influence()) * (1.0 - TerrainNoise.smoother(0.24, 0.30, vs.influence()))
+            : 0.0;
+        if (haloWeight > 0.35) {
+            return true;
+        }
+        double regionX = this.climateInWorldBlocks ? bx * 0.5 + 6500.0 : sx;
+        double regionZ = this.climateInWorldBlocks ? bz * 0.5 + 10400.0 : sz;
+        double climateX = regionX
+            + this.boundaryWarp
+                * (
+                    230.0 * TerrainNoise.simplex(this.seed + 513L, regionX, regionZ, 2600.0)
+                        + 62.0 * TerrainNoise.simplex(this.seed + 514L, regionX, regionZ, 1090.0)
+                );
+        double climateZ = regionZ
+            + this.boundaryWarp
+                * (
+                    196.0 * TerrainNoise.simplex(this.seed + 515L, regionX, regionZ, 2260.0)
+                        + 56.0 * TerrainNoise.simplex(this.seed + 516L, regionX, regionZ, 970.0)
+                );
+        double basinField = TerrainNoise.simplex(this.seed + 13001L, climateX, climateZ, 2300.0)
+            + 0.24 * TerrainNoise.simplex(this.seed + 13003L, climateX, climateZ, 760.0);
+        return basinField > 0.62;
     }
 
     public YellowstoneGeothermal.Sample yellowstoneAt(int x, int z) {
@@ -666,7 +700,17 @@ public final class TerrainEngine {
         ReliefGrid grid = this.reliefGrid.get();
         grid.sample(cell.island, sx, sz, this.scale);
         Drainage dr = this.runoffOrCached(cell);
-        return YellowstoneGeothermal.sample(this.seed, cell.island, dr, this.scale, x, z, grid.height(), c.slope());
+        return YellowstoneGeothermal.sample(
+            this.seed,
+            cell.island,
+            dr,
+            (bx, bz) -> this.isYellowstoneFieldAt(cell.island, bx, bz),
+            this.scale,
+            x,
+            z,
+            grid.height(),
+            c.slope()
+        );
     }
 
     public int[] nearestWonder(NaturalWonders.Kind kind, int originBlockX, int originBlockZ, int maxCellRadius) {
@@ -723,6 +767,48 @@ public final class TerrainEngine {
                             }
                             best = new int[]{wx, wy, wz, spec.kind().ordinal()};
                         }
+                    }
+                }
+            }
+            if (best != null && bestDist2 < (r + 1) * 15360.0 * this.scale * ((r + 1) * 15360.0 * this.scale) * 0.25) {
+                break;
+            }
+        }
+        return best;
+    }
+
+    public int[] nearestGlacialValley(int originBlockX, int originBlockZ, int maxCellRadius) {
+        if (maxCellRadius < 0 || this.settings.option(WorldOption.FJORD_FREQUENCY) <= 0.001) {
+            return null;
+        }
+        double sx = originBlockX / this.scale + 6500.0;
+        double sz = originBlockZ / this.scale + 10400.0;
+        long baseCx = (long) Math.floor(sx / 15360.0);
+        long baseCz = (long) Math.floor(sz / 15360.0);
+        double bestDist2 = Double.POSITIVE_INFINITY;
+        int[] best = null;
+        for (int r = 0; r <= maxCellRadius; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    long cx = baseCx + dx;
+                    long cz = baseCz + dz;
+                    TerrainEngine.Cell cell = this.cell((cx + 0.5) * 15360.0, (cz + 0.5) * 15360.0);
+                    GlacialValley gv = cell.island.glacialValley();
+                    if (gv == null) continue;
+                    double midS = gv.length() * 0.55;
+                    long wxLong = Math.round((gv.centerX(midS) - 6500.0) * this.scale);
+                    long wzLong = Math.round((gv.centerZ(midS) - 10400.0) * this.scale);
+                    if (wxLong <= -8000000L || wxLong >= 8000000L || wzLong <= -8000000L || wzLong >= 8000000L) continue;
+                    int wx = (int) wxLong;
+                    int wz = (int) wzLong;
+                    double d2 = ((double) wx - originBlockX) * ((double) wx - originBlockX)
+                        + ((double) wz - originBlockZ) * ((double) wz - originBlockZ);
+                    if (d2 < bestDist2) {
+                        bestDist2 = d2;
+                        TerrainEngine.Column col = this.sample(wx, wz);
+                        int wy = Math.max(col.height(), col.waterLevel() != NO_WATER ? col.waterLevel() : col.height());
+                        best = new int[]{wx, wy, wz};
                     }
                 }
             }
@@ -1510,9 +1596,18 @@ public final class TerrainEngine {
                 && !underground.present()
                 && channelInfluence < 0.04
                 && lakeInfluence < 0.04
-                && lakeShoreline < 0.04
-                && Math.abs(surface - raw) < 3.0) {
-                YellowstoneGeothermal.Sample ys = YellowstoneGeothermal.sample(this.seed, island, localDrainage, this.scale, x, z, surface, slope);
+                && lakeShoreline < 0.04) {
+                YellowstoneGeothermal.Sample ys = YellowstoneGeothermal.sample(
+                    this.seed,
+                    island,
+                    localDrainage,
+                    (bx, bz) -> this.isYellowstoneFieldAt(island, bx, bz),
+                    this.scale,
+                    x,
+                    z,
+                    raw,
+                    slope
+                );
                 if (ys.present()) {
                     surface = ys.surfaceY();
                     if (ys.waterY() != NO_WATER) {

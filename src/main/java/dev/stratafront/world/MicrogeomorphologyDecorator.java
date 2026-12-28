@@ -470,8 +470,8 @@ public final class MicrogeomorphologyDecorator {
                 TerrainEngine.Column tc = col.terrainColumn();
                 int natH = tc.height();
                 if (natH <= minY + 2 || natH >= maxY - 2) continue;
-                // Respect pre-existing rivers/lakes/oceans & mountain waterfalls
-                if (tc.waterLevel() > natH) continue;
+                // Respect pre-existing rivers/lakes/oceans, mountain waterfalls, Natural Wonders & Yellowstone geothermal features
+                if (tc.waterLevel() > natH || isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 springMask[colIdx] = true;
                 long h = TerrainNoise.hash(site.salt() ^ 0x19a4cL, wx, wz);
@@ -541,6 +541,11 @@ public final class MicrogeomorphologyDecorator {
                 }
             }
         }
+    }
+
+    private static boolean isWonderOrYellowstone(TerrainEngine terrain, int wx, int wz) {
+        return terrain.settings().isV4OrLater()
+            && (terrain.wonderAt(wx, wz).present() || terrain.yellowstoneAt(wx, wz).present());
     }
 
     private static boolean hasLowerSiteWaterNeighbor(SpringSite site, int wx, int wz, int wy) {
@@ -616,7 +621,7 @@ public final class MicrogeomorphologyDecorator {
                     TerrainEngine.Column tc = col.terrainColumn();
                     int natH = tc.height();
                     if (natH <= minY + 4 || natH >= maxY - 2 || tc.waterLevel() > natH
-                        || tc.river() || tc.lake() || tc.slope() > 0.26) continue;
+                        || tc.river() || tc.lake() || tc.slope() > 0.26 || isWonderOrYellowstone(terrain, wx, wz)) continue;
                     if (sampleWashAccent(site, wx, wz, tc.redSediments()) != WashAccent.ALLUVIAL_FAN) continue;
                     BlockState curTop = chunk.getBlockState(pos.set(wx, natH, wz));
                     if (curTop.isAir() || !curTop.getFluidState().isEmpty() || !isAridWashReplaceable(curTop)) continue;
@@ -634,7 +639,7 @@ public final class MicrogeomorphologyDecorator {
                 ColumnBlocks col = columns[colIdx];
                 TerrainEngine.Column tc = col.terrainColumn();
                 int natH = tc.height();
-                if (natH <= minY + 4 || natH >= maxY - 2 || tc.waterLevel() > natH) continue;
+                if (natH <= minY + 4 || natH >= maxY - 2 || tc.waterLevel() > natH || isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 dryMask[colIdx] = true;
                 long h = TerrainNoise.hash(site.salt() ^ 0x5d17eL, wx, wz);
@@ -823,7 +828,7 @@ public final class MicrogeomorphologyDecorator {
                 ColumnBlocks col = columns[colIdx];
                 TerrainEngine.Column tc = col.terrainColumn();
                 int natH = tc.height();
-                if (natH <= minY + 4 || natH >= maxY - 2 || tc.waterLevel() > natH) continue;
+                if (natH <= minY + 4 || natH >= maxY - 2 || tc.waterLevel() > natH || isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 long h = TerrainNoise.hash(site.salt() ^ 0x3f2a9L, wx, wz);
                 double patch = 0.5 + 0.5 * TerrainNoise.simplex(site.salt() + 761L, wx, wz, 5.0);
@@ -915,6 +920,7 @@ public final class MicrogeomorphologyDecorator {
                 if (kind == SPRING_NONE) continue;
                 boolean isWater = kind == SPRING_HEAD_WATER || kind == SPRING_RILL_WATER || kind == SPRING_POND_WATER;
                 if (nearStructure(structureBoxes, wx, wz, isWater ? STRUCTURE_MARGIN + 2 : STRUCTURE_MARGIN)) continue;
+                if (isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 byte acc = site.accentAt(wx, wz);
                 long h = TerrainNoise.hash(site.salt() ^ 0x82b1dL, wx, wz);
@@ -1046,6 +1052,7 @@ public final class MicrogeomorphologyDecorator {
                 byte kind = site.kindAt(wx, wz);
                 if (kind == DRY_NONE || kind == DRY_PUDDLE_WATER) continue;
                 if (nearStructure(structureBoxes, wx, wz, STRUCTURE_MARGIN)) continue;
+                if (isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 TerrainEngine.Column col = terrain.sample(wx, wz);
                 int expectedY = site.surfaceYAt(wx, wz) != NO_VALUE ? site.surfaceYAt(wx, wz) : col.height();
@@ -1151,6 +1158,7 @@ public final class MicrogeomorphologyDecorator {
                 byte kind = site.kindAt(wx, wz);
                 if (kind == GULLY_NONE) continue;
                 if (nearStructure(structureBoxes, wx, wz, STRUCTURE_MARGIN)) continue;
+                if (isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 TerrainEngine.Column col = terrain.sample(wx, wz);
                 int expectedY = col.height() - site.cutAt(wx, wz);

@@ -63,6 +63,20 @@ public final class RegionalAtmosphere {
         return w <= 0.001 ? baseRgb : RegionalAtmospherePalette.tintSteppeFoliage(baseRgb, w);
     }
 
+    static int tintWaterColor(double x, double z, int baseRgb) {
+        if (!Double.isFinite(x) || !Double.isFinite(z)) {
+            return baseRgb;
+        }
+        TerrainEngine terrain = activeRegionalTerrain;
+        if (terrain == null || !terrain.settings().isV4OrLater()) {
+            return baseRgb;
+        }
+        int bx = (int) Math.floor(x);
+        int bz = (int) Math.floor(z);
+        double w = terrain.glacialWaterTintWeight(bx, bz, terrain.sample(bx, bz));
+        return w <= 0.05 ? baseRgb : RegionalAtmospherePalette.tintGlacialWater(baseRgb, w);
+    }
+
     private static double steppeWeightAt(double x, double z) {
         if (!Double.isFinite(x) || !Double.isFinite(z)) {
             return 0.0;
@@ -366,7 +380,13 @@ public final class RegionalAtmosphere {
                     return base;
                 }
                 int tinted = RegionalAtmospherePalette.tint(base, surface, k);
-                return steppeFoliage ? tintFoliageColor(x, z, tinted) : tinted;
+                if (steppeFoliage) {
+                    return tintFoliageColor(x, z, tinted);
+                }
+                if (surface == RegionalAtmospherePalette.Surface.WATER) {
+                    return tintWaterColor(x, z, tinted);
+                }
+                return tinted;
             };
         }
 

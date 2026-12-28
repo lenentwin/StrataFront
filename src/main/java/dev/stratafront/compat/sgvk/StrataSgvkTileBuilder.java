@@ -262,7 +262,13 @@ public final class StrataSgvkTileBuilder {
                 int baseTopY = Math.max(cb.top(), solidTopY);
                 boolean underwater = tCol.waterLevel() > solidTopY && cb.volcanoLavaLevel() <= solidTopY;
                 boolean hasLava = cb.volcanoLavaLevel() > solidTopY;
-                boolean frozenCap = underwater && isFrozenWater(bx, bz, tCol);
+                RegionalIce.FloeSample floe = underwater
+                    ? RegionalIce.sampleFloe(this.terrain, this.seed, bx, bz, tCol)
+                    : RegionalIce.FloeSample.NONE;
+                boolean frozenCap = floe.frozen() || (underwater && !this.terrain.settings().oceanReworkEnabled() && isFrozenWater(bx, bz, tCol));
+                if (floe.frozen() && floe.freeboard() > 0 && tCol.waterLevel() + 1 < maxY) {
+                    baseTopY = Math.max(baseTopY, tCol.waterLevel() + floe.freeboard());
+                }
                 boolean canopyShaded = sc.canopyShaded[colIdx];
                 BlockState surfaceBlock = cliffTop != null && cliffTop.y() > tCol.height()
                     ? cliffTop.block()
@@ -363,7 +369,16 @@ public final class StrataSgvkTileBuilder {
                     if (y == solidTopY && hasSnowAbove) {
                         st = StrataSgvkVegetationSampler.withSnowyIfSupported(st, true);
                     }
-                    if (frozenCap && y == tCol.waterLevel()) {
+                    if (floe.frozen()) {
+                        int wl = tCol.waterLevel();
+                        if (floe.freeboard() > 0 && y == wl + 1) {
+                            st = floe.surfaceBlock();
+                        } else if (y == wl) {
+                            st = floe.freeboard() > 0 ? Blocks.PACKED_ICE.defaultBlockState() : floe.surfaceBlock();
+                        } else if (floe.keelDepth() > 0 && y < wl && y >= wl - floe.keelDepth() && y > solidTopY) {
+                            st = (wl - y) >= 2 ? Blocks.BLUE_ICE.defaultBlockState() : Blocks.PACKED_ICE.defaultBlockState();
+                        }
+                    } else if (frozenCap && y == tCol.waterLevel()) {
                         st = ICE;
                     }
 
@@ -591,15 +606,38 @@ public final class StrataSgvkTileBuilder {
                 //                + subsoil (merged into STONE when identical) + 1-block surface
                 int cursor = minY;
                 int stoneModel = sink.idFor(STONE);
+                boolean glacialIceSurface = sample.surfaceBlock().is(Blocks.PACKED_ICE)
+                    || sample.surfaceBlock().is(Blocks.BLUE_ICE);
+                int iceWallModel = glacialIceSurface ? sink.idFor(sample.surfaceBlock()) : 0;
                 if (stride >= 16) {
-                    if (topSolidY > cursor) {
+                    if (glacialIceSurface && topSolidY > cursor) {
+                        int iceBot = Math.max(cursor, topSolidY - 22);
+                        if (iceBot > cursor) {
+                            sink.appendSpan(colIdx, cursor, iceBot, stoneModel, biomeIdx, 0);
+                            cursor = iceBot;
+                        }
+                        if (topSolidY > cursor) {
+                            sink.appendSpan(colIdx, cursor, topSolidY, iceWallModel, biomeIdx, 15);
+                            cursor = topSolidY;
+                        }
+                    } else if (topSolidY > cursor) {
                         sink.appendSpan(colIdx, cursor, topSolidY, stoneModel, biomeIdx, 0);
                         cursor = topSolidY;
                     }
                 } else {
                     int subsoilBot = Math.max(minY, topSolidY - soilDepth + 1);
                     int subModel = sink.idFor(sample.subsurfaceBlock());
-                    if (subsoilBot > cursor) {
+                    if (glacialIceSurface && topSolidY > cursor) {
+                        int iceBot = Math.max(cursor, topSolidY - 20);
+                        if (iceBot > cursor) {
+                            sink.appendSpan(colIdx, cursor, iceBot, stoneModel, biomeIdx, 0);
+                            cursor = iceBot;
+                        }
+                        if (topSolidY > cursor) {
+                            sink.appendSpan(colIdx, cursor, topSolidY, iceWallModel, biomeIdx, 15);
+                            cursor = topSolidY;
+                        }
+                    } else if (subsoilBot > cursor) {
                         if (sample.slope() >= 0.42 && topSolidY >= 78) {
                             int bandStart = Math.max(cursor, subsoilBot - 72);
                             if (bandStart > cursor) {
@@ -659,10 +697,27 @@ public final class StrataSgvkTileBuilder {
                     boolean isLava = sample.liquidBlock().is(Blocks.LAVA);
                     int liqLight = isLava ? (15 << 4 | 15) : 15;
                     if (sample.frozenLiquidCap() && !isLava && liqTopExcl > cursor) {
-                        if (liqTopExcl - 1 > cursor) {
-                            sink.appendSpan(colIdx, cursor, liqTopExcl - 1, sink.idFor(sample.liquidBlock()), biomeIdx, 11);
+                        RegionalIce.FloeSample farFloe = this.terrain.settings().isV4OrLater() && tCol.seaWater()
+                            ? RegionalIce.sampleFloe(this.terrain, this.seed, bx, bz, tCol)
+                            : RegionalIce.FloeSample.NONE;
+                        if (farFloe.frozen()) {
+                            int keelTop = Math.max(cursor, liqTopExcl - 1 - farFloe.keelDepth());
+                            if (keelTop > cursor) {
+                                sink.appendSpan(colIdx, cursor, keelTop, sink.idFor(sample.liquidBlock()), biomeIdx, 11);
+                            }
+                            if (farFloe.freeboard() > 0 && liqTopExcl < maxY) {
+                                sink.appendSpan(colIdx, keelTop, liqTopExcl, sink.idFor(Blocks.PACKED_ICE.defaultBlockState()), biomeIdx, 15);
+                                sink.appendSpan(colIdx, liqTopExcl, liqTopExcl + 1, sink.idFor(farFloe.surfaceBlock()), biomeIdx, 15);
+                                liqTopExcl++;
+                            } else {
+                                sink.appendSpan(colIdx, keelTop, liqTopExcl, sink.idFor(farFloe.surfaceBlock()), biomeIdx, 15);
+                            }
+                        } else {
+                            if (liqTopExcl - 1 > cursor) {
+                                sink.appendSpan(colIdx, cursor, liqTopExcl - 1, sink.idFor(sample.liquidBlock()), biomeIdx, 11);
+                            }
+                            sink.appendSpan(colIdx, liqTopExcl - 1, liqTopExcl, sink.idFor(ICE), biomeIdx, 15);
                         }
-                        sink.appendSpan(colIdx, liqTopExcl - 1, liqTopExcl, sink.idFor(ICE), biomeIdx, 15);
                     } else if (liqTopExcl > cursor) {
                         sink.appendSpan(colIdx, cursor, liqTopExcl, sink.idFor(sample.liquidBlock()), biomeIdx, liqLight);
                     }
@@ -795,18 +850,18 @@ public final class StrataSgvkTileBuilder {
             return 0;
         }
         int baseSlot = sink.biomeBaseSlot(holder);
-        if (this.legacySteppeTint) {
-            // Quantize to 32-block cells to stay cleanly within SGVK's 256-slot BiomeTintPalette cap
-            int qx = x & ~31;
-            int qz = z & ~31;
-            double w = RegionalHabitat.steppeYellowing(this.terrain, this.seed, qx, qz);
-            if (w > 0.05) {
-                Biome b = holder.value();
-                int grass = RegionalAtmospherePalette.tintSteppeGrass(b.getGrassColor(qx, qz), w);
-                int foliage = RegionalAtmospherePalette.tintSteppeFoliage(b.getFoliageColor(), w);
-                int water = b.getWaterColor();
-                return sink.biomeDirectSlot(holder, grass, foliage, water);
-            }
+        int qx = x & ~31;
+        int qz = z & ~31;
+        double steppeW = this.legacySteppeTint ? RegionalHabitat.steppeYellowing(this.terrain, this.seed, qx, qz) : 0.0;
+        double glacialW = this.terrain.settings().isV4OrLater()
+            ? Math.round(this.terrain.glacialWaterTintWeight(qx, qz, col) * 4.0) * 0.25
+            : 0.0;
+        if (steppeW > 0.05 || glacialW > 0.05) {
+            Biome b = holder.value();
+            int grass = steppeW > 0.05 ? RegionalAtmospherePalette.tintSteppeGrass(b.getGrassColor(qx, qz), steppeW) : b.getGrassColor(qx, qz);
+            int foliage = steppeW > 0.05 ? RegionalAtmospherePalette.tintSteppeFoliage(b.getFoliageColor(), steppeW) : b.getFoliageColor();
+            int water = glacialW > 0.05 ? RegionalAtmospherePalette.tintGlacialWater(b.getWaterColor(), glacialW) : b.getWaterColor();
+            return sink.biomeDirectSlot(holder, grass, foliage, water);
         }
         return sink.biomeSlotAt(holder, baseSlot, x, z);
     }

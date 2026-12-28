@@ -850,6 +850,9 @@ public final class MountainWaterfallDecorator {
             case ANDESITE -> Palette.ANDESITE;
             case TUFF -> Palette.TUFF;
             case CLAY -> Blocks.CLAY.defaultBlockState();
+            case GLACIAL_SILT -> (h & 3L) == 0L
+                ? Blocks.CALCITE.defaultBlockState()
+                : ((h & 3L) == 1L ? Blocks.CLAY.defaultBlockState() : Palette.ANDESITE);
         };
     }
 

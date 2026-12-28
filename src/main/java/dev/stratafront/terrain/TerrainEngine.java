@@ -573,6 +573,71 @@ public final class TerrainEngine {
         return this.cell(sx, sz).island.hasWonderNear(sx, sz);
     }
 
+    public double glacialMoraineAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return 0.0;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        return this.cell(sx, sz).island.glacialMoraine(sx, sz);
+    }
+
+    public double glacialCrevasseAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return 0.0;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        double vCrev = this.cell(sx, sz).island.glacialCrevasse(sx, sz);
+        if (vCrev > 0.0) {
+            return vCrev;
+        }
+        // Also evaluate alpine glacier-tongue transverse crevasse field
+        double inc = this.cell(sx, sz).island.mountainIncision(sx, sz);
+        if (inc <= 0.42) {
+            return 0.0;
+        }
+        double ridge = 1.0 - Math.abs(TerrainNoise.simplex(this.seed ^ 0x43524556L, x * 0.72, z * 0.24, 13.0));
+        return TerrainNoise.smoother(0.81, 0.96, ridge) * TerrainNoise.smoother(0.42, 0.58, inc);
+    }
+
+    public double glacialTongueAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return 0.0;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        return this.cell(sx, sz).island.glacialTongue(sx, sz);
+    }
+
+    public double glacialFjordBrashAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return 0.0;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        return this.cell(sx, sz).island.glacialFjordBrash(sx, sz);
+    }
+
+    /** Turquoise glacial rock-flour water tint weight in [0..1] for glacial valleys, cirques, fjords, and meltwater. */
+    public double glacialWaterTintWeight(int x, int z, TerrainEngine.Column c) {
+        if (!this.settings.isV4OrLater() || c == null) {
+            return 0.0;
+        }
+        double fjord = this.glacialFjordBrashAt(x, z);
+        if (fjord > 0.05) {
+            return TerrainNoise.clamp(fjord * 0.92, 0.0, 0.92);
+        }
+        if (c.temperature() < -0.22 && (c.lake() || c.river() || c.waterLevel() > c.height())) {
+            double inc = this.mountainIncisionAt(x, z);
+            double alt = TerrainNoise.smoother(125.0, 240.0, Math.max(c.height(), c.waterLevel()));
+            double cold = TerrainNoise.smoother(-0.22, -0.58, c.temperature());
+            double w = cold * Math.max(alt * 0.85, TerrainNoise.smoother(0.24, 0.52, inc));
+            return TerrainNoise.clamp(w, 0.0, 0.92);
+        }
+        return 0.0;
+    }
+
     public boolean wonderSuppressesTrees(int x, int z) {
         if (!this.settings.isV4OrLater()) {
             return false;
@@ -1437,6 +1502,29 @@ public final class TerrainEngine {
                     if (ys.waterY() != NO_WATER) {
                         waterLevel = ys.waterY();
                         lake = ys.lake();
+                    }
+                }
+            } else if (waterLevel == Integer.MIN_VALUE
+                && !river
+                && !lake
+                && !underground.present()
+                && surface >= 218.0
+                && slope >= 0.12
+                && slope <= 0.55
+                && temperature < -0.34
+                && island.sampleVolcano(sampleX, sampleZ).influence() < 0.06) {
+                // Alpine glacier-tongue transverse crevasses & seracs (v4+, fast O(1) anisotropic field)
+                double inc = island.mountainIncision(sampleX, sampleZ);
+                if (inc > 0.44) {
+                    double mask = TerrainNoise.smoother(0.44, 0.60, inc)
+                        * TerrainNoise.smoother(218.0, 250.0, surface)
+                        * TerrainNoise.smoother(-0.34, -0.56, temperature)
+                        * (1.0 - TerrainNoise.smoother(0.44, 0.55, slope));
+                    if (mask > 0.02) {
+                        double ridge = 1.0 - Math.abs(TerrainNoise.simplex(this.seed ^ 0x43524556L, x * 0.72, z * 0.24, 13.0));
+                        double fiss = TerrainNoise.smoother(0.81, 0.96, ridge);
+                        double serac = (1.0 - fiss) * TerrainNoise.smoother(0.18, 0.70, TerrainNoise.simplex(this.seed ^ 0x53455241L, x, z, 10.0));
+                        surface += (-fiss * 6.5 + serac * 2.1) * mask;
                     }
                 }
             }

@@ -10,46 +10,296 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
+/**
+ * Deterministic freshwater lake ice &amp; Glacial Ocean 2.0 sea-ice floes.
+ * <p>In StrataFront v4+, glacial ocean ice is pushed cleanly offshore away from beaches and bays
+ * ({@code -inlandAt >= 0.055}), actively melts nearshore vanilla {@code freeze_top_layer} ice back to water,
+ * and forms sharp angular/triangular brash floes near the open-water margin that progressively coalesce
+ * into medium fractured polygonal floes and massive tabular pack-ice plates deeper offshore.</p>
+ */
 public final class RegionalIce {
     private static final long LAKE_SALT = 4554563727895670107L;
     private static final long POLAR_SALT = 3246081232649931751L;
+    private static final long V4_TRI_SALT = 6190442718931048213L;
+    private static final double SQRT3 = Math.sqrt(3.0);
     private static final int[][] LAKE_RIM = new int[][]{{5, 0}, {-5, 0}, {0, 5}, {0, -5}, {3, 3}, {3, -3}, {-3, 3}, {-3, -3}};
     private static final int[][] OPEN_SEA = new int[][]{
         {12, 0}, {-12, 0}, {0, 12}, {0, -12}, {24, 0}, {-24, 0}, {0, 24}, {0, -24}, {17, 17}, {17, -17}, {-17, 17}, {-17, -17}
     };
 
+    public record FloeSample(Kind kind, BlockState surfaceBlock, int freeboard, int keelDepth) {
+        public static final FloeSample NONE = new FloeSample(Kind.NONE, Blocks.WATER.defaultBlockState(), 0, 0);
+
+        public boolean frozen() {
+            return this.kind != Kind.NONE;
+        }
+    }
+
     private RegionalIce() {
     }
 
     public static RegionalIce.Kind kind(TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column c) {
+        return sampleFloe(terrain, seed, x, z, c).kind();
+    }
+
+    public static FloeSample sampleFloe(TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column c) {
+        // 1. Cold freshwater alpine/polar lakes (unchanged)
         if (terrain.settings().regionalIdentityEnabled()
             && lakeInterior(c, c.waterLevel())
             && c.temperature() < -0.67
-            && floe(seed ^ 4554563727895670107L, x, z, 48, 9.0, 0.3)) {
+            && floe(seed ^ LAKE_SALT, x, z, 48, 9.0, 0.3)) {
             for (int[] d : LAKE_RIM) {
                 TerrainEngine.Column near = terrain.sample(x + d[0], z + d[1]);
                 if (!lakeInterior(near, c.waterLevel()) || near.temperature() > -0.56) {
-                    return RegionalIce.Kind.NONE;
+                    return FloeSample.NONE;
                 }
             }
+            return new FloeSample(Kind.LAKE, Blocks.ICE.defaultBlockState(), 0, 0);
+        }
 
-            return RegionalIce.Kind.LAKE;
-        } else if (terrain.settings().oceanReworkEnabled()
-            && c.biome() == BiomeKind.FROZEN_OCEAN
+        if (!terrain.settings().oceanReworkEnabled() || !c.seaWater()) {
+            return FloeSample.NONE;
+        }
+
+        // 2. Glacial Ocean 2.0 (v4+): offshore coastal clearance + progressive sharp triangular -> massive tabular pack ice
+        if (terrain.settings().isV4OrLater()) {
+            return sampleV4GlacialOcean(terrain, seed, x, z, c);
+        }
+
+        // Legacy v1..v3 polar ocean floes
+        if (c.biome() == BiomeKind.FROZEN_OCEAN
             && polarOpen(c, 21)
             && c.temperature() < -0.77
-            && floe(seed ^ 3246081232649931751L, x, z, 128, 22.0, 0.29)) {
+            && floe(seed ^ POLAR_SALT, x, z, 128, 22.0, 0.29)) {
             for (int[] d : OPEN_SEA) {
                 TerrainEngine.Column near = terrain.sample(x + d[0], z + d[1]);
                 if (!polarOpen(near, 17) || near.temperature() > -0.58) {
-                    return RegionalIce.Kind.NONE;
+                    return FloeSample.NONE;
                 }
             }
-
-            return RegionalIce.Kind.POLAR;
-        } else {
-            return RegionalIce.Kind.NONE;
+            return new FloeSample(Kind.POLAR, Blocks.ICE.defaultBlockState(), 0, 0);
         }
+        return FloeSample.NONE;
+    }
+
+    private static FloeSample sampleV4GlacialOcean(TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column c) {
+        // 2a. Calved glacial fjord brash ice right outside glacier fjord mouths (small sharp angular shards)
+        double fjordBrash = terrain.glacialFjordBrashAt(x, z);
+        if (fjordBrash > 0.14 && c.waterLevel() - c.height() >= 7 && !c.river() && !c.lake() && !c.waterfall()) {
+            double triEdge = triangularFloeEdge(seed ^ V4_TRI_SALT ^ 0x464A4F5244L, x, z, 11.0, fjordBrash * 0.62);
+            if (triEdge > 0.0) {
+                BlockState blk = triEdge > 0.42 ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.ICE.defaultBlockState();
+                return new FloeSample(Kind.POLAR, blk, 0, triEdge > 0.55 ? 1 : 0);
+            }
+        }
+
+        if (c.biome() != BiomeKind.FROZEN_OCEAN && c.temperature() > -0.62) {
+            return FloeSample.NONE;
+        }
+        if (!polarOpen(c, 18) || c.temperature() > -0.62) {
+            return FloeSample.NONE;
+        }
+
+        // Push sea ice cleanly offshore away from beaches, coves, and islands!
+        double offshore = -terrain.inlandAt(x, z);
+        // Gentle organic front drift wave so the ice edge isn't a mathematical contour
+        double frontWave = 0.016 * TerrainNoise.simplex(seed ^ 0x46524F4E54L, x, z, 340.0)
+            + 0.007 * TerrainNoise.simplex(seed ^ 0x46524F4E55L, x, z, 130.0);
+        double effOffshore = offshore + frontWave;
+        if (effOffshore < 0.055) {
+            return FloeSample.NONE;
+        }
+
+        // Continuous pack progression p in [0..1] from outer marginal ice zone -> deep pack-ice ocean
+        double offshoreProg = smoother(0.055, 0.24, effOffshore);
+        double coldProg = smoother(-0.60, -0.92, c.temperature());
+        double pack = offshoreProg * (0.45 + 0.55 * coldProg);
+        if (pack <= 0.04) {
+            return FloeSample.NONE;
+        }
+
+        // Stage 3 (Deep offshore, pack >= 0.56): Massive multi-chunk tabular polygonal/triangular pack-ice plates
+        // separated by crisp straight dark-water fracture leads (Voronoi F2-F1 + diagonal cleavage)
+        if (pack >= 0.54) {
+            double plateProg = smoother(0.54, 0.90, pack);
+            double leadWidth = lerp(0.145, 0.052, plateProg);
+            double plateEdge = voronoiFracturePlate(seed ^ V4_TRI_SALT ^ 0x504C415445L, x, z, 118.0, leadWidth, 0.62 + 0.34 * plateProg);
+            if (plateEdge > 0.0) {
+                // Secondary sharp triangular fracture crack slicing across massive plates
+                double crack = voronoiEdgeDist(seed ^ V4_TRI_SALT ^ 0x435241434BL, x, z, 54.0);
+                double crackWidth = lerp(0.075, 0.025, plateProg);
+                if (crack > crackWidth) {
+                    boolean deepCore = plateEdge > 0.12 && crack > crackWidth + 0.07;
+                    if (deepCore && plateProg > 0.25) {
+                        // Raised snow-capped tabular ice floe (+1 freeboard, 1-2 block packed/blue ice keel)
+                        return new FloeSample(Kind.POLAR, Blocks.SNOW_BLOCK.defaultBlockState(), 1, plateProg > 0.60 ? 2 : 1);
+                    }
+                    BlockState surf = plateEdge > 0.06 ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.ICE.defaultBlockState();
+                    return new FloeSample(Kind.POLAR, surf, 0, 1);
+                }
+            }
+        }
+
+        // Stage 2 (Mid-pack, pack in [0.24..0.82]): Medium sharp angular triangular & polygonal floes (24..55 blocks)
+        if (pack >= 0.24) {
+            double midProg = smoother(0.24, 0.66, pack);
+            double midTri = triangularFloeEdge(seed ^ V4_TRI_SALT ^ 0x4D49445452L, x, z, 44.0, 0.28 + 0.50 * midProg);
+            if (midTri > 0.0) {
+                boolean thickCore = midTri > 0.34 && midProg > 0.35;
+                if (thickCore) {
+                    return new FloeSample(Kind.POLAR, Blocks.PACKED_ICE.defaultBlockState(), midTri > 0.56 ? 1 : 0, 1);
+                }
+                BlockState surf = midTri > 0.22 ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.ICE.defaultBlockState();
+                return new FloeSample(Kind.POLAR, surf, 0, midTri > 0.25 ? 1 : 0);
+            }
+        }
+
+        // Stage 1 (Outer marginal zone, pack in [0.04..0.62]): Small crisp triangular ice floes & brash shards (8..20 blocks)
+        double smallProb = lerp(0.14, 0.62, smoother(0.04, 0.45, pack));
+        double smallTri = triangularFloeEdge(seed ^ V4_TRI_SALT ^ 0x534D414C4CL, x, z, 17.5, smallProb);
+        if (smallTri > 0.0) {
+            BlockState surf = smallTri > 0.38 ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.ICE.defaultBlockState();
+            return new FloeSample(Kind.POLAR, surf, 0, 0);
+        }
+
+        return FloeSample.NONE;
+    }
+
+    /**
+     * Exact 2D skewed equilateral triangle lattice with per-vertex deterministic jitter so every sea-ice floe
+     * has genuinely sharp triangular geometry with straight fractured edges (never rounded blobs).
+     * Returns inward normalized distance from the nearest triangle edge ({@code > 0} inside floe, {@code 0} outside).
+     */
+    private static double triangularFloeEdge(long seed, int x, int z, double cellSize, double fillChance) {
+        // Transform world (x, z) into skewed simplex-triangle lattice coordinates
+        double inv = 1.0 / cellSize;
+        double px = x * inv;
+        double pz = z * inv;
+        double f = 0.5 * (SQRT3 - 1.0);
+        double s = (px + pz) * f;
+        int ix = (int) Math.floor(px + s);
+        int iz = (int) Math.floor(pz + s);
+        double g = (3.0 - SQRT3) / 6.0;
+        double t = (ix + iz) * g;
+        double x0 = px - (ix - t);
+        double z0 = pz - (iz - t);
+
+        // Determine which of the two triangles in the rhombus contains (px, pz)
+        int i1 = x0 > z0 ? 1 : 0;
+        int j1 = x0 > z0 ? 0 : 1;
+
+        // Three lattice vertices of this triangle: (ix, iz), (ix+i1, iz+j1), (ix+1, iz+1)
+        long triHash = hash(seed, (ix << 1) | i1, (iz << 1) | j1);
+        double present = (triHash & 0xFFFFL) / 65535.0;
+        if (present >= fillChance) {
+            return 0.0;
+        }
+
+        // Convert the 3 lattice vertices back to Euclidean cell-space and apply deterministic vertex jitter
+        // (shared by adjacent triangles so edges stay crisp straight lines!)
+        double ax = vertexX(seed, ix, iz);
+        double az = vertexZ(seed, ix, iz);
+        double bx = vertexX(seed, ix + i1, iz + j1);
+        double bz = vertexZ(seed, ix + i1, iz + j1);
+        double cx = vertexX(seed, ix + 1, iz + 1);
+        double cz = vertexZ(seed, ix + 1, iz + 1);
+
+        // Barycentric / signed half-plane distance to the 3 straight edges of the jittered triangle
+        double area2 = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+        if (Math.abs(area2) < 1.0E-5) {
+            return 0.0;
+        }
+        double sign = area2 > 0.0 ? 1.0 : -1.0;
+        double eAB = sign * ((bx - ax) * (pz - az) - (bz - az) * (px - ax)) / Math.max(1.0E-4, Math.hypot(bx - ax, bz - az));
+        double eBC = sign * ((cx - bx) * (pz - bz) - (cz - bz) * (px - bx)) / Math.max(1.0E-4, Math.hypot(cx - bx, cz - bz));
+        double eCA = sign * ((ax - cx) * (pz - cz) - (az - cz) * (px - cx)) / Math.max(1.0E-4, Math.hypot(ax - cx, az - cz));
+        double minEdge = Math.min(eAB, Math.min(eBC, eCA));
+
+        // Deterministic margin shrink so adjacent triangular floes have clean dark-water leads between them
+        double shrink = 0.09 + 0.14 * (((triHash >>> 16) & 255L) / 255.0);
+        // Very light high-frequency fracture bevel along the straight edge (keeps crisp triangular silhouette!)
+        double bevel = 0.025 * TerrainNoise.simplex(seed + 91L, x, z, Math.max(3.5, cellSize * 0.22));
+        return Math.max(0.0, minEdge - shrink + bevel);
+    }
+
+    private static double vertexX(long seed, int ix, int iz) {
+        double g = (3.0 - SQRT3) / 6.0;
+        double base = ix - (ix + iz) * g;
+        long h = hash(seed ^ 0x565458L, ix, iz);
+        return base + (((h & 255L) / 255.0) - 0.5) * 0.34;
+    }
+
+    private static double vertexZ(long seed, int ix, int iz) {
+        double g = (3.0 - SQRT3) / 6.0;
+        double base = iz - (ix + iz) * g;
+        long h = hash(seed ^ 0x56545AL, ix, iz);
+        return base + ((((h >>> 8) & 255L) / 255.0) - 0.5) * 0.34;
+    }
+
+    /**
+     * Voronoi polygonal ice plate with straight-line fracture leads ({@code F2 - F1}).
+     */
+    private static double voronoiFracturePlate(long seed, int x, int z, double cellSize, double leadWidth, double fillChance) {
+        double px = x / cellSize;
+        double pz = z / cellSize;
+        int gx = (int) Math.floor(px);
+        int gz = (int) Math.floor(pz);
+        double d1 = Double.POSITIVE_INFINITY;
+        double d2 = Double.POSITIVE_INFINITY;
+        long bestHash = 0L;
+
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int cx = gx + dx;
+                int cz = gz + dz;
+                long h = hash(seed, cx, cz);
+                double fx = cx + 0.16 + 0.68 * ((h & 255L) / 255.0);
+                double fz = cz + 0.16 + 0.68 * (((h >>> 8) & 255L) / 255.0);
+                double ddx = px - fx;
+                double ddz = pz - fz;
+                double d = Math.hypot(ddx, ddz);
+                if (d < d1) {
+                    d2 = d1;
+                    d1 = d;
+                    bestHash = h;
+                } else if (d < d2) {
+                    d2 = d;
+                }
+            }
+        }
+        double roll = ((bestHash >>> 16) & 0xFFFFL) / 65535.0;
+        if (roll >= fillChance) {
+            return 0.0;
+        }
+        double edge = (d2 - d1) * 0.5;
+        double jag = 0.015 * TerrainNoise.simplex(seed + 71L, x, z, cellSize * 0.18);
+        return Math.max(0.0, edge - leadWidth + jag);
+    }
+
+    private static double voronoiEdgeDist(long seed, int x, int z, double cellSize) {
+        double px = x / cellSize;
+        double pz = z / cellSize;
+        int gx = (int) Math.floor(px);
+        int gz = (int) Math.floor(pz);
+        double d1 = Double.POSITIVE_INFINITY;
+        double d2 = Double.POSITIVE_INFINITY;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int cx = gx + dx;
+                int cz = gz + dz;
+                long h = hash(seed, cx, cz);
+                double fx = cx + 0.18 + 0.64 * ((h & 255L) / 255.0);
+                double fz = cz + 0.18 + 0.64 * (((h >>> 8) & 255L) / 255.0);
+                double d = Math.hypot(px - fx, pz - fz);
+                if (d < d1) {
+                    d2 = d1;
+                    d1 = d;
+                } else if (d < d2) {
+                    d2 = d;
+                }
+            }
+        }
+        return (d2 - d1) * 0.5;
     }
 
     private static boolean lakeInterior(TerrainEngine.Column c, int waterY) {
@@ -63,7 +313,8 @@ public final class RegionalIce {
             && !c.underground().present()
             && c.riverInfluence() < 0.055
             && c.coastalDrop() <= 0.0
-            && c.biome() != BiomeKind.VOLCANIC_CALDERA;
+            && c.biome() != BiomeKind.VOLCANIC_CALDERA
+            && c.biome() != BiomeKind.YELLOWSTONE_BASIN;
     }
 
     private static boolean polarOpen(TerrainEngine.Column c, int depth) {
@@ -72,8 +323,8 @@ public final class RegionalIce {
             && !c.lake()
             && !c.waterfall()
             && c.waterLevel() - c.height() >= depth
-            && c.riverInfluence() < 0.03
-            && c.lakeInfluence() < 0.04
+            && c.riverInfluence() < 0.025
+            && c.lakeInfluence() < 0.035
             && c.coastalDrop() <= 0.0;
     }
 
@@ -102,6 +353,7 @@ public final class RegionalIce {
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed, List<BoundingBox> protectedStructures) {
         boolean freshwater = terrain.settings().regionalIdentityEnabled();
         boolean polar = terrain.settings().oceanReworkEnabled();
+        boolean v4 = terrain.settings().isV4OrLater();
         if (freshwater || polar) {
             int x0 = chunk.getPos().getMinBlockX();
             int z0 = chunk.getPos().getMinBlockZ();
@@ -113,21 +365,39 @@ public final class RegionalIce {
                     int z = z0 + dz;
                     TerrainEngine.Column c = terrain.sample(x, z);
                     boolean coldLake = freshwater && c.lake() && c.temperature() < -0.67;
-                    boolean polarSea = polar && c.biome() == BiomeKind.FROZEN_OCEAN && polarOpen(c, 21);
+                    // In v4+, cover ALL cold/frozen sea water (including shallow nearshore depth 1..20) so
+                    // vanilla freeze_top_layer sheet ice along beaches is actively cleared back to open water!
+                    boolean polarSea = polar && c.seaWater() && (v4
+                        ? (c.biome() == BiomeKind.FROZEN_OCEAN || c.temperature() < -0.58)
+                        : (c.biome() == BiomeKind.FROZEN_OCEAN && polarOpen(c, 21)));
                     if (coldLake || polarSea) {
                         int y = c.waterLevel();
-                        if (y > c.height() && y > chunk.getMinY() && y + 1 < chunk.getMaxY()) {
+                        if (y > c.height() && y > chunk.getMinY() && y + 2 < chunk.getMaxY()) {
                             BlockState base = chunk.getBlockState(pos.set(x, y, z));
                             if (chunk.getBlockState(pos.set(x, y + 1, z)).isAir()
                                 && !RegionalGroundCover.protectedBy(protectedStructures, x, y, z)) {
-                                RegionalIce.Kind iceKind = kind(terrain, seed, x, z, c);
-                                if (iceKind != RegionalIce.Kind.NONE) {
-                                    if (base.is(Blocks.WATER) && base.getFluidState().isSource()) {
-                                        chunk.setBlockState(pos.set(x, y, z), Blocks.ICE.defaultBlockState());
+                                FloeSample floe = sampleFloe(terrain, seed, x, z, c);
+                                if (floe.frozen()) {
+                                    if (base.is(Blocks.WATER) || base.is(Blocks.ICE)) {
+                                        if (floe.freeboard() > 0) {
+                                            // Raised tabular pack ice: packed ice deck at sea level + snow block top
+                                            chunk.setBlockState(pos.set(x, y, z), Blocks.PACKED_ICE.defaultBlockState());
+                                            chunk.setBlockState(pos.set(x, y + 1, z), floe.surfaceBlock());
+                                        } else {
+                                            chunk.setBlockState(pos.set(x, y, z), floe.surfaceBlock());
+                                        }
+                                        // Submerged pack-ice keel beneath thick tabular floes
+                                        int maxKeel = Math.min(floe.keelDepth(), y - c.height() - 1);
+                                        for (int k = 1; k <= maxKeel; k++) {
+                                            BlockState keelBlock = k >= 2
+                                                ? Blocks.BLUE_ICE.defaultBlockState()
+                                                : Blocks.PACKED_ICE.defaultBlockState();
+                                            chunk.setBlockState(pos.set(x, y - k, z), keelBlock);
+                                        }
                                     }
                                 } else if (polarSea && base.is(Blocks.ICE)) {
-                                    // Clear solid vanilla freeze_top_layer ice between deep open-sea floes so
-                                    // actual chunks show distinct polar floes and match DH/Voxy LOD prediction.
+                                    // Clear solid vanilla freeze_top_layer ice along beaches & between open-sea floes
+                                    // so actual chunks match DH/Voxy/SGVK LODs and keep coastal waters ice-free.
                                     chunk.setBlockState(pos.set(x, y, z), Blocks.WATER.defaultBlockState());
                                 }
                             }
@@ -136,6 +406,15 @@ public final class RegionalIce {
                 }
             }
         }
+    }
+
+    private static double smoother(double a, double b, double x) {
+        double t = Math.clamp((x - a) / (b - a), 0.0, 1.0);
+        return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    }
+
+    private static double lerp(double a, double b, double t) {
+        return a + (b - a) * t;
     }
 
     private static long hash(long seed, int x, int z) {

@@ -65,6 +65,7 @@ final class Island {
     private final MountainErosionField mountainField;
     private final AlpineErosionTiles erosionTiles;
     private final boolean v3Mountains;
+    private final boolean v4Glaciers;
     private final double dipCos;
     private final double dipSin;
     private final double oceanRelief;
@@ -297,6 +298,7 @@ final class Island {
                 && !this.mountainField.isEmpty()
             ? GlacialValley.survey(this, settings.option(WorldOption.FJORD_FREQUENCY))
             : null;
+        this.v4Glaciers = settings.isV4OrLater();
         this.wonders = NaturalWonders.survey(this, settings);
         this.siblingHeight = siblingHeight;
     }
@@ -341,6 +343,22 @@ final class Island {
 
     GlacialValley glacialValley() {
         return this.glacialValley;
+    }
+
+    double glacialMoraine(double x, double z) {
+        return this.v4Glaciers && this.glacialValley != null ? this.glacialValley.moraineStrength(x, z) : 0.0;
+    }
+
+    double glacialCrevasse(double x, double z) {
+        return this.v4Glaciers && this.glacialValley != null ? this.glacialValley.crevasseStrength(x, z) : 0.0;
+    }
+
+    double glacialTongue(double x, double z) {
+        return this.v4Glaciers && this.glacialValley != null ? this.glacialValley.glacierTongueStrength(x, z) : 0.0;
+    }
+
+    double glacialFjordBrash(double x, double z) {
+        return this.v4Glaciers && this.glacialValley != null ? this.glacialValley.fjordBrashStrength(x, z) : 0.0;
     }
 
     AlpineErosionTiles erosionTiles() {
@@ -816,7 +834,7 @@ final class Island {
         }
 
         double ground = this.uncutHeight(x, z, false);
-        return this.glacialValley == null ? ground : this.glacialValley.shape(x, z, ground);
+        return this.glacialValley == null ? ground : this.glacialValley.shape(x, z, ground, this.v4Glaciers);
     }
 
     /** Full-detail height including local hydraulic droplet erosion tiles (used by chunk ReliefGrid, never macro Drainage/Climate). */
@@ -832,7 +850,7 @@ final class Island {
 
         boolean useTiles = this.erosionTiles != null && !COARSE_PREVIEW.get();
         double ground = this.uncutHeight(x, z, useTiles);
-        return this.glacialValley == null ? ground : this.glacialValley.shape(x, z, ground);
+        return this.glacialValley == null ? ground : this.glacialValley.shape(x, z, ground, this.v4Glaciers);
     }
 
     double uncutHeight(double x, double z) {

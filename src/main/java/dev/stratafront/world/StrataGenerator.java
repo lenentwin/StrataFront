@@ -413,7 +413,7 @@ public final class StrataGenerator extends ChunkGenerator {
             RegionalGroundCover.place(chunk, terrain, seed, plantBoxes);
         }
 
-        if (marine || terrain.settings().regionalIdentityEnabled()) {
+        if (marine || terrain.settings().oceanReworkEnabled() || terrain.settings().regionalIdentityEnabled()) {
             RegionalIce.place(chunk, terrain, seed, wetBoxes);
         }
 

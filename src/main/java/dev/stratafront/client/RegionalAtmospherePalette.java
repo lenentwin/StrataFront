@@ -113,6 +113,24 @@ public final class RegionalAtmospherePalette {
         return (rgb & 0xFF000000) | (quantize(nr) << 16) | (quantize(ng) << 8) | quantize(nb);
     }
 
+    /** Blends base water color toward luminous glacial rock-flour turquoise (#44CBD2). */
+    public static int tintGlacialWater(int rgb, double weight) {
+        if (weight <= 0.001) {
+            return rgb;
+        }
+        double w = Math.clamp(weight, 0.0, 1.0);
+        double r = (rgb >>> 16 & 0xFF) / 255.0;
+        double g = (rgb >>> 8 & 0xFF) / 255.0;
+        double b = (rgb & 0xFF) / 255.0;
+        double tr = 0x44 / 255.0;
+        double tg = 0xCB / 255.0;
+        double tb = 0xD2 / 255.0;
+        double nr = r + (tr - r) * w;
+        double ng = g + (tg - g) * w;
+        double nb = b + (tb - b) * w;
+        return (rgb & 0xFF000000) | (quantize(nr) << 16) | (quantize(ng) << 8) | quantize(nb);
+    }
+
     private static boolean valid(double c) {
         return Double.isFinite(c) && c >= 0.0 && c <= 1.0;
     }

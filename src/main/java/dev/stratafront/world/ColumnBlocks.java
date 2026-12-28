@@ -490,6 +490,10 @@ public final class ColumnBlocks {
                                 default -> Blocks.MAGMA_BLOCK.defaultBlockState();
                             };
                         case 5:
+                            // In v4+, keep meandering subglacial rivers openly flowing inside glacial ice cathedrals
+                            if (this.terrain.settings().isV4OrLater() && this.tectonic.hasKind((byte)5)) {
+                                return CaveLiquids.water();
+                            }
                             return (this.glacialCave || this.tectonic.hasKind((byte)5)) && y == this.tectonic.waterSurfaceAt(y)
                                 ? Blocks.ICE.defaultBlockState()
                                 : CaveLiquids.water();

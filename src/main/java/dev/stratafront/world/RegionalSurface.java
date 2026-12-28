@@ -59,11 +59,39 @@ public final class RegionalSurface {
                         && (earth || isStone(top) || top.is(Blocks.SNOW_BLOCK))) {
                         BlockState cold = coldTop(terrain, seed, c, x, z, region, top, earth);
                         if (cold != top) {
+                            if (terrain.settings().isV4OrLater() && (cold.is(Blocks.PACKED_ICE) || cold.is(Blocks.BLUE_ICE))) {
+                                BlockState subIce = cold.is(Blocks.BLUE_ICE)
+                                    ? Blocks.BLUE_ICE.defaultBlockState()
+                                    : Blocks.PACKED_ICE.defaultBlockState();
+                                return new ColumnBlocks.SurfaceLayer(cold, subIce, 14);
+                            }
                             return replace(existing, cold);
                         }
 
                         if (top.is(Blocks.SNOW_BLOCK)) {
                             return existing;
+                        }
+                    }
+
+                    // Glaciers 2.0 (v4+): positive terminal & lateral moraines -> boulder till / gravel / andesite
+                    if (terrain.settings().isV4OrLater()) {
+                        double moraine = terrain.glacialMoraineAt(x, z);
+                        if (moraine > 0.22) {
+                            double clasts = texture(seed ^ 16325854338L, x, z, 7.5);
+                            BlockState till = clasts > 0.34
+                                ? Blocks.ANDESITE.defaultBlockState()
+                                : (clasts > 0.02
+                                    ? Blocks.GRAVEL.defaultBlockState()
+                                    : (clasts > -0.28 ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.COARSE_DIRT.defaultBlockState()));
+                            return new ColumnBlocks.SurfaceLayer(till, Blocks.GRAVEL.defaultBlockState(), 4);
+                        }
+                        double vTongue = terrain.glacialTongueAt(x, z);
+                        if (vTongue > 0.24 && c.temperature() < -0.15) {
+                            double crev = terrain.glacialCrevasseAt(x, z);
+                            BlockState ice = crev > 0.22
+                                ? Blocks.BLUE_ICE.defaultBlockState()
+                                : Blocks.PACKED_ICE.defaultBlockState();
+                            return new ColumnBlocks.SurfaceLayer(ice, Blocks.PACKED_ICE.defaultBlockState(), 16);
                         }
                     }
 
@@ -186,6 +214,16 @@ public final class RegionalSurface {
             double elevation = Math.clamp((y - 63 - 142.0) / 310.0, 0.0, 1.0);
             double tongue = incision - 0.48 + 0.16 * elevation + 0.13 * patch - 0.18 * slope;
             if (tongue > 0.085 && y >= 221) {
+                if (terrain.settings().isV4OrLater()) {
+                    if (terrain.glacialCrevasseAt(x, z) > 0.20) {
+                        return Blocks.BLUE_ICE.defaultBlockState();
+                    }
+                    // Keep exposed mid/lower glacier tongues crisp icy blue/packed ice (no bland snow blanket!)
+                    if (elevation > 0.84 && patch > 0.15) {
+                        return Blocks.SNOW_BLOCK.defaultBlockState();
+                    }
+                    return patch < -0.24 ? Blocks.BLUE_ICE.defaultBlockState() : Blocks.PACKED_ICE.defaultBlockState();
+                }
                 if (elevation > 0.72 && patch > -0.18) {
                     return Blocks.SNOW_BLOCK.defaultBlockState();
                 }

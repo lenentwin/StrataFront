@@ -7,7 +7,7 @@ import static dev.stratafront.terrain.TerrainNoise.smooth;
 
 /** Seeded bathymetry inside the existing mountain-lake outlines. No neighbor/chunk reads. */
 public final class AlpineShallows {
-    public enum Sediment { NATURAL, MOSSY_COBBLE, ANDESITE, TUFF, CLAY }
+    public enum Sediment { NATURAL, MOSSY_COBBLE, ANDESITE, TUFF, CLAY, GLACIAL_SILT }
 
     /** Depth zero denotes a point outside the basin, not a dry island. */
     public record Profile(int originalDepth, int depth, Sediment sediment) {
@@ -78,8 +78,13 @@ public final class AlpineShallows {
         // materials avoid gravel/sand updates beside the flooded cave system.
         double silt = simplex(salt + 3, x, z, 15) * 0.75 + simplex(salt + 4, x, z, 6) * 0.25
             + (depth - 2) * 0.07;
-        Sediment surface = silt < -0.30 ? Sediment.MOSSY_COBBLE : silt < 0.02 ? Sediment.ANDESITE
-            : silt < 0.33 ? Sediment.TUFF : Sediment.CLAY;
+        Sediment surface;
+        if (s.upperWaterY() >= 185 && silt > 0.14) {
+            surface = Sediment.GLACIAL_SILT;
+        } else {
+            surface = silt < -0.30 ? Sediment.MOSSY_COBBLE : silt < 0.02 ? Sediment.ANDESITE
+                : silt < 0.33 ? Sediment.TUFF : Sediment.CLAY;
+        }
         return new Profile(original, depth, surface);
     }
 

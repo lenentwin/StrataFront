@@ -65,7 +65,11 @@ public final class StrataSgvkVegetationSampler {
         if (col == null || surface == null || col.waterLevel() > col.height() || col.slope() > 0.72) {
             return false;
         }
-        if (surface.is(Blocks.SNOW_BLOCK) || surface.is(Blocks.POWDER_SNOW) || surface.is(Blocks.ICE) || surface.is(Blocks.PACKED_ICE)) {
+        if (surface.is(Blocks.SNOW_BLOCK)
+            || surface.is(Blocks.POWDER_SNOW)
+            || surface.is(Blocks.ICE)
+            || surface.is(Blocks.PACKED_ICE)
+            || surface.is(Blocks.BLUE_ICE)) {
             return false;
         }
         BiomeKind b = col.biome();

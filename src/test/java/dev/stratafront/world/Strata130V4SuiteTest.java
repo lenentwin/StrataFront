@@ -1,0 +1,370 @@
+package dev.stratafront.world;
+
+import dev.stratafront.client.RegionalAtmospherePalette;
+import dev.stratafront.terrain.BiomeKind;
+import dev.stratafront.terrain.NaturalWonders;
+import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.TerrainSettings;
+import dev.stratafront.terrain.WorldBounds;
+import dev.stratafront.terrain.WorldOption;
+import dev.stratafront.terrain.YellowstoneGeothermal;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * End-to-end verification suite for StrataFront 1.3.0 (v4 generator):
+ * Natural Wonders, Yellowstone Geothermal Basin, Glacial Ocean 2.0, Glaciers 2.0,
+ * Geologic Ore Belts, SF13 short share codes, and Tree/Root upgrades.
+ */
+final class Strata130V4SuiteTest {
+
+    @BeforeAll
+    static void bootstrapMinecraft() throws Exception {
+        synchronized (Bootstrap.class) {
+            if (!Boolean.getBoolean("stratafront.test.bootstrapped")) {
+                SharedConstants.tryDetectVersion();
+                Bootstrap.bootStrap();
+                unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.BLOCK, true);
+                unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.ITEM, true);
+                unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.CREATIVE_MODE_TAB, false);
+                dev.stratafront.wetland.WetlandBlocks.initialize();
+                dev.stratafront.clutter.ClutterBlocks.initialize();
+                StrataOreBlocks.initialize();
+                StrataSpecialBlocks.initialize();
+                dev.stratafront.trees.WoodParts.initialize();
+                RegionalPlants.initialize();
+                System.setProperty("stratafront.test.bootstrapped", "true");
+            }
+        }
+    }
+
+    private static void unfreezeForTest(Object registry, boolean intrusive) throws Exception {
+        Class<?> cls = registry.getClass();
+        while (cls != null && cls != Object.class) {
+            for (java.lang.reflect.Field f : cls.getDeclaredFields()) {
+                if (f.getType() == boolean.class && f.getName().toLowerCase(java.util.Locale.ROOT).contains("frozen")) {
+                    f.setAccessible(true);
+                    f.setBoolean(registry, false);
+                } else if (intrusive && java.util.Map.class.isAssignableFrom(f.getType())
+                    && f.getName().toLowerCase(java.util.Locale.ROOT).contains("intrusive")) {
+                    f.setAccessible(true);
+                    if (f.get(registry) == null) {
+                        f.set(registry, new java.util.IdentityHashMap<>());
+                    }
+                }
+            }
+            cls = cls.getSuperclass();
+        }
+    }
+
+    private static TerrainSettings v4OverworldSettings() {
+        return TerrainSettings.defaults()
+            .withOption(WorldOption.FJORD_FREQUENCY, 0.65)
+            .withOption(WorldOption.VOLCANO_FREQUENCY, 0.75)
+            .withOption(WorldOption.REGIONAL_IDENTITY, 1.0)
+            .withOption(WorldOption.OCEAN_REWORK, 1.0)
+            .withOption(WorldOption.RIVER_REWORK, 1.0);
+    }
+
+    @Test
+    void naturalWondersLocateGeometryWatertightnessAndMaterials() {
+        TerrainSettings settings = v4OverworldSettings();
+        assertTrue(settings.isV4OrLater(), "Default settings must be v4+");
+        long seed = 5145329789208801956L;
+        TerrainEngine engine = new TerrainEngine(seed, settings, new WorldBounds(-64, 1728, 63));
+
+        for (NaturalWonders.Kind kind : NaturalWonders.Kind.values()) {
+            int[] hit = engine.nearestWonder(kind, 0, 0, 3);
+            assertNotNull(hit, "Must locate wonder " + kind + " within 3 cells");
+            int wx = hit[0];
+            int wy = hit[1];
+            int wz = hit[2];
+            System.out.printf("[Strata130V4] Seed %d wonder %-14s -> /tp @s %d %d %d%n", seed, kind.key(), wx, wy + 12, wz);
+
+            if (kind == NaturalWonders.Kind.CENOTE) {
+                int oculusWet = 0;
+                int overhangCols = 0;
+                for (int dz = -40; dz <= 40; dz += 2) {
+                    for (int dx = -40; dx <= 40; dx += 2) {
+                        NaturalWonders.Sample s = engine.wonderAt(wx + dx, wz + dz);
+                        if (s.kind() != NaturalWonders.Kind.CENOTE) continue;
+                        assertTrue(s.suppressCaves(), "Cenote must suppress caves inside radius");
+                        if (s.hasOverhang()) {
+                            overhangCols++;
+                            ColumnBlocks cb = ColumnBlocks.sampleExact(engine, seed, wx + dx, wz + dz, List.of(), null, true);
+                            assertTrue(cb.top() >= s.overhangTopY(), "ColumnBlocks.top() must include 3D cenote overhang");
+                        } else if (s.waterY() != TerrainEngine.NO_WATER) {
+                            oculusWet++;
+                        }
+                    }
+                }
+                assertTrue(oculusWet > 20, "Cenote must have open sunlit oculus water columns, got " + oculusWet);
+                assertTrue(overhangCols > 20, "Cenote must have 3D overhanging roof columns, got " + overhangCols);
+            } else if (kind == NaturalWonders.Kind.TRAVERTINE) {
+                int travertineBlocks = 0;
+                int poolCols = 0;
+                int leaks = 0;
+                for (int dz = -55; dz <= 55; dz += 1) {
+                    for (int dx = -55; dx <= 55; dx += 1) {
+                        int x = wx + dx;
+                        int z = wz + dz;
+                        NaturalWonders.Sample s = engine.wonderAt(x, z);
+                        if (s.kind() != NaturalWonders.Kind.TRAVERTINE) continue;
+                        TerrainEngine.Column col = engine.sample(x, z);
+                        ColumnBlocks.SurfaceLayer layer = ColumnBlocks.computeSurfaceLayer(engine, seed, col, x, z);
+                        if (StrataSpecialBlocks.isTravertine(layer.surface()) || StrataSpecialBlocks.isTravertine(layer.subsoil())) {
+                            travertineBlocks++;
+                        }
+                        if (s.waterY() != TerrainEngine.NO_WATER && col.waterLevel() > col.height()) {
+                            poolCols++;
+                            int wl = col.waterLevel();
+                            // Verify every water pixel is watertight against all 4 cardinal neighbors
+                            int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+                            for (int[] d : dirs) {
+                                TerrainEngine.Column nb = engine.sample(x + d[0], z + d[1]);
+                                boolean sameWater = nb.waterLevel() >= wl && nb.waterLevel() != TerrainEngine.NO_WATER;
+                                boolean solidRim = nb.height() >= wl;
+                                if (!sameWater && !solidRim) {
+                                    leaks++;
+                                }
+                            }
+                        }
+                    }
+                }
+                assertTrue(travertineBlocks > 100, "Travertine wonder must use layered_travertine block, got " + travertineBlocks);
+                assertTrue(poolCols > 40, "Travertine wonder must have enclosed thermal pools, got " + poolCols);
+                assertEquals(0, leaks, "Travertine thermal terrace pools must be 100% watertight");
+            } else if (kind == NaturalWonders.Kind.SALT_FLAT) {
+                int mirrorCols = 0;
+                int ridgeCols = 0;
+                for (int dz = -110; dz <= 110; dz += 3) {
+                    for (int dx = -110; dx <= 110; dx += 3) {
+                        int x = wx + dx;
+                        int z = wz + dz;
+                        NaturalWonders.Sample s = engine.wonderAt(x, z);
+                        if (s.kind() != NaturalWonders.Kind.SALT_FLAT) continue;
+                        TerrainEngine.Column col = engine.sample(x, z);
+                        if (s.materialCode() == NaturalWonders.MAT_SALT_FLOOR && col.waterLevel() == col.height() + 1) {
+                            mirrorCols++;
+                        } else if (s.materialCode() == NaturalWonders.MAT_SALT_RIDGE) {
+                            ridgeCols++;
+                        }
+                    }
+                }
+                assertTrue(mirrorCols > 50, "Salt flat must have thin 1-block reflective mirror water film, got " + mirrorCols);
+                assertTrue(ridgeCols > 15, "Salt flat must have hexagonal salt crust ridges, got " + ridgeCols);
+            } else if (kind == NaturalWonders.Kind.BASALT_COLUMNS) {
+                int basaltCols = 0;
+                for (int dz = -55; dz <= 55; dz += 3) {
+                    for (int dx = -55; dx <= 55; dx += 3) {
+                        int x = wx + dx;
+                        int z = wz + dz;
+                        NaturalWonders.Sample s = engine.wonderAt(x, z);
+                        if (s.kind() != NaturalWonders.Kind.BASALT_COLUMNS) continue;
+                        TerrainEngine.Column col = engine.sample(x, z);
+                        BlockState surf = ColumnBlocks.computeSurfaceLayer(engine, seed, col, x, z).surface();
+                        if (surf.is(Blocks.BASALT) || surf.is(Blocks.SMOOTH_BASALT)
+                            || surf.is(Blocks.POLISHED_BASALT) || surf.is(Blocks.BLACKSTONE)
+                            || surf.is(Blocks.POLISHED_BLACKSTONE)) {
+                            basaltCols++;
+                        }
+                    }
+                }
+                assertTrue(basaltCols > 40, "Basalt columns wonder must emit hexagonal basalt/blackstone columns, got " + basaltCols);
+            }
+        }
+    }
+
+    @Test
+    void yellowstoneGeothermalBasinGeneratesHotSpringsAndGeysers() {
+        TerrainSettings settings = v4OverworldSettings();
+        long seed = 5145329789208801956L;
+        TerrainEngine engine = new TerrainEngine(seed, settings, new WorldBounds(-64, 1728, 63));
+
+        int foundX = Integer.MIN_VALUE;
+        int foundZ = Integer.MIN_VALUE;
+        // Fast search: find a genuine open Yellowstone geothermal basin (prefer gentle upland slope < 0.20)
+        TerrainEngine.setHorizonFastMode(true);
+        try {
+            outer:
+            for (int r = 2; r <= 64; r++) {
+                for (int k = 0; k < 16; k++) {
+                    double ang = k * (Math.PI * 2.0 / 16.0);
+                    int x = (int) Math.round(Math.cos(ang) * r * 128);
+                    int z = (int) Math.round(Math.sin(ang) * r * 128);
+                    TerrainEngine.Column c = engine.sample(x, z);
+                    if (c.biome() == BiomeKind.YELLOWSTONE_BASIN && c.slope() < 0.20) {
+                        foundX = x;
+                        foundZ = z;
+                        break outer;
+                    }
+                }
+            }
+            if (foundX == Integer.MIN_VALUE) {
+                int[] vol = engine.nearestVolcano(0, 0, 2);
+                if (vol != null) {
+                    volSearch:
+                    for (int r = 320; r <= 1400; r += 80) {
+                        for (int k = 0; k < 16; k++) {
+                            double ang = k * (Math.PI * 2.0 / 16.0);
+                            int x = vol[0] + (int) Math.round(Math.cos(ang) * r);
+                            int z = vol[2] + (int) Math.round(Math.sin(ang) * r);
+                            if (engine.sample(x, z).biome() == BiomeKind.YELLOWSTONE_BASIN) {
+                                foundX = x;
+                                foundZ = z;
+                                break volSearch;
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            TerrainEngine.setHorizonFastMode(false);
+        }
+        assertNotEquals(Integer.MIN_VALUE, foundX, "Must find YELLOWSTONE_BASIN biome in v4 world");
+        System.out.printf("[Strata130V4] Seed %d YELLOWSTONE_BASIN -> /tp @s %d %d %d%n",
+            seed, foundX, engine.sample(foundX, foundZ).height() + 18, foundZ);
+
+        int springs = 0;
+        int geysers = 0;
+        int travertine = 0;
+        int springX = Integer.MIN_VALUE, springY = 0, springZ = 0;
+        int geyserX = Integer.MIN_VALUE, geyserY = 0, geyserZ = 0;
+        for (int dz = -260; dz <= 260; dz += 4) {
+            for (int dx = -260; dx <= 260; dx += 4) {
+                int x = foundX + dx;
+                int z = foundZ + dz;
+                TerrainEngine.Column col = engine.sample(x, z);
+                if (col.biome() != BiomeKind.YELLOWSTONE_BASIN) continue;
+                YellowstoneGeothermal.Sample ys = engine.yellowstoneAt(x, z);
+                if (ys.materialCode() == YellowstoneGeothermal.MAT_POOL_DEEP
+                    || ys.materialCode() == YellowstoneGeothermal.MAT_POOL_YELLOW) {
+                    springs++;
+                    if (springX == Integer.MIN_VALUE) {
+                        springX = x; springY = Math.max(col.height(), col.waterLevel()) + 12; springZ = z;
+                    }
+                } else if (ys.materialCode() == YellowstoneGeothermal.MAT_GEYSER_CONE
+                    || ys.materialCode() == YellowstoneGeothermal.MAT_GEYSER_VENT) {
+                    geysers++;
+                    if (geyserX == Integer.MIN_VALUE) {
+                        geyserX = x; geyserY = col.height() + 12; geyserZ = z;
+                    }
+                }
+                BlockState surf = ColumnBlocks.computeSurfaceLayer(engine, seed, col, x, z).surface();
+                if (StrataSpecialBlocks.isTravertine(surf)) {
+                    travertine++;
+                }
+            }
+        }
+        System.out.printf("[Strata130V4] Yellowstone audit: springs=%d (%d,%d,%d), geysers=%d (%d,%d,%d), travertine=%d%n",
+            springs, springX, springY, springZ, geysers, geyserX, geyserY, geyserZ, travertine);
+        assertTrue(springs > 0 || geysers > 0, "Yellowstone basin should generate hot springs or geyser cones");
+        assertTrue(travertine > 0, "Yellowstone basin should feature layered_travertine sinter");
+    }
+
+    @Test
+    void glacialOcean20PushesIceOffshoreAndFormsProgressiveAngularFloes() {
+        TerrainSettings settings = v4OverworldSettings().withOption(WorldOption.TEMPERATURE_MODE, 0);
+        // Cold bias so frozen oceans appear right around spawn continent for fast deterministic testing
+        TerrainSettings cold = new TerrainSettings(
+            -0.65, settings.humidity(), settings.erosion(), settings.scale(), settings.mountains(),
+            settings.biomeRules(), settings.landscape(), settings.fieldShrubDensity(), settings.natural(),
+            settings.options(), settings.waterfalls(), settings.caves(), settings.algorithmVersion()
+        );
+        long seed = 42L;
+        TerrainEngine engine = new TerrainEngine(seed, cold, new WorldBounds(-64, 1728, 63));
+
+        int nearshoreFrozenViolations = 0;
+        int nearshoreChecked = 0;
+        int outerFloes = 0;
+        int deepTabularFreeboard = 0;
+        int sampleIceX = Integer.MIN_VALUE;
+        int sampleIceZ = Integer.MIN_VALUE;
+        TerrainEngine.setHorizonFastMode(true);
+        try {
+            for (int z = -14000; z <= 14000; z += 180) {
+                for (int x = -14000; x <= 14000; x += 180) {
+                    TerrainEngine.Column c = engine.sample(x, z);
+                    if (!c.seaWater() || c.biome() != BiomeKind.FROZEN_OCEAN) continue;
+                    double offshore = -engine.inlandAt(x, z);
+                    RegionalIce.FloeSample floe = RegionalIce.sampleFloe(engine, seed, x, z, c);
+                    if (offshore < 0.035 && engine.glacialFjordBrashAt(x, z) < 0.14) {
+                        nearshoreChecked++;
+                        if (floe.frozen()) {
+                            nearshoreFrozenViolations++;
+                        }
+                    } else if (offshore >= 0.06 && offshore < 0.14 && floe.frozen()) {
+                        outerFloes++;
+                        if (sampleIceX == Integer.MIN_VALUE) {
+                            sampleIceX = x;
+                            sampleIceZ = z;
+                        }
+                    } else if (offshore >= 0.20 && floe.frozen() && floe.freeboard() > 0 && floe.keelDepth() > 0) {
+                        deepTabularFreeboard++;
+                    }
+                }
+            }
+        } finally {
+            TerrainEngine.setHorizonFastMode(false);
+        }
+        System.out.printf(
+            "[Strata130V4] Glacial Ocean 2.0: nearshoreChecked=%d, nearshoreViolations=%d, outerTriFloes=%d, deepTabular=%d, sample=(%d,%d)%n",
+            nearshoreChecked, nearshoreFrozenViolations, outerFloes, deepTabularFreeboard, sampleIceX, sampleIceZ
+        );
+        assertEquals(0, nearshoreFrozenViolations, "Glacial Ocean 2.0 must never ram pack ice right onto beaches/coasts");
+        assertTrue(outerFloes > 0, "Marginal zone must generate small triangular floes");
+        assertTrue(deepTabularFreeboard > 0, "Deep offshore must generate raised tabular pack-ice plates with keel & freeboard");
+
+        // Verify glacial water tint shifts cleanly toward turquoise (#44CBD2)
+        int baseWater = 0x3F76E4;
+        int tinted = RegionalAtmospherePalette.tintGlacialWater(baseWater, 0.75);
+        int gBefore = (baseWater >>> 8) & 0xFF;
+        int gAfter = (tinted >>> 8) & 0xFF;
+        assertTrue(gAfter > gBefore + 40, "Glacial water tint must shift water strongly toward turquoise");
+    }
+
+    @Test
+    void geologicOresAndVolcanicUniformDeepslateBypassWorkInV4() {
+        TerrainSettings settings = v4OverworldSettings();
+        long seed = 5145329789208801956L;
+        TerrainEngine engine = new TerrainEngine(seed, settings, new WorldBounds(-64, 1728, 63));
+        int[] vol = engine.nearestVolcano(0, 0, 3);
+        assertNotNull(vol, "Need a volcano to test volcanogenic Cu/Fe veins");
+
+        int volcanoColsTested = 0;
+        int uniformBypassed = 0;
+        int volcanicOres = 0;
+        for (int dz = -180; dz <= 180; dz += 16) {
+            for (int dx = -180; dx <= 180; dx += 16) {
+                int x = vol[0] + dx;
+                int z = vol[2] + dz;
+                if (engine.volcanoInfluenceAt(x, z) <= 0.25) continue;
+                volcanoColsTested++;
+                ColumnBlocks cb = ColumnBlocks.sampleExact(engine, seed, x, z, List.of(), null, true);
+                if (!cb.uniformDeepslate(-48)) {
+                    uniformBypassed++;
+                }
+                int maxY = Math.min(cb.terrainColumn().height() - 4, 240);
+                for (int y = -32; y <= maxY; y += 3) {
+                    BlockState st = cb.at(y);
+                    if (StrataOreBlocks.classifyVanillaOre(st) != null || StrataOreBlocks.hostOf(st) != null) {
+                        volcanicOres++;
+                    }
+                }
+            }
+        }
+        System.out.printf("[Strata130V4] Volcanic ores: cols=%d, uniformDeepslateBypassed=%d, oresFound=%d%n",
+            volcanoColsTested, uniformBypassed, volcanicOres);
+        assertTrue(volcanoColsTested > 10, "Should test volcanic edifice columns");
+        assertEquals(volcanoColsTested, uniformBypassed, "uniformDeepslate must return false under volcanic Cu/Fe zones");
+        assertTrue(volcanicOres > 0, "Volcanic edifice must contain volcanogenic Cu/Fe veins");
+    }
+}

@@ -49,6 +49,7 @@ final class RiverReach {
     private boolean waterfall;
     private double start;
     private double[] surface;
+    double minWater = Double.NEGATIVE_INFINITY;
     private double[] bore;
     private boolean springPool;
     private boolean connectsDownstream;
@@ -278,6 +279,13 @@ final class RiverReach {
 
     void setSurface(double[] levels, byte[] anchored, double[] cover, Island island) {
         this.surface = levels;
+        double mw = Double.POSITIVE_INFINITY;
+        for (int idx = 0; idx < levels.length; idx++) {
+            if (levels[idx] < mw) {
+                mw = levels[idx];
+            }
+        }
+        this.minWater = mw;
         if (this.waterfall) {
             double lip = this.profile.lip();
             double at = this.surfaceIndex(lip);

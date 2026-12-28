@@ -127,10 +127,11 @@ final class RiverNetwork {
 
         settle(stations);
 
-        applySurfaces(courses, island, null);
+        applySurfaces(courses, island, null, null);
 
         boolean v3 = settings.isV3OrLater();
-        if (v3 && drainage != null) {
+        Drainage.ValleyCarverGrid carvers = v3 && drainage != null ? drainage.buildWideValleyCarverGrid() : null;
+        if (carvers != null) {
             // Pass 2A: Cap open tributary stations that cross a lower/wider river's carved dry valley slope
             // so tributaries descend naturally down the excavated hillside instead of hanging as aqueducts.
             for (int pass = 0; pass < 2; pass++) {
@@ -145,23 +146,23 @@ final class RiverNetwork {
                             continue;
                         }
                         RiverNetwork.Station st = course.stations[i];
-                        if (st.level <= 63.5) {
+                        if (st.level <= 64.5) {
                             continue;
                         }
                         double wx = island.originX + course.x[i];
                         double wz = island.originZ + course.z[i];
                         double width = course.widths[i];
-                        if (!drainage.hasOtherSegmentNear(course.reach, wx, wz, width * 1.55)) {
+                        double waterCeiling = st.level - 1.0;
+                        if (!drainage.hasLowerCarverNear(carvers, course.reach, wx, wz, width * 1.55, waterCeiling)) {
                             continue;
                         }
                         double dx = course.reach.directionX(t);
                         double dz = course.reach.directionZ(t);
                         double normal = 1.0 / Math.max(1.0E-8, Math.hypot(dx, dz));
-                        double waterCeiling = st.level - 1.0;
 
                         double minCarved = Double.POSITIVE_INFINITY;
-                        if (drainage.hasOtherSegmentNear(course.reach, wx, wz)) {
-                            double cCenter = drainage.lowerValleySurface(course.reach, wx, wz, course.center[i], waterCeiling);
+                        if (drainage.hasLowerCarverNear(carvers, course.reach, wx, wz, 0.0, waterCeiling)) {
+                            double cCenter = drainage.lowerValleySurface(carvers, course.reach, wx, wz, course.center[i], waterCeiling);
                             if (!Double.isNaN(cCenter)) {
                                 minCarved = cCenter;
                             }
@@ -170,11 +171,11 @@ final class RiverNetwork {
                             for (double mult : new double[]{1.22, 1.52}) {
                                 double bx = wx - dz * normal * side * mult * width;
                                 double bz = wz + dx * normal * side * mult * width;
-                                if (!drainage.hasOtherSegmentNear(course.reach, bx, bz)) {
+                                if (!drainage.hasLowerCarverNear(carvers, course.reach, bx, bz, 0.0, waterCeiling)) {
                                     continue;
                                 }
                                 double bRaw = island.height(bx, bz);
-                                double bCarved = drainage.lowerValleySurface(course.reach, bx, bz, bRaw, waterCeiling);
+                                double bCarved = drainage.lowerValleySurface(carvers, course.reach, bx, bz, bRaw, waterCeiling);
                                 if (!Double.isNaN(bCarved) && bCarved < minCarved) {
                                     minCarved = bCarved;
                                 }
@@ -197,7 +198,7 @@ final class RiverNetwork {
                     lake.level = Math.floor(lake.level + 1.0E-8);
                 }
                 settle(stations);
-                applySurfaces(courses, island, drainage);
+                applySurfaces(courses, island, drainage, carvers);
             }
         }
 
@@ -206,7 +207,8 @@ final class RiverNetwork {
             LakeBasins.Basin original = aligned.get(i);
             int lakeWater = (int)lakeHeads.get(i).level;
             LakeBasins.Basin settled = original.atWater(lakeWater);
-            if (v3 && drainage != null && lakeWater > 63 && isLakeRimBreachedByLowerValley(island, drainage, settled, lakeWater)) {
+            if (carvers != null && lakeWater > 63
+                && isLakeRimBreachedByLowerValley(island, drainage, carvers, settled, lakeWater)) {
                 continue;
             }
             result.add(settled);
@@ -215,19 +217,25 @@ final class RiverNetwork {
         return result;
     }
 
-    private static void applySurfaces(RiverNetwork.Course[] courses, Island island, Drainage drainage) {
+    private static void applySurfaces(RiverNetwork.Course[] courses, Island island, Drainage drainage, Drainage.ValleyCarverGrid carvers) {
         for (RiverNetwork.Course course : courses) {
             if (course != null) {
                 double[] levels = new double[course.stations.length];
                 byte[] anchored = new byte[levels.length];
                 double[] cover = course.center;
-                if (drainage != null) {
+                if (drainage != null && carvers != null) {
                     cover = new double[course.stations.length];
                     for (int i = 0; i < levels.length; i++) {
-                        double wx = island.originX + course.x[i];
-                        double wz = island.originZ + course.z[i];
-                        double carved = drainage.lowerValleySurface(course.reach, wx, wz, course.center[i], course.stations[i].level - 1.0);
-                        cover[i] = Double.isNaN(carved) ? course.center[i] : Math.min(course.center[i], carved);
+                        double c = course.center[i];
+                        double lv = course.stations[i].level;
+                        if (c - lv > 4.0) {
+                            double wx = island.originX + course.x[i];
+                            double wz = island.originZ + course.z[i];
+                            double carved = drainage.lowerValleySurface(carvers, course.reach, wx, wz, c, lv - 1.0);
+                            cover[i] = Double.isNaN(carved) ? c : Math.min(c, carved);
+                        } else {
+                            cover[i] = c;
+                        }
                     }
                 }
 
@@ -241,12 +249,14 @@ final class RiverNetwork {
         }
     }
 
-    private static boolean isLakeRimBreachedByLowerValley(Island island, Drainage drainage, LakeBasins.Basin basin, int lakeWater) {
+    private static boolean isLakeRimBreachedByLowerValley(
+        Island island, Drainage drainage, Drainage.ValleyCarverGrid carvers, LakeBasins.Basin basin, int lakeWater
+    ) {
         LakeBasins.Shape shape = basin.shape();
-        if (!drainage.hasSegmentNearLake(shape.x(), shape.z(), shape.reach())) {
+        double waterCeiling = lakeWater - 1.0;
+        if (!drainage.hasLowerCarverNear(carvers, null, shape.x(), shape.z(), shape.reach(), waterCeiling)) {
             return false;
         }
-        double waterCeiling = lakeWater - 1.0;
         double[] rings = {0.90, 1.15, 1.45};
         boolean isMajor = basin.tier() == LakeBasins.Tier.MAJOR;
         int breached = 0;
@@ -260,11 +270,11 @@ final class RiverNetwork {
                 double v = sa * rf * shape.minor();
                 double px = shape.x() + (u * shape.cos() - v * shape.sin());
                 double pz = shape.z() + (u * shape.sin() + v * shape.cos());
-                if (shape.radiusAt(px, pz) > 1.28 || !drainage.hasOtherSegmentNear(null, px, pz)) {
+                if (shape.radiusAt(px, pz) > 1.28 || !drainage.hasLowerCarverNear(carvers, null, px, pz, 0.0, waterCeiling)) {
                     continue;
                 }
                 double raw = island.height(px, pz);
-                double carved = drainage.lowerValleySurface(null, px, pz, raw, waterCeiling);
+                double carved = drainage.lowerValleySurface(carvers, null, px, pz, raw, waterCeiling);
                 if (!Double.isNaN(carved) && carved < lakeWater - 1.5) {
                     breached++;
                     double drop = lakeWater - carved;

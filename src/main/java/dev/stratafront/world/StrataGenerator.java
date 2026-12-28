@@ -409,6 +409,8 @@ public final class StrataGenerator extends ChunkGenerator {
             RiverBankHabitat.place(chunk, terrain, seed, plantBoxes);
         }
 
+        RiverBridgeDecorator.place(chunk, terrain, seed, structureBoxes);
+
         if (terrain.settings().regionalIdentityEnabled()) {
             RegionalGroundCover.place(chunk, terrain, seed, plantBoxes);
         }

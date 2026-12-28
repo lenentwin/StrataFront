@@ -3,6 +3,7 @@ package dev.stratafront.client;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import dev.stratafront.terrain.TerrainSettings;
+import dev.stratafront.terrain.WorldOption;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -386,6 +387,36 @@ final class AtlasPresetLibraryTest {
         var copy = library.duplicate(name);
         assertEquals("a".repeat(43) + " (2)", copy.getLast().name());
         assertEquals(copy, library.read());
+    }
+
+    @Test
+    void sf13ShortShareCodesCompressDrasticallyAndRoundTripLosslessly() throws IOException {
+        AtlasLivingEffects builtin = new AtlasLivingEffects(AtlasPreset.STRATAFRONT.settings(), false);
+        String sf2 = AtlasPresetLibrary.encodeShareCode(builtin, AtlasHeightTier.TALL);
+        String sf13 = AtlasPresetLibrary.encodeShortShareCode(builtin, AtlasHeightTier.TALL);
+        assertTrue(sf13.startsWith("SF13-"), "Short share code must start with SF13-: " + sf13);
+        assertTrue(sf13.length() < 48, "Unmodified built-in SF13 code should be ultra-short (<48 chars), got " + sf13.length() + ": " + sf13);
+        assertTrue(sf13.length() < sf2.length() / 4, "SF13 must be much shorter than SF2 (" + sf13.length() + " vs " + sf2.length() + ")");
+
+        AtlasPresetLibrary.Preset decoded = AtlasPresetLibrary.decodeShareCode(sf13);
+        assertEquals(builtin, decoded.effects());
+        assertEquals(AtlasHeightTier.TALL, decoded.resolveHeight(AtlasHeightTier.STANDARD));
+
+        TerrainSettings tweaked = AtlasPreset.EXTENDED.settings()
+            .withOption(WorldOption.FJORD_FREQUENCY, 0.85)
+            .withOption(WorldOption.VOLCANO_FREQUENCY, 0.90);
+        AtlasLivingEffects living = new AtlasLivingEffects(tweaked, true);
+        String sf2Tweaked = AtlasPresetLibrary.encodeShareCode(living, AtlasHeightTier.DEEP);
+        String sf13Tweaked = AtlasPresetLibrary.encodeShortShareCode(living, AtlasHeightTier.DEEP);
+        System.out.printf("[Strata130V4] Share codes: builtin SF13=%d vs SF2=%d (%s) | tweaked SF13=%d vs SF2=%d (%s)%n",
+            sf13.length(), sf2.length(), sf13, sf13Tweaked.length(), sf2Tweaked.length(), sf13Tweaked);
+        assertTrue(sf13Tweaked.length() < sf2Tweaked.length(), "Tweaked SF13 must be shorter than SF2");
+
+        AtlasPresetLibrary.Preset decodedTweaked = AtlasPresetLibrary.decodeShareCode(sf13Tweaked);
+        assertEquals(living, decodedTweaked.effects());
+        assertEquals(tweaked.options().get(WorldOption.FJORD_FREQUENCY.key()),
+            decodedTweaked.settings().options().get(WorldOption.FJORD_FREQUENCY.key()));
+        assertEquals(AtlasHeightTier.DEEP, decodedTweaked.resolveHeight(AtlasHeightTier.STANDARD));
     }
 
     static String compressed(String text) throws IOException {

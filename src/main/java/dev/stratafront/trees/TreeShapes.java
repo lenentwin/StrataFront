@@ -256,6 +256,11 @@ final class TreeShapes {
             double progress = (double) y / height;
             double bend = (giantSpruce ? lean * 0.25 : lean) * progress * progress;
             double sway = (!giantSpruce && (scaffold == 2 || scaffold == 5)) ? Math.sin(progress * Math.PI) * 1.2 : 0;
+            // Subtle organic S-curve for ancient/mature trunks so trunks read as living trees, not straight poles
+            if (!giantSpruce && !woodland && size.ordinal() >= Size.MEDIUM_LARGE.ordinal() && site != Site.ALPINE && height >= 10) {
+                double sCurve = Math.sin(progress * Math.PI * 2.0) * (birch ? 0.42 : 0.78);
+                sway += sCurve;
+            }
             if (birch || woodland) sway *= 0.32;
             Point prior = trunk[y - 1];
             Point next = new Point((int) Math.round(Math.cos(heading) * bend + Math.sin(heading) * sway), y,
@@ -282,9 +287,16 @@ final class TreeShapes {
             }
         }
         tree.trunkLength = tree.wood.size();
-        if (wood == Wood.MANGROVE || giantSpruce || fat2x2) {
+        boolean buttressEligible = !woodland
+            && (wood == Wood.OAK || wood == Wood.DARK_OAK || wood == Wood.SPRUCE || wood == Wood.BIRCH || wood == Wood.PALE_OAK)
+            && size.ordinal() >= Size.MEDIUM.ordinal();
+        if (wood == Wood.MANGROVE || giantSpruce || fat2x2 || buttressEligible) {
             if (wood != Wood.MANGROVE) tree.rootStart = tree.wood.size();
-            roots(tree, trunk, wood == Wood.MANGROVE, heading, scaffold, giantSpruce ? 2.0 : fat2x2 ? 1.35 : 1.0);
+            double spreadScale = giantSpruce ? 2.0
+                : (fat2x2 ? 1.35
+                : (wood == Wood.MANGROVE ? 1.0
+                : (size == Size.MEDIUM_LARGE ? 0.96 : 0.78)));
+            roots(tree, trunk, wood == Wood.MANGROVE, heading, scaffold, spreadScale);
             if (wood != Wood.MANGROVE) tree.rootEnd = tree.wood.size();
         }
 
@@ -445,7 +457,9 @@ final class TreeShapes {
         }
         tree.trunkLength = tree.wood.size();
         if (age.ordinal() >= Size.MEDIUM.ordinal()) {
+            tree.rootStart = tree.wood.size();
             roots(tree, trunk, false, heading, scaffold, fatWillow ? 1.35 : 1.0);
+            tree.rootEnd = tree.wood.size();
         }
         Point crown = trunk[height];
         tree.leaves(crown.move(0, 1, 0), Math.max(1.75, spread * 0.68), 1.9 + scale * 0.72,
@@ -484,10 +498,58 @@ final class TreeShapes {
                 Point end = radial(tip, angle + Math.PI / 2, lateral, (strand + arm) % 2);
                 tree.line(tip, end, Girth.W05);
                 int length = (int) Math.round(fringe * Math.sqrt(scale)) + (arm + strand + canopy) % 4 - 1;
-                willowCurtain(tree, end, angle, Math.max(2, Math.min(6, length)), (arm + strand) % 2 == 0);
+                // Longer weeping curtains (6-9 blocks) on the leaning water-facing side of mature willows
+                double facingDot = Math.cos(angle - heading);
+                int maxCurtain = (age.ordinal() >= Size.MEDIUM.ordinal() && facingDot > 0.25) ? 9 : 7;
+                int bonus = (age.ordinal() >= Size.MEDIUM.ordinal() && facingDot > 0.25) ? 2 : 0;
+                willowCurtain(tree, end, angle, Math.max(2, Math.min(maxCurtain, length + bonus)), (arm + strand) % 2 == 0);
             }
         }
         return tree.finish();
+    }
+
+    /**
+     * Wind-sculpted alpine treeline krummholz (3-6 blocks tall, gnarled trunk swept leeward along +X
+     * so {@link EdgeCrown} snaps it directly along {@link dev.stratafront.terrain.RegionalClimate#windDirX/Z},
+     * anchored with flared {@code ROOT_FLAG} grip roots).
+     */
+    static Voxel[] krummholz(Wood wood, int biomeSalt, int variant) {
+        long seed = mix(0x4B52554D4D484F4CL ^ wood.ordinal() * 0x9E3779B97F4A7C15L ^ biomeSalt * 31L ^ variant * 7919L);
+        SplittableRandom random = new SplittableRandom(seed);
+        int height = 3 + random.nextInt(4); // 3..6 blocks tall
+        int sweep = 3 + random.nextInt(3);  // strong leeward horizontal sweep along +X
+        Builder tree = new Builder(random);
+        Point[] trunk = new Point[height + 1];
+        trunk[0] = new Point(0, 0, 0);
+        tree.putWood(trunk[0], Material.LOG_Y, Girth.W10);
+        double lateralTwist = (random.nextDouble() - 0.5) * 1.4;
+        for (int y = 1; y <= height; y++) {
+            double p = y / (double) height;
+            int tx = (int) Math.round(sweep * p * p);
+            int tz = (int) Math.round(Math.sin(p * Math.PI) * lateralTwist);
+            trunk[y] = new Point(tx, y, tz);
+            tree.line(trunk[y - 1], trunk[y], y <= 2 ? Girth.W075 : Girth.W05);
+        }
+        // Horizontal wind-flagged leader extending leeward (+X)
+        Point tip = trunk[height];
+        Point leeEnd = tip.move(2 + random.nextInt(2), 0, (int) Math.round(lateralTwist * 0.5));
+        tree.line(tip, leeEnd, Girth.W05);
+        tree.trunkLength = tree.wood.size();
+
+        // Anchoring wind-braced roots with ROOT_FLAG so krummholz grips steep alpine slopes cleanly
+        tree.rootStart = tree.wood.size();
+        roots(tree, trunk, false, 0.0, variant % 6, 0.72);
+        tree.rootEnd = tree.wood.size();
+
+        // Asymmetric wind-flagged foliage pads streaming leeward (+X), leaving windward (-X) elbow exposed
+        tree.leaves(tip.move(1, 0, 0), 1.65, 1.15, 1.45);
+        tree.leaves(leeEnd.move(1, 0, 0), 1.55, 1.05, 1.35);
+        if (height >= 4) {
+            Point mid = trunk[Math.max(2, height - 1)];
+            tree.leaves(mid.move(1, 0, 1), 1.25, 0.95, 1.15);
+            tree.leaves(mid.move(1, 0, -1), 1.20, 0.95, 1.10);
+        }
+        return tree.finish(true);
     }
 
     private static void willowCurtain(Builder tree, Point tip, double angle, int length, boolean outward) {

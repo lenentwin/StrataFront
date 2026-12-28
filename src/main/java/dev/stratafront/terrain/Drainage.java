@@ -1810,6 +1810,146 @@ final class Drainage {
         return false;
     }
 
+    static final class ValleyCarverGrid {
+        private static final int SHIFT = 8; // 256 sample units per cell
+        private static final int MIN_CELL = -16;
+        private static final int DIM = 96; // covers [-4096 .. +20480]
+        private final RiverReach[][] buckets;
+        private final boolean empty;
+
+        @SuppressWarnings("unchecked")
+        ValleyCarverGrid(RiverReach[] segments, double scale, double outer) {
+            ArrayList<RiverReach>[] temp = new ArrayList[DIM * DIM];
+            boolean any = false;
+            for (RiverReach seg : segments) {
+                any = true;
+                double r = outer / Math.sqrt(seg.inverseWidthSquared) + 1.0;
+                int x0 = Math.clamp((Math.floorDiv((int) Math.floor(seg.minX - r), 1 << SHIFT)) - MIN_CELL, 0, DIM - 1);
+                int x1 = Math.clamp((Math.floorDiv((int) Math.ceil(seg.maxX + r), 1 << SHIFT)) - MIN_CELL, 0, DIM - 1);
+                int z0 = Math.clamp((Math.floorDiv((int) Math.floor(seg.minZ - r), 1 << SHIFT)) - MIN_CELL, 0, DIM - 1);
+                int z1 = Math.clamp((Math.floorDiv((int) Math.ceil(seg.maxZ + r), 1 << SHIFT)) - MIN_CELL, 0, DIM - 1);
+                for (int gz = z0; gz <= z1; gz++) {
+                    int row = gz * DIM;
+                    for (int gx = x0; gx <= x1; gx++) {
+                        int idx = row + gx;
+                        ArrayList<RiverReach> list = temp[idx];
+                        if (list == null) {
+                            list = new ArrayList<>(4);
+                            temp[idx] = list;
+                        }
+                        list.add(seg);
+                    }
+                }
+            }
+            this.empty = !any;
+            this.buckets = any ? new RiverReach[DIM * DIM][] : null;
+            if (any) {
+                for (int i = 0; i < temp.length; i++) {
+                    if (temp[i] != null) {
+                        this.buckets[i] = temp[i].toArray(RiverReach[]::new);
+                    }
+                }
+            }
+        }
+
+        boolean isEmpty() {
+            return this.empty;
+        }
+
+        RiverReach[] bucketAt(double lx, double lz) {
+            int gx = (Math.floorDiv((int) Math.floor(lx), 1 << SHIFT)) - MIN_CELL;
+            int gz = (Math.floorDiv((int) Math.floor(lz), 1 << SHIFT)) - MIN_CELL;
+            if (gx < 0 || gx >= DIM || gz < 0 || gz >= DIM) {
+                return null;
+            }
+            return this.buckets[gz * DIM + gx];
+        }
+    }
+
+    ValleyCarverGrid buildWideValleyCarverGrid() {
+        if (this.indexedSegments == null || this.indexedSegments.length == 0) {
+            return null;
+        }
+        ValleyCarverGrid grid = new ValleyCarverGrid(this.indexedSegments, this.scale, this.outer);
+        return grid.isEmpty() ? null : grid;
+    }
+
+    boolean hasLowerCarverNear(ValleyCarverGrid grid, RiverReach exclude, double wx, double wz, double pad, double waterCeiling) {
+        if (grid == null || grid.isEmpty()) {
+            return false;
+        }
+        double lx = wx - this.island.originX;
+        double lz = wz - this.island.originZ;
+        if (pad <= 0.0) {
+            RiverReach[] bucket = grid.bucketAt(lx, lz);
+            if (bucket == null) {
+                return false;
+            }
+            for (int i = 0; i < bucket.length; i++) {
+                RiverReach seg = bucket[i];
+                if (seg != exclude && seg.minWater < waterCeiling && seg.lowerBound(lx, lz) < this.searchLimit) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        int x0 = Math.clamp((Math.floorDiv((int) Math.floor(lx - pad), 1 << ValleyCarverGrid.SHIFT)) - ValleyCarverGrid.MIN_CELL, 0, ValleyCarverGrid.DIM - 1);
+        int x1 = Math.clamp((Math.floorDiv((int) Math.ceil(lx + pad), 1 << ValleyCarverGrid.SHIFT)) - ValleyCarverGrid.MIN_CELL, 0, ValleyCarverGrid.DIM - 1);
+        int z0 = Math.clamp((Math.floorDiv((int) Math.floor(lz - pad), 1 << ValleyCarverGrid.SHIFT)) - ValleyCarverGrid.MIN_CELL, 0, ValleyCarverGrid.DIM - 1);
+        int z1 = Math.clamp((Math.floorDiv((int) Math.ceil(lz + pad), 1 << ValleyCarverGrid.SHIFT)) - ValleyCarverGrid.MIN_CELL, 0, ValleyCarverGrid.DIM - 1);
+        for (int gz = z0; gz <= z1; gz++) {
+            int row = gz * ValleyCarverGrid.DIM;
+            for (int gx = x0; gx <= x1; gx++) {
+                RiverReach[] bucket = grid.buckets[row + gx];
+                if (bucket == null) {
+                    continue;
+                }
+                for (int i = 0; i < bucket.length; i++) {
+                    RiverReach seg = bucket[i];
+                    if (seg != exclude && seg.minWater < waterCeiling && seg.lowerBoundPadded(lx, lz, pad) < this.searchLimit) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    double lowerValleySurface(ValleyCarverGrid grid, RiverReach exclude, double wx, double wz, double raw, double waterCeiling) {
+        if (grid == null || grid.isEmpty() || raw <= 54.0) {
+            return Double.NaN;
+        }
+        double lx = wx - this.island.originX;
+        double lz = wz - this.island.originZ;
+        RiverReach[] bucket = grid.bucketAt(lx, lz);
+        if (bucket == null) {
+            return Double.NaN;
+        }
+        Drainage.Match probe = MATCH.get();
+        probe.reset();
+        probe.surface = raw;
+        probe.excludeReach = exclude;
+        probe.maxWaterCeiling = waterCeiling;
+        try {
+            for (int i = 0; i < bucket.length; i++) {
+                RiverReach seg = bucket[i];
+                if (seg != exclude && seg.minWater < waterCeiling && seg.lowerBound(lx, lz) < this.searchLimit) {
+                    this.accumulate(seg, probe, lx, lz);
+                }
+            }
+            if (probe.carve <= 0.5) {
+                return Double.NaN;
+            }
+            double landApron = TerrainNoise.smoother(54.0, 65.0, raw);
+            double cut = landApron * probe.carve;
+            return cut <= 0.5 ? Double.NaN : raw - cut;
+        } finally {
+            probe.reach = null;
+            probe.excludeReach = null;
+            probe.maxWaterCeiling = Double.POSITIVE_INFINITY;
+        }
+    }
+
     double lowerValleySurface(RiverReach exclude, double wx, double wz, double raw, double waterCeiling) {
         if (this.index == null || raw <= 54.0) {
             return Double.NaN;
@@ -1844,7 +1984,9 @@ final class Drainage {
             } else {
                 for (int i = node.start; i < node.end; i++) {
                     RiverReach segment = this.indexedSegments[i];
-                    if (segment != match.excludeReach && segment.lowerBound(x, z) < this.searchLimit) {
+                    if (segment != match.excludeReach
+                        && segment.minWater < match.maxWaterCeiling
+                        && segment.lowerBound(x, z) < this.searchLimit) {
                         this.accumulate(segment, match, x, z);
                     }
                 }

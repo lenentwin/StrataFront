@@ -658,8 +658,9 @@ public final class TerrainEngine {
         }
         double sx = x / this.scale + 6500.0;
         double sz = z / this.scale + 10400.0;
-        Island isl = this.cell(sx, sz).island;
-        return YellowstoneGeothermal.sample(this.seed, isl, this.scale, x, z, isl.height(sx, sz), c.slope());
+        TerrainEngine.Cell cell = this.cell(sx, sz);
+        Drainage dr = this.runoffOrCached(cell);
+        return YellowstoneGeothermal.sample(this.seed, cell.island, dr, this.scale, x, z, cell.island.height(sx, sz), c.slope());
     }
 
     public int[] nearestWonder(NaturalWonders.Kind kind, int originBlockX, int originBlockZ, int maxCellRadius) {
@@ -1113,12 +1114,14 @@ public final class TerrainEngine {
         double hydraulicHead = -2.1474836E9F;
         TerrainEngine.Selection selected = TerrainEngine.Selection.NONE;
         TerrainEngine.UndergroundRiver underground = TerrainEngine.UndergroundRiver.NONE;
+        Drainage localDrainage = null;
         BiomeKind biome;
         if (raw < 54.0) {
             waterLevel = 63;
             biome = this.choose(this.water, BiomeKind.OCEAN, climateX, climateZ, temperature, humidity, raw, slope).biome();
         } else {
             Drainage drainage = this.runoffOrCached(cell);
+            localDrainage = drainage;
             LakeBasins.Sample basin = drainage != null
                 ? this.lakes.sample(sampleX, sampleZ, raw, drainage.catchment(), drainage.lakes(), this::neighborLakes)
                 : LakeBasins.drySample();
@@ -1495,8 +1498,15 @@ public final class TerrainEngine {
                     lake = false;
                     river = false;
                 }
-            } else if (biome == BiomeKind.YELLOWSTONE_BASIN && !river && !lake && !underground.present()) {
-                YellowstoneGeothermal.Sample ys = YellowstoneGeothermal.sample(this.seed, island, this.scale, x, z, surface, slope);
+            } else if (biome == BiomeKind.YELLOWSTONE_BASIN
+                && !river
+                && !lake
+                && !underground.present()
+                && channelInfluence < 0.04
+                && lakeInfluence < 0.04
+                && lakeShoreline < 0.04
+                && Math.abs(surface - raw) < 3.0) {
+                YellowstoneGeothermal.Sample ys = YellowstoneGeothermal.sample(this.seed, island, localDrainage, this.scale, x, z, surface, slope);
                 if (ys.present()) {
                     surface = ys.surfaceY();
                     if (ys.waterY() != NO_WATER) {
@@ -1507,6 +1517,8 @@ public final class TerrainEngine {
             } else if (waterLevel == Integer.MIN_VALUE
                 && !river
                 && !lake
+                && lakeInfluence < 0.05
+                && lakeShoreline < 0.05
                 && !underground.present()
                 && surface >= 218.0
                 && slope >= 0.12

@@ -45,17 +45,21 @@ class StrataSgvkCompatTest {
 
     @BeforeAll
     static void bootstrapRegistry() throws Exception {
-        if (BOOTSTRAPPED.compareAndSet(false, true)) {
-            SharedConstants.tryDetectVersion();
-            Bootstrap.bootStrap();
-            unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.BLOCK, true);
-            unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.ITEM, true);
-            unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.CREATIVE_MODE_TAB, false);
-            WetlandBlocks.initialize();
-            ClutterBlocks.initialize();
-            StrataOreBlocks.initialize();
-            WoodParts.initialize();
-            RegionalPlants.initialize();
+        synchronized (Bootstrap.class) {
+            if (!Boolean.getBoolean("stratafront.test.bootstrapped")) {
+                SharedConstants.tryDetectVersion();
+                Bootstrap.bootStrap();
+                unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.BLOCK, true);
+                unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.ITEM, true);
+                unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.CREATIVE_MODE_TAB, false);
+                WetlandBlocks.initialize();
+                ClutterBlocks.initialize();
+                StrataOreBlocks.initialize();
+                dev.stratafront.world.StrataSpecialBlocks.initialize();
+                WoodParts.initialize();
+                RegionalPlants.initialize();
+                System.setProperty("stratafront.test.bootstrapped", "true");
+            }
         }
     }
 

@@ -317,7 +317,8 @@ public final class ForestDecorator {
         }
 
         private void emitForestLod(TerrainEngine.Column col, int x, int z, long random, LodTreeSinkV2 sink) {
-            if (this.terrain.wonderSuppressesTrees(x, z)) {
+            if (this.terrain.wonderSuppressesTrees(x, z)
+                || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(this.terrain, this.seed, x, z)) {
                 return;
             }
             RegionalTrees.Policy regional = this.regionalEnabled
@@ -662,7 +663,8 @@ public final class ForestDecorator {
                     || isCutByCaveEntrance(terrain, column, x, z)
                     || MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
                     || terrain.microgeomorphology().blocksTreeAt(x, z)
-                    || terrain.wonderSuppressesTrees(x, z)) {
+                    || terrain.wonderSuppressesTrees(x, z)
+                    || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)) {
                     continue;
                 }
                 int rotation = plant.rotation(random);
@@ -675,6 +677,9 @@ public final class ForestDecorator {
                 }
 
                 emitExactTreeShape(terrain, plant.wood(), rotation, plant.foliage(), plant.shape(), x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
+                if (plant.wood() != Wood.MANGROVE && column.slope() > 0.22 && x >= minX - 2 && x <= maxX + 2 && z >= minZ - 2 && z <= maxZ + 2) {
+                    emitExactSlopeRoots(terrain, plant.wood(), x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
+                }
             }
         }
     }
@@ -713,7 +718,7 @@ public final class ForestDecorator {
                 age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale
             );
             Voxel[] shape = willowShape(template);
-            int rotation = (int)(salt >>> 62);
+            int rotation = willowLeanRotation(shape, (int)(salt >>> 62), salt, site.pondX() - x, site.pondZ() - z);
             emitExactTreeShape(terrain, Wood.OAK, rotation, 0, shape, x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
         }
     }
@@ -897,7 +902,8 @@ public final class ForestDecorator {
                                 && !isCutByCaveEntrance(terrain, column, x, z)
                                 && !MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
                                 && !terrain.microgeomorphology().blocksTreeAt(x, z)
-                                && !terrain.wonderSuppressesTrees(x, z)) {
+                                && !terrain.wonderSuppressesTrees(x, z)
+                                && !dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)) {
                                 int rotation = plant.rotation(random);
                                 if (!terrain.settings().regionalIdentityEnabled()
                                     || (growth == null || regional == RegionalTrees.Policy.VANILLA)
@@ -1018,7 +1024,7 @@ public final class ForestDecorator {
                                 age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale
                             );
                             Voxel[] shape = willowShape(template);
-                            int rotation = (int)(salt >>> 62);
+                            int rotation = willowLeanRotation(shape, (int)(salt >>> 62), salt, site.pondX() - x, site.pondZ() - z);
                             if (x >= minX && x <= maxX && z >= minZ && z <= maxZ && !chunk.isOutsideBuildHeight(y - 1)) {
                                 BlockState ground = chunk.getBlockState(position.set(x, y - 1, z));
                                 if (ground.is(Blocks.SAND) || ground.is(Blocks.GRAVEL) || ground.is(Blocks.CLAY)) {
@@ -1296,6 +1302,67 @@ public final class ForestDecorator {
         }
     }
 
+    private static void emitExactSlopeRoots(
+        TerrainEngine terrain,
+        Wood wood,
+        int originX,
+        int originY,
+        int originZ,
+        int minX,
+        int minZ,
+        int maxX,
+        int maxZ,
+        int minY,
+        int maxY,
+        BlockState air,
+        ExactVoxelSink sink
+    ) {
+        for (Direction dir : Plane.HORIZONTAL) {
+            int dx = dir.getStepX();
+            int dz = dir.getStepZ();
+            int rx = originX + dx;
+            int rz = originZ + dz;
+            int footX = rx + dx;
+            int footZ = rz + dz;
+            boolean rootInTile = rx >= minX && rx <= maxX && rz >= minZ && rz <= maxZ;
+            boolean footInTile = footX >= minX && footX <= maxX && footZ >= minZ && footZ <= maxZ;
+            if (!rootInTile && !footInTile) {
+                continue;
+            }
+            int ground = terrain.sample(rx, rz).height();
+            int drop = originY - 1 - ground;
+            if (drop <= 0) {
+                continue;
+            }
+            int maxDrop = Math.min(drop, 10);
+            Direction wallFace = dir.getOpposite();
+            if (rootInTile) {
+                for (int dy = 1; dy <= maxDrop; dy++) {
+                    int by = originY - dy;
+                    if (by < minY || by >= maxY) {
+                        break;
+                    }
+                    BlockState rootPart = dy == maxDrop
+                        ? WoodParts.state(wood, 0, Part.stair(false, toTreeFacing(wallFace)))
+                        : WoodParts.verticalSlab(wood, wallFace);
+                    sink.accept(rx, by, rz, waterlog(rootPart, air), false, false);
+                }
+            }
+            int footY = originY - maxDrop;
+            if (footInTile && footY >= minY && footY < maxY && terrain.sample(footX, footZ).height() == footY - 1) {
+                sink.accept(footX, footY, footZ, waterlog(WoodParts.state(wood, 0, Part.LOWER_SLAB), air), false, false);
+            }
+        }
+    }
+
+    private static int willowLeanRotation(Voxel[] shape, int fallback, long random, double toWaterX, double toWaterZ) {
+        double len = Math.hypot(toWaterX, toWaterZ);
+        if (len < 1.0E-4) {
+            return fallback & 3;
+        }
+        return EdgeCrown.rotation(shape, fallback & 3, random, 0.0, 0.0, 0.0, 0.90, toWaterX / len, toWaterZ / len);
+    }
+
     private static ForestDecorator.Plant forest(
         TerrainEngine terrain, TerrainEngine.Column column, double density, ForestDecorator.ForestGrowth growth, long seed, int x, int z, long random
     ) {
@@ -1317,6 +1384,14 @@ public final class ForestDecorator {
             }
 
             int variant = index(random >>> 33, 30);
+            // v4+: wind-sculpted alpine krummholz at upper timberline / windswept high ridges
+            if (terrain.settings().isV4OrLater() && (column.height() >= 278 || (column.height() >= 242 && slope >= 0.34))) {
+                Voxel[] krumm = TreeShapes.krummholz(Wood.SPRUCE, biome.hashCode(), variant);
+                double wx = RegionalClimate.windDirX(seed, x, z);
+                double wz = RegionalClimate.windDirZ(seed, x, z);
+                return new ForestDecorator.Plant(Wood.SPRUCE, 0, krumm, 0.0, 0.0, 0.0, 0.85, wx, wz);
+            }
+
             double sizeRoll = unit(TreeShapes.mix(random + 409L));
             Size size = sizeRoll < 0.38 ? Size.SMALL : (sizeRoll < 0.8 ? Size.MEDIUM_SMALL : Size.MEDIUM);
             ForestDecorator.Template template = new ForestDecorator.Template(Wood.SPRUCE, Site.ALPINE, size, biome.hashCode(), variant);
@@ -1509,10 +1584,11 @@ public final class ForestDecorator {
             && !(column.humidity() < -0.52)
             && WILLOW_HABITATS.contains(biome)) {
             int maxDist = Math.clamp(Math.round(5.0 * shoreReach), 2, 24);
-            int riverDist = distanceToRiverWater(terrain, x, z, column.height(), maxDist);
-            if (riverDist < 0) {
+            RiverBankTarget riverTarget = distanceToRiverWater(terrain, x, z, column.height(), maxDist);
+            if (riverTarget == null) {
                 return null;
             }
+            int riverDist = riverTarget.dist();
 
             double proximity = 1.0 - (double)riverDist / (maxDist + 1);
             double bank = (0.1 + 0.24 * proximity) * (1.0 - 0.62 * column.slope());
@@ -1528,10 +1604,15 @@ public final class ForestDecorator {
             int size = index(random >>> 24, 100);
             Size age = size < 24 ? Size.SMALL : (size < 52 ? Size.MEDIUM_SMALL : (size < 78 ? Size.MEDIUM : (size < 94 ? Size.MEDIUM_LARGE : Size.LARGE)));
             ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(age, biome.hashCode(), index(random >>> 33, 30), scale);
-            return new ForestDecorator.Plant(Wood.OAK, 0, willowShape(template));
+            Voxel[] shape = willowShape(template);
+            // Lean willow trunk & weeping curtains directly toward the detected river water!
+            return new ForestDecorator.Plant(Wood.OAK, 0, shape, 0.0, 0.0, 0.0, 0.90, riverTarget.dirX(), riverTarget.dirZ());
         } else {
             return null;
         }
+    }
+
+    private record RiverBankTarget(int dist, double dirX, double dirZ) {
     }
 
     private static Voxel[] willowShape(ForestDecorator.WillowTemplate template) {
@@ -1548,7 +1629,7 @@ public final class ForestDecorator {
         return shape;
     }
 
-    private static int distanceToRiverWater(TerrainEngine terrain, int x, int z, int bankHeight, int maxDist) {
+    private static RiverBankTarget distanceToRiverWater(TerrainEngine terrain, int x, int z, int bankHeight, int maxDist) {
         int step = maxDist <= 8 ? 2 : 3;
 
         for (int dist = 2; dist <= maxDist; dist += step) {
@@ -1566,12 +1647,13 @@ public final class ForestDecorator {
                     && probe.waterLevel() > probe.height()
                     && bankHeight <= probe.waterLevel() + 4
                     && bankHeight >= probe.waterLevel()) {
-                    return dist;
+                    double invLen = 1.0 / Math.max(1.0E-4, Math.hypot(dx, dz));
+                    return new RiverBankTarget(dist, dx * invLen, dz * invLen);
                 }
             }
         }
 
-        return -1;
+        return null;
     }
 
     private static double plantingProbability(double base, double density) {

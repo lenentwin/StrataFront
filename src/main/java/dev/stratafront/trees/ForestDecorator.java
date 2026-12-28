@@ -71,9 +71,6 @@ public final class ForestDecorator {
         for (int i = 0; i < ForestDecorator.Template.JungleCache.TREES.length(); i++) {
             ForestDecorator.Template.JungleCache.TREES.set(i, null);
         }
-        for (int i = 0; i < KRUMMHOLZ_CACHE.length(); i++) {
-            KRUMMHOLZ_CACHE.set(i, null);
-        }
     }
     private static final BlockState[][] LOGS = new BlockState[Wood.values().length][3];
     private static final BlockState[][] LEAVES = new BlockState[Wood.values().length * 3][8];
@@ -145,20 +142,6 @@ public final class ForestDecorator {
         Map.entry("yellowstone_basin", new ForestDecorator.Profile(Site.ALPINE, 0.22, Wood.SPRUCE, Wood.SPRUCE, Wood.BIRCH))
     );
     private static final int[][] WILLOW_BANK_DIRS = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
-    private record KrummholzKey(Wood wood, int biomeHash, int variant, Voxel[] shape) {}
-    private static final AtomicReferenceArray<java.lang.ref.SoftReference<KrummholzKey>> KRUMMHOLZ_CACHE = new AtomicReferenceArray<>(64);
-
-    private static Voxel[] cachedKrummholz(Wood wood, int biomeHash, int variant) {
-        int slot = ((wood.ordinal() * 31 + biomeHash) * 31 + variant) & 63;
-        var ref = KRUMMHOLZ_CACHE.get(slot);
-        KrummholzKey cached = ref == null ? null : ref.get();
-        if (cached != null && cached.wood() == wood && cached.biomeHash() == biomeHash && cached.variant() == variant) {
-            return cached.shape();
-        }
-        Voxel[] shape = TreeShapes.krummholz(wood, biomeHash, variant);
-        KRUMMHOLZ_CACHE.set(slot, new java.lang.ref.SoftReference<>(new KrummholzKey(wood, biomeHash, variant, shape)));
-        return shape;
-    }
 
     private ForestDecorator() {
     }
@@ -316,7 +299,8 @@ public final class ForestDecorator {
                         }
                         if (this.terrain.wonderSuppressesTrees(x, z, col)
                             || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(this.terrain, this.seed, x, z)
-                            || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(this.terrain, col, this.seed, x, z)) {
+                            || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(this.terrain, col, this.seed, x, z)
+                            || WindBrokenTreeDecorator.blocksTreeAt(this.terrain, this.seed, x, z)) {
                             continue;
                         }
                         double bank = 0.16 * (1.0 - 0.62 * col.slope());
@@ -342,7 +326,8 @@ public final class ForestDecorator {
         private void emitForestLod(TerrainEngine.Column col, int x, int z, long random, LodTreeSinkV2 sink) {
             if (this.terrain.wonderSuppressesTrees(x, z, col)
                 || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(this.terrain, this.seed, x, z)
-                || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(this.terrain, col, this.seed, x, z)) {
+                || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(this.terrain, col, this.seed, x, z)
+                || WindBrokenTreeDecorator.blocksTreeAt(this.terrain, this.seed, x, z)) {
                 return;
             }
             RegionalTrees.Policy regional = this.regionalEnabled
@@ -698,7 +683,8 @@ public final class ForestDecorator {
                     || terrain.microgeomorphology().blocksTreeAt(x, z)
                     || terrain.wonderSuppressesTrees(x, z, column)
                     || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)
-                    || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, column, worldSeed, x, z)) {
+                    || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, column, worldSeed, x, z)
+                    || WindBrokenTreeDecorator.blocksTreeAt(terrain, worldSeed, x, z)) {
                     continue;
                 }
                 int rotation = plant.rotation(random);
@@ -946,7 +932,8 @@ public final class ForestDecorator {
                                 && !terrain.microgeomorphology().blocksTreeAt(x, z)
                                 && !terrain.wonderSuppressesTrees(x, z, column)
                                 && !dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)
-                                && !dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, column, worldSeed, x, z)) {
+                                && !dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, column, worldSeed, x, z)
+                                && !WindBrokenTreeDecorator.blocksTreeAt(terrain, worldSeed, x, z)) {
                                 int rotation = plant.rotation(random);
                                 if (!terrain.settings().regionalIdentityEnabled()
                                     || (growth == null || regional == RegionalTrees.Policy.VANILLA)
@@ -1456,14 +1443,6 @@ public final class ForestDecorator {
             }
 
             int variant = index(random >>> 33, 30);
-            // v4+: wind-sculpted alpine krummholz at upper timberline / windswept high ridges (cached + strictly wind-aligned)
-            if (terrain.settings().isV4OrLater() && (column.height() >= 278 || (column.height() >= 242 && slope >= 0.34))) {
-                Voxel[] krumm = cachedKrummholz(Wood.SPRUCE, biome.hashCode(), variant);
-                double wx = RegionalClimate.windDirX(seed, x, z);
-                double wz = RegionalClimate.windDirZ(seed, x, z);
-                return new ForestDecorator.Plant(Wood.SPRUCE, 0, krumm, 0.0, 0.0, 0.0, 2.0, wx, wz);
-            }
-
             double sizeRoll = unit(TreeShapes.mix(random + 409L));
             Size size = sizeRoll < 0.38 ? Size.SMALL : (sizeRoll < 0.8 ? Size.MEDIUM_SMALL : Size.MEDIUM);
             ForestDecorator.Template template = new ForestDecorator.Template(Wood.SPRUCE, Site.ALPINE, size, biome.hashCode(), variant, terrain.settings().isV4OrLater());
@@ -1786,6 +1765,10 @@ public final class ForestDecorator {
     }
 
     public static void placeStudioTree(WorldGenLevel level, ChunkAccess chunk, BlockPos origin, String speciesId, int ageIndex, int row) {
+        if ("windbroken".equals(speciesId)) {
+            WindBrokenTreeDecorator.placeStudioSample(level, chunk, origin, ageIndex, row);
+            return;
+        }
         Size[] sizes = Size.values();
         Size age = sizes[Math.clamp(ageIndex, 0, sizes.length - 1)];
         int variant = Math.floorMod(row * 7 + ageIndex * 3, 30);
@@ -1794,7 +1777,7 @@ public final class ForestDecorator {
         Voxel[] shape;
         if ("willow".equals(speciesId)) {
             wood = Wood.OAK;
-            shape = TreeShapes.willow(age, "swamp".hashCode(), variant, 16);
+            shape = TreeShapes.willow(age, "swamp".hashCode(), variant, 16, true);
         } else {
             wood = studioWood(speciesId);
             if (wood == null) {
@@ -1805,12 +1788,13 @@ public final class ForestDecorator {
                 case SPRUCE -> age == Size.LARGE ? Site.ANCIENT : Site.TEMPERATE;
                 case JUNGLE -> Site.TROPICAL;
                 case ACACIA -> Site.OPEN;
-                case MANGROVE -> Site.FLOODPLAIN;
-                case CHERRY -> Site.ALPINE;
+                case MANGROVE, ALDER -> Site.FLOODPLAIN;
+                case CHERRY, LARCH -> Site.ALPINE;
                 default -> Site.TEMPERATE;
             };
             boolean mega = (wood == Wood.JUNGLE || wood == Wood.DARK_OAK || wood == Wood.PALE_OAK) && age == Size.LARGE;
-            shape = TreeShapes.create(wood, site, age, speciesId.hashCode(), variant, mega);
+            boolean silhouettes = TreeShapes.supportsSilhouette(wood, site, age);
+            shape = TreeShapes.create(wood, site, age, speciesId.hashCode(), variant, mega, silhouettes, true);
             if (wood == Wood.POPLAR) {
                 foliage = Math.floorMod(row, 3);
             }
@@ -2038,6 +2022,8 @@ public final class ForestDecorator {
             case "pale_oak" -> Wood.PALE_OAK;
             case "poplar" -> Wood.POPLAR;
             case "azalea" -> Wood.AZALEA;
+            case "alder" -> Wood.ALDER;
+            case "larch" -> Wood.LARCH;
             default -> null;
         };
     }

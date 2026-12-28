@@ -216,6 +216,23 @@ public final class StrataSgvkTileBuilder {
                 }
                 tv[0]++;
             });
+            // 2b. Exact 3D wind-broken & windthrown tree structures (v4+, including user custom .nbt)
+            dev.stratafront.trees.WindBrokenTreeDecorator.sampleExactTile(this.terrain, this.seed, x0, z0, maxX, maxZ, (bx, by, bz, state, leaves) -> {
+                if (by < minY || by >= maxY) {
+                    return;
+                }
+                int lx = bx - x0;
+                int lz = bz - z0;
+                int col = (lz << 5) | lx;
+                if (sc.locked[col] || (structOverlay != null && structOverlay.structMask[col])) {
+                    return;
+                }
+                sc.addOverlayVoxel(col, by, state, leaves);
+                if (leaves) {
+                    sc.canopyShaded[col] = true;
+                }
+                tv[0]++;
+            });
             treeVoxels = tv[0];
 
             // 3. Exact 3D field shrubs

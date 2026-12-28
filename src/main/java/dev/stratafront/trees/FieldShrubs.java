@@ -168,7 +168,8 @@ public final class FieldShrubs {
                 if (terrain.wonderSuppressesTrees(x, z, anchor)
                     || terrain.microgeomorphology().blocksTreeAt(x, z)
                     || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, seed, x, z)
-                    || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, anchor, seed, x, z)) {
+                    || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, anchor, seed, x, z)
+                    || WindBrokenTreeDecorator.blocksTreeAt(terrain, seed, x, z)) {
                     continue;
                 }
                 if (anchor.biome() == dev.stratafront.terrain.BiomeKind.TSINGY_SPIRES
@@ -269,7 +270,8 @@ public final class FieldShrubs {
                 if (terrain.wonderSuppressesTrees(x, z, anchor)
                     || terrain.microgeomorphology().blocksTreeAt(x, z)
                     || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, seed, x, z)
-                    || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, anchor, seed, x, z)) continue;
+                    || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, anchor, seed, x, z)
+                    || WindBrokenTreeDecorator.blocksTreeAt(terrain, seed, x, z)) continue;
                 if (blockedByStructure(structureBoxes, x, anchor.height() + 1, z, 2)) continue;
                 if (anchor.biome() == dev.stratafront.terrain.BiomeKind.TSINGY_SPIRES
                     && terrain.tsingyLiftAt(x, z, anchor) >= 1.1) {

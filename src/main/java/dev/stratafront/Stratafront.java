@@ -55,6 +55,7 @@ public final class Stratafront implements ModInitializer {
         TerrainEngine.setPressureCleanupHook(hard -> {
             dev.stratafront.trees.ForestDecorator.clearCaches();
             dev.stratafront.trees.RegionalTrees.clearCaches();
+            dev.stratafront.trees.WindBrokenTreeDecorator.clearCaches();
             if (hard) {
                 dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
                 dev.stratafront.world.RiverBridgeDecorator.clearCaches();
@@ -73,6 +74,7 @@ public final class Stratafront implements ModInitializer {
             TerrainEngine.clearAllCaches();
             dev.stratafront.trees.ForestDecorator.clearCaches();
             dev.stratafront.trees.RegionalTrees.clearCaches();
+            dev.stratafront.trees.WindBrokenTreeDecorator.clearCaches();
             dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
             dev.stratafront.world.RiverBridgeDecorator.clearCaches();
             dev.stratafront.world.CoastalCliffDecorator.clearCaches();

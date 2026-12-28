@@ -391,6 +391,7 @@ public final class StrataGenerator extends ChunkGenerator {
         List<BoundingBox> structureBoxes = boxSet.surfaceBoxes();
         List<BoundingBox> plantBoxes = withPortalHalos(structureBoxes, portalHalos);
         ForestDecorator.place(chunk, terrain, seed, structureBoxes);
+        dev.stratafront.trees.WindBrokenTreeDecorator.place(chunk, terrain, seed, structureBoxes);
         List<BoundingBox> wetBoxes = needWetBoxes ? withPortalHalos(boxSet.wetBoxes(), portalHalos) : plantBoxes;
         if (marine) {
             MarineKarst.place(chunk, terrain, seed, wetBoxes);

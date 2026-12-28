@@ -9,6 +9,8 @@ import dev.stratafront.Stratafront;
 import dev.stratafront.clutter.BiomeShowcaseArena;
 import dev.stratafront.trees.FieldShrubs;
 import dev.stratafront.trees.ForestDecorator;
+import dev.stratafront.trees.WindBrokenTreeDecorator;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -75,7 +77,13 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         new Species("pale_oak", "Бледный дуб", TreeFeatures.PALE_OAK, Blocks.CONCRETE.pick(DyeColor.LIGHT_GRAY)),
         new Species("poplar", "Тополь", TreeFeatures.YELLOW_POPLAR, Blocks.CONCRETE.pick(DyeColor.YELLOW)),
         new Species("azalea", "Азалия", TreeFeatures.AZALEA_TREE, Blocks.CONCRETE.pick(DyeColor.MAGENTA)),
-        new Species("willow", "Ива", TreeFeatures.SWAMP_OAK, Blocks.CONCRETE.pick(DyeColor.BLUE))
+        new Species("willow", "Ива", TreeFeatures.SWAMP_OAK, Blocks.CONCRETE.pick(DyeColor.BLUE)),
+        new Species("alder", "Ольха", TreeFeatures.DARK_OAK, Blocks.CONCRETE.pick(DyeColor.GRAY)),
+        new Species("larch", "Лиственница", TreeFeatures.SPRUCE, Blocks.CONCRETE.pick(DyeColor.LIGHT_BLUE)),
+        new Species("windbroken", "Поломанные ветром", TreeFeatures.SPRUCE, Blocks.CONCRETE.pick(DyeColor.RED))
+    );
+    private static final List<String> KIT_WOODS = List.of(
+        "spruce", "oak", "birch", "dark_oak", "acacia", "jungle", "mangrove", "cherry", "pale_oak", "poplar", "azalea", "alder", "larch"
     );
 
     private final boolean compact;
@@ -173,6 +181,12 @@ public final class TreeStudioGenerator extends FlatLevelSource {
             if (dx < -1 || dx > plot.size() || dz < -1 || dz > plot.size()) return Blocks.SMOOTH_STONE;
             if (dx == -1 || dx == plot.size() || dz == -1 || dz == plot.size()) return section.species().stripe();
             int center = plot.size() / 2;
+            if ("windbroken".equals(section.species().id())) {
+                if ((dx >= center + 4 && dx <= center + 7 && dz == center)
+                    || (dx == center + 6 && Math.abs(dz - center) == 1)) {
+                    return Blocks.CONCRETE.pick(DyeColor.ORANGE);
+                }
+            }
             return (dx == center && Math.abs(dz - center) <= 3) || (dz == center && Math.abs(dx - center) <= 3)
                 ? Blocks.POLISHED_ANDESITE : null;
         }
@@ -196,8 +210,9 @@ public final class TreeStudioGenerator extends FlatLevelSource {
             }
         }
         if (area.getMaxBlockX() < hubX - 8 || area.getMinBlockX() > hubX + 7
-            || area.getMaxBlockZ() < 5 || area.getMinBlockZ() > 17) return;
-        sign(level, chunk, new BlockPos(hubX, y, 5), "Питомник", "/treestudio", "Малыши: -X", "Старые: +X");
+            || area.getMaxBlockZ() < 5 || area.getMinBlockZ() > 26) return;
+        sign(level, chunk, new BlockPos(hubX, y, 5), "Питомник 1.3", "/treestudio", "Малыши: -X", "Старые: +X");
+        sign(level, chunk, new BlockPos(hubX + 3, y, 5), "Свои .nbt", "/treestudio clear", "/treestudio export", "/treestudio reload");
         for (int i = 0; i < SPECIES.size(); i++) {
             Species species = SPECIES.get(i);
             sign(level, chunk, new BlockPos(hubX - 8 + i % 6 * 3, y, 12 + i / 6 * 5), species.name(),
@@ -215,15 +230,17 @@ public final class TreeStudioGenerator extends FlatLevelSource {
                 Stratafront.LOGGER.warn("Could not place tree studio reference {} in row {}", species.id(), row + 1);
             }
         }
+        boolean windbroken = "windbroken".equals(species.id());
         sign(level, chunk, new BlockPos(referenceX, y, z + 4), species.name(),
-            species.id().equals("willow") ? "Болотный дуб" : "Ваниль",
-            "Ряд " + (row + 1), "Рост вдоль +X");
+            windbroken ? "Ветер -> +X" : (species.id().equals("willow") ? "Болотный дуб" : "Ваниль"),
+            "Ряд " + (row + 1), windbroken ? "Стрелка = ветер" : "Рост вдоль +X");
         for (int age = 0; age < AGES; age++) {
             Plot plot = section.plots().get(age);
             int signZ = compact ? z + plot.insetZ(section.pitch()) - 3 : z + 4;
+            String label = windbroken ? WindBrokenTreeDecorator.STUDIO_STYLES_RU.get(age) : AGES_RU.get(age);
             sign(level, chunk, new BlockPos(plot.centerX() + 2, y, signZ), species.name(),
-                AGES_RU.get(age), "№ " + (age * rowCount + row + 1),
-                compact ? plot.size() + " × " + plot.size() : "Вход на юг");
+                label, "№ " + (age * rowCount + row + 1),
+                windbroken ? "/treestudio export" : (compact ? plot.size() + " × " + plot.size() : "Вход на юг"));
             int centerZ = z + plot.insetZ(section.pitch()) + plot.size() / 2;
             ForestDecorator.placeStudioTree(level, chunk, new BlockPos(plot.centerX(), y, centerZ),
                 species.id(), age, row);
@@ -276,6 +293,35 @@ public final class TreeStudioGenerator extends FlatLevelSource {
                     .executes(context -> buildShrubShowcase(context.getSource())))
                 .then(Commands.literal("biomes")
                     .executes(context -> buildBiomeShowcase(context.getSource())))
+                .then(Commands.literal("clear")
+                    .executes(context -> clearCurrentPlot(context.getSource())))
+                .then(Commands.literal("reload")
+                    .executes(context -> reloadCustomStructures(context.getSource())))
+                .then(Commands.literal("kit")
+                    .then(Commands.argument("wood", StringArgumentType.word())
+                        .suggests((context, builder) -> net.minecraft.commands.SharedSuggestionProvider.suggest(KIT_WOODS, builder))
+                        .executes(context -> giveKit(context.getSource(), StringArgumentType.getString(context, "wood")))))
+                .then(Commands.literal("export")
+                    .then(Commands.argument("name", StringArgumentType.word())
+                        .executes(context -> exportCurrentPlot(context.getSource(), null, StringArgumentType.getString(context, "name")))
+                        .then(Commands.argument("file", StringArgumentType.word())
+                            .executes(context -> exportCurrentPlot(
+                                context.getSource(),
+                                StringArgumentType.getString(context, "name"),
+                                StringArgumentType.getString(context, "file")
+                            )))))
+                .then(Commands.literal("load")
+                    .then(Commands.argument("category", StringArgumentType.word())
+                        .suggests((context, builder) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
+                            SPECIES.stream().map(Species::id), builder))
+                        .then(Commands.argument("name", StringArgumentType.word())
+                            .suggests((context, builder) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
+                                WindBrokenTreeDecorator.listExportedNames(StringArgumentType.getString(context, "category")), builder))
+                            .executes(context -> loadToCurrentPlot(
+                                context.getSource(),
+                                StringArgumentType.getString(context, "category"),
+                                StringArgumentType.getString(context, "name")
+                            )))))
                 .then(Commands.argument("species", StringArgumentType.word())
                     .suggests((context, builder) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
                         SPECIES.stream().map(Species::id), builder))
@@ -288,10 +334,25 @@ public final class TreeStudioGenerator extends FlatLevelSource {
     private static int showMenu(net.minecraft.commands.CommandSourceStack source) {
         var generator = studio(source);
         if (generator == null) return 0;
-        source.sendSystemMessage(Component.literal("Питомник · выбери породу. /treestudio <порода> <1–"
-            + generator.rowCount * AGES + "> — площадка, /treestudio update [порода] — обновить деревья.")
+        source.sendSystemMessage(Component.literal("Питомник 1.3 · /treestudio <порода> [1–"
+            + generator.rowCount * AGES + "] · /treestudio clear | export <имя> | load <категория> <имя> | kit <порода> | reload")
             .withStyle(ChatFormatting.GOLD));
         var menu = Component.empty();
+        menu.append(Component.literal("[Поломанные ветром] ")
+            .withStyle(style -> style.withColor(ChatFormatting.RED)
+                .withClickEvent(new ClickEvent.RunCommand("/treestudio windbroken"))));
+        menu.append(Component.literal("[Очистить площадку] ")
+            .withStyle(style -> style.withColor(ChatFormatting.GRAY)
+                .withClickEvent(new ClickEvent.RunCommand("/treestudio clear"))));
+        menu.append(Component.literal("[Экспорт .nbt] ")
+            .withStyle(style -> style.withColor(ChatFormatting.GREEN)
+                .withClickEvent(new ClickEvent.SuggestCommand("/treestudio export "))));
+        menu.append(Component.literal("[Перезагрузить .nbt] ")
+            .withStyle(style -> style.withColor(ChatFormatting.AQUA)
+                .withClickEvent(new ClickEvent.RunCommand("/treestudio reload"))));
+        menu.append(Component.literal("[Набор блоков] ")
+            .withStyle(style -> style.withColor(ChatFormatting.LIGHT_PURPLE)
+                .withClickEvent(new ClickEvent.SuggestCommand("/treestudio kit spruce"))));
         menu.append(Component.literal("[Обновить всё] ")
             .withStyle(style -> style.withColor(ChatFormatting.AQUA)
                 .withClickEvent(new ClickEvent.RunCommand("/treestudio update"))));
@@ -301,10 +362,11 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         menu.append(Component.literal("[Тест кустов] ")
             .withStyle(style -> style.withColor(ChatFormatting.LIGHT_PURPLE)
                 .withClickEvent(new ClickEvent.RunCommand("/treestudio shrubs"))));
-        menu.append(Component.literal("[Полигон биомов и декора] ")
+        menu.append(Component.literal("[Полигон биомов] ")
             .withStyle(style -> style.withColor(ChatFormatting.GOLD)
                 .withClickEvent(new ClickEvent.RunCommand("/treestudio biomes"))));
         for (Species species : SPECIES) {
+            if ("windbroken".equals(species.id())) continue;
             menu.append(Component.literal("[" + species.name() + "] ")
                 .withStyle(style -> style.withColor(ChatFormatting.GREEN)
                     .withClickEvent(new ClickEvent.RunCommand("/treestudio " + species.id()))));
@@ -331,7 +393,10 @@ public final class TreeStudioGenerator extends FlatLevelSource {
             Plot area = section.plots().get(age);
             rowZ += (plot - 1) % count * section.pitch();
             int z = generator.compact ? rowZ + area.insetZ(section.pitch()) - 2 : rowZ + 10;
-            return teleport(source, area.centerX(), z, species.name() + " · № " + plot + " · " + AGES_RU.get(age));
+            String label = "windbroken".equals(species.id())
+                ? WindBrokenTreeDecorator.STUDIO_STYLES_RU.get(age)
+                : AGES_RU.get(age);
+            return teleport(source, area.centerX(), z, species.name() + " · № " + plot + " · " + label);
         }
         source.sendFailure(Component.literal("Неизвестная порода. Список открывается по /treestudio."));
         return 0;
@@ -386,6 +451,154 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         source.sendSystemMessage(Component.literal("Поставлено деревьев на загруженных площадках: " + placed)
             .withStyle(ChatFormatting.GREEN));
         return placed;
+    }
+
+    private LocatedPlot findPlotAt(int x, int z) {
+        Section section = sectionAt(z);
+        if (section == null) {
+            return null;
+        }
+        int row = (z - section.startZ()) / section.pitch();
+        if (row < 0 || row >= rowCount) {
+            return null;
+        }
+        int rowZ = section.startZ() + row * section.pitch();
+        for (int age = 0; age < AGES; age++) {
+            Plot plot = section.plots().get(age);
+            int minZ = rowZ + plot.insetZ(section.pitch());
+            if (x >= plot.minX() && x < plot.minX() + plot.size()
+                && z >= minZ && z < minZ + plot.size()) {
+                return new LocatedPlot(section, plot, row, age, minZ, minZ + plot.size() / 2);
+            }
+        }
+        return null;
+    }
+
+    private static int clearCurrentPlot(net.minecraft.commands.CommandSourceStack source)
+        throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        var generator = studio(source);
+        if (generator == null) return 0;
+        var player = source.getPlayerOrException();
+        BlockPos pos = player.blockPosition();
+        LocatedPlot located = generator.findPlotAt(pos.getX(), pos.getZ());
+        if (located == null) {
+            source.sendFailure(Component.literal("Встань внутрь любой площадки (в пределах цветной рамки), чтобы очистить её."));
+            return 0;
+        }
+        var level = source.getLevel();
+        int baseY = generator.groundY(level.getMinY()) + 1;
+        clearPlot(level, located.plot(), baseY, located.minZ());
+        source.sendSystemMessage(Component.literal("Площадка очищена (" + located.section().species().name()
+            + " · № " + (located.age() * generator.rowCount + located.row() + 1)
+            + "). Центр отмечен крестом из андезита"
+            + ("windbroken".equals(located.section().species().id()) ? ", оранжевая стрелка = направление ветра (+X)." : "."))
+            .withStyle(ChatFormatting.GREEN));
+        return 1;
+    }
+
+    private static int exportCurrentPlot(net.minecraft.commands.CommandSourceStack source, String explicitCategory, String name)
+        throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        var generator = studio(source);
+        if (generator == null) return 0;
+        var player = source.getPlayerOrException();
+        BlockPos pos = player.blockPosition();
+        LocatedPlot located = generator.findPlotAt(pos.getX(), pos.getZ());
+        if (located == null) {
+            source.sendFailure(Component.literal("Встань внутрь площадки со своей постройкой, затем выполни /treestudio export <имя>."));
+            return 0;
+        }
+        String category = explicitCategory != null ? explicitCategory : located.section().species().id();
+        var level = source.getLevel();
+        int baseY = generator.groundY(level.getMinY()) + 1;
+        try {
+            WindBrokenTreeDecorator.ExportResult res = WindBrokenTreeDecorator.exportPlotToNbt(
+                level,
+                located.plot().minX(),
+                located.minZ(),
+                located.plot().size(),
+                baseY,
+                located.plot().centerX(),
+                located.centerZ(),
+                category,
+                name
+            );
+            source.sendSystemMessage(Component.literal("Сохранено .nbt (" + res.blockCount() + " блоков, "
+                + res.sizeX() + "x" + res.sizeY() + "x" + res.sizeZ() + "): " + res.file().toAbsolutePath())
+                .withStyle(ChatFormatting.GREEN));
+            if (WindBrokenTreeDecorator.CATEGORY_WINDBROKEN.equals(WindBrokenTreeDecorator.sanitizeName(category))) {
+                source.sendSystemMessage(Component.literal("Структура сразу подключена в генератор поломанных ветром деревьев! Всего загружено своих .nbt: "
+                    + WindBrokenTreeDecorator.customTemplateCount()
+                    + ". Префиксы имён: spruce_/oak_/birch_/... — привязка к породе, exact_ — без перекраски дерева.")
+                    .withStyle(ChatFormatting.AQUA));
+            }
+            return 1;
+        } catch (IllegalArgumentException | IllegalStateException | IOException e) {
+            source.sendFailure(Component.literal("Ошибка экспорта: " + e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int loadToCurrentPlot(net.minecraft.commands.CommandSourceStack source, String category, String name)
+        throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        var generator = studio(source);
+        if (generator == null) return 0;
+        var player = source.getPlayerOrException();
+        BlockPos pos = player.blockPosition();
+        LocatedPlot located = generator.findPlotAt(pos.getX(), pos.getZ());
+        if (located == null) {
+            source.sendFailure(Component.literal("Встань внутрь площадки, куда нужно загрузить .nbt."));
+            return 0;
+        }
+        var level = source.getLevel();
+        int baseY = generator.groundY(level.getMinY()) + 1;
+        clearPlot(level, located.plot(), baseY, located.minZ());
+        try {
+            int count = WindBrokenTreeDecorator.loadNbtToPlot(
+                level,
+                new BlockPos(located.plot().centerX(), baseY, located.centerZ()),
+                category,
+                name
+            );
+            source.sendSystemMessage(Component.literal("Загружено " + count + " блоков из " + category + "/" + name + ".nbt.")
+                .withStyle(ChatFormatting.GREEN));
+            return 1;
+        } catch (IllegalArgumentException | IOException e) {
+            source.sendFailure(Component.literal("Ошибка загрузки: " + e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int reloadCustomStructures(net.minecraft.commands.CommandSourceStack source) {
+        if (source == null || !Commands.LEVEL_GAMEMASTERS.check(source.permissions())) {
+            if (source != null) {
+                source.sendFailure(Component.literal("Недостаточно прав (требуется уровень оператора)."));
+            }
+            return 0;
+        }
+        int loaded = WindBrokenTreeDecorator.reloadCustomStructures();
+        source.sendSystemMessage(Component.literal("Перезагружены .nbt поломанных ветром деревьев: " + loaded
+            + " шт. Папка: " + WindBrokenTreeDecorator.categoryDir(WindBrokenTreeDecorator.CATEGORY_WINDBROKEN).toAbsolutePath())
+            .withStyle(ChatFormatting.AQUA));
+        return loaded;
+    }
+
+    private static int giveKit(net.minecraft.commands.CommandSourceStack source, String woodId)
+        throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if (source == null || !Commands.LEVEL_GAMEMASTERS.check(source.permissions())) {
+            if (source != null) {
+                source.sendFailure(Component.literal("Недостаточно прав (требуется уровень оператора)."));
+            }
+            return 0;
+        }
+        var player = source.getPlayerOrException();
+        if (!WindBrokenTreeDecorator.giveBuilderKit(player, woodId)) {
+            source.sendFailure(Component.literal("Неизвестная порода: " + woodId + ". Доступно: " + String.join(", ", KIT_WOODS)));
+            return 0;
+        }
+        source.sendSystemMessage(Component.literal("Выдан строительный набор StrataFront (" + woodId
+            + "): бревно, кора, ветки 0.5x/0.75x/1.25x, плита, ступень, верт. полублок, листва.")
+            .withStyle(ChatFormatting.LIGHT_PURPLE));
+        return 1;
     }
 
     private static void clearPlot(net.minecraft.server.level.ServerLevel level, Plot plot, int baseY, int minZ) {
@@ -558,5 +771,6 @@ public final class TreeStudioGenerator extends FlatLevelSource {
     }
 
     private record Section(Species species, int startZ, int pitch, int east, List<Plot> plots) {}
+    private record LocatedPlot(Section section, Plot plot, int row, int age, int minZ, int centerZ) {}
     private record Species(String id, String name, ResourceKey<Feature> reference, Block stripe) {}
 }

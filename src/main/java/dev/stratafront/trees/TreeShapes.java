@@ -524,50 +524,6 @@ final class TreeShapes {
         return tree.finish();
     }
 
-    /**
-     * Wind-sculpted alpine treeline krummholz (3-6 blocks tall, gnarled trunk swept leeward along +X
-     * so {@link EdgeCrown} snaps it directly along {@link dev.stratafront.terrain.RegionalClimate#windDirX/Z},
-     * anchored with flared {@code ROOT_FLAG} grip roots).
-     */
-    static Voxel[] krummholz(Wood wood, int biomeSalt, int variant) {
-        long seed = mix(0x4B52554D4D484F4CL ^ wood.ordinal() * 0x9E3779B97F4A7C15L ^ biomeSalt * 31L ^ variant * 7919L);
-        SplittableRandom random = new SplittableRandom(seed);
-        int height = 3 + random.nextInt(4); // 3..6 blocks tall
-        int sweep = 3 + random.nextInt(3);  // strong leeward horizontal sweep along +X
-        Builder tree = new Builder(random);
-        Point[] trunk = new Point[height + 1];
-        trunk[0] = new Point(0, 0, 0);
-        tree.putWood(trunk[0], Material.LOG_Y, Girth.W10);
-        double lateralTwist = (random.nextDouble() - 0.5) * 1.4;
-        for (int y = 1; y <= height; y++) {
-            double p = y / (double) height;
-            int tx = (int) Math.round(sweep * p * p);
-            int tz = (int) Math.round(Math.sin(p * Math.PI) * lateralTwist);
-            trunk[y] = new Point(tx, y, tz);
-            tree.line(trunk[y - 1], trunk[y], y <= 2 ? Girth.W075 : Girth.W05);
-        }
-        // Horizontal wind-flagged leader extending leeward (+X)
-        Point tip = trunk[height];
-        Point leeEnd = tip.move(2 + random.nextInt(2), 0, (int) Math.round(lateralTwist * 0.5));
-        tree.line(tip, leeEnd, Girth.W05);
-        tree.trunkLength = tree.wood.size();
-
-        // Anchoring wind-braced roots with ROOT_FLAG so krummholz grips steep alpine slopes cleanly
-        tree.rootStart = tree.wood.size();
-        roots(tree, trunk, false, 0.0, variant % 6, 0.72);
-        tree.rootEnd = tree.wood.size();
-
-        // Asymmetric wind-flagged foliage pads streaming leeward (+X), leaving windward (-X) elbow exposed
-        tree.leaves(tip.move(1, 0, 0), 1.65, 1.15, 1.45);
-        tree.leaves(leeEnd.move(1, 0, 0), 1.55, 1.05, 1.35);
-        if (height >= 4) {
-            Point mid = trunk[Math.max(2, height - 1)];
-            tree.leaves(mid.move(1, 0, 1), 1.25, 0.95, 1.15);
-            tree.leaves(mid.move(1, 0, -1), 1.20, 0.95, 1.10);
-        }
-        return tree.finish(true);
-    }
-
     private static void willowCurtain(Builder tree, Point tip, double angle, int length, boolean outward) {
         int directionX = Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle)) ? (int) Math.signum(Math.cos(angle)) : 0;
         int directionZ = directionX == 0 ? (int) Math.signum(Math.sin(angle)) : 0;

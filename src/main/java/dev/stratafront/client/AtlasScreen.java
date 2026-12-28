@@ -1498,14 +1498,12 @@ public final class AtlasScreen extends Screen {
                 }
 
                 this.presetNavigation(x0, gridWidth, lastPage);
-                // Share/Paste SF13 short codes directly from Built-in Presets tab too
-                int navY = this.height - 55;
-                int sharePad = lastPage > 0 ? 30 : 0;
-                int shareW = gridWidth - sharePad * 2;
-                if (shareW >= 120) {
-                    int half = (shareW - 6) / 2;
-                    this.button(x0 + sharePad, navY, half, label("preset_copy_code"), this::copyShareCode).active = this.invalid.isEmpty();
-                    this.button(x0 + sharePad + half + 6, navY, shareW - half - 6, label("preset_paste_code"), this::pasteShareCode).active = this.invalid.isEmpty();
+                // Dedicated Share/Paste SF13 short-code row (never colliding with page arrows or description card)
+                int shareY = lastPage > 0 ? this.height - 78 : this.height - 54;
+                if (gridWidth >= 120) {
+                    int half = (gridWidth - 6) / 2;
+                    this.button(x0, shareY, half, label("preset_copy_code"), this::copyShareCode).active = this.invalid.isEmpty();
+                    this.button(x0 + half + 6, shareY, gridWidth - half - 6, label("preset_paste_code"), this::pasteShareCode).active = this.invalid.isEmpty();
                 }
             } else {
                 int saveWidth = Math.min(115, columnWidth);
@@ -1595,10 +1593,10 @@ public final class AtlasScreen extends Screen {
 
     private int builtinPresetLastPage() {
         AtlasPreset[] presets = AtlasPreset.values();
-        int reservedBottom = this.height >= 265 ? 104 : 44;
+        int reservedBottom = this.height >= 288 ? 128 : 68;
         int perPage = Math.max(2, (this.height - 75 - reservedBottom) / 23 * 2);
         if (presets.length > perPage) {
-            reservedBottom = this.height >= 290 ? 128 : 66;
+            reservedBottom = this.height >= 312 ? 152 : 92;
             perPage = Math.max(2, (this.height - 75 - reservedBottom) / 23 * 2);
         }
 
@@ -2695,13 +2693,15 @@ public final class AtlasScreen extends Screen {
                     int lastBuiltinPage = this.builtinPresetLastPage();
                     if (lastBuiltinPage > 0) {
                         String page = this.presetPage + 1 + " / " + (lastBuiltinPage + 1);
-                        graphics.text(this.font, page, this.width / 2 - this.font.width(page) / 2, this.height - 49, -5194574, false);
+                        graphics.text(this.font, page, this.width / 2 - this.font.width(page) / 2, this.height - 48, -5194574, false);
                     }
 
-                    boolean showCard = lastBuiltinPage > 0 ? this.height >= 290 : this.height >= 265;
+                    this.drawClipped(graphics, this.presetStatus, x + 12, lastBuiltinPage > 0 ? this.height - 90 : this.height - 66, w - 24, -5321832);
+
+                    boolean showCard = lastBuiltinPage > 0 ? this.height >= 312 : this.height >= 288;
                     if (showCard) {
-                        int cardBot = lastBuiltinPage > 0 ? this.height - 62 : this.height - 39;
-                        int cardTop = cardBot - 57;
+                        int cardBot = lastBuiltinPage > 0 ? this.height - 92 : this.height - 68;
+                        int cardTop = cardBot - 54;
                         boolean heavy = this.selectedPreset != null && this.selectedPreset.hasHeavyWarning();
                         graphics.fill(x + 12, cardTop, x + w - 12, cardBot, heavy ? -13951972 : -15195097);
                         graphics.fill(x + 12, cardTop, x + w - 12, cardTop + 1, heavy ? -18611 : -11309976);

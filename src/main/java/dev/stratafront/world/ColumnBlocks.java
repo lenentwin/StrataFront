@@ -8,6 +8,7 @@ import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.WorldOption;
 import dev.stratafront.terrain.CaveEntrances.Passage;
 import dev.stratafront.terrain.RockStrata.Contact;
+import dev.stratafront.terrain.TectonicCaveGenerator;
 import dev.stratafront.terrain.TectonicCaveGenerator.ChunkCaves;
 import dev.stratafront.terrain.TectonicCaveGenerator.Column;
 import dev.stratafront.terrain.TectonicCaveGenerator.Interval;
@@ -146,7 +147,7 @@ public final class ColumnBlocks {
             this.alluvialGoldZone = false;
         }
         if (!includeCaves || this.wonder.suppressCaves()) {
-            this.tectonic = null;
+            this.tectonic = TectonicCaveGenerator.EMPTY_COLUMN;
             this.entrance = null;
             this.glacialCave = false;
             this.caveHanging = ColumnBlocks.Palette.AIR;
@@ -204,19 +205,23 @@ public final class ColumnBlocks {
             && !(endY >= this.terrain.deepslateBoundaryFor(this.column) - 7.0)
             && endY < this.column.height() - this.soilDepth
             && !overlaps(this.entrance, startY, endY)) {
-            Interval dome = this.tectonic.chamber();
-            if (dome != null && dome.bottom() - 1 <= endY && dome.top() >= startY) {
-                return false;
+            if (this.tectonic != null) {
+                Interval dome = this.tectonic.chamber();
+                if (dome != null && dome.bottom() - 1 <= endY && dome.top() >= startY) {
+                    return false;
+                }
             }
 
             TerrainEngine.UndergroundRiver river = this.column.underground();
-            if (river.present() && river.bed() <= endY && river.ceiling() + 1 >= startY) {
+            if (!this.wonder.suppressCaves() && river.present() && river.bed() <= endY && river.ceiling() + 1 >= startY) {
                 return false;
             }
 
-            for (Interval fault : this.tectonic.faults()) {
-                if (overlaps(fault, startY - 1, endY + 1)) {
-                    return false;
+            if (this.tectonic != null) {
+                for (Interval fault : this.tectonic.faults()) {
+                    if (overlaps(fault, startY - 1, endY + 1)) {
+                        return false;
+                    }
                 }
             }
 
@@ -244,6 +249,9 @@ public final class ColumnBlocks {
     }
 
     static BitSet caveAirOnly(TerrainEngine terrain, long seed, int x, int z, List<Passage> passages, ChunkCaves chunkCaves, int min) {
+        if (terrain.settings().isV4OrLater() && terrain.wonderAt(x, z).suppressCaves()) {
+            return new BitSet();
+        }
         TerrainEngine.Column col = terrain.sample(x, z);
         Column tec = terrain.caves().sample(x, z, col, chunkCaves);
         Interval opening = null;
@@ -285,6 +293,9 @@ public final class ColumnBlocks {
 
     private static BitSet buildCaveAir(Column tectonic, Interval entrance, TerrainEngine.UndergroundRiver river, boolean hangingAir, int min) {
         BitSet air = new BitSet();
+        if (tectonic == null) {
+            return air;
+        }
 
         for (Interval interval : tectonic.faults()) {
             int from = interval.bottom();
@@ -463,14 +474,14 @@ public final class ColumnBlocks {
                 return y >= this.waterfallFoot ? ColumnBlocks.RiverPalette.FALLING_WATER : this.waterSource();
             }
         } else {
-            if (!this.includeCaves || this.tectonic == null) {
+            if (y < this.terrain.bounds().minY() + this.bedrockThickness) {
+                return ColumnBlocks.Palette.BEDROCK;
+            }
+            if (!this.includeCaves || this.tectonic == null || this.wonder.suppressCaves()) {
                 if (depth == 0) {
                     return this.surface;
                 }
                 return depth > this.soilDepth ? this.bedrockMaterial(y) : this.subsoil;
-            }
-            if (y < this.terrain.bounds().minY() + this.bedrockThickness) {
-                return ColumnBlocks.Palette.BEDROCK;
             }
 
             TerrainEngine.UndergroundRiver river = this.column.underground();

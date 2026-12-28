@@ -177,49 +177,73 @@ public final class RegionalIce {
         double pz = z * inv;
         double f = 0.5 * (SQRT3 - 1.0);
         double s = (px + pz) * f;
-        int ix = (int) Math.floor(px + s);
-        int iz = (int) Math.floor(pz + s);
-        double g = (3.0 - SQRT3) / 6.0;
-        double t = (ix + iz) * g;
-        double x0 = px - (ix - t);
-        double z0 = pz - (iz - t);
+        int baseIx = (int) Math.floor(px + s);
+        int baseIz = (int) Math.floor(pz + s);
 
-        // Determine which of the two triangles in the rhombus contains (px, pz)
-        int i1 = x0 > z0 ? 1 : 0;
-        int j1 = x0 > z0 ? 0 : 1;
-
-        // Three lattice vertices of this triangle: (ix, iz), (ix+i1, iz+j1), (ix+1, iz+1)
-        long triHash = hash(seed, (ix << 1) | i1, (iz << 1) | j1);
-        double present = (triHash & 0xFFFFL) / 65535.0;
-        if (present >= fillChance) {
-            return 0.0;
-        }
-
-        // Convert the 3 lattice vertices back to Euclidean cell-space and apply deterministic vertex jitter
-        // (shared by adjacent triangles so edges stay crisp straight lines!)
-        double ax = vertexX(seed, ix, iz);
-        double az = vertexZ(seed, ix, iz);
-        double bx = vertexX(seed, ix + i1, iz + j1);
-        double bz = vertexZ(seed, ix + i1, iz + j1);
-        double cx = vertexX(seed, ix + 1, iz + 1);
-        double cz = vertexZ(seed, ix + 1, iz + 1);
-
-        // Barycentric / signed half-plane distance to the 3 straight edges of the jittered triangle
-        double area2 = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
-        if (Math.abs(area2) < 1.0E-5) {
-            return 0.0;
-        }
-        double sign = area2 > 0.0 ? 1.0 : -1.0;
-        double eAB = sign * ((bx - ax) * (pz - az) - (bz - az) * (px - ax)) / Math.max(1.0E-4, Math.hypot(bx - ax, bz - az));
-        double eBC = sign * ((cx - bx) * (pz - bz) - (cz - bz) * (px - bx)) / Math.max(1.0E-4, Math.hypot(cx - bx, cz - bz));
-        double eCA = sign * ((ax - cx) * (pz - cz) - (az - cz) * (px - cx)) / Math.max(1.0E-4, Math.hypot(ax - cx, az - cz));
-        double minEdge = Math.min(eAB, Math.min(eBC, eCA));
-
-        // Deterministic margin shrink so adjacent triangular floes have clean dark-water leads between them
-        double shrink = 0.09 + 0.14 * (((triHash >>> 16) & 255L) / 255.0);
-        // Very light high-frequency fracture bevel along the straight edge (keeps crisp triangular silhouette!)
+        // Very light high-frequency fracture bevel along straight edges (keeps crisp triangular silhouette!)
         double bevel = 0.025 * TerrainNoise.simplex(seed + 91L, x, z, Math.max(3.5, cellSize * 0.22));
-        return Math.max(0.0, minEdge - shrink + bevel);
+        double best = 0.0;
+
+        // Scan the 3x3 simplex rhombus neighborhood (both triangle halves) so jittered triangle vertices
+        // never get clipped flat along unjittered lattice boundaries.
+        for (int dz = -1; dz <= 1; dz++) {
+            int iz = baseIz + dz;
+            for (int dx = -1; dx <= 1; dx++) {
+                int ix = baseIx + dx;
+                double ax = vertexX(seed, ix, iz);
+                double az = vertexZ(seed, ix, iz);
+                double cx = vertexX(seed, ix + 1, iz + 1);
+                double cz = vertexZ(seed, ix + 1, iz + 1);
+
+                for (int half = 0; half < 2; half++) {
+                    int i1 = half == 0 ? 1 : 0;
+                    int j1 = half == 0 ? 0 : 1;
+                    long triHash = hash(seed, (ix << 1) | i1, (iz << 1) | j1);
+                    double present = (triHash & 0xFFFFL) / 65535.0;
+                    if (present >= fillChance) {
+                        continue;
+                    }
+                    double bx = vertexX(seed, ix + i1, iz + j1);
+                    double bz = vertexZ(seed, ix + i1, iz + j1);
+
+                    // Fast AABB early rejection before edge-normal projection
+                    double minX = Math.min(ax, Math.min(bx, cx)) - 0.04;
+                    double maxX = Math.max(ax, Math.max(bx, cx)) + 0.04;
+                    if (px < minX || px > maxX) {
+                        continue;
+                    }
+                    double minZ = Math.min(az, Math.min(bz, cz)) - 0.04;
+                    double maxZ = Math.max(az, Math.max(bz, cz)) + 0.04;
+                    if (pz < minZ || pz > maxZ) {
+                        continue;
+                    }
+
+                    double area2 = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+                    if (Math.abs(area2) < 1.0E-5) {
+                        continue;
+                    }
+                    double sign = area2 > 0.0 ? 1.0 : -1.0;
+                    double eAB = sign * ((bx - ax) * (pz - az) - (bz - az) * (px - ax)) / Math.max(1.0E-4, Math.hypot(bx - ax, bz - az));
+                    if (eAB <= 0.05) {
+                        continue;
+                    }
+                    double eBC = sign * ((cx - bx) * (pz - bz) - (cz - bz) * (px - bx)) / Math.max(1.0E-4, Math.hypot(cx - bx, cz - bz));
+                    if (eBC <= 0.05) {
+                        continue;
+                    }
+                    double eCA = sign * ((ax - cx) * (pz - cz) - (az - cz) * (px - cx)) / Math.max(1.0E-4, Math.hypot(ax - cx, az - cz));
+                    double minEdge = Math.min(eAB, Math.min(eBC, eCA));
+
+                    // Deterministic margin shrink so adjacent triangular floes have clean dark-water leads between them
+                    double shrink = 0.09 + 0.14 * (((triHash >>> 16) & 255L) / 255.0);
+                    double val = minEdge - shrink + bevel;
+                    if (val > best) {
+                        best = val;
+                    }
+                }
+            }
+        }
+        return best;
     }
 
     private static double vertexX(long seed, int ix, int iz) {

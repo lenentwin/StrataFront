@@ -132,7 +132,7 @@ final class StructureTerrainIntegration {
                     int minY = chunk.getMinY() + 6;
                     int maxY = chunk.getMaxY() - 6;
                     if (beardPieces != null || junctions != null) {
-                        applySurfaceGrading(chunk, columns, beardPieces, junctions, seed, x0, z0, minY, maxY, pos);
+                        applySurfaceGrading(chunk, columns, beardPieces, junctions, seed, x0, z0, minY, maxY, terrain.settings().isV4OrLater(), pos);
                     }
 
                     if (buryPieces != null) {
@@ -153,6 +153,7 @@ final class StructureTerrainIntegration {
         int z0,
         int minY,
         int maxY,
+        boolean v4,
         MutableBlockPos pos
     ) {
         BlockState air = Blocks.AIR.defaultBlockState();
@@ -257,7 +258,12 @@ final class StructureTerrainIntegration {
                             BlockState sub = col.subsoilBlock();
                             int soilDepth = Math.max(2, col.soilDepthBlocks());
                             if (newH > origH) {
-                                boolean buildRetainingWall = villageRim && !nearJunctionRoad && (newH - origH >= 3);
+                                boolean buildRetainingWall = v4
+                                    && villageRim
+                                    && !insideFootprint
+                                    && !deepWater
+                                    && !nearJunctionRoad
+                                    && (newH - origH >= 3);
                                 if (buildRetainingWall) {
                                     buildVillageRetainingColumn(chunk, tc.biome(), bx, bz, origH, newH, villageCorner, seed, pos);
                                 } else {
@@ -356,31 +362,26 @@ final class StructureTerrainIntegration {
         BlockState wallPrimary;
         BlockState wallAccent;
         BlockState buttressLog;
-        BlockState plinthCap;
         switch (biome) {
             case DESERT, DESERT_OASIS, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> {
                 wallPrimary = Blocks.SMOOTH_SANDSTONE.defaultBlockState();
                 wallAccent = Blocks.CUT_SANDSTONE.defaultBlockState();
                 buttressLog = Blocks.CHISELED_SANDSTONE.defaultBlockState();
-                plinthCap = Blocks.SANDSTONE_SLAB.defaultBlockState();
             }
             case SAVANNA, TALLGRASS_SAVANNA, MEDITERRANEAN_SCRUBLAND -> {
                 wallPrimary = Blocks.COBBLESTONE.defaultBlockState();
                 wallAccent = Blocks.TERRACOTTA.defaultBlockState();
                 buttressLog = Blocks.ACACIA_LOG.defaultBlockState();
-                plinthCap = Blocks.COBBLESTONE_SLAB.defaultBlockState();
             }
             case TAIGA, OLD_GROWTH_PINE_TAIGA, SNOWY_TAIGA, SNOWY_PLAINS, GROVE, TUNDRA, ALPINE_VALLEY, SHIELD, YELLOWSTONE_BASIN -> {
                 wallPrimary = Blocks.COBBLESTONE.defaultBlockState();
                 wallAccent = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
                 buttressLog = Blocks.SPRUCE_LOG.defaultBlockState();
-                plinthCap = Blocks.COBBLESTONE_SLAB.defaultBlockState();
             }
             default -> {
                 wallPrimary = Blocks.STONE_BRICKS.defaultBlockState();
                 wallAccent = Blocks.MOSSY_STONE_BRICKS.defaultBlockState();
                 buttressLog = Blocks.OAK_LOG.defaultBlockState();
-                plinthCap = Blocks.STONE_BRICK_SLAB.defaultBlockState();
             }
         }
         boolean buttress = cornerButtress || ((Math.floorMod(bx, 4) == 0) && (Math.floorMod(bz, 4) == 0));
@@ -390,15 +391,9 @@ final class StructureTerrainIntegration {
                 chunk.setBlockState(pos, buttressLog, 0);
             } else {
                 long h = mix(seed ^ bx * 73856093L ^ y * 19349663L ^ bz * 83492791L);
-                BlockState masonry = (y == origH || (h & 7L) < 2L) ? wallAccent : wallPrimary;
+                // Flush masonry capstone at y == newH (never protruding above newH where it could clash with doorways or village paths)
+                BlockState masonry = (y == origH || y == newH || (h & 7L) < 2L) ? wallAccent : wallPrimary;
                 chunk.setBlockState(pos, masonry, 0);
-            }
-        }
-        // Subtle protective coping slab along outer rim when wall is tall (>= 4 blocks)
-        if (newH - origH >= 4 && !cornerButtress && newH + 1 < chunk.getMaxY() - 1) {
-            pos.set(bx, newH + 1, bz);
-            if (chunk.getBlockState(pos).isAir()) {
-                chunk.setBlockState(pos, plinthCap, 0);
             }
         }
     }

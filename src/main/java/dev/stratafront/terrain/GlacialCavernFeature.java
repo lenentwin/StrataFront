@@ -131,7 +131,7 @@ final class GlacialCavernFeature implements CaveFeature {
                 + 2.2 * wallRough;
             // Glaciers 2.0 (v4+): meandering subglacial meltwater river channel along ice cathedral floor
             boolean subglacialChannel = false;
-            if (ctx.settings != null && r2 < 0.82) {
+            if (ctx.v4 && r2 < 0.82) {
                 double riverWave = Math.sin(lx * 0.055 + unit(mix(g.bits + 61)) * Math.PI * 2.0) * (g.rz * 0.24)
                     + Math.cos(lx * 0.11 - 0.8) * 3.8;
                 double distToChannel = Math.abs(lz - riverWave);

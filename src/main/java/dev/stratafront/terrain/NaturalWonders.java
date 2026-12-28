@@ -131,6 +131,9 @@ public final class NaturalWonders {
                 }
                 double sx = island.originX + (gx + 0.22 + 0.56 * TerrainNoise.unit(TerrainNoise.mix(cellSalt + 3L))) * step;
                 double sz = island.originZ + (gz + 0.22 + 0.56 * TerrainNoise.unit(TerrainNoise.mix(cellSalt + 5L))) * step;
+                if (!withinCellMargin(island, sx, sz, 210.0 / scale)) {
+                    continue;
+                }
 
                 double inland = island.inlandAt(sx, sz);
                 if (inland < 0.11) {
@@ -192,7 +195,8 @@ public final class NaturalWonders {
                     double rad = TerrainNoise.lerp(38.0, 52.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 31L)));
                     double aux = rad * TerrainNoise.lerp(0.62, 0.76, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 37L)));
                     int topY = (int) Math.floor(raw) + 2;
-                    candidate = new Spec(Kind.TRAVERTINE, sx, sz, rad, aux, topY, topY - 1, downX, downZ, cellSalt);
+                    int stepDrop = slope >= 0.22 ? 2 : 1;
+                    candidate = new Spec(Kind.TRAVERTINE, sx, sz, rad, aux, topY, topY - stepDrop, downX, downZ, cellSalt);
                 }
 
                 if (candidate != null) {
@@ -225,20 +229,38 @@ public final class NaturalWonders {
             if (raw < 82.0 || raw > 240.0) {
                 continue;
             }
+            double rad = TerrainNoise.lerp(42.0, 58.0, TerrainNoise.unit(TerrainNoise.mix(salt + 41L)));
+            if (!withinCellMargin(island, sx, sz, (rad * 1.35 + 24.0) / scale)) {
+                continue;
+            }
+            // Verify entire terrace perimeter stays clear of active lava channels and caldera rim
+            boolean lavaConflict = false;
+            double perimR = (rad * 1.15) / scale;
+            for (int p = 0; p < 8; p++) {
+                double pa = p * (Math.PI * 0.25);
+                Island.VolcanoSample pvs = island.sampleVolcano(sx + Math.cos(pa) * perimR, sz + Math.sin(pa) * perimR);
+                if (pvs.inCaldera() || pvs.lavaChannel() > 0.02) {
+                    lavaConflict = true;
+                    break;
+                }
+            }
+            if (lavaConflict) {
+                continue;
+            }
             double downX = Math.cos(ang);
             double downZ = Math.sin(ang);
             double ahead = island.height(sx + downX * (28.0 / scale), sz + downZ * (28.0 / scale));
             double drop = raw - ahead;
-            if (drop < 4.0 || drop > 28.0) {
+            if (drop < 4.0 || drop > 26.0) {
                 continue;
             }
             double score = 20.0 - Math.abs(drop - 12.0) - Math.abs(vs.influence() - 0.36) * 25.0;
             if (score > bestScore) {
                 bestScore = score;
-                double rad = TerrainNoise.lerp(42.0, 58.0, TerrainNoise.unit(TerrainNoise.mix(salt + 41L)));
                 double aux = rad * TerrainNoise.lerp(0.64, 0.78, TerrainNoise.unit(TerrainNoise.mix(salt + 43L)));
                 int baseY = (int) Math.floor(raw) + 2;
-                best = new Spec(Kind.TRAVERTINE, sx, sz, rad, aux, baseY, baseY - 1, downX, downZ, salt);
+                int stepDrop = drop >= 16.0 ? 3 : (drop >= 9.0 ? 2 : 1);
+                best = new Spec(Kind.TRAVERTINE, sx, sz, rad, aux, baseY, baseY - stepDrop, downX, downZ, salt);
             }
         }
         return best;
@@ -258,9 +280,11 @@ public final class NaturalWonders {
             double hi = 1.45;
             double rx = Math.max(800.0, island.radiusX());
             double rz = Math.max(800.0, island.radiusZ());
+            double xLo = island.centerX() + cos * rx * lo;
+            double zLo = island.centerZ() + sin * rz * lo;
             double xHi = island.centerX() + cos * rx * hi;
             double zHi = island.centerZ() + sin * rz * hi;
-            if (island.inlandAt(xHi, zHi) >= 0.0) {
+            if (island.inlandAt(xLo, zLo) <= 0.0 || island.inlandAt(xHi, zHi) >= 0.0) {
                 continue;
             }
             for (int iter = 0; iter < 10; iter++) {
@@ -275,6 +299,9 @@ public final class NaturalWonders {
             }
             double sx = island.centerX() + cos * rx * lo;
             double sz = island.centerZ() + sin * rz * lo;
+            if (!withinCellMargin(island, sx, sz, 115.0 / scale)) {
+                continue;
+            }
             if (tooClose(existing, sx, sz, 450.0 / scale)) {
                 continue;
             }
@@ -303,6 +330,14 @@ public final class NaturalWonders {
             }
         }
         return best;
+    }
+
+    private static boolean withinCellMargin(Island island, double sx, double sz, double marginSample) {
+        double m = Math.min(marginSample, Island.SIZE * 0.20);
+        return sx >= island.originX + m
+            && sx <= island.originX + Island.SIZE - m
+            && sz >= island.originZ + m
+            && sz <= island.originZ + Island.SIZE - m;
     }
 
     private static boolean tooClose(List<Spec> existing, double sx, double sz, double minDistSample) {
@@ -398,9 +433,9 @@ public final class NaturalWonders {
             );
         }
 
-        // Outer rim skirt: guarantee water containment rim >= waterY + 4 and blend smoothly into raw
+        // Outer rim skirt: seamlessly join overhang topY = max(rimY, raw) at r = 1.04 so sloped hills never expose a floating roof slit
         double skirt = 1.0 - TerrainNoise.smoother(1.04, 1.24, r);
-        double safeRim = Math.max(raw, waterY + 5.0);
+        double safeRim = Math.max(raw, rimY);
         double outY = TerrainNoise.lerp(raw, safeRim, skirt);
         return new Sample(
             Kind.CENOTE, skirt, outY, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
@@ -425,30 +460,27 @@ public final class NaturalWonders {
         }
 
         // Scalloped semicircular Pamukkale basin tiers descending along +along
-        double stepLen = 7.5;
-        double lobe1 = Math.sin(across * 0.14 + 0.6) * 2.1;
-        double lobe2 = Math.cos(across * 0.27 - 1.1) * 1.15;
-        double curvedAlong = along + lenR + (across * across) * 0.015 + lobe1 + lobe2;
+        double stepLen = 8.0;
+        double lobe1 = Math.sin(across * 0.13 + 0.6) * 1.45;
+        double lobe2 = Math.cos(across * 0.25 - 1.1) * 0.72;
+        double curvedAlong = along + lenR + (across * across) * 0.0085 + lobe1 + lobe2;
         int tier = Math.max(0, (int) Math.floor(curvedAlong / stepLen));
         double frac = (curvedAlong / stepLen) - tier;
 
-        // Quantized step height following hillside downward cleanly
-        int stepDrop = 2;
+        // Uniform per-tier quantized water level (never stepped mid-pool by per-column raw!)
+        int stepDrop = Math.clamp(spec.baseY() - spec.waterY(), 1, 3);
         int tierWaterY = Math.max(65, spec.baseY() - tier * stepDrop);
-        // Never float far above hillside if terrain drops steeply
-        int groundBound = Math.max(65, (int) Math.floor(raw) + 4);
-        if (tierWaterY > groundBound) {
-            int extraTiers = (tierWaterY - groundBound + stepDrop - 1) / stepDrop;
-            tierWaterY = Math.max(65, tierWaterY - extraTiers * stepDrop);
-        }
 
         if (ellR <= 0.98) {
-            // Watertight basin check: solid rim at front lip (frac >= 0.70, ~2.25 blocks thick),
-            // back step wall (frac < 0.10), and outer flank wall (ellR >= 0.80) so water NEVER leaks!
-            boolean isRim = frac >= 0.70 || frac < 0.08 || ellR >= 0.80;
+            // Watertight basin check: thick solid rim at front lip (frac >= 0.66),
+            // back step wall (frac < 0.14), and outer flank wall (ellR >= 0.78) so water NEVER leaks!
+            boolean isRim = frac >= 0.66 || frac < 0.14 || ellR >= 0.78;
             if (isRim) {
-                double lipH = tierWaterY + 1.0 + (frac >= 0.70 && frac < 0.84 ? 0.35 : 0.0);
-                // Ensure outer wall stays cleanly anchored above any adjacent lower tier
+                double lipH = tierWaterY + 1.0 + (frac >= 0.66 && frac < 0.84 ? 0.35 : 0.0);
+                // Keep back/flank rim raised cleanly above higher adjacent tier too
+                if (frac < 0.14 && tier > 0) {
+                    lipH = Math.max(lipH, Math.max(65, spec.baseY() - (tier - 1) * stepDrop) + 1.0);
+                }
                 return new Sample(
                     Kind.TRAVERTINE, 1.0, lipH, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
                     MAT_TRAVERTINE_RIM, true, true, false, spec.salt() ^ tier
@@ -573,7 +605,7 @@ public final class NaturalWonders {
         double blend = 1.0 - TerrainNoise.smoother(0.84, 1.14, hEll);
         double outY = blend >= 0.99 ? colH : Math.floor(TerrainNoise.lerp(raw, colH, blend));
         boolean wet = outY < 63.0;
-        int mat = outY <= 65.5 ? MAT_BASALT_WET : MAT_BASALT_COL;
+        int mat = blend < 0.18 ? MAT_NONE : (outY <= 65.5 ? MAT_BASALT_WET : MAT_BASALT_COL);
 
         return new Sample(
             Kind.BASALT_COLUMNS, blend, outY, wet ? 63 : TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,

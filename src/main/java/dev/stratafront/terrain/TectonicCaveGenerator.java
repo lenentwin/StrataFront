@@ -26,6 +26,7 @@ public final class TectonicCaveGenerator {
     public static final byte KIND_GLACIAL = 5;
 
     private static final Column EMPTY = new Column(new Interval[0], null, 0, 0f, 0, false, 0, 0);
+    public static final Column EMPTY_COLUMN = EMPTY;
 
     private final CaveContext ctx;
     private final SeaCaveFeature seaCaves;

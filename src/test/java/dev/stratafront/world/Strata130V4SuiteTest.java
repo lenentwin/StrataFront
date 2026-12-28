@@ -367,4 +367,113 @@ final class Strata130V4SuiteTest {
         assertEquals(volcanoColsTested, uniformBypassed, "uniformDeepslate must return false under volcanic Cu/Fe zones");
         assertTrue(volcanicOres > 0, "Volcanic edifice must contain volcanogenic Cu/Fe veins");
     }
+
+    @Test
+    void naturalWonderColumnsNeverThrowNpePreserveBedrockAndJoinCenoteRimCleanly() {
+        TerrainSettings settings = v4OverworldSettings();
+        long seed = 5145329789208801956L;
+        TerrainEngine engine = new TerrainEngine(seed, settings, new WorldBounds(-64, 1728, 63));
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+        for (NaturalWonders.Kind kind : NaturalWonders.Kind.values()) {
+            int[] loc = engine.nearestWonder(kind, 0, 0, 3);
+            assertNotNull(loc, "Must locate wonder " + kind);
+            int wx = loc[0], wz = loc[2];
+
+            int checked = 0;
+            int detachedRoofSlits = 0;
+            int step = kind == NaturalWonders.Kind.CENOTE ? 1 : 4;
+            int rad = kind == NaturalWonders.Kind.CENOTE ? 46 : 48;
+            for (int dz = -rad; dz <= rad; dz += step) {
+                for (int dx = -rad; dx <= rad; dx += step) {
+                    int x = wx + dx;
+                    int z = wz + dz;
+                    NaturalWonders.Sample w = engine.wonderAt(x, z);
+                    if (w.kind() != kind) continue;
+                    checked++;
+
+                    // Verify ColumnBlocks + uniformDeepslate + caveAir + caveAirOnly NEVER NPE and ALWAYS emit Y=-64 bedrock!
+                    ColumnBlocks cb = ColumnBlocks.sampleExact(engine, seed, x, z, List.of(), null, true);
+                    assertNotNull(cb.tectonic(), "Natural Wonder column must never have null tectonic column (" + kind + ")");
+                    cb.uniformDeepslate(-48);
+                    assertTrue(cb.caveAir(-64).isEmpty(), "Wonder column with suppressCaves must have empty caveAir");
+                    assertTrue(ColumnBlocks.caveAirOnly(engine, seed, x, z, List.of(), null, -64).isEmpty(),
+                        "caveAirOnly must also suppress caves inside Natural Wonders");
+                    assertTrue(cb.at(-64).is(Blocks.BEDROCK),
+                        "Natural Wonder column MUST preserve bedrock floor at Y=-64 (" + kind + " at " + x + "," + z + ")");
+
+                    // Verify Cenote overhanging roof connects seamlessly to outer hillside with ZERO floating detached slits
+                    if (kind == NaturalWonders.Kind.CENOTE && w.hasOverhang()) {
+                        for (int[] d : dirs) {
+                            NaturalWonders.Sample nb = engine.wonderAt(x + d[0], z + d[1]);
+                            if (!nb.hasOverhang() && nb.waterY() == TerrainEngine.NO_WATER) {
+                                TerrainEngine.Column nbCol = engine.sample(x + d[0], z + d[1]);
+                                if (nbCol.height() < w.overhangBottomY()) {
+                                    detachedRoofSlits++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assertTrue(checked > 25, "Must check wonder columns for " + kind + ", got " + checked);
+            assertEquals(0, detachedRoofSlits, "Cenote overhang must never form a detached floating roof slit on slopes");
+        }
+    }
+
+    @Test
+    void yellowstoneHotSpringsAre100PercentWatertight() {
+        TerrainSettings settings = v4OverworldSettings();
+        long seed = 5145329789208801956L;
+        TerrainEngine engine = new TerrainEngine(seed, settings, new WorldBounds(-64, 1728, 63));
+
+        int foundX = Integer.MIN_VALUE;
+        int foundZ = Integer.MIN_VALUE;
+        TerrainEngine.setHorizonFastMode(true);
+        try {
+            outer:
+            for (int r = 2; r <= 64; r++) {
+                for (int k = 0; k < 16; k++) {
+                    double ang = k * (Math.PI * 2.0 / 16.0);
+                    int x = (int) Math.round(Math.cos(ang) * r * 128);
+                    int z = (int) Math.round(Math.sin(ang) * r * 128);
+                    TerrainEngine.Column c = engine.sample(x, z);
+                    if (c.biome() == BiomeKind.YELLOWSTONE_BASIN && c.slope() < 0.20) {
+                        foundX = x;
+                        foundZ = z;
+                        break outer;
+                    }
+                }
+            }
+        } finally {
+            TerrainEngine.setHorizonFastMode(false);
+        }
+        assertNotEquals(Integer.MIN_VALUE, foundX, "Need Yellowstone basin");
+
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        int wetCols = 0;
+        int leaks = 0;
+        for (int dz = -240; dz <= 240; dz += 2) {
+            for (int dx = -240; dx <= 240; dx += 2) {
+                int x = foundX + dx;
+                int z = foundZ + dz;
+                YellowstoneGeothermal.Sample ys = engine.yellowstoneAt(x, z);
+                if (!ys.present() || ys.waterY() == TerrainEngine.NO_WATER) continue;
+                TerrainEngine.Column col = engine.sample(x, z);
+                if (col.waterLevel() <= col.height()) continue;
+                wetCols++;
+                int wl = col.waterLevel();
+                for (int[] d : dirs) {
+                    TerrainEngine.Column nb = engine.sample(x + d[0], z + d[1]);
+                    boolean sameWater = nb.waterLevel() >= wl && nb.waterLevel() != TerrainEngine.NO_WATER;
+                    boolean solidRim = nb.height() >= wl;
+                    if (!sameWater && !solidRim) {
+                        leaks++;
+                    }
+                }
+            }
+        }
+        System.out.printf("[Strata130V4] Yellowstone watertight check: wetCols=%d, leaks=%d%n", wetCols, leaks);
+        assertEquals(0, leaks, "Yellowstone hot springs must be 100% watertight with zero rim leaks");
+    }
 }

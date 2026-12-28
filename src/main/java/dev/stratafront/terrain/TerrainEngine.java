@@ -554,14 +554,12 @@ public final class TerrainEngine {
         double sx = x / this.scale + 6500.0;
         double sz = z / this.scale + 10400.0;
         Island isl = this.cell(sx, sz).island;
-        if (isl.wonders().isEmpty()) {
+        if (isl.wonders().isEmpty() || !isl.hasWonderNear(sx, sz)) {
             return NaturalWonders.Sample.NONE;
         }
-        if (!isl.hasWonderNear(sx, sz)) {
-            return NaturalWonders.Sample.NONE;
-        }
-        double raw = isl.height(sx, sz);
-        return isl.sampleWonder(sx, sz, raw);
+        ReliefGrid grid = this.reliefGrid.get();
+        grid.sample(isl, sx, sz, this.scale);
+        return isl.sampleWonder(sx, sz, grid.height());
     }
 
     public boolean hasWonderNear(int x, int z) {
@@ -653,14 +651,22 @@ public final class TerrainEngine {
             return YellowstoneGeothermal.Sample.NONE;
         }
         TerrainEngine.Column c = this.sample(x, z);
-        if (c.biome() != BiomeKind.YELLOWSTONE_BASIN) {
+        if (c.biome() != BiomeKind.YELLOWSTONE_BASIN
+            || c.river()
+            || c.underground().present()
+            || c.riverInfluence() >= 0.04
+            || c.lakeInfluence() >= 0.04
+            || c.lakeShoreline() >= 0.04
+            || this.wonderAt(x, z).present()) {
             return YellowstoneGeothermal.Sample.NONE;
         }
         double sx = x / this.scale + 6500.0;
         double sz = z / this.scale + 10400.0;
         TerrainEngine.Cell cell = this.cell(sx, sz);
+        ReliefGrid grid = this.reliefGrid.get();
+        grid.sample(cell.island, sx, sz, this.scale);
         Drainage dr = this.runoffOrCached(cell);
-        return YellowstoneGeothermal.sample(this.seed, cell.island, dr, this.scale, x, z, cell.island.height(sx, sz), c.slope());
+        return YellowstoneGeothermal.sample(this.seed, cell.island, dr, this.scale, x, z, grid.height(), c.slope());
     }
 
     public int[] nearestWonder(NaturalWonders.Kind kind, int originBlockX, int originBlockZ, int maxCellRadius) {

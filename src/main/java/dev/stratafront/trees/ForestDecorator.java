@@ -141,6 +141,20 @@ public final class ForestDecorator {
         Map.entry("yellowstone_basin", new ForestDecorator.Profile(Site.ALPINE, 0.22, Wood.SPRUCE, Wood.SPRUCE, Wood.BIRCH))
     );
     private static final int[][] WILLOW_BANK_DIRS = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+    private record KrummholzKey(Wood wood, int biomeHash, int variant, Voxel[] shape) {}
+    private static final AtomicReferenceArray<java.lang.ref.SoftReference<KrummholzKey>> KRUMMHOLZ_CACHE = new AtomicReferenceArray<>(64);
+
+    private static Voxel[] cachedKrummholz(Wood wood, int biomeHash, int variant) {
+        int slot = ((wood.ordinal() * 31 + biomeHash) * 31 + variant) & 63;
+        var ref = KRUMMHOLZ_CACHE.get(slot);
+        KrummholzKey cached = ref == null ? null : ref.get();
+        if (cached != null && cached.wood() == wood && cached.biomeHash() == biomeHash && cached.variant() == variant) {
+            return cached.shape();
+        }
+        Voxel[] shape = TreeShapes.krummholz(wood, biomeHash, variant);
+        KRUMMHOLZ_CACHE.set(slot, new java.lang.ref.SoftReference<>(new KrummholzKey(wood, biomeHash, variant, shape)));
+        return shape;
+    }
 
     private ForestDecorator() {
     }
@@ -296,6 +310,11 @@ public final class ForestDecorator {
                         if (this.regionalEnabled && RegionalTrees.policy(this.terrain, this.seed, x, z, col) == RegionalTrees.Policy.OPEN) {
                             continue;
                         }
+                        if (this.terrain.wonderSuppressesTrees(x, z)
+                            || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(this.terrain, this.seed, x, z)
+                            || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(this.terrain, col, this.seed, x, z)) {
+                            continue;
+                        }
                         double bank = 0.16 * (1.0 - 0.62 * col.slope());
                         if (unit(TreeShapes.mix(random)) >= plantingProbability(bank, this.willowDensity)) {
                             continue;
@@ -318,7 +337,8 @@ public final class ForestDecorator {
 
         private void emitForestLod(TerrainEngine.Column col, int x, int z, long random, LodTreeSinkV2 sink) {
             if (this.terrain.wonderSuppressesTrees(x, z)
-                || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(this.terrain, this.seed, x, z)) {
+                || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(this.terrain, this.seed, x, z)
+                || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(this.terrain, col, this.seed, x, z)) {
                 return;
             }
             RegionalTrees.Policy regional = this.regionalEnabled
@@ -664,7 +684,8 @@ public final class ForestDecorator {
                     || MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
                     || terrain.microgeomorphology().blocksTreeAt(x, z)
                     || terrain.wonderSuppressesTrees(x, z)
-                    || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)) {
+                    || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)
+                    || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, column, worldSeed, x, z)) {
                     continue;
                 }
                 int rotation = plant.rotation(random);
@@ -903,7 +924,8 @@ public final class ForestDecorator {
                                 && !MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
                                 && !terrain.microgeomorphology().blocksTreeAt(x, z)
                                 && !terrain.wonderSuppressesTrees(x, z)
-                                && !dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)) {
+                                && !dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)
+                                && !dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, column, worldSeed, x, z)) {
                                 int rotation = plant.rotation(random);
                                 if (!terrain.settings().regionalIdentityEnabled()
                                     || (growth == null || regional == RegionalTrees.Policy.VANILLA)
@@ -1360,7 +1382,7 @@ public final class ForestDecorator {
         if (len < 1.0E-4) {
             return fallback & 3;
         }
-        return EdgeCrown.rotation(shape, fallback & 3, random, 0.0, 0.0, 0.0, 0.90, toWaterX / len, toWaterZ / len);
+        return EdgeCrown.alignRotation(shape, fallback & 3, toWaterX / len, toWaterZ / len);
     }
 
     private static ForestDecorator.Plant forest(
@@ -1384,12 +1406,12 @@ public final class ForestDecorator {
             }
 
             int variant = index(random >>> 33, 30);
-            // v4+: wind-sculpted alpine krummholz at upper timberline / windswept high ridges
+            // v4+: wind-sculpted alpine krummholz at upper timberline / windswept high ridges (cached + strictly wind-aligned)
             if (terrain.settings().isV4OrLater() && (column.height() >= 278 || (column.height() >= 242 && slope >= 0.34))) {
-                Voxel[] krumm = TreeShapes.krummholz(Wood.SPRUCE, biome.hashCode(), variant);
+                Voxel[] krumm = cachedKrummholz(Wood.SPRUCE, biome.hashCode(), variant);
                 double wx = RegionalClimate.windDirX(seed, x, z);
                 double wz = RegionalClimate.windDirZ(seed, x, z);
-                return new ForestDecorator.Plant(Wood.SPRUCE, 0, krumm, 0.0, 0.0, 0.0, 0.85, wx, wz);
+                return new ForestDecorator.Plant(Wood.SPRUCE, 0, krumm, 0.0, 0.0, 0.0, 2.0, wx, wz);
             }
 
             double sizeRoll = unit(TreeShapes.mix(random + 409L));
@@ -2199,7 +2221,9 @@ public final class ForestDecorator {
 
         int rotation(long random) {
             int original = (int)(random >>> 62);
-            if (this.headland >= 0.25) {
+            if (this.headland >= 1.5) {
+                return EdgeCrown.alignRotation(this.shape, original, this.windX, this.windZ);
+            } else if (this.headland >= 0.25) {
                 return EdgeCrown.rotation(this.shape, original, random, this.edge, this.dx, this.dz, this.headland, this.windX, this.windZ);
             } else {
                 return this.edge > 0.0 ? EdgeCrown.rotation(this.shape, original, random, this.edge, this.dx, this.dz) : original;

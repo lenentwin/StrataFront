@@ -98,6 +98,7 @@ public final class StratafrontClient implements ClientModInitializer {
         );
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             RegionalAtmosphere.clearState();
+            clearGeothermalVentCache();
             if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {
                 dev.stratafront.compat.sgvk.StrataSgvkCompat.onClientDisconnect();
             }
@@ -126,6 +127,24 @@ public final class StratafrontClient implements ClientModInitializer {
     }
 
     private static int steamTickCounter = 0;
+    private static final int MAX_CACHED_VENTS = 16;
+    private static final long[] cachedVentPos = new long[MAX_CACHED_VENTS];
+    private static final boolean[] cachedVentDry = new boolean[MAX_CACHED_VENTS];
+    private static int cachedVentCount = 0;
+    private static int ventCacheScanTick = 0;
+    private static int ventCachePlayerX = Integer.MIN_VALUE;
+    private static int ventCachePlayerY = Integer.MIN_VALUE;
+    private static int ventCachePlayerZ = Integer.MIN_VALUE;
+    private static net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> ventCacheDimension = null;
+
+    private static void clearGeothermalVentCache() {
+        cachedVentCount = 0;
+        ventCacheScanTick = 0;
+        ventCachePlayerX = Integer.MIN_VALUE;
+        ventCachePlayerY = Integer.MIN_VALUE;
+        ventCachePlayerZ = Integer.MIN_VALUE;
+        ventCacheDimension = null;
+    }
 
     private static void onClientTick(Minecraft mc) {
         if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {
@@ -176,8 +195,9 @@ public final class StratafrontClient implements ClientModInitializer {
     }
 
     /**
-     * Pure client-side geothermal steam & geyser plumes around loaded thermal water / layered travertine /
-     * magma vents. Works identically in Singleplayer and Multiplayer with zero custom network packets.
+     * Pure client-side geothermal steam &amp; geyser plumes around loaded Overworld thermal pools,
+     * layered travertine terraces, and Yellowstone geyser cones. Works identically in Singleplayer
+     * and Multiplayer with zero custom network packets and zero false positives on vanilla magma blocks.
      */
     private static void tickGeothermalSteam(Minecraft mc) {
         if ((++steamTickCounter & 1) != 0) {
@@ -185,15 +205,74 @@ public final class StratafrontClient implements ClientModInitializer {
         }
         var level = mc.level;
         var player = mc.player;
+        if (!net.minecraft.world.level.Level.OVERWORLD.equals(level.dimension())) {
+            if (cachedVentCount > 0) {
+                clearGeothermalVentCache();
+            }
+            return;
+        }
+        if (ventCacheDimension != level.dimension()) {
+            clearGeothermalVentCache();
+            ventCacheDimension = level.dimension();
+        }
         var rand = level.getRandom();
         int px = player.getBlockX();
         int py = player.getBlockY();
         int pz = player.getBlockZ();
         net.minecraft.core.BlockPos.MutableBlockPos pos = new net.minecraft.core.BlockPos.MutableBlockPos();
-        net.minecraft.core.BlockPos.MutableBlockPos below = new net.minecraft.core.BlockPos.MutableBlockPos();
+        net.minecraft.core.BlockPos.MutableBlockPos probe = new net.minecraft.core.BlockPos.MutableBlockPos();
         net.minecraft.core.BlockPos.MutableBlockPos above = new net.minecraft.core.BlockPos.MutableBlockPos();
 
-        for (int i = 0; i < 24; i++) {
+        // 1. Emit reliable synchronized plumes from cached nearby dry geyser chimneys & active thermal vents
+        int movedSq = (px - ventCachePlayerX) * (px - ventCachePlayerX)
+            + (py - ventCachePlayerY) * (py - ventCachePlayerY)
+            + (pz - ventCachePlayerZ) * (pz - ventCachePlayerZ);
+        if (movedSq > 49 || ++ventCacheScanTick >= 15) {
+            ventCacheScanTick = 0;
+            ventCachePlayerX = px;
+            ventCachePlayerY = py;
+            ventCachePlayerZ = pz;
+            // Prune stale or out-of-range cached vents
+            int kept = 0;
+            for (int i = 0; i < cachedVentCount; i++) {
+                long packed = cachedVentPos[i];
+                int vx = net.minecraft.core.BlockPos.getX(packed);
+                int vy = net.minecraft.core.BlockPos.getY(packed);
+                int vz = net.minecraft.core.BlockPos.getZ(packed);
+                int dx = vx - px;
+                int dy = vy - py;
+                int dz = vz - pz;
+                if (dx * dx + dz * dz <= 32 * 32 && Math.abs(dy) <= 18) {
+                    pos.set(vx, vy, vz);
+                    above.set(vx, vy + 1, vz);
+                    if (level.isLoaded(pos) && level.getBlockState(above).isAir()) {
+                        var st = level.getBlockState(pos);
+                        if ((cachedVentDry[i] && isDryGeyserVent(level, vx, vy, vz, st, probe))
+                            || (!cachedVentDry[i] && st.is(net.minecraft.world.level.block.Blocks.WATER))) {
+                            cachedVentPos[kept] = packed;
+                            cachedVentDry[kept] = cachedVentDry[i];
+                            kept++;
+                        }
+                    }
+                }
+            }
+            cachedVentCount = kept;
+        }
+
+        for (int i = 0; i < cachedVentCount; i++) {
+            long packed = cachedVentPos[i];
+            int vx = net.minecraft.core.BlockPos.getX(packed);
+            int vy = net.minecraft.core.BlockPos.getY(packed);
+            int vz = net.minecraft.core.BlockPos.getZ(packed);
+            if (cachedVentDry[i]) {
+                emitDryGeyserPlume(level, rand, vx, vy, vz);
+            } else if (rand.nextFloat() < 0.72F) {
+                emitHotSpringVentSteam(level, rand, vx, vy, vz);
+            }
+        }
+
+        // 2. Stochastic surface scan for diffuse pool mist + discovering new nearby geyser/thermal vents
+        for (int i = 0; i < 32; i++) {
             int bx = px + rand.nextInt(45) - 22;
             int bz = pz + rand.nextInt(45) - 22;
             int by = py + rand.nextInt(21) - 10;
@@ -207,33 +286,50 @@ public final class StratafrontClient implements ClientModInitializer {
                 continue;
             }
             if (state.is(net.minecraft.world.level.block.Blocks.WATER)) {
-                below.set(bx, by - 1, bz);
-                var under = level.getBlockState(below);
-                boolean travertinePool = dev.stratafront.world.StrataSpecialBlocks.isTravertine(under)
-                    || under.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK);
-                if (!travertinePool && under.is(net.minecraft.world.level.block.Blocks.CALCITE)) {
-                    // Check if surrounded by layered_travertine (travertine terrace or Yellowstone hot spring)
-                    below.set(bx, by - 2, bz);
-                    travertinePool = dev.stratafront.world.StrataSpecialBlocks.isTravertine(level.getBlockState(below));
+                // Probe downward 1..6 blocks through deep Yellowstone sapphire pools or shallow travertine basins
+                net.minecraft.world.level.block.state.BlockState floor = null;
+                int floorY = by - 1;
+                for (int d = 1; d <= 6; d++) {
+                    floorY = by - d;
+                    probe.set(bx, floorY, bz);
+                    var sub = level.getBlockState(probe);
+                    if (!sub.is(net.minecraft.world.level.block.Blocks.WATER)) {
+                        floor = sub;
+                        break;
+                    }
                 }
-                if (travertinePool) {
-                    double sx = bx + 0.15 + rand.nextDouble() * 0.70;
-                    double sz = bz + 0.15 + rand.nextDouble() * 0.70;
-                    boolean magmaVent = under.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK);
-                    if (magmaVent) {
-                        level.addParticle(
-                            net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE,
-                            sx, by + 1.05, sz,
-                            (rand.nextDouble() - 0.5) * 0.014, 0.065 + rand.nextDouble() * 0.045, (rand.nextDouble() - 0.5) * 0.014
-                        );
-                        if (rand.nextFloat() < 0.45F) {
-                            level.addParticle(
-                                net.minecraft.core.particles.ParticleTypes.CLOUD,
-                                sx, by + 1.10, sz,
-                                (rand.nextDouble() - 0.5) * 0.025, 0.095 + rand.nextDouble() * 0.05, (rand.nextDouble() - 0.5) * 0.025
-                            );
+                if (floor == null) {
+                    continue;
+                }
+                boolean isTravertineFloor = dev.stratafront.world.StrataSpecialBlocks.isTravertine(floor);
+                boolean isThermalFloor = isTravertineFloor;
+                boolean isMagmaVent = floor.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK);
+                if (!isThermalFloor) {
+                    boolean candidateFloor = isMagmaVent
+                        || floor.is(net.minecraft.world.level.block.Blocks.CALCITE)
+                        || floor.is(net.minecraft.world.level.block.Blocks.PRISMARINE)
+                        || floor.is(net.minecraft.world.level.block.Blocks.DARK_PRISMARINE)
+                        || floor.is((net.minecraft.world.level.block.Block) net.minecraft.world.level.block.Blocks.DYED_TERRACOTTA.yellow())
+                        || floor.is(net.minecraft.world.level.block.Blocks.SMOOTH_SANDSTONE);
+                    if (candidateFloor) {
+                        probe.set(bx, floorY - 1, bz);
+                        if (dev.stratafront.world.StrataSpecialBlocks.isTravertine(level.getBlockState(probe))) {
+                            isThermalFloor = true;
+                        } else {
+                            var biomeKey = level.getBiome(pos).unwrapKey();
+                            if (biomeKey.isPresent() && "yellowstone_basin".equals(biomeKey.get().identifier().getPath())) {
+                                isThermalFloor = true;
+                            }
                         }
-                    } else if (rand.nextFloat() < 0.55F) {
+                    }
+                }
+                if (isThermalFloor) {
+                    if (isMagmaVent) {
+                        registerCachedVent(bx, by, bz, false);
+                        emitHotSpringVentSteam(level, rand, bx, by, bz);
+                    } else if (rand.nextFloat() < 0.62F) {
+                        double sx = bx + 0.15 + rand.nextDouble() * 0.70;
+                        double sz = bz + 0.15 + rand.nextDouble() * 0.70;
                         level.addParticle(
                             net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE,
                             sx, by + 0.98, sz,
@@ -241,28 +337,85 @@ public final class StratafrontClient implements ClientModInitializer {
                         );
                     }
                 }
-            } else if (state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)) {
-                // Dry geyser chimney vent (Yellowstone geyser cone!) — periodic tall steam eruption plume
-                below.set(bx, by - 1, bz);
-                var under = level.getBlockState(below);
-                if (dev.stratafront.world.StrataSpecialBlocks.isTravertine(under)
-                    || under.is(net.minecraft.world.level.block.Blocks.TUFF)
-                    || under.is(net.minecraft.world.level.block.Blocks.CALCITE)) {
-                    long phase = (level.getGameTime() + (bx * 31L ^ bz * 17L)) % 220L;
-                    boolean erupting = phase < 55L;
-                    int count = erupting ? 4 : 1;
-                    for (int p = 0; p < count; p++) {
-                        double sx = bx + 0.30 + rand.nextDouble() * 0.40;
-                        double sz = bz + 0.30 + rand.nextDouble() * 0.40;
-                        double vy = erupting ? (0.26 + rand.nextDouble() * 0.14) : (0.06 + rand.nextDouble() * 0.03);
-                        level.addParticle(
-                            erupting ? net.minecraft.core.particles.ParticleTypes.CLOUD : net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE,
-                            sx, by + 1.08, sz,
-                            (rand.nextDouble() - 0.5) * 0.03, vy, (rand.nextDouble() - 0.5) * 0.03
-                        );
-                    }
-                }
+            } else if (isDryGeyserVent(level, bx, by, bz, state, probe)) {
+                registerCachedVent(bx, by, bz, true);
+                emitDryGeyserPlume(level, rand, bx, by, bz);
             }
+        }
+    }
+
+    private static boolean isDryGeyserVent(
+        net.minecraft.world.level.Level level,
+        int bx,
+        int by,
+        int bz,
+        net.minecraft.world.level.block.state.BlockState state,
+        net.minecraft.core.BlockPos.MutableBlockPos probe
+    ) {
+        if (!state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)) {
+            return false;
+        }
+        // Strictly require layered_travertine directly below or orthogonally adjacent (zero vanilla cave false triggers)
+        if (dev.stratafront.world.StrataSpecialBlocks.isTravertine(level.getBlockState(probe.set(bx, by - 1, bz)))) {
+            return true;
+        }
+        return dev.stratafront.world.StrataSpecialBlocks.isTravertine(level.getBlockState(probe.set(bx + 1, by, bz)))
+            || dev.stratafront.world.StrataSpecialBlocks.isTravertine(level.getBlockState(probe.set(bx - 1, by, bz)))
+            || dev.stratafront.world.StrataSpecialBlocks.isTravertine(level.getBlockState(probe.set(bx, by, bz + 1)))
+            || dev.stratafront.world.StrataSpecialBlocks.isTravertine(level.getBlockState(probe.set(bx, by, bz - 1)));
+    }
+
+    private static void registerCachedVent(int x, int y, int z, boolean dry) {
+        long packed = net.minecraft.core.BlockPos.asLong(x, y, z);
+        for (int i = 0; i < cachedVentCount; i++) {
+            if (cachedVentPos[i] == packed) {
+                cachedVentDry[i] = dry;
+                return;
+            }
+        }
+        if (cachedVentCount < MAX_CACHED_VENTS) {
+            cachedVentPos[cachedVentCount] = packed;
+            cachedVentDry[cachedVentCount] = dry;
+            cachedVentCount++;
+        }
+    }
+
+    private static void emitHotSpringVentSteam(
+        net.minecraft.world.level.Level level, net.minecraft.util.RandomSource rand, int bx, int by, int bz
+    ) {
+        double sx = bx + 0.15 + rand.nextDouble() * 0.70;
+        double sz = bz + 0.15 + rand.nextDouble() * 0.70;
+        level.addParticle(
+            net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE,
+            sx, by + 1.05, sz,
+            (rand.nextDouble() - 0.5) * 0.014, 0.065 + rand.nextDouble() * 0.045, (rand.nextDouble() - 0.5) * 0.014
+        );
+        if (rand.nextFloat() < 0.45F) {
+            level.addParticle(
+                net.minecraft.core.particles.ParticleTypes.CLOUD,
+                sx, by + 1.10, sz,
+                (rand.nextDouble() - 0.5) * 0.025, 0.095 + rand.nextDouble() * 0.05, (rand.nextDouble() - 0.5) * 0.025
+            );
+        }
+    }
+
+    private static void emitDryGeyserPlume(
+        net.minecraft.world.level.Level level, net.minecraft.util.RandomSource rand, int bx, int by, int bz
+    ) {
+        // Quantized per-geyser phase with floorMod so negative coords work and all 5 throat blocks erupt in unison
+        long geyserKey = ((bx >> 2) * 31L) ^ ((bz >> 2) * 17L);
+        long phase = Math.floorMod(level.getGameTime() + geyserKey, 220L);
+        boolean erupting = phase < 55L;
+        int count = erupting ? 3 : 1;
+        for (int p = 0; p < count; p++) {
+            double sx = bx + 0.30 + rand.nextDouble() * 0.40;
+            double sz = bz + 0.30 + rand.nextDouble() * 0.40;
+            double vy = erupting ? (0.26 + rand.nextDouble() * 0.14) : (0.06 + rand.nextDouble() * 0.03);
+            level.addParticle(
+                erupting ? net.minecraft.core.particles.ParticleTypes.CLOUD : net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE,
+                sx, by + 1.08, sz,
+                (rand.nextDouble() - 0.5) * 0.03, vy, (rand.nextDouble() - 0.5) * 0.03
+            );
         }
     }
 

@@ -56,31 +56,37 @@ public final class YellowstoneGeothermal {
                 if (roll > 0.78) {
                     continue;
                 }
-                int centerX = cxCell * CELL + 18 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 3L)) * (CELL - 36));
-                int centerZ = czCell * CELL + 18 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 5L)) * (CELL - 36));
+                int centerX = cxCell * CELL + 24 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 3L)) * (CELL - 48));
+                int centerZ = czCell * CELL + 24 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 5L)) * (CELL - 48));
                 double ldx = x - centerX;
                 double ldz = z - centerZ;
-                if (Math.abs(ldx) > 30.0 || Math.abs(ldz) > 30.0) {
+                if (Math.abs(ldx) > 24.0 || Math.abs(ldz) > 24.0) {
                     continue;
                 }
 
-                // Verify the cell center is far from carved river valleys so no river canyon can shear off a rim
+                // Verify the cell center is far from carved river valleys and coastal drops so no canyon can shear off a rim
                 double csx = centerX / scale + 6500.0;
                 double csz = centerZ / scale + 10400.0;
+                if (island.inlandAt(csx, csz) < 0.14) {
+                    continue;
+                }
                 if (drainage != null && drainage.scenicClearance(csx, csz) < 0.99) {
                     continue;
                 }
                 double cRaw = island.height(csx, csz);
-                if (cRaw < 80.0 || cRaw > 238.0) {
+                if (cRaw < 82.0 || cRaw > 236.0) {
                     continue;
                 }
 
                 if (roll < 0.48) {
-                    if (Math.abs(raw - cRaw) > 8.5) {
+                    double step = 21.0 / scale;
+                    double diag = step * 0.7071067811865476;
+                    if (island.inlandAt(csx + step, csz) < 0.12
+                        || island.inlandAt(csx - step, csz) < 0.12
+                        || island.inlandAt(csx, csz + step) < 0.12
+                        || island.inlandAt(csx, csz - step) < 0.12) {
                         continue;
                     }
-                    double step = 18.0 / scale;
-                    double diag = step * 0.7071067811865476;
                     double hE = island.height(csx + step, csz);
                     double hW = island.height(csx - step, csz);
                     double hS = island.height(csx, csz + step);
@@ -93,7 +99,7 @@ public final class YellowstoneGeothermal {
                         Math.min(Math.min(hNE, hNW), Math.min(hSE, hSW))));
                     double maxRim = Math.max(cRaw, Math.max(Math.max(Math.max(hE, hW), Math.max(hS, hN)),
                         Math.max(Math.max(hNE, hNW), Math.max(hSE, hSW))));
-                    if (maxRim - minRim > 9.5) {
+                    if (minRim < 80.0 || maxRim > 238.0 || maxRim - minRim > 7.5) {
                         continue;
                     }
                     Sample spring = sampleHotSpring(salt, ldx, ldz, raw, minRim);
@@ -101,10 +107,16 @@ public final class YellowstoneGeothermal {
                         return spring;
                     }
                 } else {
-                    if (Math.abs(ldx) > 14.0 || Math.abs(ldz) > 14.0) {
+                    if (Math.abs(ldx) > 13.0 || Math.abs(ldz) > 13.0) {
                         continue;
                     }
-                    double step = 8.0 / scale;
+                    double step = 10.0 / scale;
+                    if (island.inlandAt(csx + step, csz) < 0.12
+                        || island.inlandAt(csx - step, csz) < 0.12
+                        || island.inlandAt(csx, csz + step) < 0.12
+                        || island.inlandAt(csx, csz - step) < 0.12) {
+                        continue;
+                    }
                     double hE = island.height(csx + step, csz);
                     double hW = island.height(csx - step, csz);
                     double hS = island.height(csx, csz + step);
@@ -113,7 +125,7 @@ public final class YellowstoneGeothermal {
                         Math.max(Math.abs(hE - cRaw), Math.abs(hW - cRaw)),
                         Math.max(Math.abs(hS - cRaw), Math.abs(hN - cRaw))
                     );
-                    if (maxDiff > 5.5) {
+                    if (maxDiff > 5.0) {
                         continue;
                     }
                     Sample geyser = sampleGeyserCone(salt, ldx, ldz, raw, cRaw);
@@ -127,8 +139,8 @@ public final class YellowstoneGeothermal {
     }
 
     private static Sample sampleHotSpring(long salt, double dx, double dz, double raw, double minRimRaw) {
-        double rx = TerrainNoise.lerp(10.0, 16.5, TerrainNoise.unit(TerrainNoise.mix(salt + 11L)));
-        double rz = rx * TerrainNoise.lerp(0.72, 1.0, TerrainNoise.unit(TerrainNoise.mix(salt + 13L)));
+        double rx = TerrainNoise.lerp(9.5, 14.5, TerrainNoise.unit(TerrainNoise.mix(salt + 11L)));
+        double rz = rx * TerrainNoise.lerp(0.74, 1.0, TerrainNoise.unit(TerrainNoise.mix(salt + 13L)));
         double ang = TerrainNoise.unit(TerrainNoise.mix(salt + 17L)) * Math.PI * 2.0;
         double cos = Math.cos(ang);
         double sin = Math.sin(ang);
@@ -142,9 +154,6 @@ public final class YellowstoneGeothermal {
 
         // Strictly recessed below the lowest surrounding perimeter point -> guaranteed watertight & zero cliff pedestals
         int poolY = Math.max(66, (int) Math.floor(minRimRaw) - 1);
-        if (raw < poolY - 3.5) {
-            return Sample.NONE;
-        }
 
         if (r < 0.82) {
             // Watertight turquoise thermal spring bowl (deep sapphire core -> golden-yellow shelf)

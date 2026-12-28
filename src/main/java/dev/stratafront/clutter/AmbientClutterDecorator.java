@@ -71,6 +71,11 @@ public final class AmbientClutterDecorator {
             for (int lx = 0; lx < 16; lx++) {
                 int bx = x0 + lx;
                 TerrainEngine.Column col = terrain.sample(bx, bz);
+                if (terrain.settings().isV4OrLater()
+                    && (terrain.wonderAt(bx, bz).present()
+                        || (col.biome() == BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(bx, bz).present()))) {
+                    continue;
+                }
                 int surfaceY = col.height();
                 if (surfaceY >= chunk.getMinY() + 2 && surfaceY < chunk.getMaxY() - 2) {
                     int y = surfaceY + 1;

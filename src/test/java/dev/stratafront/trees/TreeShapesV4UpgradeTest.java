@@ -39,5 +39,22 @@ final class TreeShapesV4UpgradeTest {
             }
             assertTrue(buttressRoots > 0, "MEDIUM " + w + " must carry flared ROOT_FLAG buttress roots");
         }
+
+        // 4. EdgeCrown.alignRotation must strictly align 100% of krummholz leeward (never 25% wild-skip upwind)
+        double[][] dirs = {{1.0, 0.0}, {0.0, 1.0}, {-1.0, 0.0}, {0.0, -1.0}};
+        EdgeCrown crown = EdgeCrown.of(krumm);
+        assertTrue(crown.x() > 0.5, "Krummholz foliage centroid must lean strongly leeward (+X), got " + crown.x());
+        for (int orig = 0; orig < 4; orig++) {
+            for (double[] dir : dirs) {
+                int rot = EdgeCrown.alignRotation(krumm, orig, dir[0], dir[1]);
+                double dot = switch (rot) {
+                    case 0 -> crown.x() * dir[0] + crown.z() * dir[1];
+                    case 1 -> -crown.z() * dir[0] + crown.x() * dir[1];
+                    case 2 -> -crown.x() * dir[0] - crown.z() * dir[1];
+                    default -> crown.z() * dir[0] - crown.x() * dir[1];
+                };
+                assertTrue(dot > 0.0, "alignRotation must strictly point krummholz along wind (" + dir[0] + "," + dir[1] + "), orig=" + orig + " rot=" + rot);
+            }
+        }
     }
 }

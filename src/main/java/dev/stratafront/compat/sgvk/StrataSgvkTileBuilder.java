@@ -265,7 +265,8 @@ public final class StrataSgvkTileBuilder {
                 RegionalIce.FloeSample floe = underwater
                     ? RegionalIce.sampleFloe(this.terrain, this.seed, bx, bz, tCol)
                     : RegionalIce.FloeSample.NONE;
-                boolean frozenCap = floe.frozen() || (underwater && !this.terrain.settings().oceanReworkEnabled() && isFrozenWater(bx, bz, tCol));
+                boolean frozenCap = floe.frozen()
+                    || (underwater && (!this.terrain.settings().oceanReworkEnabled() || !tCol.seaWater()) && isFrozenWater(bx, bz, tCol));
                 if (floe.frozen() && floe.freeboard() > 0 && tCol.waterLevel() + 1 < maxY) {
                     baseTopY = Math.max(baseTopY, tCol.waterLevel() + floe.freeboard());
                 }
@@ -369,6 +370,17 @@ public final class StrataSgvkTileBuilder {
                     if (y == solidTopY && hasSnowAbove) {
                         st = StrataSgvkVegetationSampler.withSnowyIfSupported(st, true);
                     }
+                    // Check if a submerged plant (seagrass, kelp, waterlogged reed, aquatic flora) replaces water at y
+                    // (evaluated BEFORE ice floe & keel overrides so submerged flora never punches holes through ice keels)
+                    if (plantCount > 0 && y > solidTopY && y <= tCol.waterLevel()) {
+                        for (int i = 0; i < plantCount; i++) {
+                            if (sc.plantY[i] == y) {
+                                st = sc.plantState[i];
+                                break;
+                            }
+                        }
+                    }
+
                     if (floe.frozen()) {
                         int wl = tCol.waterLevel();
                         if (floe.freeboard() > 0 && y == wl + 1) {
@@ -380,16 +392,6 @@ public final class StrataSgvkTileBuilder {
                         }
                     } else if (frozenCap && y == tCol.waterLevel()) {
                         st = ICE;
-                    }
-
-                    // Check if a submerged plant (seagrass, kelp, waterlogged reed, aquatic flora) replaces water at y
-                    if (plantCount > 0 && y > solidTopY && y <= tCol.waterLevel()) {
-                        for (int i = 0; i < plantCount; i++) {
-                            if (sc.plantY[i] == y) {
-                                st = sc.plantState[i];
-                                break;
-                            }
-                        }
                     }
 
                     if (st.is(Blocks.WATER)) {
@@ -853,7 +855,7 @@ public final class StrataSgvkTileBuilder {
         int qx = x & ~31;
         int qz = z & ~31;
         double steppeW = this.legacySteppeTint ? RegionalHabitat.steppeYellowing(this.terrain, this.seed, qx, qz) : 0.0;
-        double glacialW = this.terrain.settings().isV4OrLater()
+        double glacialW = this.terrain.settings().isV4OrLater() && col.waterLevel() > col.height()
             ? Math.round(this.terrain.glacialWaterTintWeight(qx, qz, col) * 4.0) * 0.25
             : 0.0;
         if (steppeW > 0.05 || glacialW > 0.05) {

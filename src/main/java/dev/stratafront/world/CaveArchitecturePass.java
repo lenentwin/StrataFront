@@ -46,6 +46,7 @@ final class CaveArchitecturePass {
         boolean anyPillar = false;
         for (int i = 0; i < 256; i++) {
             TectonicCaveGenerator.Column tec = columns[i].tectonic();
+            if (tec == null) continue;
             if (tec.pillar()) {
                 anyPillar = true;
                 break;
@@ -77,6 +78,7 @@ final class CaveArchitecturePass {
                 for (int lx = 0; lx < 16; lx++) {
                     ColumnBlocks cb = columns[lz * 16 + lx];
                     TectonicCaveGenerator.Column tec = cb.tectonic();
+                    if (tec == null) continue;
                     if (tec.pillar() && tec.chamber() != null) {
                         if (pruneIntervalColumn(chunk, terrain, chunkCaves, x0, z0, lx, lz,
                             tec.chamber().bottom(), tec.chamber().top(), tec, minY, maxY,
@@ -102,6 +104,7 @@ final class CaveArchitecturePass {
             for (int lx = 1; lx < 15; lx++) {
                 ColumnBlocks cb = columns[lz * 16 + lx];
                 TectonicCaveGenerator.Column tec = cb.tectonic();
+                if (tec == null) continue;
                 if (tec.pillar() && tec.chamber() != null) {
                     removeDetachedCrumbs(chunk, x0, z0, lx, lz, tec.chamber().bottom(), tec.chamber().top(), tec, minY, maxY, pos);
                 }
@@ -282,6 +285,7 @@ final class CaveArchitecturePass {
         boolean hasTallVoidInChunk = false;
         for (int i = 0; i < 256; i++) {
             TectonicCaveGenerator.Column tec = columns[i].tectonic();
+            if (tec == null) continue;
             if (tec.chamber() != null && tec.chamber().top() - tec.chamber().bottom() >= 10) {
                 hasTallVoidInChunk = true;
             }
@@ -372,12 +376,14 @@ final class CaveArchitecturePass {
                 int idx = dz * size + dx;
                 if (dx >= pad && dx < pad + 16 && dz >= pad && dz < pad + 16) {
                     ColumnBlocks cb = columns[(dz - pad) * 16 + (dx - pad)];
-                    grid[idx] = cb.tectonic();
+                    grid[idx] = cb.tectonic() != null ? cb.tectonic() : TectonicCaveGenerator.EMPTY_COLUMN;
                     surfGrid[idx] = cb.terrainColumn();
                 } else {
                     TerrainEngine.Column sc = terrain.sample(wx, wz);
                     surfGrid[idx] = sc;
-                    grid[idx] = terrain.caves().sample(wx, wz, sc, rimSlice);
+                    grid[idx] = terrain.settings().isV4OrLater() && terrain.wonderAt(wx, wz).suppressCaves()
+                        ? TectonicCaveGenerator.EMPTY_COLUMN
+                        : terrain.caves().sample(wx, wz, sc, rimSlice);
                 }
                 if (!anyFluidNear) {
                     if (surfGrid[idx].underground().present()) {

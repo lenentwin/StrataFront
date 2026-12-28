@@ -131,6 +131,36 @@ record EdgeCrown(double x, double z) {
         return best;
     }
 
+    /**
+     * Strictly aligns an asymmetric template's crown lean along {@code (targetX, targetZ)} without
+     * the 25% wild-skip used on ordinary forest edges (used for riverbank willows and wind-flagged krummholz).
+     */
+    static int alignRotation(TreeShapes.Voxel[] shape, int original, double targetX, double targetZ) {
+        if (targetX * targetX + targetZ * targetZ < 1e-9) {
+            return original & 3;
+        }
+        var crown = of(shape);
+        if (crown.x * crown.x + crown.z * crown.z < 1e-6) {
+            return original & 3;
+        }
+        int best = original & 3;
+        double score = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < 4; i++) {
+            int turn = (original + i) & 3;
+            double dot = switch (turn) {
+                case 0 ->  crown.x * targetX + crown.z * targetZ;
+                case 1 -> -crown.z * targetX + crown.x * targetZ;
+                case 2 -> -crown.x * targetX - crown.z * targetZ;
+                default -> crown.z * targetX - crown.x * targetZ;
+            };
+            if (dot > score) {
+                best = turn;
+                score = dot;
+            }
+        }
+        return best;
+    }
+
     private static double smoother(double edge0, double edge1, double value) {
         double t = Math.clamp((value - edge0) / (edge1 - edge0), 0.0, 1.0);
         return t * t * (3.0 - 2.0 * t);

@@ -3,7 +3,9 @@ package dev.stratafront.world;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
+import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
@@ -24,6 +26,11 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 public final class RiverBridgeDecorator {
     private static final int GRID = 112;
     private static final int REACH = 12;
+    private static final int CELL_CACHE_SIZE = 512;
+    private static final int CELL_CACHE_MASK = CELL_CACHE_SIZE - 1;
+    private static final AtomicReferenceArray<CachedCell> CELL_CACHE = new AtomicReferenceArray<>(CELL_CACHE_SIZE);
+
+    private record CachedCell(WeakReference<TerrainEngine> terrainRef, long seed, int gx, int gz, BridgeSpec spec) {}
 
     private record BridgeSpec(
         int centerX,
@@ -53,25 +60,79 @@ public final class RiverBridgeDecorator {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int gz = gz0; gz <= gz1; gz++) {
             for (int gx = gx0; gx <= gx1; gx++) {
-                BridgeSpec spec = findBridgeInCell(terrain, seed, gx, gz, structureBoxes);
+                BridgeSpec spec = cachedBridgeInCell(terrain, seed, gx, gz);
                 if (spec == null) {
                     continue;
                 }
-                int spanX = spec.alongX() ? spec.halfSpan() + 3 : 3;
-                int spanZ = spec.alongX() ? 3 : spec.halfSpan() + 3;
+                int spanX = spec.alongX() ? spec.halfSpan() + 2 : 2;
+                int spanZ = spec.alongX() ? 2 : spec.halfSpan() + 2;
                 if (spec.centerX() + spanX < x0 || spec.centerX() - spanX > x0 + 15
                     || spec.centerZ() + spanZ < z0 || spec.centerZ() - spanZ > z0 + 15) {
                     continue;
                 }
-                renderBridgeSlice(chunk, spec, x0, z0, structureBoxes, pos);
+                // Check whole-bridge overlap against structure boxes (identical across all chunks intersecting the bridge)
+                if (bridgeOverlapsStructure(spec, structureBoxes)) {
+                    continue;
+                }
+                renderBridgeSlice(chunk, spec, x0, z0, pos);
             }
         }
     }
 
-    private static BridgeSpec findBridgeInCell(
-        TerrainEngine terrain, long seed, int gx, int gz, List<BoundingBox> structureBoxes
-    ) {
+    /**
+     * Suppresses riverbank trees directly inside a deterministic v4+ footbridge footprint so headroom
+     * clearing never slices tree trunks in half leaving floating canopies.
+     */
+    public static boolean blocksTreeAt(TerrainEngine terrain, long seed, int x, int z) {
+        return blocksTreeAt(terrain, null, seed, x, z);
+    }
+
+    public static boolean blocksTreeAt(TerrainEngine terrain, TerrainEngine.Column col, long seed, int x, int z) {
+        if (terrain == null || !terrain.settings().isV4OrLater()) {
+            return false;
+        }
+        // Fast O(1) rejection for the 97% of trees not right next to a river channel
+        if (col != null && !col.river() && col.riverInfluence() < 0.16) {
+            return false;
+        }
+        int r = REACH + 2;
+        int gx0 = Math.floorDiv(x - r, GRID);
+        int gx1 = Math.floorDiv(x + r, GRID);
+        int gz0 = Math.floorDiv(z - r, GRID);
+        int gz1 = Math.floorDiv(z + r, GRID);
+        for (int gz = gz0; gz <= gz1; gz++) {
+            for (int gx = gx0; gx <= gx1; gx++) {
+                BridgeSpec spec = cachedBridgeInCell(terrain, seed, gx, gz);
+                if (spec == null) {
+                    continue;
+                }
+                int spanX = spec.alongX() ? spec.halfSpan() + 2 : 2;
+                int spanZ = spec.alongX() ? 2 : spec.halfSpan() + 2;
+                if (Math.abs(x - spec.centerX()) <= spanX && Math.abs(z - spec.centerZ()) <= spanZ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static BridgeSpec cachedBridgeInCell(TerrainEngine terrain, long seed, int gx, int gz) {
+        int slot = ((gx * 73856093) ^ (gz * 19349663) ^ (int) (seed ^ (seed >>> 32))) & CELL_CACHE_MASK;
+        CachedCell cached = CELL_CACHE.get(slot);
+        if (cached != null && cached.gx() == gx && cached.gz() == gz && cached.seed() == seed && cached.terrainRef().refersTo(terrain)) {
+            return cached.spec();
+        }
+        BridgeSpec computed = findBridgeInCell(terrain, seed, gx, gz);
+        CELL_CACHE.set(slot, new CachedCell(new WeakReference<>(terrain), seed, gx, gz, computed));
+        return computed;
+    }
+
+    private static BridgeSpec findBridgeInCell(TerrainEngine terrain, long seed, int gx, int gz) {
         long bits = TerrainNoise.hash(seed ^ 0x425249444745L, gx, gz);
+        // Pure world-deterministic sparse frequency (~55%), independent of chunk-local structure windows so zero half-bridges!
+        if (TerrainNoise.unit(TerrainNoise.mix(bits + 91L)) >= 0.55) {
+            return null;
+        }
         // Probe up to 6 deterministic spots inside the 112x112 cell to catch a passing narrow river
         for (int attempt = 0; attempt < 6; attempt++) {
             long sub = TerrainNoise.mix(bits + attempt * 17L);
@@ -89,28 +150,23 @@ public final class RiverBridgeDecorator {
             }
 
             // Try crossing along X first, then Z; pick the narrower valid span in [3..9] blocks
-            BridgeSpec alongX = probeAxis(terrain, cx, cz, true, col.waterLevel(), sub, structureBoxes);
-            BridgeSpec alongZ = probeAxis(terrain, cx, cz, false, col.waterLevel(), sub, structureBoxes);
-            BridgeSpec chosen = null;
+            BridgeSpec alongX = probeAxis(terrain, cx, cz, true, col.waterLevel(), sub);
+            BridgeSpec alongZ = probeAxis(terrain, cx, cz, false, col.waterLevel(), sub);
             if (alongX != null && alongZ != null) {
-                chosen = alongX.halfSpan() <= alongZ.halfSpan() ? alongX : alongZ;
-            } else {
-                chosen = alongX != null ? alongX : alongZ;
+                return alongX.halfSpan() <= alongZ.halfSpan() ? alongX : alongZ;
             }
-            if (chosen != null) {
-                // Boost chance near villages/structures, otherwise keep scenic sparse frequency (~45%)
-                boolean nearStructure = nearAnyStructure(structureBoxes, chosen.centerX(), chosen.centerZ(), 96);
-                if (nearStructure || TerrainNoise.unit(TerrainNoise.mix(bits + 91L)) < 0.45) {
-                    return chosen;
-                }
-                return null;
+            if (alongX != null) {
+                return alongX;
+            }
+            if (alongZ != null) {
+                return alongZ;
             }
         }
         return null;
     }
 
     private static BridgeSpec probeAxis(
-        TerrainEngine terrain, int cx, int cz, boolean alongX, int waterY, long salt, List<BoundingBox> structureBoxes
+        TerrainEngine terrain, int cx, int cz, boolean alongX, int waterY, long salt
     ) {
         int stepX = alongX ? 1 : 0;
         int stepZ = alongX ? 0 : 1;
@@ -158,11 +214,6 @@ public final class RiverBridgeDecorator {
         int midZ = cz + stepZ * midShift;
         int halfSpan = (waterWidth + 1) / 2 + 1; // reaches cleanly onto both dry banks
 
-        // Verify bridge footprint is outside structure buildings
-        if (nearAnyStructure(structureBoxes, midX, midZ, 5)) {
-            return null;
-        }
-
         TerrainEngine.Column bankCol = terrain.sample(cx + stepX * posBank, cz + stepZ * posBank);
         if (bankCol.slope() > 0.42) return null;
         boolean stoneStyle = (salt & 3L) == 0L || bankCol.biome() == BiomeKind.STONY_SHORE || bankCol.biome() == BiomeKind.ALPINE_VALLEY;
@@ -175,7 +226,6 @@ public final class RiverBridgeDecorator {
         BridgeSpec spec,
         int x0,
         int z0,
-        List<BoundingBox> structureBoxes,
         BlockPos.MutableBlockPos pos
     ) {
         int minY = chunk.getMinY() + 2;
@@ -246,9 +296,6 @@ public final class RiverBridgeDecorator {
                 if (wx < x0 || wx > x0 + 15 || wz < z0 || wz > z0 + 15) {
                     continue;
                 }
-                if (nearAnyStructure(structureBoxes, wx, wz, 2)) {
-                    continue;
-                }
 
                 // Clear 3 blocks of headroom above deck (reeds/bushes/low twigs never block walking across!)
                 for (int clearY = deckY + 1; clearY <= deckY + 4; clearY++) {
@@ -262,13 +309,20 @@ public final class RiverBridgeDecorator {
                 }
 
                 if (endApproach) {
-                    // Gently step onto dry bank with stairs facing toward bridge center
+                    // Gently step onto dry bank with grounded stairs facing toward bridge center (never floating!)
                     Direction rampDir = spec.alongX()
                         ? (along < 0 ? Direction.EAST : Direction.WEST)
                         : (along < 0 ? Direction.SOUTH : Direction.NORTH);
                     pos.set(wx, deckY, wz);
                     if (chunk.getBlockState(pos).isAir()) {
                         chunk.setBlockState(pos, stairBlock.setValue(StairBlock.FACING, rampDir).setValue(StairBlock.HALF, Half.BOTTOM));
+                        for (int py = deckY - 1; py >= Math.max(minY, spec.waterY() - 2); py--) {
+                            pos.set(wx, py, wz);
+                            if (chunk.getBlockState(pos).isSolid()) {
+                                break;
+                            }
+                            chunk.setBlockState(pos, deckBlock);
+                        }
                     }
                     continue;
                 }
@@ -281,32 +335,40 @@ public final class RiverBridgeDecorator {
                     chunk.setBlockState(pos, deckBlock);
                 }
 
+                // Ground full-width bank abutment down into the bank/bed (all 3 columns: -1, 0, +1)
+                if (abutment) {
+                    BlockState pier = Math.abs(side) == 1 ? postBlock : deckBlock;
+                    for (int py = deckY - 1; py >= Math.max(minY, spec.waterY() - 5); py--) {
+                        pos.set(wx, py, wz);
+                        if (chunk.getBlockState(pos).isSolid()) {
+                            break;
+                        }
+                        chunk.setBlockState(pos, pier);
+                    }
+                }
+
                 // Side railings & sturdy corner bank abutment posts
                 if (Math.abs(side) == 1) {
                     pos.set(wx, deckY + 1, wz);
                     chunk.setBlockState(pos, abutment ? postBlock : railBlock);
-                    if (abutment) {
-                        // Ground corner abutment pier down into the bank/bed
-                        for (int py = deckY - 1; py >= Math.max(minY, spec.waterY() - 5); py--) {
-                            pos.set(wx, py, wz);
-                            if (chunk.getBlockState(pos).isSolid()) {
-                                break;
-                            }
-                            chunk.setBlockState(pos, postBlock);
-                        }
-                    }
                 }
             }
         }
     }
 
-    private static boolean nearAnyStructure(List<BoundingBox> boxes, int x, int z, int pad) {
+    private static boolean bridgeOverlapsStructure(BridgeSpec spec, List<BoundingBox> boxes) {
         if (boxes == null || boxes.isEmpty()) {
             return false;
         }
+        int spanX = spec.alongX() ? spec.halfSpan() + 1 : 1;
+        int spanZ = spec.alongX() ? 1 : spec.halfSpan() + 1;
+        int minX = spec.centerX() - spanX - 2;
+        int maxX = spec.centerX() + spanX + 2;
+        int minZ = spec.centerZ() - spanZ - 2;
+        int maxZ = spec.centerZ() + spanZ + 2;
         for (int i = 0; i < boxes.size(); i++) {
             BoundingBox b = boxes.get(i);
-            if (x >= b.minX() - pad && x <= b.maxX() + pad && z >= b.minZ() - pad && z <= b.maxZ() + pad) {
+            if (b.maxX() >= minX && b.minX() <= maxX && b.maxZ() >= minZ && b.minZ() <= maxZ) {
                 return true;
             }
         }

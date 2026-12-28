@@ -49,12 +49,22 @@ public final class RegionalGlacialMelt {
     }
 
     private static boolean hasWorldBraidedOutwash(TerrainEngine terrain, int x0, int z0) {
-        TerrainEngine.Column center = terrain.sample(x0 + 8, z0 + 8);
-        if (center.temperature() > -0.14 || center.slope() > 0.28 || center.height() < 69 || center.height() > 280) {
+        // Generous 5-point chunk pre-filter (center + 4 corners) so braided streams never clip at chunk borders
+        return isBraidedChunkProbe(terrain, x0 + 8, z0 + 8)
+            || isBraidedChunkProbe(terrain, x0, z0)
+            || isBraidedChunkProbe(terrain, x0 + 15, z0)
+            || isBraidedChunkProbe(terrain, x0, z0 + 15)
+            || isBraidedChunkProbe(terrain, x0 + 15, z0 + 15);
+    }
+
+    private static boolean isBraidedChunkProbe(TerrainEngine terrain, int x, int z) {
+        TerrainEngine.Column c = terrain.sample(x, z);
+        if (c.temperature() > -0.05 || c.slope() > 0.45 || c.height() < 67 || c.height() > 285) {
             return false;
         }
-        double inc = terrain.mountainIncisionAt(x0 + 8, z0 + 8);
-        return inc > 0.24 || terrain.glacialMoraineAt(x0 + 8, z0 + 8) > 0.08 || terrain.glacialTongueAt(x0 + 8, z0 + 8) > 0.05;
+        return terrain.mountainIncisionAt(x, z) > 0.16
+            || terrain.glacialMoraineAt(x, z) > 0.02
+            || terrain.glacialTongueAt(x, z) > 0.02;
     }
 
     /**
@@ -82,7 +92,8 @@ public final class RegionalGlacialMelt {
                 if (col.waterLevel() > y || col.river() || col.lake() || col.waterfall() || col.underground().present()) {
                     continue;
                 }
-                if (col.temperature() > -0.15 || col.slope() > 0.22 || terrain.volcanoInfluenceAt(x, z) > 0.08) {
+                if (col.temperature() > -0.15 || col.slope() > 0.22 || terrain.volcanoInfluenceAt(x, z) > 0.08
+                    || terrain.wonderAt(x, z).present()) {
                     continue;
                 }
                 double inc = terrain.mountainIncisionAt(x, z);
@@ -104,13 +115,13 @@ public final class RegionalGlacialMelt {
                     continue;
                 }
 
-                // Watertight check: never spill down steep 2+ block cliffs at chunk edges
+                // Watertight check: require all 4 neighbors >= y so recessed meltwater never exposes a 1-block vertical side face
                 int minNeighborY = Math.min(
                     Math.min(terrain.sample(x + 1, z).height(), terrain.sample(x - 1, z).height()),
                     Math.min(terrain.sample(x, z + 1).height(), terrain.sample(x, z - 1).height())
                 );
                 long h = TerrainNoise.hash(seed ^ 0x4753494CL, x, z);
-                if (braid < 0.068 && minNeighborY >= y - 1) {
+                if (braid < 0.068 && minNeighborY >= y) {
                     // Shallow turquoise braided meltwater channel over pale GLACIAL_SILT bed
                     BlockState siltBed = (h & 3L) == 0L
                         ? Blocks.CALCITE.defaultBlockState()

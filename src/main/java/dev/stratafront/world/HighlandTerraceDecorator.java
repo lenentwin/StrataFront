@@ -85,18 +85,20 @@ public final class HighlandTerraceDecorator {
     private static final int CLIFF_LEDGE_REACH = 18;
 
     /**
-     * Suppresses tree placement on flat v4+ river base terraces so players find naturally open riverside
-     * building clearings (fast O(1) cell lookup).
+     * Suppresses tree placement on flat v4+ river base terraces AND mid-cliff castle ledges
+     * (including outer warp/blend ring) so trees never float above cuts or get buried in stone shelves.
      */
     public static boolean blocksTreeAt(TerrainEngine terrain, long seed, int x, int z) {
         if (terrain == null || !terrain.settings().isV4OrLater()) {
             return false;
         }
         int sea = terrain.bounds().seaLevel();
-        int gx0 = Math.floorDiv(x - RIVER_TERRACE_REACH, RIVER_TERRACE_GRID);
-        int gx1 = Math.floorDiv(x + RIVER_TERRACE_REACH, RIVER_TERRACE_GRID);
-        int gz0 = Math.floorDiv(z - RIVER_TERRACE_REACH, RIVER_TERRACE_GRID);
-        int gz1 = Math.floorDiv(z + RIVER_TERRACE_REACH, RIVER_TERRACE_GRID);
+        // 1. River base terraces
+        int rReach = RIVER_TERRACE_REACH + 4;
+        int gx0 = Math.floorDiv(x - rReach, RIVER_TERRACE_GRID);
+        int gx1 = Math.floorDiv(x + rReach, RIVER_TERRACE_GRID);
+        int gz0 = Math.floorDiv(z - rReach, RIVER_TERRACE_GRID);
+        int gz1 = Math.floorDiv(z + rReach, RIVER_TERRACE_GRID);
         for (int gz = gz0; gz <= gz1; gz++) {
             for (int gx = gx0; gx <= gx1; gx++) {
                 long bits = TerrainNoise.hash(seed ^ 0x52544552L, gx, gz);
@@ -105,15 +107,68 @@ public final class HighlandTerraceDecorator {
                 int az = gz * RIVER_TERRACE_GRID + 20 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * (RIVER_TERRACE_GRID - 40));
                 double dx = x - ax;
                 double dz = z - az;
-                double r = 10.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0;
-                if (dx * dx + dz * dz > r * r) continue;
+                double outerR = 10.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0 + 6.5;
+                if (dx * dx + dz * dz > outerR * outerR) continue;
                 TerrainEngine.Column center = terrain.sample(ax, az);
-                if (isRiverTerraceCenter(terrain, center, sea)) {
+                if (isRiverTerraceCenter(terrain, center, sea) && !terrain.hasWonderNear(ax, az)) {
+                    return true;
+                }
+            }
+        }
+        // 2. Mid-cliff castle ledges
+        int cReach = CLIFF_LEDGE_REACH + 4;
+        int cgx0 = Math.floorDiv(x - cReach, CLIFF_LEDGE_GRID);
+        int cgx1 = Math.floorDiv(x + cReach, CLIFF_LEDGE_GRID);
+        int cgz0 = Math.floorDiv(z - cReach, CLIFF_LEDGE_GRID);
+        int cgz1 = Math.floorDiv(z + cReach, CLIFF_LEDGE_GRID);
+        for (int gz = cgz0; gz <= cgz1; gz++) {
+            for (int gx = cgx0; gx <= cgx1; gx++) {
+                long bits = TerrainNoise.hash(seed ^ 0x434C494646L, gx, gz);
+                if (TerrainNoise.unit(bits) > 0.34) continue;
+                int ax = gx * CLIFF_LEDGE_GRID + 24 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * (CLIFF_LEDGE_GRID - 48));
+                int az = gz * CLIFF_LEDGE_GRID + 24 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * (CLIFF_LEDGE_GRID - 48));
+                double dx = x - ax;
+                double dz = z - az;
+                double outerR = 9.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0 + 5.8;
+                if (dx * dx + dz * dz > outerR * outerR) continue;
+                TerrainEngine.Column center = terrain.sample(ax, az);
+                if (isCastleCliffCenter(terrain, seed, center, ax, az, sea)) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    private static boolean isCastleCliffCenter(
+        TerrainEngine terrain, long seed, TerrainEngine.Column center, int ax, int az, int sea
+    ) {
+        int padY = center.height();
+        return center.waterLevel() <= padY
+            && !center.river()
+            && !center.lake()
+            && !center.underground().present()
+            && padY >= sea + 50
+            && padY <= sea + 180
+            && center.slope() >= 0.34
+            && center.slope() <= 0.85
+            && !terrain.hasWonderNear(ax, az)
+            && !MountainWaterfalls.carvesColumn(terrain, seed, ax, az);
+    }
+
+    private static void clearSoftVegetationAbove(ChunkAccess chunk, int wx, int baseY, int wz, int maxY, BlockPos.MutableBlockPos pos) {
+        for (int y = baseY + 1; y <= Math.min(maxY, baseY + 3); y++) {
+            pos.set(wx, y, wz);
+            BlockState st = chunk.getBlockState(pos);
+            if (st.isAir()) {
+                break;
+            }
+            if (!st.isSolid() && st.getFluidState().isEmpty()) {
+                chunk.setBlockState(pos, Blocks.AIR.defaultBlockState());
+            } else {
+                break;
+            }
+        }
     }
 
     private static boolean isRiverTerraceCenter(TerrainEngine terrain, TerrainEngine.Column c, int sea) {
@@ -157,7 +212,7 @@ public final class HighlandTerraceDecorator {
                 TerrainEngine.Column center = terrain.sample(ax, az);
                 if (!isRiverTerraceCenter(terrain, center, sea)) continue;
                 int padY = center.height();
-                if (inStructure(structureBoxes, ax, padY, az) || terrain.hasWonderNear(ax, az)) continue;
+                if (terrain.hasWonderNear(ax, az)) continue;
 
                 double rad = 10.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0;
                 double outerRad = rad + 4.5;
@@ -186,6 +241,7 @@ public final class HighlandTerraceDecorator {
                         BlockState top = col.biome() == BiomeKind.DESERT ? Blocks.SANDSTONE.defaultBlockState() : Blocks.GRASS_BLOCK.defaultBlockState();
                         BlockState sub = col.biome() == BiomeKind.DESERT ? Blocks.SANDSTONE.defaultBlockState() : Blocks.DIRT.defaultBlockState();
                         if (targetY > origY) {
+                            clearSoftVegetationAbove(chunk, wx, origY, wz, maxY, pos);
                             for (int y = origY; y < targetY; y++) {
                                 pos.set(wx, y, wz);
                                 BlockState fill = (targetY - y <= 2) ? sub : Blocks.COBBLESTONE.defaultBlockState();
@@ -193,7 +249,9 @@ public final class HighlandTerraceDecorator {
                             }
                             pos.set(wx, targetY, wz);
                             chunk.setBlockState(pos, top);
+                            clearSoftVegetationAbove(chunk, wx, targetY, wz, maxY, pos);
                         } else {
+                            clearSoftVegetationAbove(chunk, wx, origY, wz, maxY, pos);
                             for (int y = origY; y > targetY; y--) {
                                 pos.set(wx, y, wz);
                                 if (!chunk.getBlockState(pos).getFluidState().isEmpty()) break;
@@ -238,14 +296,10 @@ public final class HighlandTerraceDecorator {
                     continue;
                 }
                 TerrainEngine.Column center = terrain.sample(ax, az);
-                int padY = center.height();
-                if (center.waterLevel() > padY || center.river() || center.lake() || center.underground().present()) continue;
-                if (padY < sea + 50 || padY > sea + 180) continue;
-                if (center.slope() < 0.34 || center.slope() > 0.85) continue;
-                if (inStructure(structureBoxes, ax, padY, az) || terrain.hasWonderNear(ax, az)
-                    || MountainWaterfalls.carvesColumn(terrain, seed, ax, az)) {
+                if (!isCastleCliffCenter(terrain, seed, center, ax, az, sea)) {
                     continue;
                 }
+                int padY = center.height();
 
                 double rad = 9.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0;
                 double outerRad = rad + 4.0;
@@ -276,13 +330,16 @@ public final class HighlandTerraceDecorator {
                             ? ((ch & 3L) == 0L ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.ANDESITE.defaultBlockState())
                             : ((ch & 3L) == 0L ? Blocks.ANDESITE.defaultBlockState() : Blocks.STONE.defaultBlockState());
                         if (targetY > origY) {
+                            clearSoftVegetationAbove(chunk, wx, origY, wz, maxY, pos);
                             for (int y = origY; y < targetY; y++) {
                                 pos.set(wx, y, wz);
                                 chunk.setBlockState(pos, (y & 1) == 0 ? Blocks.STONE.defaultBlockState() : Blocks.ANDESITE.defaultBlockState());
                             }
                             pos.set(wx, targetY, wz);
                             chunk.setBlockState(pos, rockTop);
+                            clearSoftVegetationAbove(chunk, wx, targetY, wz, maxY, pos);
                         } else {
+                            clearSoftVegetationAbove(chunk, wx, origY, wz, maxY, pos);
                             for (int y = origY; y > targetY; y--) {
                                 pos.set(wx, y, wz);
                                 if (!chunk.getBlockState(pos).getFluidState().isEmpty()) break;
@@ -316,6 +373,11 @@ public final class HighlandTerraceDecorator {
                 int y = col.height();
                 if (y < minY || y > maxY) continue;
                 if (inStructure(structureBoxes, wx, y + 1, wz)) continue;
+                if (terrain.settings().isV4OrLater()
+                    && (terrain.wonderAt(wx, wz).present()
+                        || (col.biome() == BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(wx, wz).present()))) {
+                    continue;
+                }
 
                 // Subtle organic cluster mask so slabs read as natural rock ledges instead of synthetic tiling
                 double cluster = 0.5 + 0.5 * TerrainNoise.simplex(seed ^ 0x51ab42L, wx, wz, 13.0);

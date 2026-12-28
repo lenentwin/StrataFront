@@ -288,7 +288,7 @@ public final class StrataLocateCommand {
             case RIFT -> settings.mountains() <= 0.01 ? message("no_rift") : null;
             case CHERRY_VALLEY, TSINGY -> settings.rule(target.biome).weight() <= 0.0 ? message("no_biome", message(target.labelKey)) : null;
             case YELLOWSTONE -> !settings.isV4OrLater()
-                ? Component.literal("Yellowstone Basin requires StrataFront v4+ world generation.")
+                ? message("requires_v4", message(target.labelKey))
                 : (settings.rule(target.biome).weight() <= 0.0 ? message("no_biome", message(target.labelKey)) : null);
             case CLIFF -> !(settings.option(WorldOption.COASTAL_PLATEAU_MAX) < 1.0)
                     && (!(settings.rule(BiomeKind.SEA_CLIFFS).weight() <= 0.0) || !(settings.rule(BiomeKind.WHITE_CLIFFS).weight() <= 0.0))
@@ -299,7 +299,7 @@ public final class StrataLocateCommand {
                 ? message("no_province", target.province.name().toLowerCase(Locale.ROOT))
                 : null;
             case WONDER_CENOTE, WONDER_TRAVERTINE, WONDER_SALT_FLAT, WONDER_BASALT_COLUMNS -> !settings.isV4OrLater()
-                ? Component.literal("Natural Wonders require StrataFront v4+ world generation.")
+                ? message("requires_v4", message(target.labelKey))
                 : null;
             default -> null;
         };
@@ -733,7 +733,7 @@ public final class StrataLocateCommand {
                     yield () -> {
                         Component label = StrataLocateCommand.message(this.target.labelKey);
                         if (hit == null) {
-                            this.source.sendFailure(StrataLocateCommand.message("no_biome", label));
+                            this.source.sendFailure(StrataLocateCommand.message("no_wonder", label));
                         } else {
                             StrataLocateCommand.sendFound(this.source, label, this.from, hit[0], hit[1] + 10, hit[2]);
                         }
@@ -750,7 +750,7 @@ public final class StrataLocateCommand {
                     yield () -> {
                         Component label = StrataLocateCommand.message(this.target.labelKey);
                         if (hit == null) {
-                            this.source.sendFailure(StrataLocateCommand.message("no_biome", label));
+                            this.source.sendFailure(StrataLocateCommand.message("no_wonder", label));
                         } else {
                             StrataLocateCommand.sendFound(this.source, label, this.from, hit[0], hit[1] + 12, hit[2]);
                         }

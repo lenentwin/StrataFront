@@ -1,17 +1,20 @@
 package dev.stratafront.world;
 
+import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.NaturalWonders;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
+import dev.stratafront.terrain.YellowstoneGeothermal;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CaveVines;
 import net.minecraft.world.level.block.GlowLichenBlock;
-import net.minecraft.world.level.block.PointedDripstoneBlock;
+import net.minecraft.world.level.block.SpeleothemBlock;
 import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.SpeleothemThickness;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
@@ -34,12 +37,18 @@ public final class NaturalWondersDecorator {
         }
         int x0 = chunk.getPos().getMinBlockX();
         int z0 = chunk.getPos().getMinBlockZ();
-        // Fast 5-point chunk rejection so 99.8% of chunks exit in <100 ns
-        if (!terrain.hasWonderNear(x0 + 8, z0 + 8)
-            && !terrain.hasWonderNear(x0, z0)
-            && !terrain.hasWonderNear(x0 + 15, z0)
-            && !terrain.hasWonderNear(x0, z0 + 15)
-            && !terrain.hasWonderNear(x0 + 15, z0 + 15)) {
+        // Fast 5-point chunk rejection so 99% of chunks exit in <150 ns
+        boolean hasWonder = terrain.hasWonderNear(x0 + 8, z0 + 8)
+            || terrain.hasWonderNear(x0, z0)
+            || terrain.hasWonderNear(x0 + 15, z0)
+            || terrain.hasWonderNear(x0, z0 + 15)
+            || terrain.hasWonderNear(x0 + 15, z0 + 15);
+        boolean hasYellowstone = terrain.sample(x0 + 8, z0 + 8).biome() == BiomeKind.YELLOWSTONE_BASIN
+            || terrain.sample(x0, z0).biome() == BiomeKind.YELLOWSTONE_BASIN
+            || terrain.sample(x0 + 15, z0).biome() == BiomeKind.YELLOWSTONE_BASIN
+            || terrain.sample(x0, z0 + 15).biome() == BiomeKind.YELLOWSTONE_BASIN
+            || terrain.sample(x0 + 15, z0 + 15).biome() == BiomeKind.YELLOWSTONE_BASIN;
+        if (!hasWonder && !hasYellowstone) {
             return;
         }
 
@@ -51,13 +60,61 @@ public final class NaturalWondersDecorator {
             int wz = z0 + lz;
             for (int lx = 0; lx < 16; lx++) {
                 int wx = x0 + lx;
-                NaturalWonders.Sample w = terrain.wonderAt(wx, wz);
-                if (!w.present()) {
-                    continue;
+                if (hasWonder) {
+                    NaturalWonders.Sample w = terrain.wonderAt(wx, wz);
+                    if (w.present()) {
+                        thawThermalOrMirrorColumn(chunk, wx, wz, w.waterY(), (int) Math.floor(w.surfaceY()),
+                            w.kind() == NaturalWonders.Kind.TRAVERTINE || w.kind() == NaturalWonders.Kind.SALT_FLAT,
+                            minY, maxY, structureBoxes, pos);
+                        if (w.kind() == NaturalWonders.Kind.CENOTE) {
+                            decorateCenoteColumn(chunk, terrain, seed, wx, wz, w, minY, maxY, structureBoxes, pos);
+                        }
+                        continue;
+                    }
                 }
-                if (w.kind() == NaturalWonders.Kind.CENOTE) {
-                    decorateCenoteColumn(chunk, terrain, seed, wx, wz, w, minY, maxY, structureBoxes, pos);
+                if (hasYellowstone) {
+                    YellowstoneGeothermal.Sample ys = terrain.yellowstoneAt(wx, wz);
+                    if (ys.present()) {
+                        thawThermalOrMirrorColumn(chunk, wx, wz, ys.waterY(), (int) Math.floor(ys.surfaceY()),
+                            true, minY, maxY, structureBoxes, pos);
+                    }
                 }
+            }
+        }
+    }
+
+    /**
+     * Undoes vanilla {@code freeze_top_layer} ice/snow over warm geothermal pools, geyser sinter,
+     * travertine terraces, and Salar de Uyuni mirror sheets so they stay liquid and reflective.
+     */
+    private static void thawThermalOrMirrorColumn(
+        ChunkAccess chunk,
+        int wx,
+        int wz,
+        int waterY,
+        int surfaceY,
+        boolean clearDrySnow,
+        int minY,
+        int maxY,
+        List<BoundingBox> structureBoxes,
+        BlockPos.MutableBlockPos pos
+    ) {
+        if (waterY != TerrainEngine.NO_WATER && waterY >= minY && waterY <= maxY && !inStructure(structureBoxes, wx, waterY, wz)) {
+            pos.set(wx, waterY, wz);
+            if (chunk.getBlockState(pos).is(Blocks.ICE)) {
+                chunk.setBlockState(pos, Blocks.WATER.defaultBlockState());
+            }
+            if (waterY + 1 <= maxY) {
+                pos.set(wx, waterY + 1, wz);
+                if (chunk.getBlockState(pos).is(Blocks.SNOW)) {
+                    chunk.setBlockState(pos, Blocks.AIR.defaultBlockState());
+                }
+            }
+        }
+        if (clearDrySnow && surfaceY >= minY && surfaceY + 1 <= maxY && !inStructure(structureBoxes, wx, surfaceY + 1, wz)) {
+            pos.set(wx, surfaceY + 1, wz);
+            if (chunk.getBlockState(pos).is(Blocks.SNOW)) {
+                chunk.setBlockState(pos, Blocks.AIR.defaultBlockState());
             }
         }
     }
@@ -83,19 +140,23 @@ public final class NaturalWondersDecorator {
             int topY = w.overhangTopY();
             int waterY = w.waterY() != TerrainEngine.NO_WATER ? w.waterY() : botY - 8;
 
-            if (botY - 1 > waterY + 2 && botY <= maxY && botY >= minY) {
+            if (botY - 1 > waterY + 2 && botY <= maxY && botY >= minY && !inStructure(structureBoxes, wx, botY, wz)) {
                 pos.set(wx, botY, wz);
                 if (chunk.getBlockState(pos).isSolid()) {
                     if (roll < 0.09) {
-                        // Hanging cave-vines curtain (some with glowing berries for atmospheric cave lighting!)
+                        // Hanging cave-vines curtain: measure exact air clearance first so bottom block is always CAVE_VINES tip
                         int maxLen = Math.min(9, botY - waterY - 2);
-                        int len = 2 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 5L)) * Math.max(1, maxLen - 1));
-                        for (int dy = 1; dy <= len; dy++) {
-                            pos.set(wx, botY - dy, wz);
-                            if (!chunk.getBlockState(pos).isAir()) {
+                        int targetLen = 2 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 5L)) * Math.max(1, maxLen - 1));
+                        int actual = 0;
+                        for (int dy = 1; dy <= targetLen; dy++) {
+                            if (botY - dy < minY || !chunk.getBlockState(pos.set(wx, botY - dy, wz)).isAir()) {
                                 break;
                             }
-                            boolean tip = dy == len;
+                            actual++;
+                        }
+                        for (int dy = 1; dy <= actual; dy++) {
+                            pos.set(wx, botY - dy, wz);
+                            boolean tip = dy == actual;
                             boolean berries = TerrainNoise.unit(TerrainNoise.mix(h + 11L + dy * 3L)) < 0.28;
                             BlockState vine = (tip ? Blocks.CAVE_VINES : Blocks.CAVE_VINES_PLANT)
                                 .defaultBlockState()
@@ -103,17 +164,32 @@ public final class NaturalWondersDecorator {
                             chunk.setBlockState(pos, vine);
                         }
                     } else if (roll < 0.22) {
-                        // Pointed dripstone stalactite hanging beneath the vault ceiling
-                        int len = 1 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 17L)) * 3.0);
-                        int maxLen = Math.min(len, botY - waterY - 3);
-                        for (int dy = 1; dy <= maxLen; dy++) {
-                            pos.set(wx, botY - dy, wz);
-                            if (!chunk.getBlockState(pos).isAir()) {
+                        // Pointed dripstone stalactite with proper MC 26.3 SpeleothemThickness taper (BASE/MIDDLE/FRUSTUM/TIP)
+                        int targetLen = Math.min(1 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 17L)) * 3.0), botY - waterY - 3);
+                        int actual = 0;
+                        for (int dy = 1; dy <= targetLen; dy++) {
+                            if (botY - dy < minY || !chunk.getBlockState(pos.set(wx, botY - dy, wz)).isAir()) {
                                 break;
                             }
+                            actual++;
+                        }
+                        for (int i = 0; i < actual; i++) {
+                            SpeleothemThickness thickness;
+                            if (i == actual - 1) {
+                                thickness = SpeleothemThickness.TIP;
+                            } else if (i == actual - 2) {
+                                thickness = SpeleothemThickness.FRUSTUM;
+                            } else if (i == 0) {
+                                thickness = SpeleothemThickness.BASE;
+                            } else {
+                                thickness = SpeleothemThickness.MIDDLE;
+                            }
+                            pos.set(wx, botY - 1 - i, wz);
                             chunk.setBlockState(
                                 pos,
-                                Blocks.POINTED_DRIPSTONE.defaultBlockState().setValue(PointedDripstoneBlock.TIP_DIRECTION, Direction.DOWN)
+                                Blocks.POINTED_DRIPSTONE.defaultBlockState()
+                                    .setValue(SpeleothemBlock.TIP_DIRECTION, Direction.DOWN)
+                                    .setValue(SpeleothemBlock.THICKNESS, thickness)
                             );
                         }
                     } else if (roll < 0.30) {
@@ -163,7 +239,7 @@ public final class NaturalWondersDecorator {
                     break;
                 }
             }
-            if (attach != null && lipTop <= maxY && lipBot > w.waterY() + 2) {
+            if (attach != null && lipTop <= maxY && lipBot > w.waterY() + 2 && !inStructure(structureBoxes, wx, lipTop, wz)) {
                 int len = 4 + (int) (TerrainNoise.unit(TerrainNoise.mix(h + 37L)) * Math.min(11, lipTop - w.waterY() - 2));
                 BlockState vineState = Blocks.VINE.defaultBlockState().setValue(VineBlock.getPropertyForFace(attach), true);
                 for (int dy = 0; dy < len; dy++) {

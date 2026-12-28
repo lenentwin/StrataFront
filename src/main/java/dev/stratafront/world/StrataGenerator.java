@@ -397,8 +397,8 @@ public final class StrataGenerator extends ChunkGenerator {
             MarineDecorator.place(chunk, terrain, seed, wetBoxes);
         }
 
-        AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);
         HighlandTerraceDecorator.place(chunk, terrain, seed, structureBoxes);
+        AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);
         NaturalWondersDecorator.place(chunk, terrain, seed, structureBoxes);
         MicrogeomorphologyDecorator.decorateSurface(chunk, terrain, seed, structureBoxes);
         if (glacialMelt) {

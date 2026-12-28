@@ -648,6 +648,8 @@
   "stratafront_wgo.command.wonder_travertine": "Травертиновые термальные террасы",
   "stratafront_wgo.command.wonder_salt_flat": "Зеркальный солончак",
   "stratafront_wgo.command.wonder_basalt_columns": "Гексагональные базальтовые колонны",
+  "stratafront_wgo.command.requires_v4": "[StrataFront] «%s» требует генерацию мира StrataFront v4+.",
+  "stratafront_wgo.command.no_wonder": "[StrataFront] Поблизости не найдено чудо природы «%s».",
   "stratafront_wgo.welcome.title": "Добро пожаловать в StrataFront",
   "stratafront_wgo.welcome.subtitle": "Рекомендуемые моды оптимизации и LOD для 1500-метровых гор и больших миров:",
   "stratafront_wgo.welcome.subtitle_immersion": "Моды на звук и полёт для полного погружения в мир StrataFront:",

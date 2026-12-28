@@ -125,9 +125,14 @@ public final class StratafrontClient implements ClientModInitializer {
         return 1;
     }
 
+    private static int steamTickCounter = 0;
+
     private static void onClientTick(Minecraft mc) {
         if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {
             dev.stratafront.compat.sgvk.StrataSgvkCompat.onClientTick();
+        }
+        if (mc.level != null && mc.player != null && !mc.isPaused()) {
+            tickGeothermalSteam(mc);
         }
         PanoramaSession s = activeSession;
         if (s == null) return;
@@ -167,6 +172,97 @@ public final class StratafrontClient implements ClientModInitializer {
         } else {
             // Immediately aim at next face so the very next rendered frame starts warming up Sodium/Iris
             lockCamera(mc, faceYaw(s.baseYaw, s.face), facePitch(s.face));
+        }
+    }
+
+    /**
+     * Pure client-side geothermal steam & geyser plumes around loaded thermal water / layered travertine /
+     * magma vents. Works identically in Singleplayer and Multiplayer with zero custom network packets.
+     */
+    private static void tickGeothermalSteam(Minecraft mc) {
+        if ((++steamTickCounter & 1) != 0) {
+            return;
+        }
+        var level = mc.level;
+        var player = mc.player;
+        var rand = level.getRandom();
+        int px = player.getBlockX();
+        int py = player.getBlockY();
+        int pz = player.getBlockZ();
+        net.minecraft.core.BlockPos.MutableBlockPos pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+        net.minecraft.core.BlockPos.MutableBlockPos below = new net.minecraft.core.BlockPos.MutableBlockPos();
+        net.minecraft.core.BlockPos.MutableBlockPos above = new net.minecraft.core.BlockPos.MutableBlockPos();
+
+        for (int i = 0; i < 24; i++) {
+            int bx = px + rand.nextInt(45) - 22;
+            int bz = pz + rand.nextInt(45) - 22;
+            int by = py + rand.nextInt(21) - 10;
+            pos.set(bx, by, bz);
+            if (!level.isLoaded(pos)) {
+                continue;
+            }
+            var state = level.getBlockState(pos);
+            above.set(bx, by + 1, bz);
+            if (!level.getBlockState(above).isAir()) {
+                continue;
+            }
+            if (state.is(net.minecraft.world.level.block.Blocks.WATER)) {
+                below.set(bx, by - 1, bz);
+                var under = level.getBlockState(below);
+                boolean travertinePool = dev.stratafront.world.StrataSpecialBlocks.isTravertine(under)
+                    || under.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK);
+                if (!travertinePool && under.is(net.minecraft.world.level.block.Blocks.CALCITE)) {
+                    // Check if surrounded by layered_travertine (travertine terrace or Yellowstone hot spring)
+                    below.set(bx, by - 2, bz);
+                    travertinePool = dev.stratafront.world.StrataSpecialBlocks.isTravertine(level.getBlockState(below));
+                }
+                if (travertinePool) {
+                    double sx = bx + 0.15 + rand.nextDouble() * 0.70;
+                    double sz = bz + 0.15 + rand.nextDouble() * 0.70;
+                    boolean magmaVent = under.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK);
+                    if (magmaVent) {
+                        level.addParticle(
+                            net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE,
+                            sx, by + 1.05, sz,
+                            (rand.nextDouble() - 0.5) * 0.014, 0.065 + rand.nextDouble() * 0.045, (rand.nextDouble() - 0.5) * 0.014
+                        );
+                        if (rand.nextFloat() < 0.45F) {
+                            level.addParticle(
+                                net.minecraft.core.particles.ParticleTypes.CLOUD,
+                                sx, by + 1.10, sz,
+                                (rand.nextDouble() - 0.5) * 0.025, 0.095 + rand.nextDouble() * 0.05, (rand.nextDouble() - 0.5) * 0.025
+                            );
+                        }
+                    } else if (rand.nextFloat() < 0.55F) {
+                        level.addParticle(
+                            net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE,
+                            sx, by + 0.98, sz,
+                            (rand.nextDouble() - 0.5) * 0.009, 0.032 + rand.nextDouble() * 0.022, (rand.nextDouble() - 0.5) * 0.009
+                        );
+                    }
+                }
+            } else if (state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)) {
+                // Dry geyser chimney vent (Yellowstone geyser cone!) — periodic tall steam eruption plume
+                below.set(bx, by - 1, bz);
+                var under = level.getBlockState(below);
+                if (dev.stratafront.world.StrataSpecialBlocks.isTravertine(under)
+                    || under.is(net.minecraft.world.level.block.Blocks.TUFF)
+                    || under.is(net.minecraft.world.level.block.Blocks.CALCITE)) {
+                    long phase = (level.getGameTime() + (bx * 31L ^ bz * 17L)) % 220L;
+                    boolean erupting = phase < 55L;
+                    int count = erupting ? 4 : 1;
+                    for (int p = 0; p < count; p++) {
+                        double sx = bx + 0.30 + rand.nextDouble() * 0.40;
+                        double sz = bz + 0.30 + rand.nextDouble() * 0.40;
+                        double vy = erupting ? (0.26 + rand.nextDouble() * 0.14) : (0.06 + rand.nextDouble() * 0.03);
+                        level.addParticle(
+                            erupting ? net.minecraft.core.particles.ParticleTypes.CLOUD : net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE,
+                            sx, by + 1.08, sz,
+                            (rand.nextDouble() - 0.5) * 0.03, vy, (rand.nextDouble() - 0.5) * 0.03
+                        );
+                    }
+                }
+            }
         }
     }
 

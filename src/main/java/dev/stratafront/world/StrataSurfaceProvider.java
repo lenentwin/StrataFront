@@ -297,6 +297,22 @@ public interface StrataSurfaceProvider extends AutoCloseable {
             ColumnBlocks.SurfaceLayer layer = cliffTop != null && cliffTop.y() > column.height()
                 ? new ColumnBlocks.SurfaceLayer(cliffTop.block(), cliffTop.block(), 1)
                 : ColumnBlocks.computeSurfaceLayer(this.terrain, this.identity.seed(), column, x, z);
+            if (this.terrain.settings().isV4OrLater()) {
+                dev.stratafront.terrain.NaturalWonders.Sample w = this.terrain.wonderAt(x, z);
+                if (w.hasOverhang() && w.overhangTopY() > topSolidY) {
+                    topSolidY = Math.clamp(w.overhangTopY(), minY, maxY);
+                    hasLiquid = false;
+                    liquidTopY = topSolidY;
+                    liquidBlock = AIR;
+                    frozenCap = false;
+                    firstAirY = Math.min(maxY + 1, topSolidY + 1);
+                    layer = new ColumnBlocks.SurfaceLayer(
+                        net.minecraft.world.level.block.Blocks.MOSS_BLOCK.defaultBlockState(),
+                        net.minecraft.world.level.block.Blocks.MOSSY_COBBLESTONE.defaultBlockState(),
+                        3
+                    );
+                }
+            }
             if (this.terrain.settings().oceanReworkEnabled() && column.seaWater() && hasLiquid && !hasLava && column.waterLevel() - rawHeight >= 44) {
                 MarineKarst.Site site = MarineKarst.nearby(this.terrain, this.identity.seed(), x, z);
                 MarineKarst.Span span = MarineKarst.span(site, x, z, column);

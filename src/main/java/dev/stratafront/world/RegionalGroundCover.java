@@ -132,7 +132,7 @@ public final class RegionalGroundCover {
             && !c.underground().present()
             && !(c.slope() > 0.5)) {
             return switch (c.biome()) {
-                case OCEAN, DEEP_OCEAN, FROZEN_OCEAN, BEACH, STONY_SHORE, FROZEN_RIVER, RIVER, WHITE_CLIFFS, SEA_CLIFFS, TSINGY_SPIRES, VOLCANIC_CALDERA, BRYCE_HOODOOS, DESERT_OASIS, SWAMP, MANGROVE_SWAMP -> false;
+                case OCEAN, DEEP_OCEAN, FROZEN_OCEAN, BEACH, STONY_SHORE, FROZEN_RIVER, RIVER, WHITE_CLIFFS, SEA_CLIFFS, TSINGY_SPIRES, VOLCANIC_CALDERA, BRYCE_HOODOOS, DESERT_OASIS, SWAMP, MANGROVE_SWAMP, YELLOWSTONE_BASIN -> false;
                 default -> true;
             };
         } else {

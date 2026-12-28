@@ -110,6 +110,7 @@ public final class StrataLocateCommand {
             .then(Commands.literal("rift").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.RIFT)))
             .then(Commands.literal("cherry_valley").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.CHERRY_VALLEY)))
             .then(Commands.literal("tsingy").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.TSINGY)))
+            .then(Commands.literal("yellowstone").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.YELLOWSTONE)))
             .then(Commands.literal("cancel").executes(ctx -> cancelSearch(ctx.getSource())))
             .then(Commands.literal("cliff").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.CLIFF)))
             .then(Commands.literal("trench").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.TRENCH)))
@@ -121,6 +122,13 @@ public final class StrataLocateCommand {
                     .then(Commands.literal("red").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_RED)))
                     .then(Commands.literal("basalt").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_BASALT)))
                     .then(Commands.literal("slate").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.PROVINCE_SLATE)))
+            )
+            .then(
+                Commands.literal("wonder")
+                    .then(Commands.literal("cenote").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.WONDER_CENOTE)))
+                    .then(Commands.literal("travertine").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.WONDER_TRAVERTINE)))
+                    .then(Commands.literal("salt_flat").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.WONDER_SALT_FLAT)))
+                    .then(Commands.literal("basalt_columns").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.WONDER_BASALT_COLUMNS)))
             );
 
         LiteralArgumentBuilder<CommandSourceStack> regionBranch = Commands.literal("region");
@@ -279,6 +287,9 @@ public final class StrataLocateCommand {
             case WATERFALL, TRENCH -> null;
             case RIFT -> settings.mountains() <= 0.01 ? message("no_rift") : null;
             case CHERRY_VALLEY, TSINGY -> settings.rule(target.biome).weight() <= 0.0 ? message("no_biome", message(target.labelKey)) : null;
+            case YELLOWSTONE -> !settings.isV4OrLater()
+                ? Component.literal("Yellowstone Basin requires StrataFront v4+ world generation.")
+                : (settings.rule(target.biome).weight() <= 0.0 ? message("no_biome", message(target.labelKey)) : null);
             case CLIFF -> !(settings.option(WorldOption.COASTAL_PLATEAU_MAX) < 1.0)
                     && (!(settings.rule(BiomeKind.SEA_CLIFFS).weight() <= 0.0) || !(settings.rule(BiomeKind.WHITE_CLIFFS).weight() <= 0.0))
                 ? null
@@ -286,6 +297,9 @@ public final class StrataLocateCommand {
             case ATOLL -> !OceanAtolls.canGenerate(settings) ? message("no_atoll") : null;
             case PROVINCE_GRANITE, PROVINCE_DOLOMITE, PROVINCE_RED, PROVINCE_BASALT, PROVINCE_SLATE -> settings.mountains() <= 0.001
                 ? message("no_province", target.province.name().toLowerCase(Locale.ROOT))
+                : null;
+            case WONDER_CENOTE, WONDER_TRAVERTINE, WONDER_SALT_FLAT, WONDER_BASALT_COLUMNS -> !settings.isV4OrLater()
+                ? Component.literal("Natural Wonders require StrataFront v4+ world generation.")
                 : null;
             default -> null;
         };
@@ -714,7 +728,7 @@ public final class StrataLocateCommand {
                         }
                     };
                 }
-                case CHERRY_VALLEY, TSINGY -> {
+                case CHERRY_VALLEY, TSINGY, YELLOWSTONE -> {
                     int[] hit = StrataLocateCommand.findBiome(engine, fx, fz, this.target.biome, this::cancelled);
                     yield () -> {
                         Component label = StrataLocateCommand.message(this.target.labelKey);
@@ -722,6 +736,23 @@ public final class StrataLocateCommand {
                             this.source.sendFailure(StrataLocateCommand.message("no_biome", label));
                         } else {
                             StrataLocateCommand.sendFound(this.source, label, this.from, hit[0], hit[1] + 10, hit[2]);
+                        }
+                    };
+                }
+                case WONDER_CENOTE, WONDER_TRAVERTINE, WONDER_SALT_FLAT, WONDER_BASALT_COLUMNS -> {
+                    dev.stratafront.terrain.NaturalWonders.Kind kind = switch (this.target) {
+                        case WONDER_CENOTE -> dev.stratafront.terrain.NaturalWonders.Kind.CENOTE;
+                        case WONDER_TRAVERTINE -> dev.stratafront.terrain.NaturalWonders.Kind.TRAVERTINE;
+                        case WONDER_SALT_FLAT -> dev.stratafront.terrain.NaturalWonders.Kind.SALT_FLAT;
+                        default -> dev.stratafront.terrain.NaturalWonders.Kind.BASALT_COLUMNS;
+                    };
+                    int[] hit = engine.nearestWonder(kind, fx, fz, 3, this::cancelled);
+                    yield () -> {
+                        Component label = StrataLocateCommand.message(this.target.labelKey);
+                        if (hit == null) {
+                            this.source.sendFailure(StrataLocateCommand.message("no_biome", label));
+                        } else {
+                            StrataLocateCommand.sendFound(this.source, label, this.from, hit[0], hit[1] + 12, hit[2]);
                         }
                     };
                 }
@@ -846,6 +877,7 @@ public final class StrataLocateCommand {
         RIFT(null, null, null, null, null, null),
         CHERRY_VALLEY(BiomeKind.CHERRY_GROVE, "cherry", null, null, null, null),
         TSINGY(BiomeKind.TSINGY_SPIRES, "tsingy", null, null, null, null),
+        YELLOWSTONE(BiomeKind.YELLOWSTONE_BASIN, "yellowstone", null, null, null, null),
         CLIFF(null, null, null, null, null, null),
         TRENCH(null, null, null, null, null, null),
         ATOLL(null, null, null, null, null, null),
@@ -887,7 +919,11 @@ public final class StrataLocateCommand {
         RIVER_DRY(null, null, null, null, null, RiverMorphology.Type.DRY),
         RIVER_WOODED(null, null, null, null, null, RiverMorphology.Type.WOODED),
         RIVER_MOUTH(null, null, null, null, null, RiverMorphology.Type.MOUTH),
-        RIVER_QUIET(null, null, null, null, null, RiverMorphology.Type.QUIET);
+        RIVER_QUIET(null, null, null, null, null, RiverMorphology.Type.QUIET),
+        WONDER_CENOTE(null, "wonder_cenote", null, null, null, null),
+        WONDER_TRAVERTINE(null, "wonder_travertine", null, null, null, null),
+        WONDER_SALT_FLAT(null, "wonder_salt_flat", null, null, null, null),
+        WONDER_BASALT_COLUMNS(null, "wonder_basalt_columns", null, null, null, null);
 
         final BiomeKind biome;
         final String labelKey;

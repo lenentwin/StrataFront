@@ -12,6 +12,7 @@ import dev.stratafront.world.StrataBiomeSource;
 import dev.stratafront.world.StrataGenerator;
 import dev.stratafront.world.StrataLocateCommand;
 import dev.stratafront.world.StrataOreBlocks;
+import dev.stratafront.world.StrataSpecialBlocks;
 import dev.stratafront.world.TreeStudioGenerator;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
@@ -40,6 +41,7 @@ public final class Stratafront implements ModInitializer {
         WetlandBlocks.initialize();
         ClutterBlocks.initialize();
         StrataOreBlocks.initialize();
+        StrataSpecialBlocks.initialize();
         WoodParts.initialize();
         RegionalPlants.initialize();
         Registry.register(BuiltInRegistries.BIOME_SOURCE, id("climate"), StrataBiomeSource.CODEC);

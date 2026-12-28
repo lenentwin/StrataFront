@@ -1,0 +1,165 @@
+package dev.stratafront.terrain;
+
+/**
+ * Deterministic pure-(x, z) geothermal micro-landforms inside {@link BiomeKind#YELLOWSTONE_BASIN} (v4+):
+ * <ul>
+ *   <li><b>Grand Prismatic Hot Springs:</b> watertight turquoise-cyan pools with deep magma steam vents and concentric
+ *       thermophilic rings (sulfur yellow -&gt; burnt orange/amber -&gt; white layered travertine/calcite sinter).</li>
+ *   <li><b>Steaming Geyser Cones:</b> sculpted travertine/calcite/tuff sinter chimneys capped with a glowing magma vent
+ *       that triggers periodic tall steam eruptions on the client.</li>
+ * </ul>
+ */
+public final class YellowstoneGeothermal {
+    public static final int MAT_NONE = 0;
+    public static final int MAT_POOL_DEEP = 1;
+    public static final int MAT_POOL_VENT = 2;
+    public static final int MAT_POOL_YELLOW = 3;
+    public static final int MAT_RING_ORANGE = 4;
+    public static final int MAT_SINTER = 5;
+    public static final int MAT_GEYSER_CONE = 6;
+    public static final int MAT_GEYSER_VENT = 7;
+
+    private static final int CELL = 88;
+
+    public record Sample(
+        double influence,
+        double surfaceY,
+        int waterY,
+        boolean lake,
+        int materialCode,
+        boolean suppressTrees
+    ) {
+        public static final Sample NONE = new Sample(0.0, Double.NaN, TerrainEngine.NO_WATER, false, MAT_NONE, false);
+
+        public boolean present() {
+            return this.influence > 0.0;
+        }
+    }
+
+    private YellowstoneGeothermal() {
+    }
+
+    public static Sample sample(long seed, Island island, double scale, int x, int z, double raw, double slope) {
+        int gx = Math.floorDiv(x, CELL);
+        int gz = Math.floorDiv(z, CELL);
+
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int cxCell = gx + dx;
+                int czCell = gz + dz;
+                long salt = TerrainNoise.hash(seed ^ 0x59454C4C4F57L, cxCell, czCell);
+                double roll = TerrainNoise.unit(TerrainNoise.mix(salt + 1L));
+                if (roll > 0.68) {
+                    continue;
+                }
+                int centerX = cxCell * CELL + 24 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 3L)) * (CELL - 48));
+                int centerZ = czCell * CELL + 24 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 5L)) * (CELL - 48));
+                double ldx = x - centerX;
+                double ldz = z - centerZ;
+                if (Math.abs(ldx) > 32.0 || Math.abs(ldz) > 32.0) {
+                    continue;
+                }
+
+                // Verify the cell center is reasonably level upland (avoids tilted cliff pools)
+                double csx = centerX / scale + 6500.0;
+                double csz = centerZ / scale + 10400.0;
+                double cRaw = island.height(csx, csz);
+                if (cRaw < 80.0 || cRaw > 235.0) {
+                    continue;
+                }
+                double step = 12.0 / scale;
+                double hE = island.height(csx + step, csz);
+                double hW = island.height(csx - step, csz);
+                double hS = island.height(csx, csz + step);
+                double hN = island.height(csx, csz - step);
+                double maxDiff = Math.max(
+                    Math.max(Math.abs(hE - cRaw), Math.abs(hW - cRaw)),
+                    Math.max(Math.abs(hS - cRaw), Math.abs(hN - cRaw))
+                );
+                if (maxDiff > 4.2) {
+                    continue;
+                }
+
+                if (roll < 0.44) {
+                    Sample spring = sampleHotSpring(salt, ldx, ldz, raw, cRaw);
+                    if (spring.present()) {
+                        return spring;
+                    }
+                } else {
+                    Sample geyser = sampleGeyserCone(salt, ldx, ldz, raw, cRaw);
+                    if (geyser.present()) {
+                        return geyser;
+                    }
+                }
+            }
+        }
+        return Sample.NONE;
+    }
+
+    private static Sample sampleHotSpring(long salt, double dx, double dz, double raw, double centerRaw) {
+        double rx = TerrainNoise.lerp(11.0, 20.0, TerrainNoise.unit(TerrainNoise.mix(salt + 11L)));
+        double rz = rx * TerrainNoise.lerp(0.72, 1.0, TerrainNoise.unit(TerrainNoise.mix(salt + 13L)));
+        double ang = TerrainNoise.unit(TerrainNoise.mix(salt + 17L)) * Math.PI * 2.0;
+        double cos = Math.cos(ang);
+        double sin = Math.sin(ang);
+        double u = dx * cos + dz * sin;
+        double v = -dx * sin + dz * cos;
+        double warp = 0.14 * TerrainNoise.simplex(salt + 19L, u, v, 11.0);
+        double r = Math.hypot(u / rx, v / rz) + warp;
+        if (r >= 1.32) {
+            return Sample.NONE;
+        }
+
+        int poolY = Math.max(66, (int) Math.floor(centerRaw) - 1);
+
+        if (r < 0.82) {
+            // Watertight turquoise thermal spring bowl (deep sapphire core -> golden-yellow shelf)
+            double depthFactor = 1.0 - TerrainNoise.smoother(0.18, 0.80, r);
+            double bed = poolY - 1.0 - depthFactor * 4.5;
+            boolean vent = r < 0.24 && TerrainNoise.simplex(salt + 23L, dx, dz, 4.5) > 0.20;
+            int mat = vent ? MAT_POOL_VENT : (r < 0.62 ? MAT_POOL_DEEP : MAT_POOL_YELLOW);
+            return new Sample(1.0, bed, poolY, true, mat, true);
+        }
+
+        if (r < 1.14) {
+            // Guaranteed watertight mineral rim (>= poolY + 1) with vibrant concentric Yellowstone colors:
+            // inner golden-orange bacterial mat -> outer pale travertine/calcite sinter crust
+            double rimTarget = Math.max(poolY + 1.0, Math.min(raw, poolY + 1.5));
+            int mat = r < 0.98 ? MAT_RING_ORANGE : MAT_SINTER;
+            return new Sample(1.0, rimTarget, TerrainEngine.NO_WATER, false, mat, true);
+        }
+
+        // Smooth sinter skirt blending back into meadow terrain
+        double skirt = 1.0 - TerrainNoise.smoother(1.14, 1.32, r);
+        double outY = TerrainNoise.lerp(raw, Math.max(raw, poolY + 1.0), skirt);
+        return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, r < 1.22 ? MAT_SINTER : MAT_NONE, r < 1.20);
+    }
+
+    private static Sample sampleGeyserCone(long salt, double dx, double dz, double raw, double centerRaw) {
+        double radius = TerrainNoise.lerp(5.5, 8.5, TerrainNoise.unit(TerrainNoise.mix(salt + 31L)));
+        double dist = Math.hypot(dx, dz);
+        double r = dist / radius;
+        if (r >= 1.35) {
+            return Sample.NONE;
+        }
+
+        int baseY = Math.max(66, (int) Math.floor(centerRaw));
+        double coneHeight = TerrainNoise.lerp(3.2, 5.4, TerrainNoise.unit(TerrainNoise.mix(salt + 37L)));
+        if (dist <= 1.05) {
+            // Steaming central vent throat (MAGMA_BLOCK over travertine/tuff -> triggers periodic geyser eruptions!)
+            double ventY = Math.floor(baseY + coneHeight - 1.0);
+            return new Sample(1.0, ventY, TerrainEngine.NO_WATER, false, MAT_GEYSER_VENT, true);
+        }
+        if (r < 1.0) {
+            double profile = 1.0 - TerrainNoise.smoother(0.14, 1.0, r);
+            double rough = 0.35 * TerrainNoise.simplex(salt + 41L, dx, dz, 3.5);
+            double coneY = baseY + coneHeight * Math.pow(profile, 1.25) + rough;
+            return new Sample(1.0, Math.max(raw, coneY), TerrainEngine.NO_WATER, false, MAT_GEYSER_CONE, true);
+        }
+
+        // Sinter runoff apron around the geyser cone
+        double skirt = 1.0 - TerrainNoise.smoother(1.0, 1.35, r);
+        double outY = TerrainNoise.lerp(raw, Math.max(raw, baseY + 0.4), skirt);
+        return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, r < 1.22 ? MAT_SINTER : MAT_NONE, true);
+    }
+}

@@ -257,6 +257,20 @@ tasks.register('generateCustomBiomeResources') {
                 water_fog: '#152b33',
                 grass: '#69664d',
                 foliage: '#565941'
+            ],
+            [
+                id: 'yellowstone_basin',
+                base: 'old_growth_pine_taiga',
+                temperature: 0.58,
+                downfall: 0.42,
+                has_precipitation: true,
+                sky: '#87b6d9',
+                fog: '#c9d6d2',
+                water: '#26b8c8',
+                water_fog: '#136f7d',
+                grass: '#9aa958',
+                foliage: '#5e7e4b',
+                dry_foliage: '#a8884a'
             ]
         ]
 
@@ -328,7 +342,7 @@ tasks.register('generateCustomBiomeResources') {
         def originalLand = [
             'white_cliffs', 'sea_cliffs', 'shield', 'desert_oasis',
             'bryce_hoodoos', 'yosemite_valley', 'tsingy_spires', 'volcanic_caldera',
-            'alpine_valley', 'alpine_crags'
+            'alpine_valley', 'alpine_crags', 'yellowstone_basin'
         ].collect { "${ns}:${it}" }
         def newLand = [
             'steppe', 'prairie', 'mediterranean_scrubland', 'tallgrass_savanna', 'tundra'
@@ -340,10 +354,10 @@ tasks.register('generateCustomBiomeResources') {
         def caves = ["${ns}:wet_caves", "${ns}:dry_caves"]
         def tags = [
             'is_overworld': surface + caves,
-            'is_forest': ["${ns}:white_cliffs", "${ns}:shield", "${ns}:yosemite_valley", "${ns}:alpine_valley"],
-            'is_taiga': ["${ns}:shield"],
-            'is_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:white_cliffs", "${ns}:volcanic_caldera", "${ns}:alpine_valley", "${ns}:alpine_crags"],
-            'is_hill': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:mediterranean_scrubland"],
+            'is_forest': ["${ns}:white_cliffs", "${ns}:shield", "${ns}:yosemite_valley", "${ns}:alpine_valley", "${ns}:yellowstone_basin"],
+            'is_taiga': ["${ns}:shield", "${ns}:yellowstone_basin"],
+            'is_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:white_cliffs", "${ns}:volcanic_caldera", "${ns}:alpine_valley", "${ns}:alpine_crags", "${ns}:yellowstone_basin"],
+            'is_hill': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:mediterranean_scrubland", "${ns}:yellowstone_basin"],
             'is_badlands': ["${ns}:bryce_hoodoos"],
             'is_jungle': ["${ns}:tsingy_spires", "${ns}:desert_oasis"],
             'is_savanna': ["${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"],

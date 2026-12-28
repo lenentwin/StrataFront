@@ -36,7 +36,9 @@ public enum BiomeKind {
     VOLCANIC_OCEAN("stratafront_wgo", 0x244d59),
     // Alpine mountain zonation biomes (v3 mountain overhaul).
     ALPINE_VALLEY("stratafront_wgo", 0x5d9c66),
-    ALPINE_CRAGS("stratafront_wgo", 0x8c9399);
+    ALPINE_CRAGS("stratafront_wgo", 0x8c9399),
+    // Geothermal basin biome (v4).
+    YELLOWSTONE_BASIN("stratafront_wgo", 0x4ec3c7);
 
     private final String namespace;
     private final String key = name().toLowerCase(Locale.ROOT);

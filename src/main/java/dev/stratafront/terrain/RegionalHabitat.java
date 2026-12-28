@@ -253,6 +253,7 @@ public final class RegionalHabitat {
                 case SHIELD:
                 case ALPINE_VALLEY:
                 case ALPINE_CRAGS:
+                case YELLOWSTONE_BASIN:
                     break;
                 default:
                     return false;

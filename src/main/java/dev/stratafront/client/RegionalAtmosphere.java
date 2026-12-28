@@ -298,7 +298,8 @@ public final class RegionalAtmosphere {
                 String path = key.identifier().getPath();
                 return RegionalBiomes.isRegionalBiomeKey(path)
                     || "alpine_valley".equals(path)
-                    || "alpine_crags".equals(path);
+                    || "alpine_crags".equals(path)
+                    || "yellowstone_basin".equals(path);
             })
             .orElse(false);
     }

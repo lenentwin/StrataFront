@@ -1,6 +1,7 @@
 package dev.stratafront.terrain;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.DoubleBinaryOperator;
 
 final class Island {
@@ -70,6 +71,7 @@ final class Island {
     private final MarineRelief.Config marineRelief;
     private final double resistanceThickness;
     private final Island.VolcanoSpec volcano;
+    private final List<NaturalWonders.Spec> wonders;
     private static final ThreadLocal<double[]> SAMPLE_SCRATCH = ThreadLocal.withInitial(() -> new double[8]);
     private static final ThreadLocal<Boolean> COARSE_PREVIEW = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
@@ -295,7 +297,46 @@ final class Island {
                 && !this.mountainField.isEmpty()
             ? GlacialValley.survey(this, settings.option(WorldOption.FJORD_FREQUENCY))
             : null;
+        this.wonders = NaturalWonders.survey(this, settings);
         this.siblingHeight = siblingHeight;
+    }
+
+    List<NaturalWonders.Spec> wonders() {
+        return this.wonders;
+    }
+
+    double centerX() {
+        return this.centerX;
+    }
+
+    double centerZ() {
+        return this.centerZ;
+    }
+
+    double radiusX() {
+        return this.radiusX;
+    }
+
+    double radiusZ() {
+        return this.radiusZ;
+    }
+
+    NaturalWonders.Sample sampleWonder(double x, double z, double raw) {
+        return NaturalWonders.sample(this.wonders, x, z, this.scale, raw);
+    }
+
+    boolean hasWonderNear(double x, double z) {
+        if (this.wonders == null || this.wonders.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < this.wonders.size(); i++) {
+            NaturalWonders.Spec s = this.wonders.get(i);
+            double maxSample = s.maxExtentSample(this.scale) + 16.0 / Math.max(0.25, this.scale);
+            if (Math.abs(x - s.sampleX()) <= maxSample && Math.abs(z - s.sampleZ()) <= maxSample) {
+                return true;
+            }
+        }
+        return false;
     }
 
     GlacialValley glacialValley() {

@@ -137,7 +137,8 @@ public final class ForestDecorator {
         Map.entry("yosemite_valley", new ForestDecorator.Profile(Site.ANCIENT, 0.46, Wood.SPRUCE, Wood.OAK, Wood.BIRCH)),
         Map.entry("tsingy_spires", new ForestDecorator.Profile(Site.TROPICAL, 0.3, Wood.JUNGLE, Wood.JUNGLE, Wood.OAK)),
         Map.entry("volcanic_caldera", new ForestDecorator.Profile(Site.ALPINE, 0.04, Wood.SPRUCE, Wood.OAK)),
-        Map.entry("alpine_valley", new ForestDecorator.Profile(Site.ALPINE, 0.22, Wood.SPRUCE, Wood.SPRUCE, Wood.BIRCH))
+        Map.entry("alpine_valley", new ForestDecorator.Profile(Site.ALPINE, 0.22, Wood.SPRUCE, Wood.SPRUCE, Wood.BIRCH)),
+        Map.entry("yellowstone_basin", new ForestDecorator.Profile(Site.ALPINE, 0.22, Wood.SPRUCE, Wood.SPRUCE, Wood.BIRCH))
     );
     private static final int[][] WILLOW_BANK_DIRS = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
 
@@ -316,6 +317,9 @@ public final class ForestDecorator {
         }
 
         private void emitForestLod(TerrainEngine.Column col, int x, int z, long random, LodTreeSinkV2 sink) {
+            if (this.terrain.wonderSuppressesTrees(x, z)) {
+                return;
+            }
             RegionalTrees.Policy regional = this.regionalEnabled
                 ? RegionalTrees.policy(this.terrain, this.seed, x, z, col)
                 : RegionalTrees.Policy.VANILLA;
@@ -657,7 +661,8 @@ public final class ForestDecorator {
                     || (column.biome() == BiomeKind.TSINGY_SPIRES && !isClearTsingyCanyonFloor(terrain, x, z, column))
                     || isCutByCaveEntrance(terrain, column, x, z)
                     || MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
-                    || terrain.microgeomorphology().blocksTreeAt(x, z)) {
+                    || terrain.microgeomorphology().blocksTreeAt(x, z)
+                    || terrain.wonderSuppressesTrees(x, z)) {
                     continue;
                 }
                 int rotation = plant.rotation(random);
@@ -891,7 +896,8 @@ public final class ForestDecorator {
                                 && (column.biome() != BiomeKind.TSINGY_SPIRES || isClearTsingyCanyonFloor(terrain, x, z, column))
                                 && !isCutByCaveEntrance(terrain, column, x, z)
                                 && !MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
-                                && !terrain.microgeomorphology().blocksTreeAt(x, z)) {
+                                && !terrain.microgeomorphology().blocksTreeAt(x, z)
+                                && !terrain.wonderSuppressesTrees(x, z)) {
                                 int rotation = plant.rotation(random);
                                 if (!terrain.settings().regionalIdentityEnabled()
                                     || (growth == null || regional == RegionalTrees.Policy.VANILLA)

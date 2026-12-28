@@ -198,7 +198,7 @@ public final class BiomeTransitions {
         return switch (b) {
             case BEACH, STONY_SHORE, RIVER, FROZEN_RIVER,
                  VOLCANIC_CALDERA, TSINGY_SPIRES, DESERT_OASIS,
-                 WHITE_CLIFFS, SEA_CLIFFS, BRYCE_HOODOOS, SHIELD -> true;
+                 WHITE_CLIFFS, SEA_CLIFFS, BRYCE_HOODOOS, SHIELD, YELLOWSTONE_BASIN -> true;
             default -> false;
         };
     }

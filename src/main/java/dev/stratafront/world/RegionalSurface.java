@@ -41,6 +41,7 @@ public final class RegionalSurface {
                 case MANGROVE_SWAMP:
                 case ALPINE_VALLEY:
                 case ALPINE_CRAGS:
+                case YELLOWSTONE_BASIN:
                     return existing;
                 default:
                     RegionalHabitat.Region region = BiomeTransitions.resolveSurfaceRegion(terrain, seed, x, z, c);

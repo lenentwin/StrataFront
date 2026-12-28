@@ -148,7 +148,8 @@ final class AlgorithmVersionContractTest {
         assertEquals(1, TerrainSettings.V1_ALGORITHM_VERSION);
         assertEquals(2, TerrainSettings.V2_ALGORITHM_VERSION);
         assertEquals(3, TerrainSettings.V3_ALGORITHM_VERSION);
-        assertEquals(TerrainSettings.V3_ALGORITHM_VERSION, TerrainSettings.CURRENT_ALGORITHM_VERSION);
+        assertEquals(4, TerrainSettings.V4_ALGORITHM_VERSION);
+        assertEquals(TerrainSettings.V4_ALGORITHM_VERSION, TerrainSettings.CURRENT_ALGORITHM_VERSION);
 
         // Omitted version -> v0 legacy
         TerrainSettings omitted = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, new JsonObject()).getOrThrow();
@@ -156,15 +157,17 @@ final class AlgorithmVersionContractTest {
         assertTrue(omitted.isLegacyAlgorithmVersion());
         assertFalse(omitted.isV2OrLater());
         assertFalse(omitted.isV3OrLater());
+        assertFalse(omitted.isV4OrLater());
 
-        // Valid versions 0, 1, 2, 3 round-trip cleanly
-        for (int ver : new int[]{0, 1, 2, 3}) {
+        // Valid versions 0, 1, 2, 3, 4 round-trip cleanly
+        for (int ver : new int[]{0, 1, 2, 3, 4}) {
             JsonObject obj = new JsonObject();
             obj.addProperty("algorithm_version", ver);
             TerrainSettings parsed = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, obj).getOrThrow();
             assertEquals(ver, parsed.algorithmVersion());
             assertEquals(ver >= 2, parsed.isV2OrLater());
             assertEquals(ver >= 3, parsed.isV3OrLater());
+            assertEquals(ver >= 4, parsed.isV4OrLater());
             assertFalse(parsed.isFutureAlgorithmVersion());
 
             JsonElement encoded = TerrainSettings.CODEC.encodeStart(JsonOps.INSTANCE, parsed).getOrThrow();
@@ -206,9 +209,10 @@ final class AlgorithmVersionContractTest {
                 .getAsJsonObject("biome_source")
                 .getAsJsonObject("settings");
             TerrainSettings packaged = TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow();
-            assertEquals(TerrainSettings.V3_ALGORITHM_VERSION, packaged.algorithmVersion());
+            assertEquals(TerrainSettings.V4_ALGORITHM_VERSION, packaged.algorithmVersion());
             assertTrue(packaged.isV2OrLater());
             assertTrue(packaged.isV3OrLater());
+            assertTrue(packaged.isV4OrLater());
         }
     }
 

@@ -266,7 +266,7 @@ public final class StrataSgvkVegetationSampler {
         }
 
         if (b == BiomeKind.TAIGA || b == BiomeKind.OLD_GROWTH_PINE_TAIGA
-            || b == BiomeKind.SHIELD || b == BiomeKind.LARCH_WOODLAND) {
+            || b == BiomeKind.SHIELD || b == BiomeKind.LARCH_WOODLAND || b == BiomeKind.YELLOWSTONE_BASIN) {
             if (!canopyShaded && roll < 0.08 * clump && y + 1 <= maxY) {
                 sink.accept(y, LARGE_FERN_LOWER);
                 sink.accept(y + 1, LARGE_FERN_UPPER);

@@ -547,6 +547,120 @@ public final class TerrainEngine {
         return this.nearestVolcano(originBlockX, originBlockZ, maxCellRadius, () -> false);
     }
 
+    public NaturalWonders.Sample wonderAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return NaturalWonders.Sample.NONE;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        Island isl = this.cell(sx, sz).island;
+        if (isl.wonders().isEmpty()) {
+            return NaturalWonders.Sample.NONE;
+        }
+        if (!isl.hasWonderNear(sx, sz)) {
+            return NaturalWonders.Sample.NONE;
+        }
+        double raw = isl.height(sx, sz);
+        return isl.sampleWonder(sx, sz, raw);
+    }
+
+    public boolean hasWonderNear(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return false;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        return this.cell(sx, sz).island.hasWonderNear(sx, sz);
+    }
+
+    public boolean wonderSuppressesTrees(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return false;
+        }
+        if (this.wonderAt(x, z).suppressTrees()) {
+            return true;
+        }
+        return this.yellowstoneAt(x, z).suppressTrees();
+    }
+
+    public YellowstoneGeothermal.Sample yellowstoneAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return YellowstoneGeothermal.Sample.NONE;
+        }
+        TerrainEngine.Column c = this.sample(x, z);
+        if (c.biome() != BiomeKind.YELLOWSTONE_BASIN) {
+            return YellowstoneGeothermal.Sample.NONE;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        Island isl = this.cell(sx, sz).island;
+        return YellowstoneGeothermal.sample(this.seed, isl, this.scale, x, z, isl.height(sx, sz), c.slope());
+    }
+
+    public int[] nearestWonder(NaturalWonders.Kind kind, int originBlockX, int originBlockZ, int maxCellRadius) {
+        return this.nearestWonder(kind, originBlockX, originBlockZ, maxCellRadius, () -> false);
+    }
+
+    public int[] nearestWonder(NaturalWonders.Kind kind, int originBlockX, int originBlockZ, int maxCellRadius, BooleanSupplier cancelled) {
+        Objects.requireNonNull(cancelled, "cancelled");
+        if (!this.settings.isV4OrLater() || maxCellRadius < 0) {
+            return null;
+        }
+        double sx = originBlockX / this.scale + 6500.0;
+        double sz = originBlockZ / this.scale + 10400.0;
+        long baseCx = (long) Math.floor(sx / 15360.0);
+        long baseCz = (long) Math.floor(sz / 15360.0);
+        double bestDist2 = Double.POSITIVE_INFINITY;
+        int[] best = null;
+
+        for (int r = 0; r <= maxCellRadius; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) {
+                        return null;
+                    }
+                    long cx = baseCx + dx;
+                    long cz = baseCz + dz;
+                    if (this.cellOutsideHorizontalLimit(cx, cz)) {
+                        continue;
+                    }
+                    Island isl = this.cell((cx + 0.5) * 15360.0, (cz + 0.5) * 15360.0).island;
+                    List<NaturalWonders.Spec> specs = isl.wonders();
+                    for (int i = 0; i < specs.size(); i++) {
+                        NaturalWonders.Spec spec = specs.get(i);
+                        if (kind != null && spec.kind() != kind) {
+                            continue;
+                        }
+                        long wxLong = Math.round((spec.sampleX() - 6500.0) * this.scale);
+                        long wzLong = Math.round((spec.sampleZ() - 10400.0) * this.scale);
+                        if (wxLong <= -8000000L || wxLong >= 8000000L || wzLong <= -8000000L || wzLong >= 8000000L) {
+                            continue;
+                        }
+                        int wx = (int) wxLong;
+                        int wz = (int) wzLong;
+                        double ddx = (double) wx - originBlockX;
+                        double ddz = (double) wz - originBlockZ;
+                        double d2 = ddx * ddx + ddz * ddz;
+                        if (d2 < bestDist2) {
+                            bestDist2 = d2;
+                            TerrainEngine.Column c = this.sample(wx, wz);
+                            int wy = Math.max(c.height(), c.waterLevel() != NO_WATER ? c.waterLevel() : c.height());
+                            if (spec.kind() == NaturalWonders.Kind.CENOTE) {
+                                wy = Math.max(wy, spec.baseY() + 2);
+                            }
+                            best = new int[]{wx, wy, wz, spec.kind().ordinal()};
+                        }
+                    }
+                }
+            }
+            if (best != null && bestDist2 < (r + 1) * 15360.0 * this.scale * ((r + 1) * 15360.0 * this.scale) * 0.25) {
+                break;
+            }
+        }
+        return best;
+    }
+
     public int[] nearestVolcano(int originBlockX, int originBlockZ, int maxCellRadius, BooleanSupplier cancelled) {
         Objects.requireNonNull(cancelled, "cancelled");
         if (maxCellRadius >= 0 && !(this.settings.mountains() <= 0.05) && !(this.settings.option(WorldOption.VOLCANO_FREQUENCY) <= 0.001)) {
@@ -1191,6 +1305,7 @@ public final class TerrainEngine {
                         && biome != BiomeKind.WOODED_BADLANDS
                         && biome != BiomeKind.BRYCE_HOODOOS
                         && biome != BiomeKind.TSINGY_SPIRES
+                        && biome != BiomeKind.YELLOWSTONE_BASIN
                         && biome != BiomeKind.JUNGLE
                         && biome != BiomeKind.BAMBOO_JUNGLE
                         && biome != BiomeKind.SWAMP
@@ -1265,6 +1380,65 @@ public final class TerrainEngine {
 
             if (emergedEstuarySpit && waterLevel == Integer.MIN_VALUE) {
                 biome = BiomeKind.BEACH;
+            }
+
+            // Yellowstone Geothermal Basin biome (v4+): warm volcanic thermal halos & upland geothermal valleys
+            if (this.settings.isV4OrLater()
+                && this.settings.rule(BiomeKind.YELLOWSTONE_BASIN).weight() > 0.0
+                && waterLevel == Integer.MIN_VALUE
+                && !river
+                && !lake
+                && !underground.present()
+                && biome != BiomeKind.VOLCANIC_CALDERA
+                && biome != BiomeKind.TSINGY_SPIRES
+                && biome != BiomeKind.BRYCE_HOODOOS
+                && biome != BiomeKind.WHITE_CLIFFS
+                && biome != BiomeKind.SEA_CLIFFS
+                && inland > 0.12
+                && surface >= 82.0
+                && surface <= 232.0
+                && slope < 0.36
+                && temperature > -0.45
+                && temperature < 0.58) {
+                double haloWeight = vs.influence() > 0.05 && vs.influence() < 0.30
+                    ? TerrainNoise.smoother(0.05, 0.12, vs.influence()) * (1.0 - TerrainNoise.smoother(0.24, 0.30, vs.influence()))
+                    : 0.0;
+                double basinField = TerrainNoise.simplex(this.seed + 13001L, climateX, climateZ, 2300.0)
+                    + 0.24 * TerrainNoise.simplex(this.seed + 13003L, climateX, climateZ, 760.0);
+                if (haloWeight > 0.35 || basinField > 0.62) {
+                    biome = BiomeKind.YELLOWSTONE_BASIN;
+                }
+            }
+        }
+
+        if (this.settings.isV4OrLater()) {
+            NaturalWonders.Sample wonder = island.sampleWonder(sampleX, sampleZ, raw);
+            if (wonder.present()) {
+                surface = wonder.surfaceY();
+                if (wonder.influence() >= 0.45) {
+                    river = false;
+                    waterfallDrop = 0;
+                    underground = TerrainEngine.UndergroundRiver.NONE;
+                    channelInfluence = 0.0;
+                }
+                if (wonder.waterY() != NO_WATER) {
+                    waterLevel = wonder.waterY();
+                    lake = wonder.lake();
+                    river = false;
+                } else if (wonder.influence() >= 0.95) {
+                    waterLevel = Integer.MIN_VALUE;
+                    lake = false;
+                    river = false;
+                }
+            } else if (biome == BiomeKind.YELLOWSTONE_BASIN && !river && !lake && !underground.present()) {
+                YellowstoneGeothermal.Sample ys = YellowstoneGeothermal.sample(this.seed, island, this.scale, x, z, surface, slope);
+                if (ys.present()) {
+                    surface = ys.surfaceY();
+                    if (ys.waterY() != NO_WATER) {
+                        waterLevel = ys.waterY();
+                        lake = ys.lake();
+                    }
+                }
             }
         }
 

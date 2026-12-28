@@ -6,7 +6,7 @@
         "type": "stratafront_wgo:terrain",
         "biome_source": {
           "settings": {
-            "algorithm_version": 3,
+            "algorithm_version": 4,
             "mountains": 1.64,
             "landscape": {
               "relief": 1.22,

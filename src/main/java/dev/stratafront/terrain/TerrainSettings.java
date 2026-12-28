@@ -32,7 +32,8 @@ public record TerrainSettings(
     public static final int V1_ALGORITHM_VERSION = 1;
     public static final int V2_ALGORITHM_VERSION = 2;
     public static final int V3_ALGORITHM_VERSION = 3;
-    public static final int CURRENT_ALGORITHM_VERSION = 3;
+    public static final int V4_ALGORITHM_VERSION = 4;
+    public static final int CURRENT_ALGORITHM_VERSION = 4;
     private static final Map<String, BiomeKind> BIOMES_BY_KEY = Arrays.stream(BiomeKind.values())
         .collect(Collectors.toUnmodifiableMap(BiomeKind::key, Function.identity()));
     private static final TerrainSettings.BiomeRule STANDARD = new TerrainSettings.BiomeRule(1.0, 1.0, 1.0, 0.0, 0.0);
@@ -344,6 +345,10 @@ public record TerrainSettings(
 
     public boolean isV3OrLater() {
         return this.algorithmVersion >= 3;
+    }
+
+    public boolean isV4OrLater() {
+        return this.algorithmVersion >= 4;
     }
 
     public boolean isFutureAlgorithmVersion() {

@@ -1498,6 +1498,15 @@ public final class AtlasScreen extends Screen {
                 }
 
                 this.presetNavigation(x0, gridWidth, lastPage);
+                // Share/Paste SF13 short codes directly from Built-in Presets tab too
+                int navY = this.height - 55;
+                int sharePad = lastPage > 0 ? 30 : 0;
+                int shareW = gridWidth - sharePad * 2;
+                if (shareW >= 120) {
+                    int half = (shareW - 6) / 2;
+                    this.button(x0 + sharePad, navY, half, label("preset_copy_code"), this::copyShareCode).active = this.invalid.isEmpty();
+                    this.button(x0 + sharePad + half + 6, navY, shareW - half - 6, label("preset_paste_code"), this::pasteShareCode).active = this.invalid.isEmpty();
+                }
             } else {
                 int saveWidth = Math.min(115, columnWidth);
                 boolean renaming = this.renamingPreset != null;
@@ -1710,7 +1719,7 @@ public final class AtlasScreen extends Screen {
 
     private void copyShareCode() {
         try {
-            String code = AtlasPresetLibrary.encodeShareCode(this.effects, this.heightTier);
+            String code = AtlasPresetLibrary.encodeShortShareCode(this.effects, this.heightTier);
             this.minecraft.keyboardHandler.setClipboard(code);
             this.presetStatus = label("preset_code_copied");
         } catch (IOException error) {
@@ -1722,7 +1731,8 @@ public final class AtlasScreen extends Screen {
         try {
             String raw = this.minecraft.keyboardHandler.getClipboard();
             Preset decoded = AtlasPresetLibrary.decodeShareCode(raw);
-            String format = raw != null && raw.strip().startsWith("SF1:") ? "SF1" : "SF2";
+            String stripped = raw != null ? raw.strip() : "";
+            String format = stripped.startsWith("SF13-") ? "SF13" : (stripped.startsWith("SF1:") ? "SF1" : "SF2");
             List<AtlasCompare.Difference> diffs = AtlasCompare.diff(this.settings, decoded.settings());
             this.pendingImportPreset = new AtlasScreen.PendingImport(decoded, format, diffs, 0);
             this.renamingPreset = null;

@@ -77,6 +77,8 @@ public final class ColumnBlocks {
     private final int highOreMinY;
     private final boolean deepOreActive;
     private final int deepOreMinY;
+    private final double volcanoOreWeight;
+    private final boolean alluvialGoldZone;
     private final int volcanoLavaLevel;
     private int oreCellY = Integer.MIN_VALUE;
     private boolean oreCellEligible;
@@ -135,6 +137,14 @@ public final class ColumnBlocks {
         this.highOreMinY = (int)Math.round(terrain.settings().option(WorldOption.HIGH_ORE_MIN_Y));
         this.deepOreActive = terrain.bounds().minY() < -64;
         this.deepOreMinY = terrain.bounds().minY() + 8;
+        if (terrain.settings().isV4OrLater()) {
+            this.volcanoOreWeight = terrain.volcanoInfluenceAt(x, z);
+            this.alluvialGoldZone = (this.column.riverInfluence() > 0.14 || terrain.terraceGravelAt(x, z) > 0.12)
+                && height >= 76;
+        } else {
+            this.volcanoOreWeight = 0.0;
+            this.alluvialGoldZone = false;
+        }
         if (!includeCaves || this.wonder.suppressCaves()) {
             this.tectonic = null;
             this.entrance = null;
@@ -184,6 +194,10 @@ public final class ColumnBlocks {
     boolean uniformDeepslate(int startY) {
         int endY = startY + 15;
         if (this.deepOreActive && startY <= -65 && endY >= this.deepOreMinY) {
+            return false;
+        }
+        // Keep deep volcanogenic Cu/Fe veins active in v4+ (never skip via uniformDeepslate fast fill!)
+        if (this.volcanoOreWeight > 0.20) {
             return false;
         }
         if (startY >= this.terrain.bounds().minY() + this.bedrockThickness
@@ -503,6 +517,12 @@ public final class ColumnBlocks {
                                     ? Blocks.BLUE_ICE.defaultBlockState()
                                     : Blocks.PACKED_ICE.defaultBlockState();
                             }
+                            if (this.terrain.settings().isV4OrLater() && depth >= 8) {
+                                BlockState karstGem = this.karstGemDeposit(y);
+                                if (karstGem != null) {
+                                    return karstGem;
+                                }
+                            }
                             return switch ((int)(organicCell(this.seed ^ 20967L, this.x, y, this.z, 3) & 7L)) {
                                 case 0, 1, 2 -> Blocks.DRIPSTONE_BLOCK.defaultBlockState();
                                 case 3, 4 -> Blocks.CALCITE.defaultBlockState();
@@ -561,9 +581,17 @@ public final class ColumnBlocks {
                             } else if (depth > this.soilDepth) {
                                 BlockState host = this.bedrockMaterial(y);
                                 BlockState deposit = null;
-                                if (this.deepOreActive && y <= -65 && y >= this.deepOreMinY) {
+                                if (this.terrain.settings().isV4OrLater()) {
+                                    if (this.alluvialGoldZone && depth <= 8) {
+                                        deposit = this.alluvialGoldDeposit(y, host);
+                                    }
+                                    if (deposit == null && this.volcanoOreWeight > 0.20 && depth >= 3) {
+                                        deposit = this.volcanogenicDeposit(y, host);
+                                    }
+                                }
+                                if (deposit == null && this.deepOreActive && y <= -65 && y >= this.deepOreMinY) {
                                     deposit = this.deepOre(y, host);
-                                } else if (this.highOreChance > 0.01) {
+                                } else if (deposit == null && this.highOreChance > 0.01) {
                                     if (y >= this.highOreMinY) {
                                         deposit = this.highOre(y, host, false);
                                     } else if (y > 384 && this.terrain.bounds().height() > 1000) {
@@ -572,6 +600,12 @@ public final class ColumnBlocks {
                                 }
                                 return deposit != null ? deposit : host;
                             } else {
+                                if (this.terrain.settings().isV4OrLater() && this.alluvialGoldZone && depth >= 1 && depth <= 4) {
+                                    BlockState placer = this.alluvialGoldDeposit(y, this.subsoil);
+                                    if (placer != null) {
+                                        return placer;
+                                    }
+                                }
                                 return this.column.underground().present() && y <= this.column.underground().ceiling() + 2
                                     ? this.bedrockMaterial(y)
                                     : this.subsoil;
@@ -582,6 +616,71 @@ public final class ColumnBlocks {
                 }
             }
         }
+    }
+
+    private BlockState alluvialGoldDeposit(int y, BlockState host) {
+        // Placer gold pay-streaks concentrated in highland river gravel/sand bars & point-bar bends
+        double streak = TerrainNoise.simplex(this.seed ^ 0x414C4C5556L, this.x, this.z, 15.0);
+        if (streak < 0.42) {
+            return null;
+        }
+        long cell = organicCell(this.seed ^ 0x474F4C44L, this.x, y, this.z, 2);
+        double chance = 0.085 * Math.clamp((streak - 0.42) / 0.45, 0.25, 1.0);
+        if (unit01(hash(this.seed ^ 0x504C4143L, this.x, y, this.z)) < chance && (cell & 3L) == 0L) {
+            BlockState oreHost = (host.is(Blocks.GRAVEL) || host.is(Blocks.SAND) || host.is(Blocks.DIRT) || host.is(Blocks.CLAY))
+                ? Blocks.COBBLESTONE.defaultBlockState()
+                : host;
+            return StrataOreBlocks.forHost(oreHost, StrataOreBlocks.Ore.GOLD, y);
+        }
+        return null;
+    }
+
+    private BlockState volcanogenicDeposit(int y, BlockState host) {
+        // Inclined hydrothermal Cu/Fe veins concentrated in volcanic edifices (volcanoInfluence > 0.20)
+        double veinPlane = Math.abs(TerrainNoise.simplex(this.seed ^ 0x564F4C434FL, this.x + y * 0.42, this.z - y * 0.35, 18.0));
+        if (veinPlane > 0.085) {
+            return null;
+        }
+        double pocket = TerrainNoise.simplex(this.seed ^ 0x564F4C504BL, this.x * 0.8 - y * 0.5, this.z * 0.8 + y * 0.5, 9.5);
+        double intensity = Math.clamp((this.volcanoOreWeight - 0.20) / 0.50, 0.20, 1.0);
+        if (pocket < 0.54 - 0.24 * intensity) {
+            return null;
+        }
+        double r = unit01(hash(this.seed ^ 0x564F4C4FL, this.x, y, this.z));
+        if (r > 0.42 + 0.28 * intensity) {
+            return null;
+        }
+        StrataOreBlocks.Ore ore;
+        if (y >= 20) {
+            ore = r < 0.28 ? StrataOreBlocks.Ore.COPPER : StrataOreBlocks.Ore.IRON;
+        } else {
+            ore = r < 0.24 ? StrataOreBlocks.Ore.IRON : (r < 0.36 ? StrataOreBlocks.Ore.COPPER : StrataOreBlocks.Ore.REDSTONE);
+        }
+        return StrataOreBlocks.forHost(host, ore, y);
+    }
+
+    private BlockState karstGemDeposit(int y) {
+        // Karst geodes (amethyst + calcite rind) and emerald/lapis pockets along tectonic faults & karst walls
+        long pocketHash = organicCell(this.seed ^ 0x4B41525354L, this.x, y, this.z, 5);
+        int bucket = (int) (pocketHash & 31L);
+        if (bucket == 0) {
+            // Amethyst geode core lined with calcite
+            long fine = hash(this.seed ^ 0x414D455448L, this.x, y, this.z);
+            int f = (int) (fine & 15L);
+            if (f == 0) {
+                return Blocks.BUDDING_AMETHYST.defaultBlockState();
+            }
+            return f < 10 ? Blocks.AMETHYST_BLOCK.defaultBlockState() : Blocks.CALCITE.defaultBlockState();
+        }
+        if (bucket == 1) {
+            long fine = hash(this.seed ^ 0x47454D53L, this.x, y, this.z);
+            if ((fine & 7L) < 3L) {
+                BlockState host = this.bedrockMaterial(y);
+                StrataOreBlocks.Ore gem = y >= 55 ? StrataOreBlocks.Ore.EMERALD : StrataOreBlocks.Ore.LAPIS;
+                return StrataOreBlocks.forHost(host, gem, y);
+            }
+        }
+        return null;
     }
 
     private BlockState waterSource() {

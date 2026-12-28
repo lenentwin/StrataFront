@@ -197,8 +197,18 @@ public final class ColumnBlocks {
         if (this.deepOreActive && startY <= -65 && endY >= this.deepOreMinY) {
             return false;
         }
-        // Keep deep volcanogenic Cu/Fe veins active in v4+ (never skip via uniformDeepslate fast fill!)
+        // Keep deep volcanogenic Cu/Fe veins, wonder rock, alluvial gold, and high ores active (never skip via uniformDeepslate!)
         if (this.volcanoOreWeight > 0.20) {
+            return false;
+        }
+        if (this.wonder.present() && this.wonder.materialCode() != dev.stratafront.terrain.NaturalWonders.MAT_NONE
+            && endY >= this.column.height() - 48) {
+            return false;
+        }
+        if (this.alluvialGoldZone && endY >= this.column.height() - 8) {
+            return false;
+        }
+        if (this.highOreChance > 0.01 && endY >= this.highOreMinY) {
             return false;
         }
         if (startY >= this.terrain.bounds().minY() + this.bedrockThickness
@@ -245,6 +255,9 @@ public final class ColumnBlocks {
     }
 
     BitSet caveAir(int min) {
+        if (this.wonder.suppressCaves()) {
+            return new BitSet();
+        }
         return buildCaveAir(this.tectonic, this.entrance, this.column.underground(), this.caveHanging.isAir(), min);
     }
 
@@ -413,7 +426,7 @@ public final class ColumnBlocks {
     }
 
     public boolean hasCaveCarving() {
-        if (!this.includeCaves) {
+        if (!this.includeCaves || this.wonder.suppressCaves()) {
             return false;
         }
         return this.entrance != null
@@ -515,11 +528,11 @@ public final class ColumnBlocks {
                                 default -> Blocks.MAGMA_BLOCK.defaultBlockState();
                             };
                         case 5:
-                            // In v4+, keep meandering subglacial rivers openly flowing inside glacial ice cathedrals
-                            if (this.terrain.settings().isV4OrLater() && this.tectonic.hasKind((byte)5)) {
+                            // In v4+, keep meandering subglacial rivers openly flowing while leaving frozen cavern lakes iced
+                            if (this.terrain.settings().isV4OrLater() && this.tectonic.isGlacialStreamAt(y)) {
                                 return CaveLiquids.water();
                             }
-                            return (this.glacialCave || this.tectonic.hasKind((byte)5)) && y == this.tectonic.waterSurfaceAt(y)
+                            return (this.glacialCave || this.tectonic.hasKindAt(y, (byte)5)) && y == this.tectonic.waterSurfaceAt(y)
                                 ? Blocks.ICE.defaultBlockState()
                                 : CaveLiquids.water();
                         case 6:
@@ -591,33 +604,44 @@ public final class ColumnBlocks {
                                 return this.surface;
                             } else if (depth > this.soilDepth) {
                                 BlockState host = this.bedrockMaterial(y);
+                                boolean wonderRock = this.wonder.present()
+                                    && this.wonder.materialCode() != dev.stratafront.terrain.NaturalWonders.MAT_NONE
+                                    && depth <= 48;
                                 BlockState deposit = null;
-                                if (this.terrain.settings().isV4OrLater()) {
-                                    if (this.alluvialGoldZone && depth <= 8) {
-                                        deposit = this.alluvialGoldDeposit(y, host);
+                                if (!wonderRock) {
+                                    if (this.terrain.settings().isV4OrLater()) {
+                                        if (this.alluvialGoldZone && depth <= 8) {
+                                            deposit = this.alluvialGoldDeposit(y, host);
+                                        }
+                                        if (deposit == null && this.volcanoOreWeight > 0.20 && depth >= 3) {
+                                            deposit = this.volcanogenicDeposit(y, host);
+                                        }
                                     }
-                                    if (deposit == null && this.volcanoOreWeight > 0.20 && depth >= 3) {
-                                        deposit = this.volcanogenicDeposit(y, host);
-                                    }
-                                }
-                                if (deposit == null && this.deepOreActive && y <= -65 && y >= this.deepOreMinY) {
-                                    deposit = this.deepOre(y, host);
-                                } else if (deposit == null && this.highOreChance > 0.01) {
-                                    if (y >= this.highOreMinY) {
-                                        deposit = this.highOre(y, host, false);
-                                    } else if (y > 384 && this.terrain.bounds().height() > 1000) {
-                                        deposit = this.highOre(y, host, true);
+                                    if (deposit == null && this.deepOreActive && y <= -65 && y >= this.deepOreMinY) {
+                                        deposit = this.deepOre(y, host);
+                                    } else if (deposit == null && this.highOreChance > 0.01) {
+                                        if (y >= this.highOreMinY) {
+                                            deposit = this.highOre(y, host, false);
+                                        } else if (y > 384 && this.terrain.bounds().height() > 1000) {
+                                            deposit = this.highOre(y, host, true);
+                                        }
                                     }
                                 }
                                 return deposit != null ? deposit : host;
                             } else {
-                                if (this.terrain.settings().isV4OrLater() && this.alluvialGoldZone && depth >= 1 && depth <= 4) {
+                                if (this.terrain.settings().isV4OrLater()
+                                    && !this.wonder.present()
+                                    && this.alluvialGoldZone
+                                    && depth >= 1
+                                    && depth <= 4) {
                                     BlockState placer = this.alluvialGoldDeposit(y, this.subsoil);
                                     if (placer != null) {
                                         return placer;
                                     }
                                 }
-                                return this.column.underground().present() && y <= this.column.underground().ceiling() + 2
+                                return !this.wonder.suppressCaves()
+                                        && this.column.underground().present()
+                                        && y <= this.column.underground().ceiling() + 2
                                     ? this.bedrockMaterial(y)
                                     : this.subsoil;
                             }

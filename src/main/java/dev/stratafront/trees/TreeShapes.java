@@ -414,6 +414,10 @@ final class TreeShapes {
     }
 
     static Voxel[] willow(Size age, int biomeSalt, int variant, int sizeUnits) {
+        return willow(age, biomeSalt, variant, sizeUnits, true);
+    }
+
+    static Voxel[] willow(Size age, int biomeSalt, int variant, int sizeUnits, boolean v4Upgrades) {
         double scale = sizeUnits / 16.0;
         int scaffold = variant % 6;
         int canopy = variant / 6;
@@ -465,9 +469,9 @@ final class TreeShapes {
         }
         tree.trunkLength = tree.wood.size();
         if (age.ordinal() >= Size.MEDIUM.ordinal()) {
-            tree.rootStart = tree.wood.size();
+            if (v4Upgrades) tree.rootStart = tree.wood.size();
             roots(tree, trunk, false, heading, scaffold, fatWillow ? 1.35 : 1.0);
-            tree.rootEnd = tree.wood.size();
+            if (v4Upgrades) tree.rootEnd = tree.wood.size();
         }
         Point crown = trunk[height];
         tree.leaves(crown.move(0, 1, 0), Math.max(1.75, spread * 0.68), 1.9 + scale * 0.72,
@@ -506,11 +510,15 @@ final class TreeShapes {
                 Point end = radial(tip, angle + Math.PI / 2, lateral, (strand + arm) % 2);
                 tree.line(tip, end, Girth.W05);
                 int length = (int) Math.round(fringe * Math.sqrt(scale)) + (arm + strand + canopy) % 4 - 1;
-                // Longer weeping curtains (6-9 blocks) on the leaning water-facing side of mature willows
-                double facingDot = Math.cos(angle - heading);
-                int maxCurtain = (age.ordinal() >= Size.MEDIUM.ordinal() && facingDot > 0.25) ? 9 : 7;
-                int bonus = (age.ordinal() >= Size.MEDIUM.ordinal() && facingDot > 0.25) ? 2 : 0;
-                willowCurtain(tree, end, angle, Math.max(2, Math.min(maxCurtain, length + bonus)), (arm + strand) % 2 == 0);
+                if (v4Upgrades) {
+                    // Longer weeping curtains (6-9 blocks) on the leaning water-facing side of mature willows (v4+)
+                    double facingDot = Math.cos(angle - heading);
+                    int maxCurtain = (age.ordinal() >= Size.MEDIUM.ordinal() && facingDot > 0.25) ? 9 : 7;
+                    int bonus = (age.ordinal() >= Size.MEDIUM.ordinal() && facingDot > 0.25) ? 2 : 0;
+                    willowCurtain(tree, end, angle, Math.max(2, Math.min(maxCurtain, length + bonus)), (arm + strand) % 2 == 0);
+                } else {
+                    willowCurtain(tree, end, angle, Math.max(2, Math.min(6, length)), (arm + strand) % 2 == 0);
+                }
             }
         }
         return tree.finish();

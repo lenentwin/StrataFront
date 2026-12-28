@@ -578,7 +578,11 @@ public final class AmbientClutterDecorator {
             int surfaceY = col.height();
             if (col.waterLevel() <= surfaceY && surfaceY >= chunk.getMinY() + 4 && surfaceY < chunk.getMaxY() - 8) {
                 if (!inStructure(structureBoxes, bx, surfaceY + 1, bz)
-                    && !(terrain.settings().isV4OrLater() && (terrain.wonderAt(bx, bz).present() || terrain.yellowstoneAt(bx, bz).present()))) {
+                    && !(terrain.settings().isV4OrLater()
+                        && (terrain.wonderAt(bx, bz).present()
+                            || terrain.yellowstoneAt(bx, bz).present()
+                            || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, seed, bx, bz)
+                            || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, col, seed, bx, bz)))) {
                     BiomeKind biome = col.biome();
                     if (biome != BiomeKind.TSINGY_SPIRES || !(terrain.tsingyLiftAt(bx, bz, col) >= 1.2) && !(pick >= 0.24)) {
                         if (biome == BiomeKind.BEACH && col.slope() <= 0.24 && pick < 0.28) {
@@ -683,7 +687,13 @@ public final class AmbientClutterDecorator {
             int h = c.height();
             if (c.waterLevel() <= h && !(c.slope() > 0.24) && h >= minY && h < maxY) {
                 BiomeKind b = c.biome();
-                if ((isBroadleafForest(b) || isConifer(b)) && !inStructure(structureBoxes, cx, h + 1, cz)) {
+                if ((isBroadleafForest(b) || isConifer(b))
+                    && !inStructure(structureBoxes, cx, h + 1, cz)
+                    && !(terrain.settings().isV4OrLater()
+                        && (terrain.wonderAt(cx, cz).present()
+                            || terrain.yellowstoneAt(cx, cz).present()
+                            || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, seed, cx, cz)
+                            || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, c, seed, cx, cz)))) {
                     double g = NaturalTransitions.meadowGlade(seed, cx, cz, c, gapsOption);
                     if (g < 0.45 && NaturalTransitions.gladeRim(g) >= 0.3) {
                         return new int[]{cx, cz};

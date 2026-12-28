@@ -651,15 +651,14 @@ public final class TerrainEngine {
     private boolean isYellowstoneFieldAt(Island island, int bx, int bz) {
         double sx = bx / this.scale + 6500.0;
         double sz = bz / this.scale + 10400.0;
+        double margin = 26.0 / this.scale;
+        if (sx < island.originX + margin || sx > island.originX + Island.SIZE - margin
+            || sz < island.originZ + margin || sz > island.originZ + Island.SIZE - margin) {
+            return false;
+        }
         Island.VolcanoSample vs = island.sampleVolcano(sx, sz);
         if (vs.influence() >= 0.30) {
             return false;
-        }
-        double haloWeight = vs.influence() > 0.05
-            ? TerrainNoise.smoother(0.05, 0.12, vs.influence()) * (1.0 - TerrainNoise.smoother(0.24, 0.30, vs.influence()))
-            : 0.0;
-        if (haloWeight > 0.35) {
-            return true;
         }
         double regionX = this.climateInWorldBlocks ? bx * 0.5 + 6500.0 : sx;
         double regionZ = this.climateInWorldBlocks ? bz * 0.5 + 10400.0 : sz;
@@ -675,9 +674,49 @@ public final class TerrainEngine {
                     196.0 * TerrainNoise.simplex(this.seed + 515L, regionX, regionZ, 2260.0)
                         + 56.0 * TerrainNoise.simplex(this.seed + 516L, regionX, regionZ, 970.0)
                 );
-        double basinField = TerrainNoise.simplex(this.seed + 13001L, climateX, climateZ, 2300.0)
-            + 0.24 * TerrainNoise.simplex(this.seed + 13003L, climateX, climateZ, 760.0);
-        return basinField > 0.62;
+        double haloWeight = vs.influence() > 0.05
+            ? TerrainNoise.smoother(0.05, 0.12, vs.influence()) * (1.0 - TerrainNoise.smoother(0.24, 0.30, vs.influence()))
+            : 0.0;
+        if (haloWeight <= 0.35) {
+            double basinField = TerrainNoise.simplex(this.seed + 13001L, climateX, climateZ, 2300.0)
+                + 0.24 * TerrainNoise.simplex(this.seed + 13003L, climateX, climateZ, 760.0);
+            if (basinField <= 0.62) {
+                return false;
+            }
+        }
+        double tNoise = 0.9 * TerrainNoise.noise(this.seed + 500L, climateX, climateZ, 7800.0 * this.temperatureScale)
+            + (this.regionalIdentity ? 0.24 : 0.19) * this.regionalVariation
+                * TerrainNoise.noise(this.seed + 501L, climateX, climateZ, 2960.0 * this.temperatureScale);
+        if (this.regionalIdentity) {
+            tNoise = expandClimate(tNoise);
+        }
+        if (this.temperatureMode != 0) {
+            double latWarp = 1800.0 * TerrainNoise.simplex(this.seed + 521L, bx, bz, 6400.0)
+                + 520.0 * TerrainNoise.simplex(this.seed + 522L, bx, bz, 2100.0);
+            double latTemp = switch (this.temperatureMode) {
+                case 1 -> Math.sin(Math.PI * (bz + latWarp) / this.temperatureBandLength);
+                case 2 -> Math.tanh((bz + latWarp) / (this.temperatureBandLength * 0.55));
+                case 3 -> {
+                    double radial = Math.hypot(bx, bz) + 1200.0 * TerrainNoise.simplex(this.seed + 521L, bx, bz, 5200.0);
+                    yield TerrainNoise.lerp(
+                        0.62,
+                        -1.08,
+                        TerrainNoise.smoother(this.temperatureBandLength * 0.18, this.temperatureBandLength * 1.40, radial)
+                    );
+                }
+                default -> 0.0;
+            };
+            tNoise = latTemp * 0.88 + tNoise * 0.24;
+        }
+        double rawH = island.height(sx, sz);
+        double temperature = TerrainNoise.clamp(
+            this.settings.temperature()
+                + tNoise
+                - 0.66 * this.cooling * TerrainNoise.smoother(95.0, 1550.0, rawH),
+            -1.5,
+            1.5
+        );
+        return temperature > -0.42 && temperature < 0.55;
     }
 
     public YellowstoneGeothermal.Sample yellowstoneAt(int x, int z) {
@@ -1574,7 +1613,9 @@ public final class TerrainEngine {
         if (this.settings.isV4OrLater()) {
             NaturalWonders.Sample wonder = island.sampleWonder(sampleX, sampleZ, raw);
             if (wonder.present()) {
-                surface = wonder.surfaceY();
+                surface = wonder.influence() >= 1.0
+                    ? wonder.surfaceY()
+                    : wonder.surfaceY() + (surface - raw) * (1.0 - wonder.influence());
                 if (wonder.influence() >= 0.45) {
                     river = false;
                     waterfallDrop = 0;
@@ -1605,7 +1646,7 @@ public final class TerrainEngine {
                     this.scale,
                     x,
                     z,
-                    raw,
+                    surface,
                     slope
                 );
                 if (ys.present()) {

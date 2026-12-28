@@ -659,6 +659,11 @@ public final class StrataGenerator extends ChunkGenerator {
 
         if (isTrailRuins) {
             if (!(centerCol.slope() > 0.34) && centerCol.height() <= 198) {
+                for (StructurePiece piece : pieces) {
+                    if (overlapsWonderOrYellowstone(terrain, piece.getBoundingBox())) {
+                        return false;
+                    }
+                }
                 int minH = centerCol.height();
                 int maxH = centerCol.height();
                 int[] xs = new int[]{box.minX(), box.maxX()};
@@ -696,10 +701,10 @@ public final class StrataGenerator extends ChunkGenerator {
 
                 for (StructurePiece piece : pieces) {
                     BoundingBox pb = piece.getBoundingBox();
+                    if (overlapsWonderOrYellowstone(terrain, pb)) {
+                        return false;
+                    }
                     if (pb.getYSpan() >= 5) {
-                        if (overlapsWonderOrYellowstone(terrain, pb)) {
-                            return false;
-                        }
                         buildings++;
                         StrataGenerator.PieceFit fit = measurePieceFit(terrain, pb);
                         if (fit.waterHits > 2) {
@@ -1211,7 +1216,7 @@ public final class StrataGenerator extends ChunkGenerator {
     private static final ThreadLocal<BaseHeightCache> BASE_HEIGHT_CACHE = ThreadLocal.withInitial(BaseHeightCache::new);
 
     private static final class BaseHeightCache {
-        long seed = Long.MIN_VALUE;
+        java.lang.ref.WeakReference<TerrainEngine> terrainRef;
         int x = Integer.MIN_VALUE;
         int z = Integer.MIN_VALUE;
         int oceanFloor = Integer.MIN_VALUE;
@@ -1219,13 +1224,12 @@ public final class StrataGenerator extends ChunkGenerator {
     }
 
     public int getBaseHeight(int x, int z, Types type, LevelHeightAccessor bounds, RandomState state) {
-        long seed = state.seed();
+        TerrainEngine terrain = this.source.terrain(state.seed());
         BaseHeightCache cache = BASE_HEIGHT_CACHE.get();
         int y;
-        if (cache.seed == seed && cache.x == x && cache.z == z) {
+        if (cache.terrainRef != null && cache.terrainRef.refersTo(terrain) && cache.x == x && cache.z == z) {
             y = type != Types.OCEAN_FLOOR && type != Types.OCEAN_FLOOR_WG ? cache.worldSurface : cache.oceanFloor;
         } else {
-            TerrainEngine terrain = this.source.terrain(seed);
             TerrainEngine.Column c = terrain.sample(x, z);
             int topSolid = c.height();
             if (terrain.settings().isV4OrLater()) {
@@ -1234,7 +1238,7 @@ public final class StrataGenerator extends ChunkGenerator {
                     topSolid = Math.max(topSolid, w.overhangTopY());
                 }
             }
-            cache.seed = seed;
+            cache.terrainRef = new java.lang.ref.WeakReference<>(terrain);
             cache.x = x;
             cache.z = z;
             cache.oceanFloor = topSolid;

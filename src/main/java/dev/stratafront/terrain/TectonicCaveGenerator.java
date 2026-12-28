@@ -680,5 +680,23 @@ public final class TectonicCaveGenerator {
             }
             return false;
         }
+
+        public boolean hasKindAt(int y, byte kind) {
+            for (Interval fault : faults) {
+                if (fault.kind == kind && fault.contains(y)) return true;
+            }
+            return false;
+        }
+
+        /** True only for v4+ open meandering subglacial river channels (never frozen cavern lakes or stacked caves). */
+        public boolean isGlacialStreamAt(int y) {
+            for (Interval fault : faults) {
+                if (fault.kind == KIND_GLACIAL && fault.contains(y)
+                    && fault.pillarCore == 0f && fault.pillarSalt == Integer.MIN_VALUE) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 }

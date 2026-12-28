@@ -328,12 +328,17 @@ final class Island {
     }
 
     boolean hasWonderNear(double x, double z) {
+        return this.hasWonderNear(x, z, 16.0);
+    }
+
+    boolean hasWonderNear(double x, double z, double extraBlocks) {
         if (this.wonders == null || this.wonders.isEmpty()) {
             return false;
         }
+        double pad = extraBlocks / Math.max(0.25, this.scale);
         for (int i = 0; i < this.wonders.size(); i++) {
             NaturalWonders.Spec s = this.wonders.get(i);
-            double maxSample = s.maxExtentSample(this.scale) + 16.0 / Math.max(0.25, this.scale);
+            double maxSample = s.maxExtentSample(this.scale) + pad;
             if (Math.abs(x - s.sampleX()) <= maxSample && Math.abs(z - s.sampleZ()) <= maxSample) {
                 return true;
             }

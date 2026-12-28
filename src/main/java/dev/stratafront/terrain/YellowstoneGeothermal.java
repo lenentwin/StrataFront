@@ -83,17 +83,17 @@ public final class YellowstoneGeothermal {
                     continue;
                 }
 
-                // Verify the cell center is far from carved river valleys, lakes, biome borders, and coastal drops
+                // Verify the cell center is far from Natural Wonders, carved river valleys, lakes, biome borders, and coastal drops
                 double csx = centerX / scale + 6500.0;
                 double csz = centerZ / scale + 10400.0;
-                if (island.inlandAt(csx, csz) < 0.14) {
+                if (island.inlandAt(csx, csz) < 0.14 || island.hasWonderNear(csx, csz, 28.0)) {
                     continue;
                 }
                 if (zoneCheck != null && !zoneCheck.inside(centerX, centerZ)) {
                     continue;
                 }
                 double cRaw = island.height(csx, csz);
-                if (cRaw < 82.0 || cRaw > 236.0) {
+                if (cRaw < 84.0 || cRaw > 228.0) {
                     continue;
                 }
                 if (drainage != null && (drainage.scenicClearance(csx, csz) < 0.99 || drainage.isNearLake(csx, csz, cRaw))) {
@@ -103,39 +103,52 @@ public final class YellowstoneGeothermal {
                 if (roll < 0.48) {
                     double step = 21.0 / scale;
                     double diag = step * 0.7071067811865476;
+                    int diagBlocks = 15;
                     if (zoneCheck != null
                         && (!zoneCheck.inside(centerX + 21, centerZ)
                             || !zoneCheck.inside(centerX - 21, centerZ)
                             || !zoneCheck.inside(centerX, centerZ + 21)
-                            || !zoneCheck.inside(centerX, centerZ - 21))) {
+                            || !zoneCheck.inside(centerX, centerZ - 21)
+                            || !zoneCheck.inside(centerX + diagBlocks, centerZ + diagBlocks)
+                            || !zoneCheck.inside(centerX + diagBlocks, centerZ - diagBlocks)
+                            || !zoneCheck.inside(centerX - diagBlocks, centerZ + diagBlocks)
+                            || !zoneCheck.inside(centerX - diagBlocks, centerZ - diagBlocks))) {
                         continue;
                     }
                     if (island.inlandAt(csx + step, csz) < 0.12
                         || island.inlandAt(csx - step, csz) < 0.12
                         || island.inlandAt(csx, csz + step) < 0.12
-                        || island.inlandAt(csx, csz - step) < 0.12) {
+                        || island.inlandAt(csx, csz - step) < 0.12
+                        || island.inlandAt(csx + diag, csz + diag) < 0.12
+                        || island.inlandAt(csx + diag, csz - diag) < 0.12
+                        || island.inlandAt(csx - diag, csz + diag) < 0.12
+                        || island.inlandAt(csx - diag, csz - diag) < 0.12) {
                         continue;
                     }
                     double hE = island.height(csx + step, csz);
                     double hW = island.height(csx - step, csz);
                     double hS = island.height(csx, csz + step);
                     double hN = island.height(csx, csz - step);
-                    if (drainage != null
-                        && (drainage.isNearLake(csx + step, csz, hE)
-                            || drainage.isNearLake(csx - step, csz, hW)
-                            || drainage.isNearLake(csx, csz + step, hS)
-                            || drainage.isNearLake(csx, csz - step, hN))) {
-                        continue;
-                    }
                     double hNE = island.height(csx + diag, csz - diag);
                     double hNW = island.height(csx - diag, csz - diag);
                     double hSE = island.height(csx + diag, csz + diag);
                     double hSW = island.height(csx - diag, csz + diag);
+                    if (drainage != null
+                        && (drainage.isNearLake(csx + step, csz, hE)
+                            || drainage.isNearLake(csx - step, csz, hW)
+                            || drainage.isNearLake(csx, csz + step, hS)
+                            || drainage.isNearLake(csx, csz - step, hN)
+                            || drainage.isNearLake(csx + diag, csz - diag, hNE)
+                            || drainage.isNearLake(csx - diag, csz - diag, hNW)
+                            || drainage.isNearLake(csx + diag, csz + diag, hSE)
+                            || drainage.isNearLake(csx - diag, csz + diag, hSW))) {
+                        continue;
+                    }
                     double minRim = Math.min(cRaw, Math.min(Math.min(Math.min(hE, hW), Math.min(hS, hN)),
                         Math.min(Math.min(hNE, hNW), Math.min(hSE, hSW))));
                     double maxRim = Math.max(cRaw, Math.max(Math.max(Math.max(hE, hW), Math.max(hS, hN)),
                         Math.max(Math.max(hNE, hNW), Math.max(hSE, hSW))));
-                    if (minRim < 80.0 || maxRim > 238.0 || maxRim - minRim > 7.5) {
+                    if (minRim < 83.0 || maxRim > 230.0 || maxRim - minRim > 7.5) {
                         continue;
                     }
                     Sample spring = sampleHotSpring(salt, ldx, ldz, raw, minRim);
@@ -150,10 +163,15 @@ public final class YellowstoneGeothermal {
                         && (!zoneCheck.inside(centerX + 11, centerZ)
                             || !zoneCheck.inside(centerX - 11, centerZ)
                             || !zoneCheck.inside(centerX, centerZ + 11)
-                            || !zoneCheck.inside(centerX, centerZ - 11))) {
+                            || !zoneCheck.inside(centerX, centerZ - 11)
+                            || !zoneCheck.inside(centerX + 8, centerZ + 8)
+                            || !zoneCheck.inside(centerX + 8, centerZ - 8)
+                            || !zoneCheck.inside(centerX - 8, centerZ + 8)
+                            || !zoneCheck.inside(centerX - 8, centerZ - 8))) {
                         continue;
                     }
                     double step = 10.0 / scale;
+                    double diag = step * 0.7071067811865476;
                     if (island.inlandAt(csx + step, csz) < 0.12
                         || island.inlandAt(csx - step, csz) < 0.12
                         || island.inlandAt(csx, csz + step) < 0.12
@@ -164,11 +182,19 @@ public final class YellowstoneGeothermal {
                     double hW = island.height(csx - step, csz);
                     double hS = island.height(csx, csz + step);
                     double hN = island.height(csx, csz - step);
+                    double hNE = island.height(csx + diag, csz - diag);
+                    double hNW = island.height(csx - diag, csz - diag);
+                    double hSE = island.height(csx + diag, csz + diag);
+                    double hSW = island.height(csx - diag, csz + diag);
                     if (drainage != null
                         && (drainage.isNearLake(csx + step, csz, hE)
                             || drainage.isNearLake(csx - step, csz, hW)
                             || drainage.isNearLake(csx, csz + step, hS)
-                            || drainage.isNearLake(csx, csz - step, hN))) {
+                            || drainage.isNearLake(csx, csz - step, hN)
+                            || drainage.isNearLake(csx + diag, csz - diag, hNE)
+                            || drainage.isNearLake(csx - diag, csz - diag, hNW)
+                            || drainage.isNearLake(csx + diag, csz + diag, hSE)
+                            || drainage.isNearLake(csx - diag, csz + diag, hSW))) {
                         continue;
                     }
                     double maxDiff = Math.max(
@@ -221,9 +247,10 @@ public final class YellowstoneGeothermal {
             return new Sample(1.0, rimTarget, TerrainEngine.NO_WATER, false, mat, true);
         }
 
-        // Smooth sinter skirt blending back into meadow terrain
+        // Smooth sinter skirt blending back into meadow terrain (C0 continuous with r=1.14 rimTarget)
         double skirt = 1.0 - TerrainNoise.smoother(1.14, 1.32, r);
-        double outY = TerrainNoise.lerp(raw, Math.max(raw, poolY + 1.0), skirt);
+        double rimTarget = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.2, raw, 0.35));
+        double outY = TerrainNoise.lerp(raw, rimTarget, skirt);
         return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, r < 1.22 ? MAT_SINTER : MAT_NONE, r < 1.20);
     }
 

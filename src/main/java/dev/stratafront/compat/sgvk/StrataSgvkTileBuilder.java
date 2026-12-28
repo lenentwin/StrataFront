@@ -145,7 +145,7 @@ public final class StrataSgvkTileBuilder {
         long t0 = System.nanoTime();
         int stride = geom.stride();
         int minY = Math.max(geom.minY(), this.terrain.bounds().minY());
-        int maxY = Math.min(geom.maxY(), this.terrain.bounds().maxY() + 1);
+        int maxY = Math.min(geom.maxY(), this.terrain.bounds().maxY());
         if (maxY <= minY) {
             return true;
         }

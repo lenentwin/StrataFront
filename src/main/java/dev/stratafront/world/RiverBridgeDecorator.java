@@ -91,10 +91,6 @@ public final class RiverBridgeDecorator {
         if (terrain == null || !terrain.settings().isV4OrLater()) {
             return false;
         }
-        // Fast O(1) rejection for the 97% of trees not right next to a river channel
-        if (col != null && !col.river() && col.riverInfluence() < 0.16) {
-            return false;
-        }
         int r = REACH + 2;
         int gx0 = Math.floorDiv(x - r, GRID);
         int gx1 = Math.floorDiv(x + r, GRID);
@@ -214,21 +210,26 @@ public final class RiverBridgeDecorator {
         int midZ = cz + stepZ * midShift;
         int halfSpan = (waterWidth + 1) / 2 + 1; // reaches cleanly onto both dry banks
 
-        TerrainEngine.Column bankCol = terrain.sample(cx + stepX * posBank, cz + stepZ * posBank);
-        if (bankCol.slope() > 0.42) return null;
+        TerrainEngine.Column posBankCol = terrain.sample(cx + stepX * posBank, cz + stepZ * posBank);
+        TerrainEngine.Column negBankCol = terrain.sample(cx - stepX * negBank, cz - stepZ * negBank);
+        if (posBankCol.slope() > 0.42 || negBankCol.slope() > 0.42) return null;
         int deckBaseY = Math.max(waterY + 1, bankMax);
-        // Verify lateral abutment shoulders (side = +-1) on both banks aren't sheer cliffs, lakes, or waterfalls
+        // Verify full-width abutments (halfSpan) and end-approach ramps (halfSpan + 1) on both banks
         for (int endSign : new int[]{-1, 1}) {
-            for (int side : new int[]{-1, 1}) {
-                int ax = midX + (alongX ? endSign * halfSpan : side);
-                int az = midZ + (alongX ? side : endSign * halfSpan);
-                TerrainEngine.Column shoulder = terrain.sample(ax, az);
-                if (shoulder.lake() || shoulder.waterfall() || shoulder.underground().present()) return null;
-                if (shoulder.height() > deckBaseY + 2 || shoulder.height() < waterY - 1) return null;
+            for (int dist = halfSpan; dist <= halfSpan + 1; dist++) {
+                boolean isApproach = dist == halfSpan + 1;
+                for (int side = -1; side <= 1; side++) {
+                    int ax = midX + (alongX ? endSign * dist : side);
+                    int az = midZ + (alongX ? side : endSign * dist);
+                    TerrainEngine.Column shoulder = terrain.sample(ax, az);
+                    if (shoulder.lake() || shoulder.waterfall() || shoulder.underground().present()) return null;
+                    if (isApproach && shoulder.waterLevel() > shoulder.height()) return null;
+                    if (shoulder.height() > deckBaseY + 2 || shoulder.height() < waterY - 1) return null;
+                }
             }
         }
-        boolean stoneStyle = (salt & 3L) == 0L || bankCol.biome() == BiomeKind.STONY_SHORE || bankCol.biome() == BiomeKind.ALPINE_VALLEY;
-        return new BridgeSpec(midX, midZ, alongX, halfSpan, deckBaseY, waterY, bankCol.biome(), stoneStyle);
+        boolean stoneStyle = (salt & 3L) == 0L || posBankCol.biome() == BiomeKind.STONY_SHORE || posBankCol.biome() == BiomeKind.ALPINE_VALLEY;
+        return new BridgeSpec(midX, midZ, alongX, halfSpan, deckBaseY, waterY, posBankCol.biome(), stoneStyle);
     }
 
     private static void renderBridgeSlice(

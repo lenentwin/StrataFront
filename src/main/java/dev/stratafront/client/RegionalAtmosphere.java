@@ -246,12 +246,13 @@ public final class RegionalAtmosphere {
                 TerrainSettings settings = generator.settings();
                 boolean regional = settings.regionalIdentityEnabled();
                 boolean ocean = settings.oceanReworkEnabled();
-                activeRegionalTerrain = regional ? generator.terrain(serverLevel.getSeed()) : null;
-                if (!RegionalAtmospherePalette.allows(true, regional, ocean, false)) {
+                boolean v4 = settings.isV4OrLater();
+                activeRegionalTerrain = (regional || v4) ? generator.terrain(serverLevel.getSeed()) : null;
+                if (!RegionalAtmospherePalette.allows(true, regional, ocean, false) && !v4) {
                     return null;
                 }
                 RegionalAtmosphere.Context ctx = new RegionalAtmosphere.Context(
-                    Collections.unmodifiableMap(climates), regional, ocean, blockTints, false
+                    Collections.unmodifiableMap(climates), regional, ocean, v4, blockTints, false
                 );
                 addEnvironmentLayers(layers, level, ctx, loader, irisLoaded, regional, ocean, false);
                 return ctx;
@@ -264,7 +265,7 @@ public final class RegionalAtmosphere {
         // Seed-safe multiplayer path: register dynamic layers gated by S2C AtmosphereConfigPayload.
         activeRegionalTerrain = null;
         RegionalAtmosphere.Context ctx = new RegionalAtmosphere.Context(
-            Collections.unmodifiableMap(climates), true, true, blockTints, true
+            Collections.unmodifiableMap(climates), true, true, true, blockTints, true
         );
         addEnvironmentLayers(layers, level, ctx, loader, irisLoaded, true, true, true);
         return ctx;
@@ -333,14 +334,25 @@ public final class RegionalAtmosphere {
     public static final class Context {
         private final Map<Biome, RegionalAtmospherePalette.Climate> climates;
         private final boolean dynamicRemote;
+        private final boolean oceanTint;
+        private final boolean v4WaterTint;
         private final ColorResolver grass;
         private final ColorResolver foliage;
         private final ColorResolver dryFoliage;
         private final ColorResolver water;
 
-        Context(Map<Biome, RegionalAtmospherePalette.Climate> climates, boolean regional, boolean ocean, boolean blockTints, boolean dynamicRemote) {
+        Context(
+            Map<Biome, RegionalAtmospherePalette.Climate> climates,
+            boolean regional,
+            boolean ocean,
+            boolean v4,
+            boolean blockTints,
+            boolean dynamicRemote
+        ) {
             this.climates = climates;
             this.dynamicRemote = dynamicRemote;
+            this.oceanTint = ocean;
+            this.v4WaterTint = v4;
             this.grass = blockTints && regional
                 ? this.wrap(BiomeColors.GRASS_COLOR_RESOLVER, RegionalAtmospherePalette.Surface.GRASS, true, false)
                 : BiomeColors.GRASS_COLOR_RESOLVER;
@@ -350,7 +362,7 @@ public final class RegionalAtmosphere {
             this.dryFoliage = blockTints && regional
                 ? this.wrap(BiomeColors.DRY_FOLIAGE_COLOR_RESOLVER, RegionalAtmospherePalette.Surface.DRY_LEAVES, true, false)
                 : BiomeColors.DRY_FOLIAGE_COLOR_RESOLVER;
-            this.water = blockTints && ocean
+            this.water = blockTints && (ocean || v4)
                 ? this.wrap(BiomeColors.WATER_COLOR_RESOLVER, RegionalAtmospherePalette.Surface.WATER, false, false)
                 : BiomeColors.WATER_COLOR_RESOLVER;
         }
@@ -372,15 +384,22 @@ public final class RegionalAtmosphere {
         ) {
             return (biome, x, z) -> {
                 int base = original.getColor(biome, x, z);
-                if (this.dynamicRemote && (regionalLayer ? !remoteRegional : !remoteOcean)) {
-                    return base;
+                boolean isWater = surface == RegionalAtmospherePalette.Surface.WATER;
+                if (this.dynamicRemote) {
+                    if (regionalLayer && !remoteRegional) {
+                        return base;
+                    }
+                    if (!regionalLayer && !remoteOcean && !this.v4WaterTint) {
+                        return base;
+                    }
                 }
                 RegionalAtmospherePalette.Climate k = this.climates.get(biome);
-                int tinted = k == null ? base : RegionalAtmospherePalette.tint(base, surface, k);
+                boolean applyPalette = k != null && (!isWater || (this.dynamicRemote ? remoteOcean : this.oceanTint));
+                int tinted = applyPalette ? RegionalAtmospherePalette.tint(base, surface, k) : base;
                 if (steppeFoliage && k != null) {
                     return tintFoliageColor(x, z, tinted);
                 }
-                if (surface == RegionalAtmospherePalette.Surface.WATER) {
+                if (isWater && this.v4WaterTint) {
                     return tintWaterColor(x, z, tinted);
                 }
                 return tinted;

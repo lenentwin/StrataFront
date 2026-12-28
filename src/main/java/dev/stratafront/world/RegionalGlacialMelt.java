@@ -67,6 +67,51 @@ public final class RegionalGlacialMelt {
             || terrain.glacialTongueAt(x, z) > 0.02;
     }
 
+    private static double braidedField(long seed, int x, int z) {
+        double wx = x + 14.0 * TerrainNoise.simplex(seed ^ 0x42524149L, x, z, 52.0);
+        double wz = z + 14.0 * TerrainNoise.simplex(seed ^ 0x4252414AL, x, z, 52.0);
+        double strandA = Math.abs(TerrainNoise.simplex(seed ^ 0x4252414BL, wx, wz, 28.0));
+        double strandB = Math.abs(TerrainNoise.simplex(seed ^ 0x4252414CL, wx * 0.85 + 17.0, wz * 1.15 - 11.0, 21.0));
+        return Math.min(strandA, strandB);
+    }
+
+    private static boolean isBraidedOutwashEligible(TerrainEngine terrain, int x, int z, TerrainEngine.Column col, int minY, int maxY) {
+        int y = col.height();
+        if (y < 69 || y > 268 || y < minY || y > maxY) {
+            return false;
+        }
+        if (col.waterLevel() > y || col.river() || col.lake() || col.waterfall() || col.underground().present()) {
+            return false;
+        }
+        if (col.temperature() > -0.15 || col.slope() > 0.22 || terrain.volcanoInfluenceAt(x, z) > 0.08
+            || terrain.wonderAt(x, z).present()) {
+            return false;
+        }
+        return terrain.mountainIncisionAt(x, z) >= 0.24 || terrain.glacialMoraineAt(x, z) >= 0.05;
+    }
+
+    private static boolean braidedNeighborSealsWater(
+        TerrainEngine terrain, long seed, int nx, int nz, int waterY, int minY, int maxY
+    ) {
+        TerrainEngine.Column nb = terrain.sample(nx, nz);
+        int nh = nb.height();
+        if (nh < waterY) {
+            return false;
+        }
+        if (nh >= waterY + 1) {
+            // Higher or equal neighbor: solid rock (if nh > waterY+1 or dry) or same-level recessed water (if nh == waterY+1)
+            return nb.waterLevel() <= nh;
+        }
+        // nh == waterY: watertight ONLY if this neighbor stays dry solid ground (never carves its own waterY into AIR!)
+        if (nb.waterLevel() > nh) {
+            return false;
+        }
+        if (isBraidedOutwashEligible(terrain, nx, nz, nb, minY, maxY) && braidedField(seed, nx, nz) < 0.068) {
+            return false;
+        }
+        return true;
+    }
+
     /**
      * World-space deterministic braided glacial outwash network (v4+):
      * multi-strand anastomosing shallow meltwater channels crossing chunk boundaries cleanly,
@@ -75,6 +120,9 @@ public final class RegionalGlacialMelt {
     private static void placeWorldBraidedOutwash(
         ChunkAccess chunk, TerrainEngine terrain, long seed, int x0, int z0, List<BoundingBox> protectedStructures
     ) {
+        if (!Blocks.WATER.defaultBlockState().hasProperty(CaveLiquids.STATIC)) {
+            return;
+        }
         BlockState water = CaveLiquids.water();
         MutableBlockPos pos = new MutableBlockPos();
         int minY = chunk.getMinY() + 2;
@@ -85,44 +133,33 @@ public final class RegionalGlacialMelt {
             for (int dx = 0; dx < 16; dx++) {
                 int x = x0 + dx;
                 TerrainEngine.Column col = terrain.sample(x, z);
+                if (!isBraidedOutwashEligible(terrain, x, z, col, minY, maxY)) {
+                    continue;
+                }
                 int y = col.height();
-                if (y < 69 || y > 268 || y < minY || y > maxY) {
-                    continue;
-                }
-                if (col.waterLevel() > y || col.river() || col.lake() || col.waterfall() || col.underground().present()) {
-                    continue;
-                }
-                if (col.temperature() > -0.15 || col.slope() > 0.22 || terrain.volcanoInfluenceAt(x, z) > 0.08
-                    || terrain.wonderAt(x, z).present()) {
-                    continue;
-                }
-                double inc = terrain.mountainIncisionAt(x, z);
-                double mor = terrain.glacialMoraineAt(x, z);
-                if (inc < 0.24 && mor < 0.05) {
-                    continue;
-                }
                 if (RegionalGroundCover.protectedBy(protectedStructures, x, y, z)) {
                     continue;
                 }
 
                 // World-space domain-warped anastomosing twin braid channels (continuous across chunks!)
-                double wx = x + 14.0 * TerrainNoise.simplex(seed ^ 0x42524149L, x, z, 52.0);
-                double wz = z + 14.0 * TerrainNoise.simplex(seed ^ 0x4252414AL, x, z, 52.0);
-                double strandA = Math.abs(TerrainNoise.simplex(seed ^ 0x4252414BL, wx, wz, 28.0));
-                double strandB = Math.abs(TerrainNoise.simplex(seed ^ 0x4252414CL, wx * 0.85 + 17.0, wz * 1.15 - 11.0, 21.0));
-                double braid = Math.min(strandA, strandB);
+                double braid = braidedField(seed, x, z);
                 if (braid > 0.145) {
                     continue;
                 }
 
-                // Watertight incised channel check: require all 4 neighbors >= y - 1 and recess water to y - 1
-                // so braided meltwater runs continuously down gently sloped glacial valleys with zero exposed side faces!
-                int minNeighborY = Math.min(
-                    Math.min(terrain.sample(x + 1, z).height(), terrain.sample(x - 1, z).height()),
-                    Math.min(terrain.sample(x, z + 1).height(), terrain.sample(x, z - 1).height())
-                );
                 long h = TerrainNoise.hash(seed ^ 0x4753494CL, x, z);
-                if (braid < 0.068 && minNeighborY >= y - 1 && y - 2 >= chunk.getMinY()) {
+                int waterY = y - 1;
+                boolean canCutWater = braid < 0.068
+                    && y - 2 >= chunk.getMinY()
+                    && braidedNeighborSealsWater(terrain, seed, x + 1, z, waterY, minY, maxY)
+                    && braidedNeighborSealsWater(terrain, seed, x - 1, z, waterY, minY, maxY)
+                    && braidedNeighborSealsWater(terrain, seed, x, z + 1, waterY, minY, maxY)
+                    && braidedNeighborSealsWater(terrain, seed, x, z - 1, waterY, minY, maxY)
+                    && chunk.getBlockState(pos.set(x, y, z)).isSolid()
+                    && chunk.getBlockState(pos.set(x, y - 1, z)).isSolid()
+                    && chunk.getBlockState(pos.set(x, y - 2, z)).isSolid()
+                    && !chunk.getBlockState(pos.set(x, y + 1, z)).isSolid();
+                if (canCutWater) {
                     // Shallow recessed turquoise braided meltwater channel over pale GLACIAL_SILT bed
                     BlockState siltBed = (h & 3L) == 0L
                         ? Blocks.CALCITE.defaultBlockState()
@@ -138,7 +175,7 @@ public final class RegionalGlacialMelt {
                         chunk.setBlockState(pos, Blocks.AIR.defaultBlockState());
                     }
                 } else {
-                    // Pale glacial silt & cobble braided outwash bar flanking the channels
+                    // Pale glacial silt & cobble braided outwash bar / riffle weir flanking the channels
                     BlockState bar = (h & 3L) == 0L
                         ? Blocks.CLAY.defaultBlockState()
                         : ((h & 3L) == 1L

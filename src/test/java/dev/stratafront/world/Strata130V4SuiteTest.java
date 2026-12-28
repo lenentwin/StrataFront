@@ -575,5 +575,48 @@ final class Strata130V4SuiteTest {
         int[] fjord = pangaeaEngine.nearestGlacialValley(0, 0, 4);
         assertNotNull(fjord, "GlacialValley must be active on v4 default profiled (Pangaea) preset");
         System.out.printf("[Strata130V4] Profiled v4 Pangaea GlacialValley active -> /tp @s %d %d %d%n", fjord[0], fjord[1], fjord[2]);
+
+        // 5. 4th-pass checks: Salt Flat rim smoothness & zero ores leaking inside Basalt Columns / Travertine walls
+        int[] saltFlat = engine.nearestWonder(NaturalWonders.Kind.SALT_FLAT, 0, 0, 3);
+        assertNotNull(saltFlat, "Need Salt Flat");
+        int maxSaltRimStep = 0;
+        for (int dz = -135; dz <= 135; dz += 2) {
+            for (int dx = -135; dx <= 135; dx += 2) {
+                int x = saltFlat[0] + dx;
+                int z = saltFlat[2] + dz;
+                NaturalWonders.Sample s = engine.wonderAt(x, z);
+                if (s.kind() != NaturalWonders.Kind.SALT_FLAT) continue;
+                int h = engine.sample(x, z).height();
+                for (int[] d : dirs) {
+                    int nh = engine.sample(x + d[0], z + d[1]).height();
+                    maxSaltRimStep = Math.max(maxSaltRimStep, Math.abs(h - nh));
+                }
+            }
+        }
+        int wonderOreLeaks = 0;
+        for (NaturalWonders.Kind k : new NaturalWonders.Kind[]{NaturalWonders.Kind.TRAVERTINE, NaturalWonders.Kind.BASALT_COLUMNS}) {
+            int[] loc = engine.nearestWonder(k, 0, 0, 3);
+            assertNotNull(loc);
+            for (int dz = -36; dz <= 36; dz += 6) {
+                for (int dx = -36; dx <= 36; dx += 6) {
+                    int x = loc[0] + dx, z = loc[2] + dz;
+                    NaturalWonders.Sample w = engine.wonderAt(x, z);
+                    if (w.kind() != k || w.materialCode() == NaturalWonders.MAT_NONE) continue;
+                    ColumnBlocks cb = ColumnBlocks.sampleExact(engine, seed, x, z, List.of(), null, true);
+                    assertFalse(cb.hasCaveCarving(), "Wonder column must report hasCaveCarving() == false");
+                    int topH = cb.terrainColumn().height();
+                    for (int y = Math.max(-32, topH - 24); y <= topH - 1; y += 2) {
+                        BlockState st = cb.at(y);
+                        if (StrataOreBlocks.classifyVanillaOre(st) != null || StrataOreBlocks.hostOf(st) != null) {
+                            wonderOreLeaks++;
+                        }
+                    }
+                }
+            }
+        }
+        System.out.printf("[Strata130V4] 4th-pass checks: saltFlatMaxRimStep=%d, wonderOreLeaks=%d%n",
+            maxSaltRimStep, wonderOreLeaks);
+        assertTrue(maxSaltRimStep <= 6, "Salt flat rim must blend smoothly without cliff steps, got maxStep=" + maxSaltRimStep);
+        assertEquals(0, wonderOreLeaks, "No ores may leak inside exposed Natural Wonder basalt/travertine walls");
     }
 }

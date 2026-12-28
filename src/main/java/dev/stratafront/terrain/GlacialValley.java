@@ -11,41 +11,39 @@ record GlacialValley(double mouthX, double mouthZ, double dx, double dz,
         return survey(island, frequency, false);
     }
 
+    private record Scored(GlacialValley valley, double score) { }
+
     static GlacialValley survey(Island island, double frequency, boolean v4Profiled) {
         if (frequency <= 0 || unit(mix(island.seed + 3086)) >= frequency) return null;
         double cx = island.originX + Island.SIZE * 0.5;
         double cz = island.originZ + Island.SIZE * 0.5;
         if (!v4Profiled || island.inlandAt(cx, cz) > 0.0) {
-            GlacialValley direct = surveyFromAnchor(island, cx, cz, 256, 7800.0, v4Profiled);
+            Scored direct = surveyFromAnchor(island, cx, cz, 256, 7800.0, v4Profiled);
             if (direct != null || !v4Profiled) {
-                return direct;
+                return direct == null ? null : direct.valley();
             }
         }
-        // On v4+ profiled landmasses (Pangaea/Continents), the cell center may be deep inland or open ocean:
-        // probe inland anchors across the cell interior to locate coastal glacial outlets strictly inside cell bounds.
+        // On v4+ profiled landmasses (Pangaea/Continents), probe all 16 coastal-band interior anchors
+        // symmetrically across the cell (skipping deep inland > 0.48 and open ocean <= 0.01) so S/E coasts are never starved.
         double bestScore = 0;
         GlacialValley chosen = null;
-        int anchorsTried = 0;
-        for (int gz = 0; gz < 4 && anchorsTried < 6; gz++) {
-            for (int gx = 0; gx < 4 && anchorsTried < 6; gx++) {
+        for (int gz = 0; gz < 4; gz++) {
+            for (int gx = 0; gx < 4; gx++) {
                 double ax = island.originX + 2560.0 + gx * 3413.0;
                 double az = island.originZ + 2560.0 + gz * 3413.0;
-                if (island.inlandAt(ax, az) <= 0.01) continue;
-                anchorsTried++;
-                GlacialValley cand = surveyFromAnchor(island, ax, az, 64, 5200.0, true);
-                if (cand != null) {
-                    double s = cand.score(island, 0.45, true);
-                    if (s > bestScore) {
-                        bestScore = s;
-                        chosen = cand;
-                    }
+                double inl = island.inlandAt(ax, az);
+                if (inl <= 0.01 || inl > 0.48) continue;
+                Scored cand = surveyFromAnchor(island, ax, az, 64, 5200.0, true);
+                if (cand != null && cand.score() > bestScore) {
+                    bestScore = cand.score();
+                    chosen = cand.valley();
                 }
             }
         }
         return chosen;
     }
 
-    private static GlacialValley surveyFromAnchor(
+    private static Scored surveyFromAnchor(
         Island island, double anchorX, double anchorZ, int rays, double maxDist, boolean strictCellMargin
     ) {
         double cellMidX = island.originX + Island.SIZE * 0.5;
@@ -86,7 +84,7 @@ record GlacialValley(double mouthX, double mouthZ, double dx, double dz,
                 }
             }
         }
-        return chosen;
+        return chosen == null ? null : new Scored(chosen, best);
     }
 
     private double score(Island island, double ice, boolean strictCellMargin) {
@@ -189,10 +187,11 @@ record GlacialValley(double mouthX, double mouthZ, double dx, double dz,
     }
 
     private double crevasseDelta(double u, double side, double along, double offset, double x, double z, double currentH) {
-        if (u <= 0.56 || u >= 0.95 || side >= 0.80 || currentH < SEA + 24.0) {
+        if (u <= 0.56 || u >= 0.95 || side >= 0.80 || currentH <= SEA + 18.0) {
             return 0.0;
         }
-        double zone = smoother(0.56, 0.65, u) * (1 - smoother(0.86, 0.95, u)) * (1 - smoother(0.52, 0.80, side));
+        double elevFade = smoother(SEA + 18.0, SEA + 34.0, currentH);
+        double zone = smoother(0.56, 0.65, u) * (1 - smoother(0.86, 0.95, u)) * (1 - smoother(0.52, 0.80, side)) * elevFade;
         if (zone <= 0.001) {
             return 0.0;
         }
@@ -235,7 +234,8 @@ record GlacialValley(double mouthX, double mouthZ, double dx, double dz,
         double span = width * (1.05 - 0.23 * u + 0.18 * simplex(seed + 3, along, 0, 258) + 0.065 * grit);
         double side = Math.abs(offset - bend(along)) / span;
         if (side >= 0.80) return 0.0;
-        double delta = crevasseDelta(u, side, along, offset, x, z, SEA + 80.0);
+        double floorEst = SEA - (10.0 + 46.0 * smoother(0.08, 0.49, u) + 3.0 * grit) + 185.0 * smoother(0.52, 1.0, u);
+        double delta = crevasseDelta(u, side, along, offset, x, z, floorEst);
         return delta < -0.6 ? clamp(-delta / 6.5, 0.0, 1.0) : 0.0;
     }
 

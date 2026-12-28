@@ -110,7 +110,9 @@ public final class HighlandTerraceDecorator {
                 double outerR = 10.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0 + 6.5;
                 if (dx * dx + dz * dz > outerR * outerR) continue;
                 TerrainEngine.Column center = terrain.sample(ax, az);
-                if (isRiverTerraceCenter(terrain, center, sea) && !terrain.hasWonderNear(ax, az)) {
+                if (isRiverTerraceCenter(terrain, center, sea)
+                    && !terrain.hasWonderNear(ax, az)
+                    && !terrain.yellowstoneAt(ax, az).present()) {
                     return true;
                 }
             }
@@ -153,6 +155,7 @@ public final class HighlandTerraceDecorator {
             && center.slope() >= 0.34
             && center.slope() <= 0.85
             && !terrain.hasWonderNear(ax, az)
+            && !terrain.yellowstoneAt(ax, az).present()
             && !MountainWaterfalls.carvesColumn(terrain, seed, ax, az);
     }
 
@@ -212,14 +215,15 @@ public final class HighlandTerraceDecorator {
                 TerrainEngine.Column center = terrain.sample(ax, az);
                 if (!isRiverTerraceCenter(terrain, center, sea)) continue;
                 int padY = center.height();
-                if (terrain.hasWonderNear(ax, az)) continue;
+                if (terrain.hasWonderNear(ax, az) || terrain.yellowstoneAt(ax, az).present()) continue;
 
                 double rad = 10.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0;
                 double outerRad = rad + 4.5;
-                int minX = Math.max(x0, ax - (int) Math.ceil(outerRad));
-                int maxX = Math.min(x0 + 15, ax + (int) Math.ceil(outerRad));
-                int minZ = Math.max(z0, az - (int) Math.ceil(outerRad));
-                int maxZ = Math.min(z0 + 15, az + (int) Math.ceil(outerRad));
+                int bound = (int) Math.ceil(outerRad + 1.6);
+                int minX = Math.max(x0, ax - bound);
+                int maxX = Math.min(x0 + 15, ax + bound);
+                int minZ = Math.max(z0, az - bound);
+                int maxZ = Math.min(z0 + 15, az + bound);
 
                 for (int wz = minZ; wz <= maxZ; wz++) {
                     for (int wx = minX; wx <= maxX; wx++) {
@@ -229,7 +233,14 @@ public final class HighlandTerraceDecorator {
                         double dist = Math.hypot(dx, dz) + warp;
                         if (dist >= outerRad) continue;
                         TerrainEngine.Column col = terrain.sample(wx, wz);
-                        if (col.waterLevel() > col.height() || col.river() || col.lake() || inStructure(structureBoxes, wx, padY, wz)) {
+                        if (col.waterLevel() > col.height()
+                            || col.river()
+                            || col.lake()
+                            || inStructure(structureBoxes, wx, padY, wz)
+                            || terrain.wonderAt(wx, wz).present()
+                            || terrain.yellowstoneAt(wx, wz).present()
+                            || terrain.microgeomorphology().blocksTreeAt(wx, wz)
+                            || RiverBridgeDecorator.blocksTreeAt(terrain, col, seed, wx, wz)) {
                             continue;
                         }
                         int origY = col.height();
@@ -303,10 +314,11 @@ public final class HighlandTerraceDecorator {
 
                 double rad = 9.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0;
                 double outerRad = rad + 4.0;
-                int minX = Math.max(x0, ax - (int) Math.ceil(outerRad));
-                int maxX = Math.min(x0 + 15, ax + (int) Math.ceil(outerRad));
-                int minZ = Math.max(z0, az - (int) Math.ceil(outerRad));
-                int maxZ = Math.min(z0 + 15, az + (int) Math.ceil(outerRad));
+                int bound = (int) Math.ceil(outerRad + 1.4);
+                int minX = Math.max(x0, ax - bound);
+                int maxX = Math.min(x0 + 15, ax + bound);
+                int minZ = Math.max(z0, az - bound);
+                int maxZ = Math.min(z0 + 15, az + bound);
 
                 for (int wz = minZ; wz <= maxZ; wz++) {
                     for (int wx = minX; wx <= maxX; wx++) {
@@ -316,7 +328,14 @@ public final class HighlandTerraceDecorator {
                         double dist = Math.hypot(dx, dz) + warp;
                         if (dist >= outerRad) continue;
                         TerrainEngine.Column col = terrain.sample(wx, wz);
-                        if (col.waterLevel() > col.height() || col.river() || col.lake() || inStructure(structureBoxes, wx, padY, wz)) {
+                        if (col.waterLevel() > col.height()
+                            || col.river()
+                            || col.lake()
+                            || inStructure(structureBoxes, wx, padY, wz)
+                            || terrain.wonderAt(wx, wz).present()
+                            || terrain.yellowstoneAt(wx, wz).present()
+                            || terrain.microgeomorphology().blocksTreeAt(wx, wz)
+                            || RiverBridgeDecorator.blocksTreeAt(terrain, col, seed, wx, wz)) {
                             continue;
                         }
                         int origY = col.height();
@@ -483,6 +502,7 @@ public final class HighlandTerraceDecorator {
                 };
                 if (!rockyMountainBiome) continue;
                 if (inStructure(structureBoxes, ax, terraceY, az)) continue;
+                if (terrain.settings().isV4OrLater() && (terrain.hasWonderNear(ax, az) || terrain.yellowstoneAt(ax, az).present())) continue;
                 if (MountainWaterfalls.carvesColumn(terrain, seed, ax, az)) continue;
 
                 // Check 8 perimeter heights AND verify surrounding mountain face is genuinely rocky (not a green pasture!)

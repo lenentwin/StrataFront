@@ -75,7 +75,7 @@ public final class NaturalWondersDecorator {
                 if (hasYellowstone) {
                     YellowstoneGeothermal.Sample ys = terrain.yellowstoneAt(wx, wz);
                     if (ys.present()) {
-                        thawThermalOrMirrorColumn(chunk, wx, wz, ys.waterY(), (int) Math.floor(ys.surfaceY()),
+                        thawThermalOrMirrorColumn(chunk, wx, wz, ys.waterY(), terrain.sample(wx, wz).height(),
                             true, minY, maxY, structureBoxes, pos);
                     }
                 }

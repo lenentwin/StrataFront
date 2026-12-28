@@ -173,15 +173,29 @@ final class GlacialCavernFeature implements CaveFeature {
                 }
             }
             int waterLvl = TerrainEngine.NO_WATER;
+            boolean openSubglacialStream = false;
             if (subglacialChannel && pillarCore < 0.35f) {
                 int streamY = (int) Math.floor(g.baseFloor + 1.5);
-                if (streamY >= floor && streamY <= roof - 4) waterLvl = streamY;
+                if (streamY >= floor && streamY <= roof - 4) {
+                    waterLvl = streamY;
+                    openSubglacialStream = true;
+                } else if (streamY >= floor) {
+                    // Roof dipped too low for the river -> raise floor above streamY so adjacent water never hits dry air
+                    floor = Math.max(floor, streamY + 1);
+                    if (roof - floor < 6) continue;
+                }
             } else if (g.hasLake && pillarCore < 0.42f) {
                 int candidateIceLake = (int) Math.floor(g.baseFloor + 4.5);
-                if (candidateIceLake >= floor && candidateIceLake <= roof - 3) waterLvl = candidateIceLake;
+                if (candidateIceLake >= floor && candidateIceLake <= roof - 3) {
+                    waterLvl = candidateIceLake;
+                } else if (candidateIceLake >= floor) {
+                    floor = Math.max(floor, candidateIceLake + 1);
+                    if (roof - floor < 6) continue;
+                }
             }
+            int encodedSalt = openSubglacialStream ? Integer.MIN_VALUE : pillarSalt;
             output.add(new TectonicCaveGenerator.Interval(
-                floor, roof, TectonicCaveGenerator.KIND_GLACIAL, waterLvl, TerrainEngine.NO_WATER, pillarCore, pillarSalt));
+                floor, roof, TectonicCaveGenerator.KIND_GLACIAL, waterLvl, TerrainEngine.NO_WATER, pillarCore, encodedSalt));
         }
     }
 

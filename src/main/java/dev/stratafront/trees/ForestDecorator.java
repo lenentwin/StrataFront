@@ -746,11 +746,14 @@ public final class ForestDecorator {
             Size age = site.pondRadius() >= 4.9
                 ? (index(salt >>> 20, 2) == 0 ? Size.MEDIUM : Size.MEDIUM_LARGE)
                 : (index(salt >>> 20, 3) == 0 ? Size.SMALL : Size.MEDIUM_SMALL);
+            boolean v4 = terrain.settings().isV4OrLater();
             ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(
-                age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale
+                age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale, v4
             );
             Voxel[] shape = willowShape(template);
-            int rotation = willowLeanRotation(shape, (int)(salt >>> 62), salt, site.pondX() - x, site.pondZ() - z);
+            int rotation = v4
+                ? willowLeanRotation(shape, (int)(salt >>> 62), salt, site.pondX() - x, site.pondZ() - z)
+                : (int)(salt >>> 62);
             emitExactTreeShape(terrain, Wood.OAK, rotation, 0, shape, x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
         }
     }
@@ -778,7 +781,7 @@ public final class ForestDecorator {
             int bx = trunkX + rotateX(voxel.x(), voxel.z(), rotation);
             int bz = trunkZ + rotateZ(voxel.x(), voxel.z(), rotation);
             int by = trunkY + voxel.y();
-            if (bx < minX || bx > maxX || bz < minZ || bz > maxZ || by < minY || by > maxY) {
+            if (bx < minX || bx > maxX || bz < minZ || bz > maxZ || by < minY || by >= maxY) {
                 continue;
             }
             boolean leaves = voxel.material() == Material.LEAVES;
@@ -794,7 +797,7 @@ public final class ForestDecorator {
                     Direction towardTrunk = directionToward(bx, bz, trunkX, trunkZ);
                     int innerGround = terrain.sample(bx + towardTrunk.getStepX(), bz + towardTrunk.getStepZ()).height();
                     if (drop < 0) {
-                        if (-drop <= 2 && groundTop >= minY && groundTop <= maxY) {
+                        if (-drop <= 2 && groundTop >= minY && groundTop < maxY) {
                             BlockState part = radial <= 1
                                 ? WoodParts.state(wood, 0, Part.stair(false, toTreeFacing(towardTrunk)))
                                 : WoodParts.state(wood, 0, Part.LOWER_SLAB);
@@ -804,14 +807,14 @@ public final class ForestDecorator {
                         int actualTop = Math.min(by, Math.max(groundTop, innerGround + 1));
                         int bridgeMax = Math.min(actualTop, groundTop + 5);
                         for (int py = groundTop + 1; py <= bridgeMax; py++) {
-                            if (py >= minY && py <= maxY) {
+                            if (py >= minY && py < maxY) {
                                 BlockState cling = radial <= 1 && py <= trunkY
                                     ? WoodParts.bark(wood, Axis.Y)
                                     : WoodParts.verticalSlab(wood, towardTrunk);
                                 sink.accept(bx, py, bz, cling, false, false);
                             }
                         }
-                        if (groundTop >= minY && groundTop <= maxY) {
+                        if (groundTop >= minY && groundTop < maxY) {
                             BlockState foot = innerGround <= colGround && bridgeMax <= groundTop
                                 ? WoodParts.state(wood, 0, Part.LOWER_SLAB)
                                 : WoodParts.state(wood, 0, Part.stair(false, toTreeFacing(towardTrunk)));
@@ -830,7 +833,7 @@ public final class ForestDecorator {
                         BlockState pillar = WoodParts.bark(wood, Axis.Y);
                         for (int dy = 1; dy <= maxDrop; dy++) {
                             int py = by - dy;
-                            if (py < minY || py > maxY) {
+                            if (py < minY || py >= maxY) {
                                 break;
                             }
                             sink.accept(bx, py, bz, pillar, false, false);
@@ -1060,11 +1063,14 @@ public final class ForestDecorator {
                             Size age = site.pondRadius() >= 4.9
                                 ? (index(salt >>> 20, 2) == 0 ? Size.MEDIUM : Size.MEDIUM_LARGE)
                                 : (index(salt >>> 20, 3) == 0 ? Size.SMALL : Size.MEDIUM_SMALL);
+                            boolean v4 = terrain.settings().isV4OrLater();
                             ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(
-                                age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale
+                                age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale, v4
                             );
                             Voxel[] shape = willowShape(template);
-                            int rotation = willowLeanRotation(shape, (int)(salt >>> 62), salt, site.pondX() - x, site.pondZ() - z);
+                            int rotation = v4
+                                ? willowLeanRotation(shape, (int)(salt >>> 62), salt, site.pondX() - x, site.pondZ() - z)
+                                : (int)(salt >>> 62);
                             if (x >= minX && x <= maxX && z >= minZ && z <= maxZ && !chunk.isOutsideBuildHeight(y - 1)) {
                                 BlockState ground = chunk.getBlockState(position.set(x, y - 1, z));
                                 if (ground.is(Blocks.SAND) || ground.is(Blocks.GRAVEL) || ground.is(Blocks.CLAY)) {
@@ -1662,8 +1668,12 @@ public final class ForestDecorator {
 
             int size = index(random >>> 24, 100);
             Size age = size < 24 ? Size.SMALL : (size < 52 ? Size.MEDIUM_SMALL : (size < 78 ? Size.MEDIUM : (size < 94 ? Size.MEDIUM_LARGE : Size.LARGE)));
-            ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(age, biome.hashCode(), index(random >>> 33, 30), scale);
+            boolean v4 = terrain.settings().isV4OrLater();
+            ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(age, biome.hashCode(), index(random >>> 33, 30), scale, v4);
             Voxel[] shape = willowShape(template);
+            if (!v4) {
+                return new ForestDecorator.Plant(Wood.OAK, 0, shape);
+            }
             // Lean willow trunk & weeping curtains directly toward the detected river water (headland >= 1.5 guarantees alignRotation)!
             return new ForestDecorator.Plant(Wood.OAK, 0, shape, 0.0, 0.0, 0.0, 2.0, riverTarget.dirX(), riverTarget.dirZ());
         } else {
@@ -2373,9 +2383,9 @@ public final class ForestDecorator {
         }
     }
 
-    private record WillowTemplate(Size age, int biome, int variant, int size) {
+    private record WillowTemplate(Size age, int biome, int variant, int size, boolean v4Upgrades) {
         Voxel[] make() {
-            return TreeShapes.willow(this.age, this.biome, this.variant, this.size);
+            return TreeShapes.willow(this.age, this.biome, this.variant, this.size, this.v4Upgrades);
         }
     }
 }

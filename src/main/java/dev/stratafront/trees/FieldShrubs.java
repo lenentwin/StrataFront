@@ -165,7 +165,10 @@ public final class FieldShrubs {
                 if (spec == null || anchor.waterLevel() > anchor.height() || anchor.slope() > 0.50) {
                     continue;
                 }
-                if (terrain.wonderSuppressesTrees(x, z)) {
+                if (terrain.wonderSuppressesTrees(x, z)
+                    || terrain.microgeomorphology().blocksTreeAt(x, z)
+                    || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, seed, x, z)
+                    || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, anchor, seed, x, z)) {
                     continue;
                 }
                 if (anchor.biome() == dev.stratafront.terrain.BiomeKind.TSINGY_SPIRES
@@ -263,7 +266,10 @@ public final class FieldShrubs {
                 TerrainEngine.Column anchor = terrain.sample(x, z);
                 BiomeSpec spec = biomeSpec(anchor.biome().key());
                 if (spec == null || anchor.waterLevel() > anchor.height() || anchor.slope() > 0.50) continue;
-                if (terrain.wonderSuppressesTrees(x, z)) continue;
+                if (terrain.wonderSuppressesTrees(x, z)
+                    || terrain.microgeomorphology().blocksTreeAt(x, z)
+                    || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, seed, x, z)
+                    || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, anchor, seed, x, z)) continue;
                 if (blockedByStructure(structureBoxes, x, anchor.height() + 1, z, 2)) continue;
                 if (anchor.biome() == dev.stratafront.terrain.BiomeKind.TSINGY_SPIRES
                     && terrain.tsingyLiftAt(x, z, anchor) >= 1.1) {

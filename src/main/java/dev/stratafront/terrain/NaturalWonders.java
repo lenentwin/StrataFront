@@ -589,22 +589,17 @@ public final class NaturalWonders {
             );
         }
 
-        // Watertight endorheic rim smoothly blending into surrounding dry terrain
-        if (r < 0.96) {
-            double rimRise = TerrainNoise.smoother(0.84, 0.96, r);
-            double rimY = Math.max(raw, flatY + 1.0 + rimRise * 2.5);
-            return new Sample(
-                Kind.SALT_FLAT, 1.0, rimY, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
-                r < 0.91 ? MAT_SALT_RIDGE : MAT_NONE, true, true, false, spec.salt()
-            );
-        }
-
-        double skirt = 1.0 - TerrainNoise.smoother(0.96, 1.24, r);
-        double target = Math.max(raw, flatY + 2.5);
-        double outY = TerrainNoise.lerp(raw, target, skirt);
+        // Watertight endorheic rim smoothly blending into surrounding terrain across full r in [0.84..1.24]
+        double riseT = TerrainNoise.smoother(0.84, 1.24, r);
+        double fallT = 1.0 - TerrainNoise.smoother(0.94, 1.24, r);
+        double lipY = flatY + 1.0 + 1.5 * TerrainNoise.smoother(0.84, 0.94, r);
+        double outY = raw >= lipY
+            ? TerrainNoise.lerp(lipY, raw, riseT)
+            : TerrainNoise.lerp(raw, lipY, fallT);
+        double inf = r < 0.94 ? 1.0 : fallT;
         return new Sample(
-            Kind.SALT_FLAT, skirt, outY, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
-            MAT_NONE, true, r < 1.06, false, spec.salt()
+            Kind.SALT_FLAT, inf, outY, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
+            r < 0.91 ? MAT_SALT_RIDGE : MAT_NONE, true, r < 1.06, false, spec.salt()
         );
     }
 

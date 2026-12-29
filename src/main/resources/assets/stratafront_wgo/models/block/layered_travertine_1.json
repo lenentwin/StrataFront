@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "stratafront_wgo:block/layered_travertine_side",
+    "down": "stratafront_wgo:block/layered_travertine_bottom_1",
+    "up": "stratafront_wgo:block/layered_travertine_top_1",
+    "north": "stratafront_wgo:block/layered_travertine_side_1",
+    "east": "stratafront_wgo:block/layered_travertine_side_3",
+    "south": "stratafront_wgo:block/layered_travertine_side",
+    "west": "stratafront_wgo:block/layered_travertine_side_2"
+  }
+}

@@ -101,7 +101,7 @@ public final class SaltDesertLakes {
                 int centerZ = czCell * CELL + 22 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 5L)) * (CELL - 44));
                 double ldx = x - centerX;
                 double ldz = z - centerZ;
-                if (Math.abs(ldx) > 54.0 || Math.abs(ldz) > 54.0) {
+                if (Math.abs(ldx) > 56.0 || Math.abs(ldz) > 56.0) {
                     continue;
                 }
 
@@ -194,44 +194,48 @@ public final class SaltDesertLakes {
             return empty(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell);
         }
 
-        double probeDist = Math.max(rx, rz) * 1.18;
-        int zoneBlocks = (int) Math.ceil(Math.max(rx, rz) * 1.12);
-        int zoneDiag = (int) Math.ceil(zoneBlocks * 0.7071067811865476);
-        double step = probeDist / scale;
-        double diag = step * 0.7071067811865476;
-
-        if (zoneCheck != null
-            && (!zoneCheck.inside(centerX + zoneBlocks, centerZ)
-                || !zoneCheck.inside(centerX - zoneBlocks, centerZ)
-                || !zoneCheck.inside(centerX, centerZ + zoneBlocks)
-                || !zoneCheck.inside(centerX, centerZ - zoneBlocks)
-                || !zoneCheck.inside(centerX + zoneDiag, centerZ + zoneDiag)
-                || !zoneCheck.inside(centerX + zoneDiag, centerZ - zoneDiag)
-                || !zoneCheck.inside(centerX - zoneDiag, centerZ + zoneDiag)
-                || !zoneCheck.inside(centerX - zoneDiag, centerZ - zoneDiag))) {
-            return empty(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell);
+        // Verify full warped footprint (max r=1.14 + +-8.9b domain warp) stays strictly inside flat SALT_DESERT
+        double maxR = Math.max(rx, rz);
+        double probeDist = maxR * 1.24 + 6.0;
+        double zoneRadius = maxR * 1.38 + 10.0;
+        double innerRadius = maxR * 0.58;
+        if (zoneCheck != null) {
+            for (int k = 0; k < 16; k++) {
+                double a = k * (Math.PI * 2.0 / 16.0);
+                int zx = centerX + (int) Math.round(Math.cos(a) * zoneRadius);
+                int zz = centerZ + (int) Math.round(Math.sin(a) * zoneRadius);
+                if (!zoneCheck.inside(zx, zz)) {
+                    return empty(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell);
+                }
+            }
+            for (int k = 0; k < 8; k++) {
+                double a = k * (Math.PI * 2.0 / 8.0);
+                int ix = centerX + (int) Math.round(Math.cos(a) * innerRadius);
+                int iz = centerZ + (int) Math.round(Math.sin(a) * innerRadius);
+                if (!zoneCheck.inside(ix, iz)) {
+                    return empty(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell);
+                }
+            }
         }
 
-        double[][] offsets = {
-            {step, 0}, {-step, 0}, {0, step}, {0, -step},
-            {diag, diag}, {diag, -diag}, {-diag, diag}, {-diag, -diag}
-        };
+        double step = probeDist / scale;
         double minRim = cRaw;
         double maxRim = cRaw;
-        for (double[] off : offsets) {
-            double px = csx + off[0];
-            double pz = csz + off[1];
+        for (int k = 0; k < 16; k++) {
+            double a = k * (Math.PI * 2.0 / 16.0);
+            double px = csx + Math.cos(a) * step;
+            double pz = csz + Math.sin(a) * step;
             if (island.inlandAt(px, pz) < 0.05) {
                 return empty(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell);
             }
             double h = island.height(px, pz);
-            if (drainage != null && (drainage.isNearLake(px, pz, h, 0.16) || drainage.scenicClearance(px, pz) < 0.30)) {
+            if (drainage != null && (drainage.isNearLake(px, pz, h, 0.14) || drainage.scenicClearance(px, pz) < 0.40)) {
                 return empty(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell);
             }
             if (h < minRim) minRim = h;
             if (h > maxRim) maxRim = h;
         }
-        if (minRim < 66.0 || maxRim > 180.0 || maxRim - minRim > 15.0) {
+        if (minRim < 66.0 || maxRim > 175.0 || maxRim - minRim > 10.0) {
             return empty(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell);
         }
         return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_LAGOON, minRim, rx, rz, cos, sin);
@@ -252,7 +256,7 @@ public final class SaltDesertLakes {
         double warpV = v + 6.5 * TerrainNoise.simplex(salt + 29L, u + 31.0, v - 17.0, 24.0)
             + 2.4 * TerrainNoise.simplex(salt + 31L, u - 13.0, v + 27.0, 9.5);
         double r = Math.hypot(warpU / site.rx(), warpV / site.rz());
-        if (r >= 1.40) {
+        if (r >= 1.44) {
             return Sample.NONE;
         }
 
@@ -273,20 +277,20 @@ public final class SaltDesertLakes {
             return new Sample(1.0, bed, poolY, true, MAT_BRINE_BED, true);
         }
 
-        if (r < 1.08) {
-            // Guaranteed watertight crystalline pink-salt / white-salt shore rim (>= poolY + 1)
-            double shoreT = TerrainNoise.smoother(0.84, 1.08, r);
+        if (r < 1.14) {
+            // Guaranteed watertight crystalline pink-salt / white-salt shore rim (>= poolY + 1, >= 2.35b wide everywhere)
+            double shoreT = TerrainNoise.smoother(0.84, 1.14, r);
             double rimTarget = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.05, raw, shoreT * 0.42));
-            int mat = (r < 0.96 + 0.06 * crustNoise) ? MAT_PINK_RIM : MAT_ALKALI_SKIRT;
+            int mat = (r < 0.98 + 0.06 * crustNoise) ? MAT_PINK_RIM : MAT_ALKALI_SKIRT;
             return new Sample(1.0, rimTarget, TerrainEngine.NO_WATER, false, mat, true);
         }
 
         // Smooth evaporite apron blending seamlessly into the surrounding salt desert
-        double skirt = 1.0 - TerrainNoise.smoother(1.08, 1.40, r);
+        double skirt = 1.0 - TerrainNoise.smoother(1.14, 1.44, r);
         double rimEdge = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.05, raw, 0.42));
         double outY = TerrainNoise.lerp(raw, rimEdge, skirt);
         double dither = TerrainNoise.simplex(salt + 53L, dx, dz, 6.5);
-        int mat = (r < 1.20 + 0.14 * dither) ? MAT_ALKALI_SKIRT : MAT_NONE;
-        return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, mat, r < 1.24);
+        int mat = (r < 1.26 + 0.12 * dither) ? MAT_ALKALI_SKIRT : MAT_NONE;
+        return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, mat, r < 1.28);
     }
 }

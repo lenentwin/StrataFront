@@ -714,22 +714,21 @@ final class Strata130V4SuiteTest {
         assertNotNull(sf, "Need Salt Flat anchor in SALT_DESERT");
         int baseX = Integer.MIN_VALUE;
         int baseZ = Integer.MIN_VALUE;
-        searchSalt:
-        for (int r = 640; r <= 3600; r += 160) {
-            for (int k = 0; k < 24; k++) {
-                double ang = k * (Math.PI * 2.0 / 24.0);
-                int x = sf[0] + (int) Math.round(Math.cos(ang) * r);
-                int z = sf[2] + (int) Math.round(Math.sin(ang) * r);
+        double bestEco = Double.POSITIVE_INFINITY;
+        for (int dz = -1200; dz <= 1200; dz += 48) {
+            for (int dx = -1200; dx <= 1200; dx += 48) {
+                int x = sf[0] + dx;
+                int z = sf[2] + dz;
+                if (engine.wonderAt(x, z).present()) continue;
                 TerrainEngine.Column c = engine.sample(x, z);
                 if (c.biome() == BiomeKind.SALT_DESERT
-                    && c.ecotone() < 0.30
-                    && c.slope() < 0.14
-                    && c.lakeInfluence() < 0.10
-                    && c.riverInfluence() < 0.10
-                    && !engine.hasWonderNear(x, z)) {
+                    && c.waterLevel() <= c.height()
+                    && c.lakeInfluence() < 0.15
+                    && c.riverInfluence() < 0.15
+                    && c.ecotone() < bestEco) {
+                    bestEco = c.ecotone();
                     baseX = x;
                     baseZ = z;
-                    break searchSalt;
                 }
             }
         }
@@ -866,17 +865,21 @@ final class Strata130V4SuiteTest {
         long seed = PRIMARY_SEED;
         TerrainEngine engine = sharedV4Engine();
 
-        // Find a real dry non-pinned SALT_DESERT <-> neighboring green/savanna/desert border on sharedV4Engine()
+        // Dynamically locate a SALT_DESERT basin near a Salt Flat wonder, then find a dry border with a neighboring biome
+        int[] sf = engine.nearestWonder(NaturalWonders.Kind.SALT_FLAT, 0, 0, 4);
+        assertNotNull(sf, "Need Salt Flat anchor to locate SALT_DESERT border");
+        int anchorX = sf[0];
+        int anchorZ = sf[2];
         int borderX = Integer.MIN_VALUE;
         int borderZ = Integer.MIN_VALUE;
         BiomeKind foundNeighbor = null;
         TerrainEngine.setHorizonFastMode(true);
         try {
             outer:
-            for (int dz = -1400; dz <= 1400; dz += 48) {
-                for (int dx = -1400; dx <= 1400; dx += 48) {
-                    int x = -20062 + dx;
-                    int z = 59946 + dz;
+            for (int dz = -2200; dz <= 2200; dz += 48) {
+                for (int dx = -2200; dx <= 2200; dx += 48) {
+                    int x = anchorX + dx;
+                    int z = anchorZ + dz;
                     TerrainEngine.Column c = engine.sample(x, z);
                     if (c.biome() != BiomeKind.SALT_DESERT || c.waterLevel() > c.height()
                         || c.river() || c.lake() || c.coastalDrop() > 0.0 || engine.wonderAt(x, z).present()) {
@@ -899,7 +902,7 @@ final class Strata130V4SuiteTest {
         } finally {
             TerrainEngine.setHorizonFastMode(false);
         }
-        assertNotEquals(Integer.MIN_VALUE, borderX, "Expected a dry SALT_DESERT <-> land neighbor border near (-20062,59946)");
+        assertNotEquals(Integer.MIN_VALUE, borderX, "Expected a dry SALT_DESERT <-> land neighbor border near (" + anchorX + "," + anchorZ + ")");
 
         int blendedCols = 0;
         int bufferBlocks = 0;
@@ -1123,5 +1126,78 @@ final class Strata130V4SuiteTest {
         assertTrue(beachMixedGravelOrStone > 5, "Ocean beaches must include heterogeneous gravel/cobble/stone pockets, got " + beachMixedGravelOrStone);
         assertTrue(floraDryGrass + floraRegional + floraGreenGrass > 10, "Ocean coasts must sprout coastal vegetation");
         assertEquals(0, floraInvalidSubstrate, "Every CoastalFlora placement must sit on a legal MC 26.3 substrate");
+    }
+
+    @Test
+    void coastalApronHasZeroInlandSinkholesAndSaltDesertShareIsBounded() throws Exception {
+        long bugSeed = -5557560900848702011L;
+        Class<?> presetCls = Class.forName("dev.stratafront.client.AtlasPreset");
+        Object strataPreset = Enum.valueOf(presetCls.asSubclass(Enum.class), "STRATAFRONT");
+        java.lang.reflect.Method settingsMethod = presetCls.getDeclaredMethod("settings");
+        settingsMethod.setAccessible(true);
+        TerrainSettings v4 = (TerrainSettings) settingsMethod.invoke(strataPreset);
+        TerrainSettings v3 = v4.withAlgorithmVersion(3);
+        TerrainEngine e4 = new TerrainEngine(bugSeed, v4, new WorldBounds(-64, 1728, 63));
+        TerrainEngine e3 = new TerrainEngine(bugSeed, v3, new WorldBounds(-64, 1728, 63));
+
+        // Regression points from user's New World (4) screenshots where coastalApron previously carved 15-22b dry pits
+        int[][] regressionPts = {
+            {3066, 6498}, {3080, 6498}, {3084, 6498},
+            {1912, -378}, {1912, -384},
+            {2005, -366}, {2001, -366},
+            {2313, 58}, {2005, -283}
+        };
+        for (int[] pt : regressionPts) {
+            int h4 = e4.sample(pt[0], pt[1]).height();
+            int h3 = e3.sample(pt[0], pt[1]).height();
+            assertTrue(Math.abs(h4 - h3) <= 2,
+                String.format("Inland hill at (%d,%d) must not suffer coastal sinkhole regression: v4=%d vs v3=%d", pt[0], pt[1], h4, h3));
+        }
+        int maxStepSalt = 0;
+        int maxStepSav = 0;
+        for (int dz = -64; dz <= 64; dz += 4) {
+            for (int dx = -64; dx <= 64; dx += 4) {
+                int s0 = e4.sample(3078 + dx, 6498 + dz).height();
+                maxStepSalt = Math.max(maxStepSalt, Math.max(
+                    Math.abs(s0 - e4.sample(3078 + dx + 4, 6498 + dz).height()),
+                    Math.abs(s0 - e4.sample(3078 + dx, 6498 + dz + 4).height())
+                ));
+                int v0 = e4.sample(1980 + dx, -370 + dz).height();
+                maxStepSav = Math.max(maxStepSav, Math.max(
+                    Math.abs(v0 - e4.sample(1980 + dx + 4, -370 + dz).height()),
+                    Math.abs(v0 - e4.sample(1980 + dx, -370 + dz + 4).height())
+                ));
+            }
+        }
+        assertTrue(maxStepSalt <= 4, "Salt hills must have zero step-cliffs, got max4Step=" + maxStepSalt);
+        assertTrue(maxStepSav <= 4, "Savanna hills must have zero sinkhole rims, got max4Step=" + maxStepSav);
+
+        // Verify SALT_DESERT global land share stays rare & natural (~0.5%..2.5%, strictly smaller than DESERT & SAVANNA)
+        int land = 0;
+        int salt = 0;
+        int desert = 0;
+        int savanna = 0;
+        TerrainEngine.setHorizonFastMode(true);
+        try {
+            for (int z = -24000; z <= 24000; z += 400) {
+                for (int x = -24000; x <= 24000; x += 400) {
+                    TerrainEngine.Column c = e4.sample(x, z);
+                    if (c.seaWater() || c.waterLevel() > c.height()) continue;
+                    land++;
+                    if (c.biome() == BiomeKind.SALT_DESERT) salt++;
+                    else if (c.biome() == BiomeKind.DESERT) desert++;
+                    else if (c.biome() == BiomeKind.SAVANNA) savanna++;
+                }
+            }
+        } finally {
+            TerrainEngine.setHorizonFastMode(false);
+        }
+        double saltPct = 100.0 * salt / Math.max(1, land);
+        System.out.printf("[Strata130V4] Coastal pit-fix & Salt Desert share: max4Step(salt=%d, sav=%d), land=%d, SALT_DESERT=%d (%.2f%%), DESERT=%d (%.2f%%), SAVANNA=%d (%.2f%%)%n",
+            maxStepSalt, maxStepSav, land, salt, saltPct, desert, 100.0 * desert / land, savanna, 100.0 * savanna / land);
+        assertTrue(saltPct >= 0.45 && saltPct <= 2.60,
+            String.format("SALT_DESERT land share must stay in natural evaporite range [0.45%%..2.60%%], got %.2f%%", saltPct));
+        assertTrue(salt < desert && salt < savanna,
+            String.format("SALT_DESERT (%d) must remain rarer than DESERT (%d) and SAVANNA (%d)", salt, desert, savanna));
     }
 }

@@ -1,6 +1,12 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "minecraft:block/cube",
   "textures": {
-    "all": "stratafront_wgo:block/salt_block"
+    "particle": "stratafront_wgo:block/salt_block_side",
+    "down": "stratafront_wgo:block/salt_block_bottom",
+    "up": "stratafront_wgo:block/salt_block",
+    "north": "stratafront_wgo:block/salt_block_side",
+    "east": "stratafront_wgo:block/salt_block_side_1",
+    "south": "stratafront_wgo:block/salt_block_side_2",
+    "west": "stratafront_wgo:block/salt_block_side_3"
   }
 }

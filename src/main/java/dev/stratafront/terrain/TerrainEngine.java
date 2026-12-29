@@ -104,7 +104,7 @@ public final class TerrainEngine {
         new TerrainEngine.Climate(BiomeKind.FROZEN_OCEAN, -0.84, 0.18, 2800.0, -0.02)
     };
     private static final TerrainEngine.Climate SALT_DESERT_CLIMATE =
-        new TerrainEngine.Climate(BiomeKind.SALT_DESERT, 0.62, -0.45, 2400.0, 0.135);
+        new TerrainEngine.Climate(BiomeKind.SALT_DESERT, 0.65, -0.47, 1850.0, 0.036);
     private static final TerrainEngine.Climate[] STREAM = new TerrainEngine.Climate[]{
         new TerrainEngine.Climate(BiomeKind.RIVER, 0.3, 0.2, 2900.0, 0.1), new TerrainEngine.Climate(BiomeKind.FROZEN_RIVER, -0.88, 0.2, 2100.0, 0.0)
     };
@@ -630,11 +630,10 @@ public final class TerrainEngine {
         double wx = x + 6500.0 * this.scale;
         double wz = z + 10400.0 * this.scale;
         double macroCoast = 0.5 + 0.36 * TerrainNoise.simplex(this.seed + 8811L, wx, wz, 560.0)
-            + 0.14 * TerrainNoise.simplex(this.seed + 8813L, wx, wz, 165.0);
-        double coveRaw = TerrainNoise.simplex(this.seed + 8817L, wx, wz, 118.0)
-            + 0.35 * TerrainNoise.simplex(this.seed + 8819L, wx, wz, 46.0);
+            + 0.14 * TerrainNoise.simplex(this.seed + 8813L, wx, wz, 220.0);
+        double coveRaw = TerrainNoise.simplex(this.seed + 8817L, wx, wz, 280.0);
         out[0] = TerrainNoise.clamp(macroCoast, 0.0, 1.0);
-        out[1] = TerrainNoise.smoother(0.18, 0.86, coveRaw);
+        out[1] = TerrainNoise.smoother(0.24, 0.88, coveRaw);
     }
 
     private double fastTemperatureAt(int x, int z, double raw) {
@@ -742,7 +741,22 @@ public final class TerrainEngine {
         if (rawH < 66.0 || rawH > 168.0) {
             return false;
         }
-        return this.fastLandBiomeAt(bx, bz, rawH, 0.05) == BiomeKind.SALT_DESERT;
+        // Check real finite-difference slope so lagoons stay strictly on flat evaporite floors and never lose rim columns to slope-induced biome flips.
+        double ds = 4.0 / this.scale;
+        double dhx = island.height(sx + ds, sz) - island.height(sx - ds, sz);
+        double dhz = island.height(sx, sz + ds) - island.height(sx, sz - ds);
+        double estSlope = Math.hypot(dhx, dhz) / 8.0;
+        if (estSlope > 0.16) {
+            return false;
+        }
+        return this.fastLandBiomeAt(bx, bz, rawH, Math.max(0.08, estSlope + 0.05)) == BiomeKind.SALT_DESERT;
+    }
+
+    private static boolean canHostSaltLagoonRim(BiomeKind b, double temperature, double humidity) {
+        return b == BiomeKind.SALT_DESERT
+            || (temperature > 0.25 && humidity < -0.15
+                && (b == BiomeKind.DESERT || b == BiomeKind.SAVANNA || b == BiomeKind.TALLGRASS_SAVANNA
+                    || b == BiomeKind.PLAINS || b == BiomeKind.STEPPE || b == BiomeKind.BADLANDS || b == BiomeKind.DESERT_OASIS));
     }
 
     public SaltDesertLakes.Sample saltDesertLakeAt(int x, int z) {
@@ -756,7 +770,7 @@ public final class TerrainEngine {
         if (!this.settings.isV4OrLater() || c == null) {
             return SaltDesertLakes.Sample.NONE;
         }
-        if (c.biome() != BiomeKind.SALT_DESERT
+        if (!canHostSaltLagoonRim(c.biome(), c.temperature(), c.humidity())
             || c.river()
             || c.underground().present()
             || c.riverInfluence() >= 0.18
@@ -1745,13 +1759,12 @@ public final class TerrainEngine {
                     double cwz = sampleZ * this.scale;
                     double beachStyle = TerrainNoise.clamp(
                         0.5 + 0.36 * TerrainNoise.simplex(this.seed + 8811L, cwx, cwz, 560.0)
-                            + 0.14 * TerrainNoise.simplex(this.seed + 8813L, cwx, cwz, 165.0),
+                            + 0.14 * TerrainNoise.simplex(this.seed + 8813L, cwx, cwz, 220.0),
                         0.0,
                         1.0
                     );
-                    double coveRaw = TerrainNoise.simplex(this.seed + 8817L, cwx, cwz, 118.0)
-                        + 0.35 * TerrainNoise.simplex(this.seed + 8819L, cwx, cwz, 46.0);
-                    double cove = TerrainNoise.smoother(0.18, 0.86, coveRaw);
+                    double coveRaw = TerrainNoise.simplex(this.seed + 8817L, cwx, cwz, 280.0);
+                    double cove = TerrainNoise.smoother(0.24, 0.88, coveRaw);
                     shoreLimit = TerrainNoise.lerp(64.8, 67.6, beachStyle) + 1.1 * cove + 0.9 * boundary;
                     shoreInlandMax = TerrainNoise.lerp(0.015, 0.032, beachStyle) + 0.008 * cove + 0.005 * boundary;
                     coastSlope = slope * TerrainNoise.lerp(1.0, 0.45, Math.max(beachStyle, cove));
@@ -1983,7 +1996,7 @@ public final class TerrainEngine {
                         lake = ys.lake();
                     }
                 }
-            } else if (biome == BiomeKind.SALT_DESERT
+            } else if (canHostSaltLagoonRim(biome, temperature, humidity)
                 && !river
                 && !lake
                 && !underground.present()
@@ -2002,6 +2015,9 @@ public final class TerrainEngine {
                 );
                 if (sl.present()) {
                     surface = sl.surfaceY();
+                    if (sl.waterY() != NO_WATER || sl.influence() >= 0.99) {
+                        biome = BiomeKind.SALT_DESERT;
+                    }
                     if (sl.waterY() != NO_WATER) {
                         waterLevel = sl.waterY();
                         lake = sl.lake();
@@ -2419,8 +2435,8 @@ public final class TerrainEngine {
         return switch (biome) {
             case DESERT, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS, DESERT_OASIS -> warm * 0.45 * TerrainNoise.smoother(0.22, 0.52, -heat)
                 + moisture * 0.55 * TerrainNoise.smoother(0.19, 0.49, wet);
-            case SALT_DESERT -> warm * 0.48 * TerrainNoise.smoother(0.16, 0.44, -heat)
-                + moisture * 0.52 * TerrainNoise.smoother(0.16, 0.42, wet);
+            case SALT_DESERT -> warm * 0.52 * TerrainNoise.smoother(0.16, 0.42, -heat)
+                + moisture * 0.56 * TerrainNoise.smoother(0.14, 0.38, wet);
             case TAIGA, OLD_GROWTH_PINE_TAIGA, SHIELD -> warm * 0.56 * TerrainNoise.smoother(0.13, 0.33, heat);
             case SNOWY_TAIGA, SNOWY_PLAINS, GROVE -> warm * 0.68 * TerrainNoise.smoother(0.13, 0.35, heat);
             case FROZEN_OCEAN -> warm * 0.68 * TerrainNoise.smoother(0.20, 0.42, heat);
@@ -2444,7 +2460,7 @@ public final class TerrainEngine {
     private static double habitat(BiomeKind biome, double height, double slope, double mountainUplift, boolean regionalIdentity, boolean v4) {
         return switch (biome) {
             case DESERT -> -0.33 * TerrainNoise.smooth(190.0, 335.0, height) - 0.24 * TerrainNoise.smooth(0.19, 0.56, slope);
-            case SALT_DESERT -> -0.38 * TerrainNoise.smooth(140.0, 270.0, height) - 0.55 * TerrainNoise.smooth(0.10, 0.34, slope);
+            case SALT_DESERT -> -0.40 * TerrainNoise.smooth(140.0, 250.0, height) - 0.34 * TerrainNoise.smooth(0.20, 0.52, slope);
             case BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> 0.2 * TerrainNoise.smooth(90.0, 260.0, height);
             default -> 0.0;
             case SHIELD -> 0.14 * TerrainNoise.smooth(80.0, 220.0, height) - 0.2 * TerrainNoise.smooth(0.32, 0.72, slope);

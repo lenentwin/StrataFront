@@ -264,6 +264,83 @@ public final class NaturalWonders {
             }
         }
 
+        // 4. Targeted fine evaporite-basin pass (16x16) ONLY when the coarse 8x8 grid missed compact SALT_DESERT basins.
+        //    Runs at most once per 15360-unit cell (cached on Island), ensuring SALT_FLAT stays reliably discoverable
+        //    via `/strata locate wonder salt_flat` even after tightening SALT_DESERT to natural rare basins (~1% of land).
+        if (saltFlatCount == 0 && ctx != null) {
+            final int fineGrid = 16;
+            final double fineStep = Island.SIZE / (double) fineGrid;
+            outerSalt:
+            for (int gz = 0; gz < fineGrid; gz++) {
+                for (int gx = 0; gx < fineGrid; gx++) {
+                    long cellSalt = TerrainNoise.hash(island.seed ^ 0x53414C54464C4154L, gx, gz);
+                    double sx = island.originX + (gx + 0.25 + 0.50 * TerrainNoise.unit(TerrainNoise.mix(cellSalt + 3L))) * fineStep;
+                    double sz = island.originZ + (gz + 0.25 + 0.50 * TerrainNoise.unit(TerrainNoise.mix(cellSalt + 5L))) * fineStep;
+                    if (!withinCellMargin(island, sx, sz, 480.0 / scale)) {
+                        continue;
+                    }
+                    if (island.inlandAt(sx, sz) < 0.10) {
+                        continue;
+                    }
+                    if (volcano != null && island.sampleVolcano(sx, sz).influence() > 0.12) {
+                        continue;
+                    }
+                    if (island.glacialValley() != null && Math.hypot(sx - island.glacialValley().mouthX(), sz - island.glacialValley().mouthZ()) < 1100.0) {
+                        continue;
+                    }
+                    double raw = island.height(sx, sz);
+                    if (raw < 67.0 || raw > 158.0) {
+                        continue;
+                    }
+                    if (tooClose(found, sx, sz, 620.0 / scale)) {
+                        continue;
+                    }
+                    double probe = 24.0 / scale;
+                    double hE = island.height(sx + probe, sz);
+                    double hW = island.height(sx - probe, sz);
+                    double hS = island.height(sx, sz + probe);
+                    double hN = island.height(sx, sz - probe);
+                    double slope = Math.hypot((hE - hW) / (2.0 * probe * scale), (hS - hN) / (2.0 * probe * scale));
+                    if (slope >= 0.16) {
+                        continue;
+                    }
+                    int wx = (int) Math.round((sx - TerrainEngine.ORIGIN_X) * scale);
+                    int wz = (int) Math.round((sz - TerrainEngine.ORIGIN_Z) * scale);
+                    if (!ctx.isSaltDesert(wx, wz, raw, slope)) {
+                        continue;
+                    }
+                    double rad = TerrainNoise.lerp(245.0, 345.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 29L)));
+                    double aux = rad * TerrainNoise.lerp(0.68, 0.94, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 33L)));
+                    if (!withinCellMargin(island, sx, sz, (rad * 1.48 + 32.0) / scale)) {
+                        continue;
+                    }
+                    double perim = (rad * 0.85) / scale;
+                    if (island.inlandAt(sx + perim, sz) <= 0.05
+                        || island.inlandAt(sx - perim, sz) <= 0.05
+                        || island.inlandAt(sx, sz + perim) <= 0.05
+                        || island.inlandAt(sx, sz - perim) <= 0.05) {
+                        continue;
+                    }
+                    double pE = island.height(sx + perim, sz);
+                    double pW = island.height(sx - perim, sz);
+                    double pS = island.height(sx, sz + perim);
+                    double pN = island.height(sx, sz - perim);
+                    double minP = Math.min(raw, Math.min(Math.min(pE, pW), Math.min(pS, pN)));
+                    double maxP = Math.max(raw, Math.max(Math.max(pE, pW), Math.max(pS, pN)));
+                    if (minP < 66.0 || maxP - minP > 28.0) {
+                        continue;
+                    }
+                    double ang = TerrainNoise.unit(TerrainNoise.mix(cellSalt + 35L)) * Math.PI * 2.0;
+                    int flatY = Math.clamp((int) Math.floor(Math.min(raw, minP + 2.5)) - 1, 65, 152);
+                    found.add(new Spec(
+                        Kind.SALT_FLAT, sx, sz, rad, aux, flatY, flatY, Math.cos(ang), Math.sin(ang), cellSalt
+                    ));
+                    saltFlatCount++;
+                    break outerSalt;
+                }
+            }
+        }
+
         return found.isEmpty() ? List.of() : List.copyOf(found);
     }
 

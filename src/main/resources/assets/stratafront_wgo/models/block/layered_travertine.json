@@ -1,7 +1,12 @@
 {
-  "parent": "minecraft:block/cube_column",
+  "parent": "minecraft:block/cube",
   "textures": {
-    "end": "stratafront_wgo:block/layered_travertine_top",
-    "side": "stratafront_wgo:block/layered_travertine_side"
+    "particle": "stratafront_wgo:block/layered_travertine_side",
+    "down": "stratafront_wgo:block/layered_travertine_bottom",
+    "up": "stratafront_wgo:block/layered_travertine_top",
+    "north": "stratafront_wgo:block/layered_travertine_side",
+    "east": "stratafront_wgo:block/layered_travertine_side_1",
+    "south": "stratafront_wgo:block/layered_travertine_side_2",
+    "west": "stratafront_wgo:block/layered_travertine_side_3"
   }
 }

@@ -87,8 +87,16 @@ final class StrataDhSurfaceDecorator {
                 this.backing.clearRefs(size);
             }
             this.backing = null;
+            this.lowerBot = null;
+            this.lowerTop = null;
             this.lowerBlock = null;
+            this.upperBot = null;
+            this.upperTop = null;
             this.upperBlock = null;
+            this.structMask = null;
+            if (size > 8192) {
+                FACADE_POOL.remove();
+            }
         }
     }
 }

@@ -211,8 +211,10 @@ public final class ColumnBlocks {
         if (this.highOreChance > 0.01 && endY >= this.highOreMinY) {
             return false;
         }
+        double deepslateMargin = this.terrain.settings().isV4OrLater() && this.terrain.settings().waterWindTracesEnabled() ? 10.5 : 7.0;
         if (startY >= this.terrain.bounds().minY() + this.bedrockThickness
-            && !(endY >= this.terrain.deepslateBoundaryFor(this.column) - 7.0)
+            && !(endY >= this.terrain.deepslateBoundaryFor(this.column) - deepslateMargin)
+            && (endY < 51 || this.column.height() - endY > 260)
             && endY < this.column.height() - this.soilDepth
             && !overlaps(this.entrance, startY, endY)) {
             if (this.tectonic != null) {
@@ -855,7 +857,7 @@ public final class ColumnBlocks {
                 if (mc == dev.stratafront.terrain.NaturalWonders.MAT_BASALT_EDGE && column.height() - y <= 10) {
                     double n = TerrainNoise.simplex(9721L, x + y * 0.4, z - y * 0.4, 9.0)
                         + (unit01(hash(9723L, x, y, z)) - 0.5) * 0.22;
-                    return n > 0.25 ? Blocks.BASALT.defaultBlockState() : (n < -0.25 ? Blocks.TUFF.defaultBlockState() : Blocks.ANDESITE.defaultBlockState());
+                    return n > 0.25 ? Blocks.BASALT.defaultBlockState() : (n < -0.25 ? Blocks.TUFF.defaultBlockState() : Blocks.SMOOTH_BASALT.defaultBlockState());
                 }
                 if (mc == dev.stratafront.terrain.NaturalWonders.MAT_SALT_RIDGE
                     || mc == dev.stratafront.terrain.NaturalWonders.MAT_SALT_FLOOR
@@ -1329,7 +1331,7 @@ public final class ColumnBlocks {
                     return ysFeature;
                 }
             }
-            if (column.biome() == BiomeKind.SALT_DESERT) {
+            if (TerrainEngine.canHostSaltLagoonRim(column)) {
                 ColumnBlocks.SurfaceLayer saltLake = saltDesertLakeSurfaceLayer(terrain, seed, column, x, z);
                 if (saltLake != null) {
                     return saltLake;
@@ -1338,24 +1340,21 @@ public final class ColumnBlocks {
 
             // Universal 1x1 biome surface-block blending across ALL dry land biome borders (matches 4x4 biome warp!)
             surfaceCol = dev.stratafront.terrain.BiomeTransitions.resolveSurfaceColumn(terrain, seed, x, z, column);
+            ColumnBlocks.SurfaceLayer customLayer = null;
             if (surfaceCol != column) {
-                ColumnBlocks.SurfaceLayer buffer = contrastingBoundaryBuffer(seed, x, z, column, surfaceCol);
-                if (buffer != null) {
-                    return buffer;
-                }
+                customLayer = contrastingBoundaryBuffer(terrain, seed, x, z, column, surfaceCol);
             }
-
-            if (surfaceCol.biome() == BiomeKind.YELLOWSTONE_BASIN) {
-                ColumnBlocks.SurfaceLayer ysLayer = yellowstoneBackgroundSurfaceLayer(terrain, seed, surfaceCol, x, z);
-                if (ysLayer != null) {
-                    return ysLayer;
-                }
+            if (customLayer == null && surfaceCol.biome() == BiomeKind.YELLOWSTONE_BASIN) {
+                customLayer = yellowstoneBackgroundSurfaceLayer(terrain, seed, surfaceCol, x, z);
             }
-            if (surfaceCol.biome() == BiomeKind.SALT_DESERT) {
-                ColumnBlocks.SurfaceLayer saltLayer = saltDesertBackgroundSurfaceLayer(terrain, seed, surfaceCol, x, z);
-                if (saltLayer != null) {
-                    return saltLayer;
+            if (customLayer == null && surfaceCol.biome() == BiomeKind.SALT_DESERT) {
+                customLayer = saltDesertBackgroundSurfaceLayer(terrain, seed, surfaceCol, x, z);
+            }
+            if (customLayer != null) {
+                if (terrain.settings().riverReworkEnabled() && column.riverInfluence() > 0.0) {
+                    customLayer = RiverBankHabitat.adjust(terrain, seed, column, x, z, customLayer);
                 }
+                return customLayer;
             }
         }
         ColumnBlocks.SurfaceLayer layer = defaultSurfaceLayer(terrain, seed, surfaceCol, x, z);
@@ -1393,9 +1392,23 @@ public final class ColumnBlocks {
      * (e.g. Salt Desert <-> Yellowstone/Savanna/Plains, Desert <-> Plains, Badlands <-> Grass, Caldera <-> Forest)
      * so bright white salt or red sand dissolves organically through crust/sand/coarse-dirt/rooted-dirt into grass.
      */
+    private static boolean isAboveSnowLine(TerrainEngine terrain, long seed, TerrainEngine.Column column, int x, int z) {
+        double patches = noise(seed ^ 81161L, x / 43.0, z / 43.0);
+        double snowLine = terrain.settings().option(WorldOption.SNOW_LINE_Y)
+            + column.temperature() * 470.0
+            + patches * 87.0;
+        double volcanoHeat = column.height() > 123 && terrain.isVolcanoActiveAt(x, z)
+            ? terrain.volcanoInfluenceAt(x, z) * 180.0
+            : 0.0;
+        return column.height() - volcanoHeat - snowLine > -12.0;
+    }
+
     private static ColumnBlocks.SurfaceLayer contrastingBoundaryBuffer(
-        long seed, int x, int z, TerrainEngine.Column exact, TerrainEngine.Column blended
+        TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column exact, TerrainEngine.Column blended
     ) {
+        if (exact.riverInfluence() > 0.19 || exact.lakeShoreline() > 0.24 || isAboveSnowLine(terrain, seed, exact, x, z)) {
+            return null;
+        }
         BiomeKind a = exact.biome();
         BiomeKind b = blended.biome();
         boolean aArid = isAridMineralBiome(a);
@@ -1602,7 +1615,7 @@ public final class ColumnBlocks {
         TerrainEngine terrain, long seed, TerrainEngine.Column column, int x, int z
     ) {
         // Background Yellowstone basin meadow with smooth ecotone fade into surrounding plains/meadows/taiga
-        if (column.waterLevel() > column.height()) {
+        if (column.waterLevel() > column.height() || isAboveSnowLine(terrain, seed, column, x, z)) {
             return null;
         }
         double p = unit01(hash(seed ^ 0x59534746L, x, column.height(), z));
@@ -2020,15 +2033,18 @@ public final class ColumnBlocks {
 
                         // Ocean beaches & small sandy/gravelly coves along ordinary coasts (v4+ heterogeneous overhaul!)
                         if (terrain.settings().isV4OrLater()
-                            && dryness <= 0.62
-                            && kind != BiomeKind.STONY_SHORE
-                            && kind != BiomeKind.SEA_CLIFFS
-                            && kind != BiomeKind.WHITE_CLIFFS
-                            && kind != BiomeKind.SWAMP
-                            && kind != BiomeKind.MANGROVE_SWAMP
-                            && kind != BiomeKind.DESERT_OASIS
-                            && kind != BiomeKind.SALT_DESERT
-                            && (kind == BiomeKind.BEACH || (height <= 71 && terrain.inlandAt(x, z) <= 0.048 && (TerrainEngine.isHorizonFastMode() || terrain.nearSurf(x, z))))) {
+                            && (kind == BiomeKind.BEACH
+                                || (dryness <= 0.62
+                                    && kind != BiomeKind.STONY_SHORE
+                                    && kind != BiomeKind.SEA_CLIFFS
+                                    && kind != BiomeKind.WHITE_CLIFFS
+                                    && kind != BiomeKind.SWAMP
+                                    && kind != BiomeKind.MANGROVE_SWAMP
+                                    && kind != BiomeKind.DESERT_OASIS
+                                    && kind != BiomeKind.SALT_DESERT
+                                    && height <= 71
+                                    && terrain.inlandAt(x, z) <= 0.048
+                                    && (TerrainEngine.isHorizonFastMode() || terrain.nearSurf(x, z))))) {
                             double[] cStyle = new double[2];
                             terrain.coastalStyleAt(x, z, cStyle);
                             double beachStyle = cStyle[0];
@@ -2094,16 +2110,17 @@ public final class ColumnBlocks {
                                         : Blocks.COARSE_DIRT.defaultBlockState());
                                 return new ColumnBlocks.SurfaceLayer(collar, Blocks.DIRT.defaultBlockState(), 2);
                             }
-                        } else if (kind == BiomeKind.BEACH
-                            || height <= 67
-                                && dryness <= 0.62
-                                && kind != BiomeKind.STONY_SHORE
-                                && kind != BiomeKind.SEA_CLIFFS
-                                && kind != BiomeKind.WHITE_CLIFFS
-                                && kind != BiomeKind.SWAMP
-                                && kind != BiomeKind.MANGROVE_SWAMP
-                                && kind != BiomeKind.DESERT_OASIS
-                                && terrain.nearSurf(x, z)) {
+                        } else if (!terrain.settings().isV4OrLater()
+                            && (kind == BiomeKind.BEACH
+                                || height <= 67
+                                    && dryness <= 0.62
+                                    && kind != BiomeKind.STONY_SHORE
+                                    && kind != BiomeKind.SEA_CLIFFS
+                                    && kind != BiomeKind.WHITE_CLIFFS
+                                    && kind != BiomeKind.SWAMP
+                                    && kind != BiomeKind.MANGROVE_SWAMP
+                                    && kind != BiomeKind.DESERT_OASIS
+                                    && terrain.nearSurf(x, z))) {
                             double shoreHeight = Math.max(0.0, (height - 63) / 3.2);
                             double beachDrive = (kind == BiomeKind.BEACH ? 0.86 : 0.58)
                                 - shoreHeight * 0.72

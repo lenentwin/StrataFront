@@ -20,7 +20,9 @@ public final class SaltDesertLakes {
     public static final int MAT_PINK_RIM = 3;
     public static final int MAT_ALKALI_SKIRT = 4;
 
-    private static final int CELL = 104;
+    // CELL=128 with center jitter in [48..80] guarantees minimum center-to-center distance 96b,
+    // strictly exceeding 2 * max warped skirt (2 * (1.52 * 23 + 8.9) = 87.7b < 96b) -> 0 adjacent overlaps!
+    private static final int CELL = 128;
     private static final byte KIND_EMPTY = 0;
     private static final byte KIND_LAGOON = 1;
     private static final int CELL_CACHE_SIZE = 2048;
@@ -94,14 +96,14 @@ public final class SaltDesertLakes {
                 int czCell = gz + dz;
                 long salt = TerrainNoise.hash(seed ^ 0x53414C544C4B45L, cxCell, czCell);
                 double roll = TerrainNoise.unit(TerrainNoise.mix(salt + 1L));
-                if (roll > 0.78) {
+                if (roll > 0.85) {
                     continue;
                 }
-                int centerX = cxCell * CELL + 22 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 3L)) * (CELL - 44));
-                int centerZ = czCell * CELL + 22 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 5L)) * (CELL - 44));
+                int centerX = cxCell * CELL + 48 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 3L)) * 32.0);
+                int centerZ = czCell * CELL + 48 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(salt + 5L)) * 32.0);
                 double ldx = x - centerX;
                 double ldz = z - centerZ;
-                if (Math.abs(ldx) > 56.0 || Math.abs(ldz) > 56.0) {
+                if (Math.abs(ldx) > 48.0 || Math.abs(ldz) > 48.0) {
                     continue;
                 }
 
@@ -172,8 +174,8 @@ public final class SaltDesertLakes {
         long salt
     ) {
         WeakReference<Island> ref = new WeakReference<>(island);
-        double rx = TerrainNoise.lerp(14.0, 30.0, TerrainNoise.unit(TerrainNoise.mix(salt + 11L)));
-        double rz = rx * TerrainNoise.lerp(0.56, 0.90, TerrainNoise.unit(TerrainNoise.mix(salt + 13L)));
+        double rx = TerrainNoise.lerp(14.0, 23.0, TerrainNoise.unit(TerrainNoise.mix(salt + 11L)));
+        double rz = rx * TerrainNoise.lerp(0.65, 0.90, TerrainNoise.unit(TerrainNoise.mix(salt + 13L)));
         double ang = TerrainNoise.unit(TerrainNoise.mix(salt + 17L)) * Math.PI * 2.0;
         double cos = Math.cos(ang);
         double sin = Math.sin(ang);
@@ -235,7 +237,7 @@ public final class SaltDesertLakes {
             if (h < minRim) minRim = h;
             if (h > maxRim) maxRim = h;
         }
-        if (minRim < 66.0 || maxRim > 175.0 || maxRim - minRim > 10.0) {
+        if (minRim < 66.0 || maxRim > 175.0 || maxRim - minRim > 5.0) {
             return empty(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell);
         }
         return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_LAGOON, minRim, rx, rz, cos, sin);
@@ -256,7 +258,7 @@ public final class SaltDesertLakes {
         double warpV = v + 6.5 * TerrainNoise.simplex(salt + 29L, u + 31.0, v - 17.0, 24.0)
             + 2.4 * TerrainNoise.simplex(salt + 31L, u - 13.0, v + 27.0, 9.5);
         double r = Math.hypot(warpU / site.rx(), warpV / site.rz());
-        if (r >= 1.44) {
+        if (r >= 1.52) {
             return Sample.NONE;
         }
 
@@ -271,26 +273,26 @@ public final class SaltDesertLakes {
             if (saltSpit) {
                 return new Sample(1.0, poolY, TerrainEngine.NO_WATER, false, MAT_PINK_CRUST, true);
             }
-            double depthFactor = 1.0 - TerrainNoise.smoother(0.22, 0.82, r);
-            double bed = poolY - 1.0 - depthFactor * 2.2 + 0.35 * TerrainNoise.simplex(salt + 47L, dx, dz, 8.0);
+            double depthFactor = 1.0 - TerrainNoise.smoother(0.22, 0.80, r);
+            double bed = poolY - 1.0 - depthFactor * 1.35 + 0.25 * TerrainNoise.simplex(salt + 47L, dx, dz, 8.0);
             bed = Math.min(poolY - 1.0, bed);
             return new Sample(1.0, bed, poolY, true, MAT_BRINE_BED, true);
         }
 
-        if (r < 1.14) {
-            // Guaranteed watertight crystalline pink-salt / white-salt shore rim (>= poolY + 1, >= 2.35b wide everywhere)
-            double shoreT = TerrainNoise.smoother(0.84, 1.14, r);
-            double rimTarget = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.05, raw, shoreT * 0.42));
+        if (r < 1.16) {
+            // Guaranteed watertight flat crystalline pink-salt shelf (r 0.84..0.96 at poolY+1) rising smoothly outward
+            double shoreT = TerrainNoise.smoother(0.94, 1.16, r);
+            double rimTarget = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.05, raw, shoreT * 0.58));
             int mat = (r < 0.98 + 0.06 * crustNoise) ? MAT_PINK_RIM : MAT_ALKALI_SKIRT;
             return new Sample(1.0, rimTarget, TerrainEngine.NO_WATER, false, mat, true);
         }
 
         // Smooth evaporite apron blending seamlessly into the surrounding salt desert
-        double skirt = 1.0 - TerrainNoise.smoother(1.14, 1.44, r);
-        double rimEdge = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.05, raw, 0.42));
+        double skirt = 1.0 - TerrainNoise.smoother(1.16, 1.52, r);
+        double rimEdge = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.05, raw, 0.58));
         double outY = TerrainNoise.lerp(raw, rimEdge, skirt);
         double dither = TerrainNoise.simplex(salt + 53L, dx, dz, 6.5);
-        int mat = (r < 1.26 + 0.12 * dither) ? MAT_ALKALI_SKIRT : MAT_NONE;
-        return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, mat, r < 1.28);
+        int mat = (r < 1.28 + 0.12 * dither) ? MAT_ALKALI_SKIRT : MAT_NONE;
+        return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, mat, r < 1.30);
     }
 }

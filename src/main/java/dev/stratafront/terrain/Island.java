@@ -351,7 +351,7 @@ final class Island {
         if (this.wonders == null || this.wonders.isEmpty()) {
             return false;
         }
-        double pad = extraBlocks / Math.max(0.25, this.scale);
+        double pad = extraBlocks / Math.max(1.0E-4, this.scale);
         for (int i = 0; i < this.wonders.size(); i++) {
             NaturalWonders.Spec s = this.wonders.get(i);
             double maxSample = s.maxExtentSample(this.scale) + pad;
@@ -738,14 +738,16 @@ final class Island {
     Island.CoastalSample sampleCoastal(double x, double z) {
         if (this.landProfile != null) {
             double inland = this.landProfile.inland(x, z);
-            if (!(inland < -0.045) && !(inland > 0.085)) {
-                double local = this.profileCellBlend(x, z);
-                double province = this.plateauProvince(x, z) * local * this.profileRelief();
-                double drop = province <= 0.15 ? 0.0 : this.coastalPlateauLift(x, z, province) * this.verticalScale;
-                return new Island.CoastalSample(drop, inland);
-            } else {
+            if (inland < -0.045) {
+                return Island.CoastalSample.SEA;
+            }
+            if (inland > 0.085) {
                 return Island.CoastalSample.NONE;
             }
+            double local = this.profileCellBlend(x, z);
+            double province = this.plateauProvince(x, z) * local * this.profileRelief();
+            double drop = province <= 0.15 ? 0.0 : this.coastalPlateauLift(x, z, province) * this.verticalScale;
+            return new Island.CoastalSample(drop, inland);
         } else {
             if (this.landFill >= 0.99) {
                 return Island.CoastalSample.NONE;
@@ -758,37 +760,41 @@ final class Island {
             double nx = localX / this.radiusX;
             double nz = localZ / this.radiusZ;
             double r2 = nx * nx + nz * nz;
-            if (!(r2 > 1.95) && !(r2 < 0.32)) {
-                double coastX = localX
-                    + this.boundaryWarp
-                        * (
-                            270.0 * TerrainNoise.simplex(this.seed + 104L, localX, localZ, 3250.0)
-                                + 82.0 * TerrainNoise.simplex(this.seed + 105L, localX, localZ, 930.0)
-                        );
-                double coastZ = localZ + this.boundaryWarp * 170.0 * TerrainNoise.simplex(this.seed + 106L, localX, localZ, 2460.0);
-                double coastline = 1.0
-                    + this.coastRoughness
-                        * (
-                            TerrainNoise.simplex(this.seed + 101L, coastX, coastZ, 2710.0) * 0.19
-                                + TerrainNoise.simplex(this.seed + 102L, coastX, coastZ, 870.0) * 0.075
-                                + TerrainNoise.simplex(this.seed + 103L, coastX, coastZ, 262.0) * 0.017
-                                + TerrainNoise.simplex(this.seed + 109L, coastX, coastZ, 135.0) * 0.0028
-                        );
-                double inland = this.coastOffset(coastline, Math.sqrt(r2));
-                if (!(inland < -0.045) && !(inland > 0.085)) {
-                    double province = this.plateauProvince(coastX, coastZ);
-                    if (!(this.coastalPlateauMax < 1.0) && !(province <= 0.15)) {
-                        double lift = this.coastalPlateauLift(coastX, coastZ, province);
-                        double drop = (lift + Math.max(0.0, this.plainsFloor - 63.0) * 0.55) * this.verticalScale;
-                        return new Island.CoastalSample(drop, inland);
-                    } else {
-                        return new Island.CoastalSample(0.0, inland);
-                    }
-                } else {
-                    return Island.CoastalSample.NONE;
-                }
-            } else {
+            if (r2 > 1.95) {
+                return Island.CoastalSample.SEA;
+            }
+            if (r2 < 0.32) {
                 return Island.CoastalSample.NONE;
+            }
+            double coastX = localX
+                + this.boundaryWarp
+                    * (
+                        270.0 * TerrainNoise.simplex(this.seed + 104L, localX, localZ, 3250.0)
+                            + 82.0 * TerrainNoise.simplex(this.seed + 105L, localX, localZ, 930.0)
+                    );
+            double coastZ = localZ + this.boundaryWarp * 170.0 * TerrainNoise.simplex(this.seed + 106L, localX, localZ, 2460.0);
+            double coastline = 1.0
+                + this.coastRoughness
+                    * (
+                        TerrainNoise.simplex(this.seed + 101L, coastX, coastZ, 2710.0) * 0.19
+                            + TerrainNoise.simplex(this.seed + 102L, coastX, coastZ, 870.0) * 0.075
+                            + TerrainNoise.simplex(this.seed + 103L, coastX, coastZ, 262.0) * 0.017
+                            + TerrainNoise.simplex(this.seed + 109L, coastX, coastZ, 135.0) * 0.0028
+                    );
+            double inland = this.coastOffset(coastline, Math.sqrt(r2));
+            if (inland < -0.045) {
+                return Island.CoastalSample.SEA;
+            }
+            if (inland > 0.085) {
+                return Island.CoastalSample.NONE;
+            }
+            double province = this.plateauProvince(coastX, coastZ);
+            if (!(this.coastalPlateauMax < 1.0) && !(province <= 0.15)) {
+                double lift = this.coastalPlateauLift(coastX, coastZ, province);
+                double drop = (lift + Math.max(0.0, this.plainsFloor - 63.0) * 0.55) * this.verticalScale;
+                return new Island.CoastalSample(drop, inland);
+            } else {
+                return new Island.CoastalSample(0.0, inland);
             }
         }
     }
@@ -1577,6 +1583,7 @@ final class Island {
 
     record CoastalSample(double drop, double inland) {
         static final Island.CoastalSample NONE = new Island.CoastalSample(0.0, 1.0);
+        static final Island.CoastalSample SEA = new Island.CoastalSample(0.0, -1.0);
     }
 
     record MountainRift(double cx, double cz, double cos, double sin, double halfLength, double halfWidth, double depth, long salt) {

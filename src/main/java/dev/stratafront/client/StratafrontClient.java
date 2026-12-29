@@ -97,6 +97,7 @@ public final class StratafrontClient implements ClientModInitializer {
             })
         );
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            activeSession = null;
             RegionalAtmosphere.clearState();
             clearGeothermalVentCache();
             if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {
@@ -227,10 +228,11 @@ public final class StratafrontClient implements ClientModInitializer {
         net.minecraft.core.BlockPos.MutableBlockPos above = new net.minecraft.core.BlockPos.MutableBlockPos();
 
         // 1. Emit reliable synchronized plumes from cached nearby dry geyser chimneys & active thermal vents
-        int movedSq = (px - ventCachePlayerX) * (px - ventCachePlayerX)
-            + (py - ventCachePlayerY) * (py - ventCachePlayerY)
-            + (pz - ventCachePlayerZ) * (pz - ventCachePlayerZ);
-        if (movedSq > 49 || ++ventCacheScanTick >= 15) {
+        boolean firstScan = ventCachePlayerX == Integer.MIN_VALUE;
+        long dpx = (long) px - ventCachePlayerX;
+        long dpy = (long) py - ventCachePlayerY;
+        long dpz = (long) pz - ventCachePlayerZ;
+        if (firstScan || dpx * dpx + dpy * dpy + dpz * dpz > 49L || ++ventCacheScanTick >= 15) {
             ventCacheScanTick = 0;
             ventCachePlayerX = px;
             ventCachePlayerY = py;
@@ -337,7 +339,9 @@ public final class StratafrontClient implements ClientModInitializer {
                             isThermalFloor = true;
                         } else {
                             var biomeKey = level.getBiome(pos).unwrapKey();
-                            if (biomeKey.isPresent() && "yellowstone_basin".equals(biomeKey.get().identifier().getPath())) {
+                            if (biomeKey.isPresent()
+                                && "stratafront_wgo".equals(biomeKey.get().identifier().getNamespace())
+                                && "yellowstone_basin".equals(biomeKey.get().identifier().getPath())) {
                                 isThermalFloor = true;
                             }
                         }

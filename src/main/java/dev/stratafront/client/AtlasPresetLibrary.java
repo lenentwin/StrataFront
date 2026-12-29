@@ -87,9 +87,18 @@ final class AtlasPresetLibrary {
         return entries;
     }
 
+    private static final long MAX_LIBRARY_BYTES = 8L * 1024L * 1024L;
+    private static final int MAX_JSON_DEPTH = 32;
+    private static final int MAX_DELTA_DEPTH = 16;
+
     private static List<Entry> readFrom(Path source) throws IOException {
-        try (var reader = Files.newBufferedReader(source)) {
-            var root = JsonParser.parseReader(reader).getAsJsonObject();
+        if (Files.size(source) > MAX_LIBRARY_BYTES) {
+            throw new IOException("Preset library exceeds maximum size limit");
+        }
+        try {
+            String raw = Files.readString(source, StandardCharsets.UTF_8);
+            validateJsonNestingDepth(raw, MAX_JSON_DEPTH);
+            var root = JsonParser.parseString(raw).getAsJsonObject();
             int version = root.get("version").getAsInt();
             if (version != 1 && version != 2) throw new IOException("Unsupported preset library version");
             var entries = new ArrayList<Entry>();
@@ -381,6 +390,7 @@ final class AtlasPresetLibrary {
                 if (utf8.length > MAX_PRESET_BYTES) throw new IOException("Preset exceeds byte limit");
             }
             String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString();
+            validateJsonNestingDepth(text, MAX_JSON_DEPTH);
             JsonElement parsed = JsonParser.parseString(text);
             if (legacy) {
                 var old = new JsonObject();
@@ -398,6 +408,7 @@ final class AtlasPresetLibrary {
             byte[] compressed = Base64.getUrlDecoder().decode(payload);
             byte[] utf8 = inflateRaw(compressed, MAX_PRESET_BYTES);
             String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString();
+            validateJsonNestingDepth(text, MAX_JSON_DEPTH);
             JsonObject compact = JsonParser.parseString(text).getAsJsonObject();
 
             AtlasPreset basePreset = resolveSf13BasePreset(compact.get("b"));
@@ -410,7 +421,7 @@ final class AtlasPresetLibrary {
                 .getAsJsonObject()
                 .deepCopy();
             if (compact.has("d")) {
-                applyJsonDelta(reconstructed, compact.getAsJsonObject("d"));
+                applyJsonDelta(reconstructed, compact.getAsJsonObject("d"), 0);
             }
 
             JsonObject item = new JsonObject();
@@ -495,14 +506,43 @@ final class AtlasPresetLibrary {
         return delta;
     }
 
-    private static void applyJsonDelta(JsonObject target, JsonObject delta) {
+    private static void validateJsonNestingDepth(String text, int maxDepth) throws IOException {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+            } else if (c == '"') {
+                inString = true;
+            } else if (c == '{' || c == '[') {
+                if (++depth > maxDepth) {
+                    throw new IOException("JSON nesting depth exceeds limit");
+                }
+            } else if (c == '}' || c == ']') {
+                depth = Math.max(0, depth - 1);
+            }
+        }
+    }
+
+    private static void applyJsonDelta(JsonObject target, JsonObject delta, int depth) throws IOException {
+        if (depth > MAX_DELTA_DEPTH) {
+            throw new IOException("Delta nesting depth exceeds limit");
+        }
         for (var entry : delta.entrySet()) {
             String key = entry.getKey();
             JsonElement dv = entry.getValue();
             if (dv.isJsonNull()) {
                 target.remove(key);
             } else if (dv.isJsonObject() && target.has(key) && target.get(key).isJsonObject()) {
-                applyJsonDelta(target.getAsJsonObject(key), dv.getAsJsonObject());
+                applyJsonDelta(target.getAsJsonObject(key), dv.getAsJsonObject(), depth + 1);
             } else {
                 target.add(key, dv.deepCopy());
             }

@@ -149,12 +149,13 @@ public final class GrownTrees {
                                                    TreeShapes.Voxel[] shape, int rotation, int foliage,
                                                    long floweringSeed) {
         List<Placement> placed = new ArrayList<>(shape.length);
+        int tallRootMask = 0;
         for (TreeShapes.Voxel voxel : shape) {
             int x = ForestDecorator.rotateX(voxel.x(), voxel.z(), rotation);
             int z = ForestDecorator.rotateZ(voxel.x(), voxel.z(), rotation);
             BlockPos pos = origin.offset(x, voxel.y(), z);
             if (voxel.isRoot() && wood != TreeShapes.Wood.MANGROVE) {
-                addGroundedRootPlacement(level, origin, wood, rotation, foliage, voxel, pos, placed);
+                tallRootMask = addGroundedRootPlacement(level, origin, wood, rotation, foliage, voxel, pos, placed, tallRootMask);
                 continue;
             }
             if (level.isOutsideBuildHeight(pos.getY()) || !level.ensureCanWrite(pos)) {
@@ -216,12 +217,13 @@ public final class GrownTrees {
         // Rotation of a mega tree pivots within its original 2x2 sapling footprint.
         int shiftX = mega && (rotation == 1 || rotation == 2) ? 1 : 0;
         int shiftZ = mega && rotation >= 2 ? 1 : 0;
+        int tallRootMask = 0;
         for (TreeShapes.Voxel voxel : shape) {
             int x = shiftX + ForestDecorator.rotateX(voxel.x(), voxel.z(), rotation);
             int z = shiftZ + ForestDecorator.rotateZ(voxel.x(), voxel.z(), rotation);
             BlockPos pos = origin.offset(x, voxel.y(), z);
             if (voxel.isRoot() && wood != TreeShapes.Wood.MANGROVE) {
-                addGroundedRootPlacement(level, origin, wood, rotation, foliage, voxel, pos, placed);
+                tallRootMask = addGroundedRootPlacement(level, origin, wood, rotation, foliage, voxel, pos, placed, tallRootMask);
                 continue;
             }
             if (level.isOutsideBuildHeight(pos.getY()) || !level.isLoaded(pos)) {
@@ -245,15 +247,16 @@ public final class GrownTrees {
         return placed;
     }
 
-    private static void addGroundedRootPlacement(WorldGenLevel level, BlockPos origin, TreeShapes.Wood wood,
-                                                 int rotation, int foliage, TreeShapes.Voxel voxel,
-                                                 BlockPos origPos, List<Placement> placed) {
+    private static int addGroundedRootPlacement(WorldGenLevel level, BlockPos origin, TreeShapes.Wood wood,
+                                                int rotation, int foliage, TreeShapes.Voxel voxel,
+                                                BlockPos origPos, List<Placement> placed, int tallRootMask) {
         int gx = origPos.getX();
         int gz = origPos.getZ();
         int origY = origPos.getY();
+        int trunkY = origin.getY();
         int groundY = Integer.MIN_VALUE;
         for (int dy = 2; dy >= -5; dy--) {
-            int probeY = origY + dy;
+            int probeY = trunkY + dy;
             if (level.isOutsideBuildHeight(probeY)) continue;
             BlockPos probe = new BlockPos(gx, probeY, gz);
             if (!level.ensureCanWrite(probe)) continue;
@@ -263,31 +266,80 @@ public final class GrownTrees {
                 break;
             }
         }
-        if (groundY == Integer.MIN_VALUE) return;
-        BlockPos footPos = new BlockPos(gx, groundY + 1, gz);
-        if (level.isOutsideBuildHeight(footPos.getY()) || !level.ensureCanWrite(footPos)) return;
+        if (groundY == Integer.MIN_VALUE) return tallRootMask;
+        int groundTop = groundY + 1;
+        int terrainDrop = trunkY - groundTop;
+
+        if (voxel.y() > 0) {
+            if (origY < groundTop || terrainDrop > 2 || level.isOutsideBuildHeight(origY) || !level.ensureCanWrite(origPos)) {
+                return tallRootMask;
+            }
+            BlockState before = level.getBlockState(origPos);
+            if (!before.getFluidState().isEmpty()
+                || (!TreeFeature.validTreePos(level, origPos) && !ForestDecorator.isReplaceableSurface(before))) {
+                return tallRootMask;
+            }
+            placed.add(new Placement(origPos, before, ForestDecorator.state(wood, rotation, foliage, voxel, before), voxel.material()));
+            if (voxel.y() == 1 && Math.abs(voxel.x()) <= 2 && Math.abs(voxel.z()) <= 2) {
+                tallRootMask |= 1 << ((voxel.x() + 2) + (voxel.z() + 2) * 5);
+            }
+            return tallRootMask;
+        }
+
+        if (terrainDrop == -1
+            && Math.abs(voxel.x()) <= 2 && Math.abs(voxel.z()) <= 2
+            && (tallRootMask & (1 << ((voxel.x() + 2) + (voxel.z() + 2) * 5))) != 0) {
+            return tallRootMask;
+        }
+
+        BlockPos footPos = new BlockPos(gx, groundTop, gz);
+        if (level.isOutsideBuildHeight(groundTop) || !level.ensureCanWrite(footPos)) return tallRootMask;
         BlockState before = level.getBlockState(footPos);
         if (!before.getFluidState().isEmpty()
-            || (!TreeFeature.validTreePos(level, footPos) && !ForestDecorator.isReplaceableSurface(before))) return;
-        if (footPos.getY() == origY) {
+            || (!TreeFeature.validTreePos(level, footPos) && !ForestDecorator.isReplaceableSurface(before))) {
+            return tallRootMask;
+        }
+        if (terrainDrop == 0) {
             placed.add(new Placement(footPos, before, ForestDecorator.state(wood, rotation, foliage, voxel, before), voxel.material()));
-        } else {
-            int dx = origin.getX() - gx;
-            int dz = origin.getZ() - gz;
-            net.minecraft.core.Direction toward = Math.abs(dx) >= Math.abs(dz)
-                ? (dx >= 0 ? net.minecraft.core.Direction.EAST : net.minecraft.core.Direction.WEST)
-                : (dz >= 0 ? net.minecraft.core.Direction.SOUTH : net.minecraft.core.Direction.NORTH);
-            TreeShapes.Facing facing = switch (toward) {
-                case EAST -> TreeShapes.Facing.EAST;
-                case SOUTH -> TreeShapes.Facing.SOUTH;
-                case WEST -> TreeShapes.Facing.WEST;
-                default -> TreeShapes.Facing.NORTH;
-            };
-            BlockState footState = footPos.getY() < origY
+            return tallRootMask;
+        }
+        int dx = origin.getX() - gx;
+        int dz = origin.getZ() - gz;
+        net.minecraft.core.Direction toward = Math.abs(dx) >= Math.abs(dz)
+            ? (dx >= 0 ? net.minecraft.core.Direction.EAST : net.minecraft.core.Direction.WEST)
+            : (dz >= 0 ? net.minecraft.core.Direction.SOUTH : net.minecraft.core.Direction.NORTH);
+        TreeShapes.Facing facing = switch (toward) {
+            case EAST -> TreeShapes.Facing.EAST;
+            case SOUTH -> TreeShapes.Facing.SOUTH;
+            case WEST -> TreeShapes.Facing.WEST;
+            default -> TreeShapes.Facing.NORTH;
+        };
+        int radial = Math.max(Math.abs(dx), Math.abs(dz));
+        if (terrainDrop > 0) {
+            int bridgeMax = Math.min(trunkY, groundTop + 5);
+            for (int py = groundTop + 1; py <= bridgeMax; py++) {
+                if (level.isOutsideBuildHeight(py)) continue;
+                BlockPos bridgePos = new BlockPos(gx, py, gz);
+                if (!level.ensureCanWrite(bridgePos)) continue;
+                BlockState bPrev = level.getBlockState(bridgePos);
+                if (!bPrev.getFluidState().isEmpty()
+                    || (!TreeFeature.validTreePos(level, bridgePos) && !ForestDecorator.isReplaceableSurface(bPrev))) {
+                    continue;
+                }
+                BlockState cling = radial <= 1 && py <= trunkY
+                    ? WoodParts.bark(wood, net.minecraft.core.Direction.Axis.Y)
+                    : WoodParts.verticalSlab(wood, toward);
+                placed.add(new Placement(bridgePos, bPrev, cling, voxel.material()));
+            }
+            BlockState footState = WoodParts.state(wood, 0, TreeShapes.Part.stair(false, facing));
+            placed.add(new Placement(footPos, before, footState, voxel.material()));
+        } else if (-terrainDrop <= 2) {
+            BlockState footState = radial <= 1
                 ? WoodParts.state(wood, 0, TreeShapes.Part.stair(false, facing))
                 : WoodParts.state(wood, 0, TreeShapes.Part.LOWER_SLAB);
             placed.add(new Placement(footPos, before, footState, voxel.material()));
         }
+        return tallRootMask;
     }
 
     private static boolean apply(ServerLevel level, List<Placement> placed) {

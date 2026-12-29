@@ -65,9 +65,13 @@ final class ReedBlock extends VegetationBlock implements SimpleWaterloggedBlock,
     }
 
     static boolean suitableSediment(BlockState ground) {
-        return ground.is(BlockTags.DIRT) || ground.is(Blocks.CLAY) || ground.is(Blocks.MUD)
+        // Strictly tag-free so LOD worker threads (SGVK/DH/Voxy) never touch Holder$Reference.tags
+        return ground.is(Blocks.GRASS_BLOCK) || ground.is(Blocks.DIRT) || ground.is(Blocks.COARSE_DIRT)
+            || ground.is(Blocks.PODZOL) || ground.is(Blocks.ROOTED_DIRT) || ground.is(Blocks.MOSS_BLOCK)
+            || ground.is(Blocks.PALE_MOSS_BLOCK) || ground.is(Blocks.MYCELIUM)
+            || ground.is(Blocks.CLAY) || ground.is(Blocks.MUD)
             || ground.is(Blocks.GRAVEL) || ground.is(Blocks.SAND) || ground.is(Blocks.RED_SAND)
-            || ground.is(Blocks.MOSS_BLOCK) || ground.is(Blocks.MUDDY_MANGROVE_ROOTS);
+            || ground.is(Blocks.MUDDY_MANGROVE_ROOTS);
     }
 
     @Override

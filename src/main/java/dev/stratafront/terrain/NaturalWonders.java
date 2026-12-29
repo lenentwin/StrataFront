@@ -81,8 +81,18 @@ public final class NaturalWonders {
         double dirZ,
         long salt
     ) {
+        double maxBlocks() {
+            double maxR = Math.max(this.radiusBlocks, this.auxRadiusBlocks);
+            return switch (this.kind) {
+                case CENOTE -> maxR * 1.24 + 8.0;
+                case TRAVERTINE -> maxR * 1.38 + 36.0;
+                case SALT_FLAT -> maxR * 1.38 + 86.0;
+                case BASALT_COLUMNS -> maxR * 1.44 + 34.0;
+            };
+        }
+
         double maxExtentSample(double scale) {
-            return (Math.max(this.radiusBlocks, this.auxRadiusBlocks) * 1.48 + 16.0) / Math.max(0.25, scale);
+            return this.maxBlocks() / Math.max(1.0E-4, scale);
         }
     }
 
@@ -120,7 +130,7 @@ public final class NaturalWonders {
         if (!settings.isV4OrLater()) {
             return List.of();
         }
-        double scale = Math.max(0.25, settings.effectiveScale());
+        double scale = Math.max(1.0E-4, settings.effectiveScale());
         List<Spec> found = new ArrayList<>(10);
 
         // 1. Volcano-flank Monumental Travertine Thermal Terraces (~7x scale)
@@ -181,7 +191,7 @@ public final class NaturalWonders {
                 double gradZ = (hS - hN) / (2.0 * probe * scale);
                 double slope = Math.hypot(gradX, gradZ);
 
-                if (tooClose(found, sx, sz, 620.0 / scale)) {
+                if (tooClose(found, sx, sz, 40.0, scale)) {
                     continue;
                 }
 
@@ -200,7 +210,9 @@ public final class NaturalWonders {
                 if (inSaltDesert && saltFlatCount < 2 && raw >= 67.0 && raw <= 146.0 && slope < 0.14 && roll < 0.85) {
                     double rad = TerrainNoise.lerp(245.0, 345.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 29L)));
                     double aux = rad * TerrainNoise.lerp(0.68, 0.94, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 33L)));
-                    if (withinCellMargin(island, sx, sz, (rad * 1.48 + 32.0) / scale)) {
+                    double saltMaxBlocks = Math.max(rad, aux) * 1.38 + 86.0;
+                    if (withinCellMargin(island, sx, sz, saltMaxBlocks / scale)
+                        && !tooClose(found, sx, sz, saltMaxBlocks, scale)) {
                         double ang = TerrainNoise.unit(TerrainNoise.mix(cellSalt + 35L)) * Math.PI * 2.0;
                         // Verify surrounding perimeter stays dry land & reasonably level so mirror basin integrates smoothly
                         double perim = (rad * 0.85) / scale;
@@ -233,7 +245,9 @@ public final class NaturalWonders {
                     double downZ = -gradZ * invLen;
                     double rad = TerrainNoise.lerp(115.0, 162.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 31L)));
                     double aux = rad * TerrainNoise.lerp(0.72, 0.90, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 37L)));
-                    if (withinCellMargin(island, sx, sz, (rad * 1.48 + 32.0) / scale)) {
+                    double travMaxBlocks = Math.max(rad, aux) * 1.38 + 36.0;
+                    if (withinCellMargin(island, sx, sz, travMaxBlocks / scale)
+                        && !tooClose(found, sx, sz, travMaxBlocks, scale)) {
                         candidate = tryBuildTravertine(island, sx, sz, raw, downX, downZ, rad, aux, scale, cellSalt);
                         if (candidate != null) {
                             travertineCount++;
@@ -248,10 +262,13 @@ public final class NaturalWonders {
                     if (minRim >= 76.0) {
                         double rad = TerrainNoise.lerp(28.0, 38.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 17L)));
                         double oculus = rad * TerrainNoise.lerp(0.55, 0.64, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 19L)));
+                        double cenoteMaxBlocks = rad * 1.24 + 8.0;
                         int rimY = (int) Math.floor(Math.min(raw, minRim));
                         int drop = 15 + (int) Math.floor(TerrainNoise.unit(TerrainNoise.mix(cellSalt + 23L)) * 6.0);
                         int waterY = Math.max(64, rimY - drop);
-                        if (rimY - waterY >= 12) {
+                        if (rimY - waterY >= 12
+                            && withinCellMargin(island, sx, sz, cenoteMaxBlocks / scale)
+                            && !tooClose(found, sx, sz, cenoteMaxBlocks, scale)) {
                             candidate = new Spec(Kind.CENOTE, sx, sz, rad, oculus, rimY, waterY, 1.0, 0.0, cellSalt);
                             cenoteCount++;
                         }
@@ -292,7 +309,7 @@ public final class NaturalWonders {
                     if (raw < 67.0 || raw > 158.0) {
                         continue;
                     }
-                    if (tooClose(found, sx, sz, 620.0 / scale)) {
+                    if (tooClose(found, sx, sz, 245.0 * 1.38 + 86.0, scale)) {
                         continue;
                     }
                     double probe = 24.0 / scale;
@@ -311,7 +328,9 @@ public final class NaturalWonders {
                     }
                     double rad = TerrainNoise.lerp(245.0, 345.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 29L)));
                     double aux = rad * TerrainNoise.lerp(0.68, 0.94, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 33L)));
-                    if (!withinCellMargin(island, sx, sz, (rad * 1.48 + 32.0) / scale)) {
+                    double saltMaxBlocks = Math.max(rad, aux) * 1.38 + 86.0;
+                    if (!withinCellMargin(island, sx, sz, saltMaxBlocks / scale)
+                        || tooClose(found, sx, sz, saltMaxBlocks, scale)) {
                         continue;
                     }
                     double perim = (rad * 0.85) / scale;
@@ -413,7 +432,7 @@ public final class NaturalWonders {
                 continue;
             }
             double rad = TerrainNoise.lerp(118.0, 165.0, TerrainNoise.unit(TerrainNoise.mix(salt + 41L)));
-            if (!withinCellMargin(island, sx, sz, (rad * 1.48 + 32.0) / scale)) {
+            if (!withinCellMargin(island, sx, sz, (rad * 1.38 + 36.0) / scale)) {
                 continue;
             }
             // Verify entire terrace perimeter stays clear of active lava channels and caldera rim
@@ -503,10 +522,11 @@ public final class NaturalWonders {
                 }
                 double sx = sx0 + dirInX * hi;
                 double sz = sz0 + dirInZ * hi;
-                if (!withinCellMargin(island, sx, sz, 180.0 / scale)) {
+                double maxBasaltBlocks = 94.0 * 1.08 * 1.44 + 34.0;
+                if (!withinCellMargin(island, sx, sz, maxBasaltBlocks / scale)) {
                     continue;
                 }
-                if (tooClose(existing, sx, sz, 520.0 / scale)) {
+                if (tooClose(existing, sx, sz, maxBasaltBlocks, scale)) {
                     continue;
                 }
 
@@ -544,20 +564,23 @@ public final class NaturalWonders {
     }
 
     private static boolean withinCellMargin(Island island, double sx, double sz, double marginSample) {
-        double m = Math.min(marginSample, Island.SIZE * 0.22);
-        return sx >= island.originX + m
-            && sx <= island.originX + Island.SIZE - m
-            && sz >= island.originZ + m
-            && sz <= island.originZ + Island.SIZE - m;
+        if (marginSample >= Island.SIZE * 0.45) {
+            return false;
+        }
+        return sx >= island.originX + marginSample
+            && sx <= island.originX + Island.SIZE - marginSample
+            && sz >= island.originZ + marginSample
+            && sz <= island.originZ + Island.SIZE - marginSample;
     }
 
-    private static boolean tooClose(List<Spec> existing, double sx, double sz, double minDistSample) {
-        double min2 = minDistSample * minDistSample;
+    private static boolean tooClose(List<Spec> existing, double sx, double sz, double candidateMaxBlocks, double scale) {
+        double safeScale = Math.max(1.0E-4, scale);
         for (int i = 0; i < existing.size(); i++) {
             Spec s = existing.get(i);
+            double minDistSample = (s.maxBlocks() + candidateMaxBlocks + 32.0) / safeScale;
             double dx = sx - s.sampleX();
             double dz = sz - s.sampleZ();
-            if (dx * dx + dz * dz < min2) {
+            if (dx * dx + dz * dz < minDistSample * minDistSample) {
                 return true;
             }
         }
@@ -584,7 +607,7 @@ public final class NaturalWonders {
             }
             double dx = dSampleX * scale;
             double dz = dSampleZ * scale;
-            double maxBlocks = Math.max(spec.radiusBlocks(), spec.auxRadiusBlocks()) * 1.48 + 16.0;
+            double maxBlocks = spec.maxBlocks();
             if (dx * dx + dz * dz > maxBlocks * maxBlocks) {
                 continue;
             }
@@ -918,8 +941,10 @@ public final class NaturalWonders {
         double colH = Math.floor((cliffAnchor + terraceStep + localStep + seaStack + fracture) * 0.5) * 2.0
             + (TerrainNoise.unit(TerrainNoise.mix(hSalt + 7L)) < 0.45 ? 0.0 : 1.0);
 
-        // Smooth transition from crisp hex columns (hEll < 0.78) -> volcanic scree/tuff slope (0.78..1.08)
-        double colStrength = 1.0 - TerrainNoise.smoother(0.76, 1.06, hEll);
+        // Smooth transition from crisp hex columns (effEll < 0.76) -> volcanic scree/tuff slope (0.76..1.06)
+        // Taking max(hEll, ellR) guarantees colStrength reaches 0.0 continuously right at ellR == 1.06 (zero step jump!)
+        double effEll = Math.max(hEll, ellR);
+        double colStrength = 1.0 - TerrainNoise.smoother(0.76, 1.06, effEll);
         double outY = colStrength >= 0.98 ? colH : TerrainNoise.lerp(raw, colH, colStrength);
         boolean wet = outY < 63.0;
         int mat;
@@ -930,7 +955,7 @@ public final class NaturalWonders {
         }
 
         return new Sample(
-            Kind.BASALT_COLUMNS, Math.max(colStrength, 0.35), outY, wet ? 63 : TerrainEngine.NO_WATER, false,
+            Kind.BASALT_COLUMNS, Math.max(colStrength, 0.25), outY, wet ? 63 : TerrainEngine.NO_WATER, false,
             NO_OVERHANG, NO_OVERHANG, mat, true, colStrength > 0.15, false, hSalt
         );
     }

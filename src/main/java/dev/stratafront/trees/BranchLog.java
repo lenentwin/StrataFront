@@ -13,6 +13,7 @@ import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.ScheduledTickAccess;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
@@ -66,7 +67,86 @@ final class BranchLog extends SizedWoodParts.Log {
     @Override
     protected BlockState updateShape(BlockState state, LevelReader level, ScheduledTickAccess ticks, BlockPos pos,
                                      Direction side, BlockPos neighborPos, BlockState neighbor, RandomSource random) {
-        return refreshAll(state, level, pos);
+        // Update ONLY the socket facing the changed neighbor so precomputed v4 explicitSockets on
+        // untouched faces are never wiped by nearby leaf decay, snow, torches, or parallel branches.
+        Direction[] ends = ends(state);
+        BooleanProperty prop;
+        boolean isEnd;
+        if (side == ends[0]) {
+            prop = END_NEG;
+            isEnd = true;
+        } else if (side == ends[1]) {
+            prop = END_POS;
+            isEnd = true;
+        } else {
+            int idx = socket(sides(state), side);
+            if (idx < 0) {
+                return state;
+            }
+            prop = CONNECTIONS[idx];
+            isEnd = false;
+        }
+
+        boolean wasConnected = state.getValue(prop);
+        boolean nowConnected = wasConnected
+            ? supportsExistingConnection(neighbor, side, isEnd)
+            : connectsOnNewNeighbor(neighbor, side, isEnd);
+        if (nowConnected == wasConnected) {
+            return state;
+        }
+        BlockState updated = state.setValue(prop, nowConnected);
+        if (!nowConnected && !hasAnySocket(updated)) {
+            return updated.setValue(END_NEG, true).setValue(END_POS, true);
+        }
+        return updated;
+    }
+
+    private static boolean hasAnySocket(BlockState state) {
+        if (state.getValue(END_NEG) || state.getValue(END_POS)) {
+            return true;
+        }
+        for (BooleanProperty connection : CONNECTIONS) {
+            if (state.getValue(connection)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasSocketToward(BlockState branchState, Direction dir) {
+        Direction[] ends = ends(branchState);
+        if (dir == ends[0]) return branchState.getValue(END_NEG);
+        if (dir == ends[1]) return branchState.getValue(END_POS);
+        int idx = socket(sides(branchState), dir);
+        return idx >= 0 && branchState.getValue(CONNECTIONS[idx]);
+    }
+
+    private static boolean supportsExistingConnection(BlockState neighbor, Direction side, boolean isEnd) {
+        if (neighbor.isAir()) return false;
+        if (neighbor.getBlock() instanceof BranchLog
+            || SizedWoodParts.isSizedLog(neighbor)
+            || neighbor.is(BlockTags.LOGS)
+            || neighbor.is(Blocks.MANGROVE_ROOTS)) {
+            return true;
+        }
+        return isEnd && (neighbor.is(BlockTags.LEAVES) || (side == Direction.DOWN && neighbor.isSolid()));
+    }
+
+    private static boolean connectsOnNewNeighbor(BlockState neighbor, Direction side, boolean isEnd) {
+        if (neighbor.isAir()) return false;
+        if (neighbor.getBlock() instanceof BranchLog) {
+            // Only connect to a neighbor BranchLog that actually points a socket back into us
+            // (prevents parallel v4 branches from welding sideways on neighbor updates).
+            return hasSocketToward(neighbor, side.getOpposite());
+        }
+        if (isEnd) {
+            if (SizedWoodParts.isSizedLog(neighbor) || neighbor.is(BlockTags.LOGS) || neighbor.is(Blocks.MANGROVE_ROOTS)) {
+                return true;
+            }
+            return side == Direction.DOWN && neighbor.isSolid();
+        }
+        return neighbor.getOptionalValue(AXIS).orElse(null) == side.getAxis()
+            && (SizedWoodParts.isSizedLog(neighbor) || neighbor.is(BlockTags.LOGS));
     }
 
     private static BlockState refreshAll(BlockState state, LevelReader level, BlockPos pos) {

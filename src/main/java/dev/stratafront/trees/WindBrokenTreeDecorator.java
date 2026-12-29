@@ -16,6 +16,7 @@ import java.io.InputStreamReader;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -69,6 +70,11 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 public final class WindBrokenTreeDecorator {
     public static final int GRID = 64;
     public static final int REACH = 16;
+    private static final long MAX_NBT_BYTES = 4L * 1024L * 1024L;
+    private static final int MAX_TEMPLATE_BLOCKS = 8192;
+    private static final int MAX_TEMPLATE_EXTENT = 24;
+    private static final int MAX_TEMPLATE_MIN_DY = -8;
+    private static final int MAX_TEMPLATE_MAX_DY = 48;
     public static final String CATEGORY_WINDBROKEN = "windbroken";
     public static final List<String> STUDIO_STYLES_RU = List.of(
         "Слом пня", "Слом со стволом", "Выворотень", "Горный слом", "Бурелом"
@@ -110,7 +116,7 @@ public final class WindBrokenTreeDecorator {
 
     public record ExportResult(Path file, int blockCount, int sizeX, int sizeY, int sizeZ) {}
 
-    private record Library(int version, List<Template> custom, List<Template> bundled, List<Template> builtin) {}
+    private record Library(int version, int searchReach, List<Template> custom, List<Template> bundled, List<Template> builtin) {}
 
     private record RemapKey(BlockState source, TreeShapes.Wood target) {}
 
@@ -212,7 +218,7 @@ public final class WindBrokenTreeDecorator {
         }
         List<String> out = new ArrayList<>();
         try (Stream<Path> stream = Files.list(dir)) {
-            stream.filter(Files::isRegularFile)
+            stream.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS))
                 .map(p -> p.getFileName().toString())
                 .filter(n -> n.toLowerCase(Locale.ROOT).endsWith(".nbt"))
                 .map(n -> n.substring(0, n.length() - 4))
@@ -234,10 +240,11 @@ public final class WindBrokenTreeDecorator {
         if (terrain.settings().landscape().forestDensity() <= 0.0) {
             return false;
         }
-        int gx0 = Math.floorDiv(x - REACH, GRID);
-        int gx1 = Math.floorDiv(x + REACH, GRID);
-        int gz0 = Math.floorDiv(z - REACH, GRID);
-        int gz1 = Math.floorDiv(z + REACH, GRID);
+        int reach = library().searchReach();
+        int gx0 = Math.floorDiv(x - reach, GRID);
+        int gx1 = Math.floorDiv(x + reach, GRID);
+        int gz0 = Math.floorDiv(z - reach, GRID);
+        int gz1 = Math.floorDiv(z + reach, GRID);
         for (int gz = gz0; gz <= gz1; gz++) {
             for (int gx = gx0; gx <= gx1; gx++) {
                 PlacementSpec spec = cachedPlacementInCell(terrain, seed, gx, gz);
@@ -265,10 +272,11 @@ public final class WindBrokenTreeDecorator {
         int z0 = chunk.getPos().getMinBlockZ();
         int x1 = x0 + 15;
         int z1 = z0 + 15;
-        int gx0 = Math.floorDiv(x0 - REACH, GRID);
-        int gx1 = Math.floorDiv(x1 + REACH, GRID);
-        int gz0 = Math.floorDiv(z0 - REACH, GRID);
-        int gz1 = Math.floorDiv(z1 + REACH, GRID);
+        int reach = library().searchReach();
+        int gx0 = Math.floorDiv(x0 - reach, GRID);
+        int gx1 = Math.floorDiv(x1 + reach, GRID);
+        int gz0 = Math.floorDiv(z0 - reach, GRID);
+        int gz1 = Math.floorDiv(z1 + reach, GRID);
 
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int gz = gz0; gz <= gz1; gz++) {
@@ -298,10 +306,11 @@ public final class WindBrokenTreeDecorator {
         if (terrain.settings().landscape().forestDensity() <= 0.0) {
             return;
         }
-        int gx0 = Math.floorDiv(minX - REACH, GRID);
-        int gx1 = Math.floorDiv(maxX + REACH, GRID);
-        int gz0 = Math.floorDiv(minZ - REACH, GRID);
-        int gz1 = Math.floorDiv(maxZ + REACH, GRID);
+        int reach = library().searchReach();
+        int gx0 = Math.floorDiv(minX - reach, GRID);
+        int gx1 = Math.floorDiv(maxX + reach, GRID);
+        int gz0 = Math.floorDiv(minZ - reach, GRID);
+        int gz1 = Math.floorDiv(maxZ + reach, GRID);
         int minY = terrain.bounds().minY();
         int maxY = terrain.bounds().maxY();
 
@@ -431,8 +440,9 @@ public final class WindBrokenTreeDecorator {
 
         Path dir = categoryDir(safeCategory).normalize();
         Files.createDirectories(dir);
-        Path target = dir.resolve(safeName + ".nbt").normalize();
-        if (!target.startsWith(dir)) {
+        Path realDir = dir.toRealPath();
+        Path target = realDir.resolve(safeName + ".nbt").normalize();
+        if (!target.startsWith(realDir) || Files.isSymbolicLink(target)) {
             throw new IllegalArgumentException("Некорректный путь файла.");
         }
         NbtIo.writeCompressed(root, target);
@@ -491,22 +501,31 @@ public final class WindBrokenTreeDecorator {
         return root;
     }
 
-    /** Loads a previously exported {@code .nbt} structure onto a Tree Studio plot centered on {@code origin}. */
-    public static int loadNbtToPlot(ServerLevel level, BlockPos origin, String category, String name) throws IOException {
+    /** Reads and validates a previously exported {@code .nbt} template without touching world blocks. */
+    public static Template loadExportedTemplate(String category, String name) throws IOException {
         String safeCategory = sanitizeName(category);
         String safeName = sanitizeName(name);
         if (safeCategory.isEmpty() || safeName.isEmpty()) {
             throw new IllegalArgumentException("Некорректное имя структуры.");
         }
         Path dir = categoryDir(safeCategory).normalize();
-        Path file = dir.resolve(safeName + ".nbt").normalize();
-        if (!file.startsWith(dir) || !Files.isRegularFile(file)) {
-            throw new IOException("Файл не найден: " + file);
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Файл не найден: " + safeCategory + "/" + safeName + ".nbt");
+        }
+        Path realDir = dir.toRealPath();
+        Path file = realDir.resolve(safeName + ".nbt").normalize();
+        if (!file.startsWith(realDir) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Файл не найден: " + file.getFileName());
         }
         Template tpl = readNbtFile(file, true);
         if (tpl == null || tpl.blocks().length == 0) {
             throw new IOException("Структура пуста или повреждена: " + file.getFileName());
         }
+        return tpl;
+    }
+
+    /** Places a pre-validated {@link Template} onto a Tree Studio plot centered on {@code origin}. */
+    public static int placeTemplateOnPlot(ServerLevel level, BlockPos origin, Template tpl) {
         int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int placed = 0;
@@ -520,6 +539,12 @@ public final class WindBrokenTreeDecorator {
             placed++;
         }
         return placed;
+    }
+
+    /** Loads a previously exported {@code .nbt} structure onto a Tree Studio plot centered on {@code origin}. */
+    public static int loadNbtToPlot(ServerLevel level, BlockPos origin, String category, String name) throws IOException {
+        Template tpl = loadExportedTemplate(category, name);
+        return placeTemplateOnPlot(level, origin, tpl);
     }
 
     /** Gives the player a curated StrataFront custom wood/bark/branch/leaf kit for building in Tree Studio. */
@@ -741,10 +766,10 @@ public final class WindBrokenTreeDecorator {
         if (builtin.isEmpty()) {
             return null;
         }
-        if (windsweptRidge) {
-            // Favor shattered snags and mountain windbreaks on exposed alpine ridges
-            int idx = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 9L), builtin.size());
-            return builtin.get(idx);
+        if (windsweptRidge && builtin.size() >= 4) {
+            // Favor shattered snags and mountain windbreaks (indices 0, 1, 3) on exposed alpine ridges
+            int pick = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 9L), 3L);
+            return builtin.get(pick == 2 ? 3 : pick);
         }
         int idx = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 9L), builtin.size());
         return builtin.get(idx);
@@ -1056,22 +1081,42 @@ public final class WindBrokenTreeDecorator {
         List<Template> custom = loadCustomDirectory();
         List<Template> bundled = loadBundledResources();
         List<Template> builtin = buildBuiltinTemplates();
-        return new Library(version, List.copyOf(custom), List.copyOf(bundled), List.copyOf(builtin));
+        int maxReach = REACH;
+        for (List<Template> pool : List.of(custom, bundled, builtin)) {
+            for (Template t : pool) {
+                int ext = Math.max(
+                    Math.max(Math.abs(t.minDx()), Math.abs(t.maxDx())),
+                    Math.max(Math.abs(t.minDz()), Math.abs(t.maxDz()))
+                );
+                if (ext > maxReach) {
+                    maxReach = ext;
+                }
+            }
+        }
+        int searchReach = Math.clamp(maxReach, REACH, MAX_TEMPLATE_EXTENT);
+        return new Library(version, searchReach, List.copyOf(custom), List.copyOf(bundled), List.copyOf(builtin));
     }
 
     private static List<Template> loadCustomDirectory() {
         Path dir = categoryDir(CATEGORY_WINDBROKEN);
-        if (!Files.isDirectory(dir)) {
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return List.of();
+        }
+        Path realDir;
+        try {
+            realDir = dir.toRealPath();
+        } catch (IOException e) {
+            Stratafront.LOGGER.warn("[StrataFront] Failed to resolve custom windbroken structures dir {}", dir, e);
             return List.of();
         }
         List<Path> files = new ArrayList<>();
-        try (Stream<Path> stream = Files.list(dir)) {
-            stream.filter(Files::isRegularFile)
+        try (Stream<Path> stream = Files.list(realDir)) {
+            stream.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS))
                 .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".nbt"))
                 .sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)))
                 .forEach(files::add);
         } catch (IOException e) {
-            Stratafront.LOGGER.warn("[StrataFront] Failed to scan custom windbroken structures in {}", dir, e);
+            Stratafront.LOGGER.warn("[StrataFront] Failed to scan custom windbroken structures in {}", realDir, e);
             return List.of();
         }
         List<Template> loaded = new ArrayList<>(files.size());
@@ -1131,9 +1176,9 @@ public final class WindBrokenTreeDecorator {
     }
 
     static Template readNbtStream(String id, InputStream in, boolean custom) throws IOException {
-        CompoundTag root = NbtIo.readCompressed(in, NbtAccounter.unlimitedHeap());
+        CompoundTag root = NbtIo.readCompressed(in, NbtAccounter.create(MAX_NBT_BYTES));
         ListTag paletteTag = root.getListOrEmpty("palette");
-        if (paletteTag.isEmpty()) {
+        if (paletteTag.isEmpty() || paletteTag.size() > 1024) {
             return null;
         }
         BlockState[] palette = new BlockState[paletteTag.size()];
@@ -1154,6 +1199,9 @@ public final class WindBrokenTreeDecorator {
         int anchorZ = anchorTag.size() >= 3 ? anchorTag.getInt(2).orElse(sz / 2) : sz / 2;
 
         ListTag blocksTag = root.getListOrEmpty("blocks");
+        if (blocksTag.size() > MAX_TEMPLATE_BLOCKS) {
+            throw new IOException("Structure exceeds maximum block count (" + MAX_TEMPLATE_BLOCKS + ")");
+        }
         List<BlockEntry> entries = new ArrayList<>(blocksTag.size());
         int minDx = Integer.MAX_VALUE, maxDx = Integer.MIN_VALUE;
         int minDz = Integer.MAX_VALUE, maxDz = Integer.MIN_VALUE;
@@ -1176,6 +1224,10 @@ public final class WindBrokenTreeDecorator {
             int dx = posTag.getInt(0).orElse(0) - anchorX;
             int dy = posTag.getInt(1).orElse(0) - anchorY;
             int dz = posTag.getInt(2).orElse(0) - anchorZ;
+            if (Math.abs(dx) > MAX_TEMPLATE_EXTENT || Math.abs(dz) > MAX_TEMPLATE_EXTENT
+                || dy < MAX_TEMPLATE_MIN_DY || dy > MAX_TEMPLATE_MAX_DY) {
+                continue;
+            }
             entries.add(new BlockEntry(dx, dy, dz, state));
             if (dx < minDx) minDx = dx;
             if (dx > maxDx) maxDx = dx;

@@ -64,12 +64,15 @@ public final class BiomeTransitions {
             return exactBiome;
         }
         if (settings.isV4OrLater()) {
-            // Keep active geothermal springs/geysers and pink brine lagoon rims pinned, while allowing
+            // Keep active wonders, geothermal springs/geysers, and pink brine lagoon rims pinned, while allowing
             // the surrounding Yellowstone plateau & Salt Desert borders to blend organically like all other biomes!
+            if (engine.wonderAt(x, z).influence() >= 0.45) {
+                return exactBiome;
+            }
             if (exactBiome == BiomeKind.YELLOWSTONE_BASIN && engine.yellowstoneAt(x, z, exact).present()) {
                 return exactBiome;
             }
-            if (exactBiome == BiomeKind.SALT_DESERT && engine.saltDesertLakeAt(x, z, exact).present()) {
+            if (TerrainEngine.canHostSaltLagoonRim(exact) && engine.saltDesertLakeAt(x, z, exact).present()) {
                 return exactBiome;
             }
         }
@@ -243,10 +246,13 @@ public final class BiomeTransitions {
             return false;
         }
         if (engine != null && engine.settings().isV4OrLater()) {
+            if (engine.wonderAt(candidateX, candidateZ).influence() >= 0.45) {
+                return false;
+            }
             if (candidateBiome == BiomeKind.YELLOWSTONE_BASIN && engine.yellowstoneAt(candidateX, candidateZ, candidate).present()) {
                 return false;
             }
-            if (candidateBiome == BiomeKind.SALT_DESERT && engine.saltDesertLakeAt(candidateX, candidateZ, candidate).present()) {
+            if (TerrainEngine.canHostSaltLagoonRim(candidate) && engine.saltDesertLakeAt(candidateX, candidateZ, candidate).present()) {
                 return false;
             }
         }

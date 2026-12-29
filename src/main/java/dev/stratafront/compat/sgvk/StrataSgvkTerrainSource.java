@@ -46,12 +46,18 @@ public final class StrataSgvkTerrainSource implements InvocationHandler {
             }
             return false;
         } finally {
-            sink.unbind();
+            if (this.closed.get()) {
+                sink.clearAllCaches();
+                this.liveSink.remove();
+            } else {
+                sink.unbind();
+            }
         }
     }
 
     public void close() {
         if (this.closed.compareAndSet(false, true)) {
+            this.liveSink.remove();
             this.builder.close();
         }
     }

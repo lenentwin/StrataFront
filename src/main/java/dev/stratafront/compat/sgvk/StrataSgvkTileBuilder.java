@@ -80,14 +80,21 @@ public final class StrataSgvkTileBuilder {
     private final Holder<Biome> fallbackBiome;
     private final boolean proxyFeaturesEnabled;
     private final boolean legacySteppeTint;
+    private final boolean serverMode;
     private final java.util.function.BooleanSupplier cavesEnabled;
 
     public StrataSgvkTileBuilder(ServerLevel level, StrataGenerator generator) {
-        this(level, generator, () -> false);
+        this(level, generator, () -> false, false);
     }
 
     public StrataSgvkTileBuilder(
         ServerLevel level, StrataGenerator generator, java.util.function.BooleanSupplier cavesEnabled
+    ) {
+        this(level, generator, cavesEnabled, false);
+    }
+
+    public StrataSgvkTileBuilder(
+        ServerLevel level, StrataGenerator generator, java.util.function.BooleanSupplier cavesEnabled, boolean serverMode
     ) {
         this.seed = level.getSeed();
         this.terrain = generator.terrain(this.seed);
@@ -101,6 +108,7 @@ public final class StrataSgvkTileBuilder {
         this.proxyFeaturesEnabled = !"false".equalsIgnoreCase(System.getProperty("stratafront.sgvk.features", "true"));
         this.legacySteppeTint = this.terrain.settings().regionalIdentityEnabled()
             && !this.terrain.settings().regionalBiomesEnabled();
+        this.serverMode = serverMode;
         this.cavesEnabled = cavesEnabled != null ? cavesEnabled : () -> false;
     }
 
@@ -130,6 +138,7 @@ public final class StrataSgvkTileBuilder {
         this.proxyFeaturesEnabled = !"false".equalsIgnoreCase(System.getProperty("stratafront.sgvk.features", "true"));
         this.legacySteppeTint = this.terrain.settings().regionalIdentityEnabled()
             && !this.terrain.settings().regionalBiomesEnabled();
+        this.serverMode = false;
         this.cavesEnabled = cavesEnabled != null ? cavesEnabled : () -> false;
     }
 
@@ -145,7 +154,7 @@ public final class StrataSgvkTileBuilder {
         long t0 = System.nanoTime();
         int stride = geom.stride();
         int minY = Math.max(geom.minY(), this.terrain.bounds().minY());
-        int maxY = Math.min(geom.maxY(), this.terrain.bounds().maxY());
+        int maxY = Math.min(geom.maxY(), this.terrain.bounds().maxY() + 1);
         if (maxY <= minY) {
             return true;
         }
@@ -189,33 +198,36 @@ public final class StrataSgvkTileBuilder {
         int maxZ = z0 + TILE_SIDE - 1;
 
         // 1. Structures exclusion & proxy spans
-        StrataLodSurfaceDecorator.TileOverlay structOverlay = this.proxyFeaturesEnabled
-            ? this.lodDecorator.decorateStructuresOnly(x0, z0, TILE_SIDE, 1, (byte) 0)
-            : null;
+        StrataLodSurfaceDecorator.TileOverlay structOverlay = null;
+        try {
+            structOverlay = this.proxyFeaturesEnabled
+                ? this.lodDecorator.decorateStructuresOnly(x0, z0, TILE_SIDE, 1, (byte) 0)
+                : null;
+            final StrataLodSurfaceDecorator.TileOverlay activeStructOverlay = structOverlay;
 
-        // 2. Exact 3D trees (exact ForestDecorator grid, species, rotation, roots, sized wood & crowns)
-        long treeVoxels = 0;
-        if (this.proxyFeaturesEnabled) {
-            long[] tv = new long[1];
-            ForestDecorator.sampleExactTileTrees(this.terrain, this.seed, x0, z0, maxX, maxZ, (bx, by, bz, state, leaves, thin) -> {
-                if (by < minY || by >= maxY) {
-                    return;
-                }
-                int lx = bx - x0;
-                int lz = bz - z0;
-                int col = (lz << 5) | lx;
-                if (sc.locked[col]) {
-                    return;
-                }
-                if (structOverlay != null && structOverlay.structMask[col]) {
-                    return;
-                }
-                sc.addOverlayVoxel(col, by, state, leaves);
-                if (leaves) {
-                    sc.canopyShaded[col] = true;
-                }
-                tv[0]++;
-            });
+            // 2. Exact 3D trees (exact ForestDecorator grid, species, rotation, roots, sized wood & crowns)
+            long treeVoxels = 0;
+            if (this.proxyFeaturesEnabled) {
+                long[] tv = new long[1];
+                ForestDecorator.sampleExactTileTrees(this.terrain, this.seed, x0, z0, maxX, maxZ, (bx, by, bz, state, leaves, thin) -> {
+                    if (by < minY || by >= maxY) {
+                        return;
+                    }
+                    int lx = bx - x0;
+                    int lz = bz - z0;
+                    int col = (lz << 5) | lx;
+                    if (sc.locked[col]) {
+                        return;
+                    }
+                    if (activeStructOverlay != null && activeStructOverlay.structMask[col]) {
+                        return;
+                    }
+                    sc.addOverlayVoxel(col, by, state, leaves);
+                    if (leaves) {
+                        sc.canopyShaded[col] = true;
+                    }
+                    tv[0]++;
+                });
             // 2b. Exact 3D wind-broken & windthrown tree structures (v4+, including user custom .nbt)
             dev.stratafront.trees.WindBrokenTreeDecorator.sampleExactTile(this.terrain, this.seed, x0, z0, maxX, maxZ, (bx, by, bz, state, leaves) -> {
                 if (by < minY || by >= maxY) {
@@ -224,7 +236,7 @@ public final class StrataSgvkTileBuilder {
                 int lx = bx - x0;
                 int lz = bz - z0;
                 int col = (lz << 5) | lx;
-                if (sc.locked[col] || (structOverlay != null && structOverlay.structMask[col])) {
+                if (sc.locked[col] || (activeStructOverlay != null && activeStructOverlay.structMask[col])) {
                     return;
                 }
                 sc.addOverlayVoxel(col, by, state, leaves);
@@ -243,7 +255,7 @@ public final class StrataSgvkTileBuilder {
                 int lx = bx - x0;
                 int lz = bz - z0;
                 int col = (lz << 5) | lx;
-                if (sc.locked[col] || (structOverlay != null && structOverlay.structMask[col])) {
+                if (sc.locked[col] || (activeStructOverlay != null && activeStructOverlay.structMask[col])) {
                     return;
                 }
                 sc.addOverlayVoxelIfEmpty(col, by, state);
@@ -271,7 +283,9 @@ public final class StrataSgvkTileBuilder {
                 int bx = x0 + lx;
                 ColumnBlocks cb = ColumnBlocks.sampleExact(this.terrain, this.seed, bx, bz, passages, chunkCaves, caves);
                 TerrainEngine.Column tCol = cb.terrainColumn();
-                int biomeIdx = resolveBiomeIdx(sink, bx, bz, tCol);
+                BiomeKind surfaceBiome = BiomeTransitions.resolveSurfaceBiome(this.terrain, this.seed, bx, bz, tCol);
+                Holder<Biome> biomeHolder = this.biomeHolders.getOrDefault(surfaceBiome, this.fallbackBiome);
+                int biomeIdx = resolveBiomeIdx(sink, bx, bz, tCol, surfaceBiome, false);
 
                 // Coastal cliff top lift if present
                 CoastalCliffDecorator.Top cliffTop = CoastalCliffDecorator.sampleTop(this.terrain, this.seed, bx, bz, tCol);
@@ -302,6 +316,9 @@ public final class StrataSgvkTileBuilder {
                         bx,
                         bz,
                         tCol,
+                        solidTopY,
+                        surfaceBiome,
+                        biomeHolder,
                         surfaceBlock,
                         cb.isFullWaterCap(),
                         canopyShaded,
@@ -367,7 +384,7 @@ public final class StrataSgvkTileBuilder {
                         sink.appendSpan(colIdx, bedrockTop, deepTop, sink.idFor(DEEPSLATE), biomeIdx, 0);
                     }
                     // Keep exact strata & surface near/above ground or cliff faces
-                    int strataFloor = Math.max(deepTop, solidTopY - Math.max(cb.soilDepthBlocks() + 10, tCol.slope() > 0.35 ? 64 : 16));
+                    int strataFloor = Math.min(topClamp + 1, Math.max(deepTop, solidTopY - Math.max(cb.soilDepthBlocks() + 10, tCol.slope() > 0.35 ? 64 : 16)));
                     if (strataFloor > deepTop) {
                         sink.appendSpan(colIdx, deepTop, strataFloor, sink.idFor(STONE), biomeIdx, 0);
                     }
@@ -515,6 +532,15 @@ public final class StrataSgvkTileBuilder {
         if (stats != null) {
             stats.recordFeatures(treeVoxels, vegCount);
         }
+        } finally {
+            if (structOverlay != null) {
+                structOverlay.clearRefs(TILE_COLS);
+            }
+            sc.clearRefs();
+            if (sc.voxY.length > 16384) {
+                SCRATCH.remove();
+            }
+        }
     }
 
     /**
@@ -541,6 +567,7 @@ public final class StrataSgvkTileBuilder {
         if (horizonFast) {
             TerrainEngine.setHorizonFastMode(true);
         }
+        StrataLodSurfaceDecorator.TileOverlay overlay = null;
         try {
             // 1. Sample 32x32 surface grid.
             // - stride >= 8: fused single-pass inside the emit loop below (avoids computing terrain.sample twice!)
@@ -573,7 +600,6 @@ public final class StrataSgvkTileBuilder {
             }
 
             // 2. Decorate volumetric species trees + structures (stride <= 4); stride >= 8 uses O(1) coarse canopy
-            StrataLodSurfaceDecorator.TileOverlay overlay = null;
             if (this.proxyFeaturesEnabled && stride <= 4) {
                 byte detailLevel = (byte) Math.clamp(lodLevel, 0, 12);
                 overlay = this.lodDecorator.decorateTile(x0, z0, TILE_SIDE, stride, detailLevel, samples);
@@ -714,7 +740,9 @@ public final class StrataSgvkTileBuilder {
                 }
 
                 // Emit surface block
-                boolean snowy = !sample.hasLiquid() && StrataSgvkVegetationSampler.shouldSnowOnColumn(this.terrain, bx, bz, tCol, sample.surfaceBlock());
+                Holder<Biome> farBiomeHolder = this.biomeHolders.getOrDefault(sample.biome(), this.fallbackBiome);
+                boolean snowy = !sample.hasLiquid() && StrataSgvkVegetationSampler.shouldSnowOnColumn(
+                    this.terrain, bx, bz, tCol, topSolidY, sample.biome(), farBiomeHolder, sample.surfaceBlock());
                 BlockState surf = StrataSgvkVegetationSampler.withSnowyIfSupported(sample.surfaceBlock(), snowy);
                 int surfLight = sample.hasLiquid()
                     ? Math.max(2, 15 - Math.max(1, sample.liquidTopY() - topSolidY) * 2)
@@ -771,6 +799,9 @@ public final class StrataSgvkTileBuilder {
                             bx,
                             bz,
                             tCol,
+                            topSolidY,
+                            sample.biome(),
+                            farBiomeHolder,
                             sample.surfaceBlock(),
                             true,
                             shaded,
@@ -838,6 +869,13 @@ public final class StrataSgvkTileBuilder {
             stats.recordFeatures(0, vegCount);
         }
         } finally {
+            if (overlay != null) {
+                overlay.clearRefs(TILE_COLS);
+            }
+            sc.clearRefs();
+            if (sc.voxY.length > 16384) {
+                SCRATCH.remove();
+            }
             if (horizonFast) {
                 TerrainEngine.setHorizonFastMode(false);
             }
@@ -892,6 +930,10 @@ public final class StrataSgvkTileBuilder {
             return 0;
         }
         int baseSlot = sink.biomeBaseSlot(holder);
+        if (this.serverMode) {
+            // Dedicated servers only serialize biome Holders (client colormaps are all-zero on dedicated servers)
+            return baseSlot;
+        }
         int qx = x & ~31;
         int qz = z & ~31;
         double steppeW = this.legacySteppeTint ? RegionalHabitat.steppeYellowing(this.terrain, this.seed, qx, qz) : 0.0;
@@ -996,6 +1038,17 @@ public final class StrataSgvkTileBuilder {
 
         void resetFarShrubs() {
             Arrays.fill(this.head, -1);
+            this.voxCount = 0;
+        }
+
+        void clearRefs() {
+            Arrays.fill(this.samples, null);
+            Arrays.fill(this.columns, null);
+            if (this.voxCount > 0) {
+                Arrays.fill(this.voxState, 0, Math.min(this.voxCount, this.voxState.length), null);
+            }
+            Arrays.fill(this.sortedState, null);
+            Arrays.fill(this.plantState, null);
             this.voxCount = 0;
         }
 

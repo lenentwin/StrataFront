@@ -682,7 +682,7 @@ final class Strata130V4SuiteTest {
                     int topH = cb.terrainColumn().height();
                     for (int y = Math.max(-32, topH - 24); y <= topH - 1; y += 2) {
                         BlockState st = cb.at(y);
-                        if (StrataOreBlocks.classifyVanillaOre(st) != null || StrataOreBlocks.hostOf(st) != null) {
+                        if (StrataOreBlocks.classifyVanillaOre(st) != null || StrataOreBlocks.allBlocks().contains(st.getBlock())) {
                             wonderOreLeaks++;
                         }
                     }

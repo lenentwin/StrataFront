@@ -3,7 +3,9 @@ package dev.stratafront.mixin;
 import dev.stratafront.compat.sgvk.SgvkReflect;
 import dev.stratafront.compat.sgvk.StrataSgvkCompat;
 import dev.stratafront.world.StrataGenerator;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -14,6 +16,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -29,13 +32,32 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Pseudo
 @Mixin(targets = "mobius.sgvulkanite.net.LodServer", remap = false)
 public final class SgvkLodServerMixin {
-    private static volatile boolean fieldsResolved;
-    private static Field fBuffers;
-    private static Field fStateIds;
-    private static Field fWriters;
-    private static Field fBuilt;
-    private static Method mKeep;
-    private static Method mHeapAwait;
+    @Unique
+    private static final Object STRATAFRONT_LOCK = new Object();
+    @Unique
+    private static volatile boolean stratafront$fieldsResolved;
+    @Unique
+    private static Field stratafront$fBuffers;
+    @Unique
+    private static Field stratafront$fStateIds;
+    @Unique
+    private static Field stratafront$fWriters;
+    @Unique
+    private static Field stratafront$fBuilt;
+    @Unique
+    private static Field stratafront$fKept;
+    @Unique
+    private static Field stratafront$fBiomes;
+    @Unique
+    private static Constructor<?> stratafront$tileDataCtor;
+    @Unique
+    private static Method stratafront$mKeep;
+    @Unique
+    private static Method stratafront$mHeapAwait;
+    @Unique
+    private static Method stratafront$mHolderOf;
+    @Unique
+    private static Method stratafront$mFromColumns;
 
     @Inject(method = "custom", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
     private static void stratafront$customTile(
@@ -49,47 +71,42 @@ public final class SgvkLodServerMixin {
             return;
         }
         try {
-            ensureLodServerFields(terrain.getClass().getClassLoader());
-            if (fBuffers == null || fStateIds == null || fWriters == null) {
+            stratafront$ensureLodServerFields(terrain, reflect);
+            if (stratafront$fBuffers == null || stratafront$fStateIds == null || stratafront$fWriters == null
+                || stratafront$fKept == null || stratafront$fBiomes == null || stratafront$tileDataCtor == null
+                || stratafront$mHolderOf == null || stratafront$mFromColumns == null) {
                 return;
             }
-            Field fKept = terrain.getClass().getDeclaredField("kept");
-            fKept.setAccessible(true);
             @SuppressWarnings("unchecked")
-            Map<Long, byte[]> kept = (Map<Long, byte[]>) fKept.get(terrain);
+            Map<Long, byte[]> kept = (Map<Long, byte[]>) stratafront$fKept.get(terrain);
             byte[] cached = kept.get(tileKey);
-            Class<?> tileDataClass = Class.forName("mobius.sgvulkanite.net.LodStream$TileData", false, terrain.getClass().getClassLoader());
-            var tileDataCtor = tileDataClass.getDeclaredConstructor(long.class, boolean.class, byte[].class);
-            tileDataCtor.setAccessible(true);
             if (cached != null) {
-                cir.setReturnValue(tileDataCtor.newInstance(tileKey, true, cached));
+                cir.setReturnValue(stratafront$tileDataCtor.newInstance(tileKey, true, cached));
                 return;
             }
 
-            if (mHeapAwait != null) {
-                mHeapAwait.invoke(null);
+            if (stratafront$mHeapAwait != null) {
+                stratafront$mHeapAwait.invoke(null);
             }
 
             if (reflect.colReset == null) {
                 return;
             }
-            ThreadLocal<?> buffersTl = (ThreadLocal<?>) fBuffers.get(null);
+            ThreadLocal<?> buffersTl = (ThreadLocal<?>) stratafront$fBuffers.get(null);
             Object colBuf = buffersTl.get();
             reflect.colReset.invoke(colBuf, tileKey, level.getMinY(), level.getMinY() + level.getHeight());
 
-            Field fBiomes = terrain.getClass().getDeclaredField("biomes");
-            fBiomes.setAccessible(true);
-            Object biomes = fBiomes.get(terrain);
-            Object stateIds = fStateIds.get(null);
+            Object biomes = stratafront$fBiomes.get(terrain);
+            Object stateIds = stratafront$fStateIds.get(null);
 
             if (!StrataSgvkCompat.generateForServer(level, colBuf, stateIds, biomes)) {
                 return;
             }
             reflect.colFinish.invoke(colBuf);
 
-            ThreadLocal<?> writersTl = (ThreadLocal<?>) fWriters.get(null);
+            ThreadLocal<?> writersTl = (ThreadLocal<?>) stratafront$fWriters.get(null);
             Object writer = writersTl.get();
-            Method holderOf = biomes.getClass().getMethod("holderOf", int.class);
+            Method holderOf = stratafront$mHolderOf;
             IntFunction<BlockState> stateLookup = id -> id == 0
                 ? Blocks.AIR.defaultBlockState()
                 : Block.BLOCK_STATE_REGISTRY.byId(id - 1);
@@ -97,59 +114,93 @@ public final class SgvkLodServerMixin {
                 try {
                     return holderOf.invoke(biomes, id);
                 } catch (Throwable t) {
+                    if (t instanceof Error err) {
+                        throw err;
+                    }
                     return null;
                 }
             };
-            Method fromColumns = writer.getClass().getMethod(
-                "fromColumns", reflect.columnBufferClass, IntFunction.class, IntFunction.class
-            );
-            byte[] bytes = (byte[]) fromColumns.invoke(writer, colBuf, stateLookup, biomeLookup);
-            if (fBuilt != null) {
-                ((AtomicLong) fBuilt.get(null)).incrementAndGet();
+            byte[] bytes = (byte[]) stratafront$mFromColumns.invoke(writer, colBuf, stateLookup, biomeLookup);
+            if (stratafront$fBuilt != null) {
+                ((AtomicLong) stratafront$fBuilt.get(null)).incrementAndGet();
             }
             if (bytes.length < 1048576) {
-                if (mKeep != null) {
-                    mKeep.invoke(null, terrain, tileKey, bytes);
+                if (stratafront$mKeep != null) {
+                    stratafront$mKeep.invoke(null, terrain, tileKey, bytes);
                 }
-                cir.setReturnValue(tileDataCtor.newInstance(tileKey, true, bytes));
+                cir.setReturnValue(stratafront$tileDataCtor.newInstance(tileKey, true, bytes));
             } else {
-                cir.setReturnValue(tileDataCtor.newInstance(tileKey, true, new byte[0]));
+                cir.setReturnValue(stratafront$tileDataCtor.newInstance(tileKey, true, new byte[0]));
             }
+        } catch (Error err) {
+            throw err;
+        } catch (InvocationTargetException ite) {
+            Throwable cause = ite.getCause();
+            if (cause instanceof Error err) {
+                throw err;
+            }
+            if (cause instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                cir.setReturnValue(null);
+            }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            cir.setReturnValue(null);
         } catch (Throwable ignored) {
             // Fall through cleanly to SGVK's default handler
         }
     }
 
-    private static void ensureLodServerFields(ClassLoader loader) {
-        if (fieldsResolved) {
+    @Unique
+    private static void stratafront$ensureLodServerFields(Object terrain, SgvkReflect reflect) {
+        if (stratafront$fieldsResolved) {
             return;
         }
-        synchronized (SgvkLodServerMixin.class) {
-            if (fieldsResolved) {
+        synchronized (STRATAFRONT_LOCK) {
+            if (stratafront$fieldsResolved) {
                 return;
             }
             try {
+                ClassLoader loader = terrain.getClass().getClassLoader();
                 Class<?> lodServer = Class.forName("mobius.sgvulkanite.net.LodServer", false, loader);
-                fBuffers = lodServer.getDeclaredField("BUFFERS");
-                fBuffers.setAccessible(true);
-                fStateIds = lodServer.getDeclaredField("STATE_IDS");
-                fStateIds.setAccessible(true);
-                fWriters = lodServer.getDeclaredField("WRITERS");
-                fWriters.setAccessible(true);
-                fBuilt = lodServer.getDeclaredField("BUILT");
-                fBuilt.setAccessible(true);
+                stratafront$fBuffers = lodServer.getDeclaredField("BUFFERS");
+                stratafront$fBuffers.setAccessible(true);
+                stratafront$fStateIds = lodServer.getDeclaredField("STATE_IDS");
+                stratafront$fStateIds.setAccessible(true);
+                stratafront$fWriters = lodServer.getDeclaredField("WRITERS");
+                stratafront$fWriters.setAccessible(true);
+                stratafront$fBuilt = lodServer.getDeclaredField("BUILT");
+                stratafront$fBuilt.setAccessible(true);
                 for (Method m : lodServer.getDeclaredMethods()) {
                     if ("keep".equals(m.getName()) && m.getParameterCount() == 3) {
                         m.setAccessible(true);
-                        mKeep = m;
+                        stratafront$mKeep = m;
                         break;
                     }
                 }
+                stratafront$fKept = terrain.getClass().getDeclaredField("kept");
+                stratafront$fKept.setAccessible(true);
+                stratafront$fBiomes = terrain.getClass().getDeclaredField("biomes");
+                stratafront$fBiomes.setAccessible(true);
+                Class<?> tileDataClass = Class.forName("mobius.sgvulkanite.net.LodStream$TileData", false, loader);
+                stratafront$tileDataCtor = tileDataClass.getDeclaredConstructor(long.class, boolean.class, byte[].class);
+                stratafront$tileDataCtor.setAccessible(true);
+                Object sampleBiomes = stratafront$fBiomes.get(terrain);
+                if (sampleBiomes != null) {
+                    stratafront$mHolderOf = sampleBiomes.getClass().getMethod("holderOf", int.class);
+                }
+                ThreadLocal<?> writersTl = (ThreadLocal<?>) stratafront$fWriters.get(null);
+                Object sampleWriter = writersTl != null ? writersTl.get() : null;
+                if (sampleWriter != null) {
+                    stratafront$mFromColumns = sampleWriter.getClass().getMethod(
+                        "fromColumns", reflect.columnBufferClass, IntFunction.class, IntFunction.class
+                    );
+                }
                 Class<?> heapGate = Class.forName("mobius.seedgen.core.HeapGate", false, loader);
-                mHeapAwait = heapGate.getMethod("await");
+                stratafront$mHeapAwait = heapGate.getMethod("await");
             } catch (Throwable ignored) {
             } finally {
-                fieldsResolved = true;
+                stratafront$fieldsResolved = true;
             }
         }
     }

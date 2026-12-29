@@ -496,7 +496,8 @@ public final class TerrainEngine {
     }
 
     private static final ThreadLocal<Boolean> HORIZON_FAST = ThreadLocal.withInitial(() -> Boolean.FALSE);
-    private static final ThreadLocal<TerrainEngine.CachedColumn> HORIZON_LAST = new ThreadLocal<>();
+    private static final ThreadLocal<TerrainEngine.HorizonCachedColumn> HORIZON_LAST = new ThreadLocal<>();
+    private final java.util.concurrent.atomic.AtomicInteger horizonEpoch = new java.util.concurrent.atomic.AtomicInteger();
 
     public static void setCoarsePreview(boolean coarse) {
         Island.setCoarsePreview(coarse);
@@ -752,11 +753,16 @@ public final class TerrainEngine {
         return this.fastLandBiomeAt(bx, bz, rawH, Math.max(0.08, estSlope + 0.05)) == BiomeKind.SALT_DESERT;
     }
 
+    public static boolean canHostSaltLagoonRim(TerrainEngine.Column c) {
+        return c != null && canHostSaltLagoonRim(c.biome(), c.temperature(), c.humidity());
+    }
+
     private static boolean canHostSaltLagoonRim(BiomeKind b, double temperature, double humidity) {
         return b == BiomeKind.SALT_DESERT
             || (temperature > 0.25 && humidity < -0.15
                 && (b == BiomeKind.DESERT || b == BiomeKind.SAVANNA || b == BiomeKind.TALLGRASS_SAVANNA
-                    || b == BiomeKind.PLAINS || b == BiomeKind.STEPPE || b == BiomeKind.BADLANDS || b == BiomeKind.DESERT_OASIS));
+                    || b == BiomeKind.PLAINS || b == BiomeKind.STEPPE || b == BiomeKind.BADLANDS
+                    || b == BiomeKind.WOODED_BADLANDS || b == BiomeKind.DESERT_OASIS));
     }
 
     public SaltDesertLakes.Sample saltDesertLakeAt(int x, int z) {
@@ -890,7 +896,7 @@ public final class TerrainEngine {
             if (preSampled.biome() == BiomeKind.YELLOWSTONE_BASIN) {
                 return this.yellowstoneAt(x, z, preSampled).suppressTrees();
             }
-            if (preSampled.biome() == BiomeKind.SALT_DESERT) {
+            if (canHostSaltLagoonRim(preSampled)) {
                 return this.saltDesertLakeAt(x, z, preSampled).suppressTrees();
             }
             return false;
@@ -906,8 +912,22 @@ public final class TerrainEngine {
             || sz < island.originZ + margin || sz > island.originZ + Island.SIZE - margin) {
             return false;
         }
+        if (island.inlandAt(sx, sz) <= 0.12) {
+            return false;
+        }
         Island.VolcanoSample vs = island.sampleVolcano(sx, sz);
         if (vs.influence() >= 0.30) {
+            return false;
+        }
+        double rawY = island.height(sx, sz);
+        if (rawY < 76.0 || rawY > 210.0) {
+            return false;
+        }
+        double ds = 4.0 / this.scale;
+        double dhx = island.height(sx + ds, sz) - island.height(sx - ds, sz);
+        double dhz = island.height(sx, sz + ds) - island.height(sx, sz - ds);
+        double estSlope = Math.hypot(dhx, dhz) / 8.0;
+        if (estSlope > 0.28) {
             return false;
         }
         double regionX = this.climateInWorldBlocks ? bx * 0.5 + 6500.0 : sx;
@@ -924,10 +944,6 @@ public final class TerrainEngine {
                     196.0 * TerrainNoise.simplex(this.seed + 515L, regionX, regionZ, 2260.0)
                         + 56.0 * TerrainNoise.simplex(this.seed + 516L, regionX, regionZ, 970.0)
                 );
-        double rawY = island.height(sx, sz);
-        if (rawY < 76.0 || rawY > 210.0) {
-            return false;
-        }
         double haloWeight = vs.influence() > 0.04 && vs.influence() < 0.31
             ? TerrainNoise.smoother(0.04, 0.14, vs.influence())
                 * (1.0 - TerrainNoise.smoother(0.22, 0.31, vs.influence()))
@@ -939,6 +955,27 @@ public final class TerrainEngine {
             if (basinField <= 0.54) {
                 return false;
             }
+        }
+        double hNoise = 0.91 * TerrainNoise.noise(this.seed + 505L, climateX, climateZ, 5600.0 * this.humidityScale)
+            + (this.regionalIdentity ? 0.26 : 0.21) * this.regionalVariation
+                * TerrainNoise.noise(this.seed + 506L, climateX, climateZ, 1920.0 * this.humidityScale);
+        if (this.regionalIdentity) {
+            hNoise = expandClimate(hNoise);
+        }
+        double humidity = TerrainNoise.clamp(
+            this.settings.humidity()
+                + hNoise
+                + 0.14 * this.continentality * (1.0 - TerrainNoise.smoother(63.0, 154.0, rawY))
+                - 0.095 * this.altitudeRain * TerrainNoise.smoother(310.0, 950.0, rawY),
+            -1.5,
+            1.5
+        );
+        if (this.regionalClimate != null && rawY > 63.0) {
+            double moisture = this.regionalClimate.moisture(sx, sz);
+            humidity = TerrainNoise.clamp(humidity + moisture * this.moistureStrength * TerrainNoise.smoother(63.0, 88.0, rawY), -1.5, 1.5);
+        }
+        if (humidity <= -0.32) {
+            return false;
         }
         double tNoise = 0.9 * TerrainNoise.noise(this.seed + 500L, climateX, climateZ, 7800.0 * this.temperatureScale)
             + (this.regionalIdentity ? 0.24 : 0.19) * this.regionalVariation
@@ -964,15 +1001,14 @@ public final class TerrainEngine {
             };
             tNoise = latTemp * 0.88 + tNoise * 0.24;
         }
-        double rawH = island.height(sx, sz);
         double temperature = TerrainNoise.clamp(
             this.settings.temperature()
                 + tNoise
-                - 0.66 * this.cooling * TerrainNoise.smoother(95.0, 1550.0, rawH),
+                - 0.66 * this.cooling * TerrainNoise.smoother(95.0, 1550.0, rawY),
             -1.5,
             1.5
         );
-        if (this.settings.isV4OrLater() && this.fastLandBiomeAt(bx, bz, rawH, 0.08) == BiomeKind.SALT_DESERT) {
+        if (this.settings.isV4OrLater() && this.fastLandBiomeAt(bx, bz, rawY, Math.max(0.08, estSlope + 0.05)) == BiomeKind.SALT_DESERT) {
             return false;
         }
         return temperature > -0.42 && temperature < 0.55;
@@ -1330,9 +1366,10 @@ public final class TerrainEngine {
 
     public TerrainEngine.Column sample(int x, int z) {
         boolean horizon = HORIZON_FAST.get();
+        int epoch = horizon ? this.horizonEpoch.get() : 0;
         if (horizon) {
-            TerrainEngine.CachedColumn last = HORIZON_LAST.get();
-            if (last != null && last.x() == x && last.z() == z) {
+            TerrainEngine.HorizonCachedColumn last = HORIZON_LAST.get();
+            if (last != null && last.x() == x && last.z() == z && last.epoch() == epoch && last.engineRef().refersTo(this)) {
                 return last.column();
             }
         }
@@ -1345,7 +1382,7 @@ public final class TerrainEngine {
 
         TerrainEngine.Column computed = this.computeColumn(x, z);
         if (horizon) {
-            HORIZON_LAST.set(new TerrainEngine.CachedColumn(x, z, computed));
+            HORIZON_LAST.set(new TerrainEngine.HorizonCachedColumn(new java.lang.ref.WeakReference<>(this), epoch, x, z, computed));
         } else {
             this.columnCache.set(slot, new TerrainEngine.CachedColumn(x, z, computed));
         }
@@ -1950,26 +1987,34 @@ public final class TerrainEngine {
             }
         }
 
+        boolean featurePinned = false;
         if (this.settings.isV4OrLater()) {
             NaturalWonders.Sample wonder = island.sampleWonder(sampleX, sampleZ, raw);
             if (wonder.present()) {
+                featurePinned = true;
                 surface = wonder.influence() >= 1.0
                     ? wonder.surfaceY()
                     : wonder.surfaceY() + (surface - raw) * (1.0 - wonder.influence());
-                if (wonder.influence() >= 0.45) {
-                    river = false;
-                    waterfallDrop = 0;
-                    underground = TerrainEngine.UndergroundRiver.NONE;
-                    channelInfluence = 0.0;
-                }
                 if (wonder.waterY() != NO_WATER) {
                     waterLevel = wonder.waterY();
                     lake = wonder.lake();
                     river = false;
-                } else if (wonder.influence() >= 0.95) {
-                    waterLevel = Integer.MIN_VALUE;
-                    lake = false;
-                    river = false;
+                    waterfallDrop = 0;
+                    underground = TerrainEngine.UndergroundRiver.NONE;
+                    channelInfluence = 0.0;
+                } else if (wonder.influence() >= 0.45) {
+                    waterfallDrop = 0;
+                    underground = TerrainEngine.UndergroundRiver.NONE;
+                    channelInfluence = 0.0;
+                    if (waterLevel != Integer.MIN_VALUE && surface < waterLevel + 0.6) {
+                        double levee = TerrainNoise.smoother(0.45, 0.85, wonder.influence());
+                        surface = Math.max(surface, TerrainNoise.lerp(surface, waterLevel + 1.05, levee));
+                    }
+                    if (wonder.influence() >= 0.85 || waterLevel == Integer.MIN_VALUE || surface >= waterLevel) {
+                        waterLevel = Integer.MIN_VALUE;
+                        lake = false;
+                        river = false;
+                    }
                 }
             } else if (biome == BiomeKind.YELLOWSTONE_BASIN
                 && !river
@@ -1990,6 +2035,7 @@ public final class TerrainEngine {
                     slope
                 );
                 if (ys.present()) {
+                    featurePinned = true;
                     surface = ys.surfaceY();
                     if (ys.waterY() != NO_WATER) {
                         waterLevel = ys.waterY();
@@ -2014,6 +2060,7 @@ public final class TerrainEngine {
                     surface
                 );
                 if (sl.present()) {
+                    featurePinned = true;
                     surface = sl.surfaceY();
                     if (sl.waterY() != NO_WATER || sl.influence() >= 0.99) {
                         biome = BiomeKind.SALT_DESERT;
@@ -2073,6 +2120,7 @@ public final class TerrainEngine {
                 biome = this.spireSupport.resolve(x, z, this.naturalColumn);
             }
         } else if (refine
+            && !featurePinned
             && this.regionalSupport != null
             && biome == selected.biome()
             && waterLevel == Integer.MIN_VALUE
@@ -2089,6 +2137,7 @@ public final class TerrainEngine {
         }
 
         if (refine
+            && !featurePinned
             && this.spireSupport != null
             && biome == BiomeKind.DESERT
             && waterLevel == Integer.MIN_VALUE
@@ -2587,12 +2636,33 @@ public final class TerrainEngine {
         if (HORIZON_FAST.get()) {
             return owner.drainage;
         }
-        return owner.drainage(this.settings, this.lakes, this.orographicMoisture);
+        return this.promoteDrainage(owner);
     }
 
     private Drainage runoff(TerrainEngine.Cell local) {
         TerrainEngine.Cell owner = local.province == null ? local : local.province.root;
-        return owner.drainage(this.settings, this.lakes, this.orographicMoisture);
+        return this.promoteDrainage(owner);
+    }
+
+    private Drainage promoteDrainage(TerrainEngine.Cell owner) {
+        Drainage existing = owner.drainage;
+        if (existing != null) {
+            return existing;
+        }
+        Drainage built = owner.drainage(this.settings, this.lakes, this.orographicMoisture);
+        int rx = this.groupedRelief ? rootTile(owner.island.cellX) : owner.island.cellX;
+        int rz = this.groupedRelief ? rootTile(owner.island.cellZ) : owner.island.cellZ;
+        long keepId = (long) rx << 32 | rz & 4294967295L;
+        this.enforceDynamicCellCaps(keepId, false);
+        return built;
+    }
+
+    private void enforceDynamicCellCaps(long keepId, boolean horizonOnly) {
+        double heapRatio = heapUsageRatio();
+        int baseHeavyCap = this.groupedRelief ? 8 : 32;
+        int heavyCap = heapRatio >= HARD_HEAP_RATIO ? 2 : (heapRatio >= SOFT_HEAP_RATIO ? Math.min(baseHeavyCap, 4) : baseHeavyCap);
+        int lightCap = heapRatio >= HARD_HEAP_RATIO ? 12 : (heapRatio >= SOFT_HEAP_RATIO ? 32 : (heapRatio >= 0.70 ? 96 : 192));
+        this.enforceCellCaps(keepId, heavyCap, lightCap, horizonOnly, false);
     }
 
     private TerrainEngine.Cell cell(double x, double z) {
@@ -2605,7 +2675,15 @@ public final class TerrainEngine {
         java.lang.ref.WeakReference<TerrainEngine.Cell> previousRef = this.lastCell.get();
         TerrainEngine.Cell previous = previousRef == null ? null : previousRef.get();
         if (previous != null && previous.island.cellX == cellX && previous.island.cellZ == cellZ) {
-            return previous;
+            TerrainEngine.Cell prevOwner = previous.province == null ? previous : previous.province.root;
+            if (!prevOwner.evicted) {
+                long now = System.nanoTime();
+                if (now - prevOwner.lastUsedNanos > 5_000_000_000L) {
+                    prevOwner.lastUsed = this.cellClock.incrementAndGet();
+                    prevOwner.lastUsedNanos = now;
+                }
+                return previous;
+            }
         }
 
         int rx = this.groupedRelief ? rootTile(cellX) : cellX;
@@ -2626,11 +2704,7 @@ public final class TerrainEngine {
                         return created;
                     }
                 );
-            double heapRatio = heapUsageRatio();
-            int baseHeavyCap = this.groupedRelief ? 8 : 32;
-            int heavyCap = heapRatio >= HARD_HEAP_RATIO ? 2 : (heapRatio >= SOFT_HEAP_RATIO ? Math.min(baseHeavyCap, 4) : baseHeavyCap);
-            int lightCap = heapRatio >= HARD_HEAP_RATIO ? 12 : (heapRatio >= SOFT_HEAP_RATIO ? 32 : (heapRatio >= 0.70 ? 96 : 192));
-            this.enforceCellCaps(id, heavyCap, lightCap, HORIZON_FAST.get());
+            this.enforceDynamicCellCaps(id, HORIZON_FAST.get());
         }
 
         owner.lastUsed = this.cellClock.incrementAndGet();
@@ -2645,7 +2719,7 @@ public final class TerrainEngine {
         return local;
     }
 
-    private void enforceCellCaps(long keepId, int heavyCap, int lightCap, boolean horizonOnly) {
+    private void enforceCellCaps(long keepId, int heavyCap, int lightCap, boolean horizonOnly, boolean pressureTrim) {
         int heavyCount = 0;
         int lightCount = 0;
         for (TerrainEngine.Cell c : this.cells.values()) {
@@ -2655,25 +2729,41 @@ public final class TerrainEngine {
                 lightCount++;
             }
         }
-        int guard = 0;
-        while (lightCount > lightCap && guard++ < 32) {
-            if (!this.evictLeastRecentlyUsedCell(keepId, false)) {
+        int maxLightEvicts = pressureTrim ? Integer.MAX_VALUE : 32;
+        int evicted = 0;
+        int retries = 0;
+        while (lightCount > lightCap && evicted < maxLightEvicts && retries < 16) {
+            int res = this.evictLeastRecentlyUsedCell(keepId, false);
+            if (res < 0) {
                 break;
             }
-            lightCount--;
+            if (res > 0) {
+                lightCount--;
+                evicted++;
+            } else {
+                retries++;
+            }
         }
         if (!horizonOnly) {
-            guard = 0;
-            while (heavyCount > heavyCap && guard++ < 16) {
-                if (!this.evictLeastRecentlyUsedCell(keepId, true)) {
+            int maxHeavyEvicts = pressureTrim ? Integer.MAX_VALUE : 16;
+            evicted = 0;
+            retries = 0;
+            while (heavyCount > heavyCap && evicted < maxHeavyEvicts && retries < 16) {
+                int res = this.evictLeastRecentlyUsedCell(keepId, true);
+                if (res < 0) {
                     break;
                 }
-                heavyCount--;
+                if (res > 0) {
+                    heavyCount--;
+                    evicted++;
+                } else {
+                    retries++;
+                }
             }
         }
     }
 
-    private boolean evictLeastRecentlyUsedCell(long keepId, boolean heavyOnly) {
+    private int evictLeastRecentlyUsedCell(long keepId, boolean heavyOnly) {
         Long victimKey = null;
         TerrainEngine.Cell victimCell = null;
         long oldestStamp = Long.MAX_VALUE;
@@ -2694,7 +2784,14 @@ public final class TerrainEngine {
             }
         }
 
-        return victimKey != null && victimCell != null && this.cells.remove(victimKey, victimCell);
+        if (victimKey == null || victimCell == null) {
+            return -1;
+        }
+        if (this.cells.remove(victimKey, victimCell)) {
+            victimCell.evicted = true;
+            return 1;
+        }
+        return 0;
     }
 
     public int cachedCellCount() {
@@ -2781,10 +2878,11 @@ public final class TerrainEngine {
             int keepMin = aggressive ? 2 : (pressure ? 4 : 2);
             if (pressure) {
                 int lightKeep = aggressive ? 8 : 24;
-                this.enforceCellCaps(Long.MIN_VALUE, keepMin, lightKeep, false);
+                this.enforceCellCaps(Long.MIN_VALUE, keepMin, lightKeep, false, true);
             } else {
                 // Idle eviction: drop provinces unused for >= 90s while keeping at least 2 most recent active.
-                while (this.cells.size() > keepMin) {
+                int idleRetries = 0;
+                while (this.cells.size() > keepMin && idleRetries < 16) {
                     Long victimKey = null;
                     TerrainEngine.Cell victimCell = null;
                     long oldestNanos = Long.MAX_VALUE;
@@ -2798,8 +2896,10 @@ public final class TerrainEngine {
                         }
                     }
                     if (victimKey != null && victimCell != null && now - oldestNanos >= CELL_IDLE_EVICT_NANOS) {
-                        if (!this.cells.remove(victimKey, victimCell)) {
-                            break;
+                        if (this.cells.remove(victimKey, victimCell)) {
+                            victimCell.evicted = true;
+                        } else {
+                            idleRetries++;
                         }
                     } else {
                         break;
@@ -2818,6 +2918,7 @@ public final class TerrainEngine {
 
     private void clearSecondaryCaches(boolean clearColumns) {
         if (clearColumns) {
+            this.horizonEpoch.incrementAndGet();
             for (int i = 0; i < this.columnCache.length(); i++) {
                 this.columnCache.set(i, null);
             }
@@ -2854,10 +2955,14 @@ public final class TerrainEngine {
 
     /** Clears all cached cells, columns, habitats, sub-system caches, and calling-thread scratch references (e.g. on world exit). */
     public void clearCaches() {
+        for (TerrainEngine.Cell c : this.cells.values()) {
+            c.evicted = true;
+        }
         this.cells.clear();
         this.clearSecondaryCaches(true);
         this.lastCell.remove();
         this.reliefGrid.remove();
+        HORIZON_LAST.remove();
     }
 
     /** Releases caches for all live engines when a server stops to minimize cross-world heap retention. */
@@ -2875,6 +2980,9 @@ public final class TerrainEngine {
     private record CachedColumn(int x, int z, TerrainEngine.Column column) {
     }
 
+    private record HorizonCachedColumn(java.lang.ref.WeakReference<TerrainEngine> engineRef, int epoch, int x, int z, TerrainEngine.Column column) {
+    }
+
     private record CachedHabitat(int gx, int gz, boolean wooded) {
     }
 
@@ -2886,6 +2994,7 @@ public final class TerrainEngine {
         private volatile Drainage drainage;
         private volatile long lastUsed;
         private volatile long lastUsedNanos = System.nanoTime();
+        private volatile boolean evicted;
         private final TerrainEngine.Province province;
 
         private Cell(Island island, TerrainEngine.Province province) {

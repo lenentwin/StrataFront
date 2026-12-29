@@ -465,14 +465,18 @@ public final class ForestDecorator {
             int totalHeight = Math.clamp((int) Math.round(wood.height * site.height * size.height * jitter), 5, 34);
             if (this.terrain.settings().isV4OrLater()) {
                 if (wood == Wood.BIRCH) {
-                    int bonus = size.ordinal() >= Size.MEDIUM_LARGE.ordinal() ? 5 : (size == Size.MEDIUM ? 4 : 3);
+                    int bonus = size.ordinal() >= Size.MEDIUM_LARGE.ordinal() ? 5 : (size.ordinal() >= Size.MEDIUM_SMALL.ordinal() ? 4 : 3);
                     totalHeight = Math.clamp((int) Math.round(totalHeight * 1.28) + bonus, 11, 31);
                 } else if (wood == Wood.POPLAR) {
                     totalHeight = Math.clamp((int) Math.round(totalHeight * 1.24) + 2, 11, 29);
+                } else if (wood == Wood.DARK_OAK) {
+                    totalHeight = Math.clamp((int) Math.round(totalHeight * 0.88) + (size == Size.LARGE ? 1 : 0), 8, 20) + 3;
+                } else if (wood == Wood.SPRUCE && size == Size.LARGE && site == Site.ANCIENT) {
+                    totalHeight = Math.clamp((int) Math.round(totalHeight * 1.28), 28, 41) + 3;
                 } else if (wood == Wood.SPRUCE && size.ordinal() >= Size.MEDIUM_LARGE.ordinal()) {
                     int lodVariant = index(random >>> 33, 30);
                     if (lodVariant % 5 < 2 || (size == Size.LARGE && lodVariant % 2 == 0)) {
-                        totalHeight = Math.clamp((int) Math.round(totalHeight * (size == Size.LARGE ? 1.38 : 1.34)), 25, 35);
+                        totalHeight = Math.clamp((int) Math.round(totalHeight * (size == Size.LARGE ? 1.40 : 1.34)), 25, 35);
                     }
                 }
             }
@@ -786,6 +790,7 @@ public final class ForestDecorator {
         ExactVoxelSink sink
     ) {
         boolean mangrove = wood == Wood.MANGROVE;
+        int tallRootMask = 0;
         for (Voxel voxel : shape) {
             int bx = trunkX + rotateX(voxel.x(), voxel.z(), rotation);
             int bz = trunkZ + rotateZ(voxel.x(), voxel.z(), rotation);
@@ -798,21 +803,39 @@ public final class ForestDecorator {
             if (voxel.isRoot() && !mangrove) {
                 int colGround = terrain.sample(bx, bz).height();
                 int groundTop = colGround + 1;
-                int drop = by - groundTop;
+                int terrainDrop = trunkY - groundTop;
                 int radial = Math.max(Math.abs(bx - trunkX), Math.abs(bz - trunkZ));
-                if (drop == 0) {
+                if (voxel.y() > 0) {
+                    if (by >= groundTop) {
+                        boolean supported = terrainDrop <= 0;
+                        if (!supported && terrainDrop <= 2) {
+                            Direction towardTrunk = directionToward(bx, bz, trunkX, trunkZ);
+                            int innerGround = terrain.sample(bx + towardTrunk.getStepX(), bz + towardTrunk.getStepZ()).height();
+                            supported = innerGround + 1 >= by - 1;
+                        }
+                        if (supported) {
+                            sink.accept(bx, by, bz, state(wood, rotation, foliage, voxel, air), false, thin);
+                            if (voxel.y() == 1 && Math.abs(voxel.x()) <= 2 && Math.abs(voxel.z()) <= 2) {
+                                tallRootMask |= 1 << ((voxel.x() + 2) + (voxel.z() + 2) * 5);
+                            }
+                        }
+                    }
+                } else if (terrainDrop == 0) {
                     sink.accept(bx, by, bz, state(wood, rotation, foliage, voxel, air), false, thin);
                 } else {
                     Direction towardTrunk = directionToward(bx, bz, trunkX, trunkZ);
                     int innerGround = terrain.sample(bx + towardTrunk.getStepX(), bz + towardTrunk.getStepZ()).height();
-                    if (drop < 0) {
-                        if (-drop <= 2 && groundTop >= minY && groundTop < maxY) {
+                    if (terrainDrop < 0) {
+                        boolean tallAtGround = terrainDrop == -1
+                            && Math.abs(voxel.x()) <= 2 && Math.abs(voxel.z()) <= 2
+                            && (tallRootMask & (1 << ((voxel.x() + 2) + (voxel.z() + 2) * 5))) != 0;
+                        if (!tallAtGround && -terrainDrop <= 2 && groundTop >= minY && groundTop < maxY) {
                             BlockState part = radial <= 1
                                 ? WoodParts.state(wood, 0, Part.stair(false, toTreeFacing(towardTrunk)))
                                 : WoodParts.state(wood, 0, Part.LOWER_SLAB);
                             sink.accept(bx, groundTop, bz, part, false, false);
                         }
-                    } else if (drop <= 6 || radial < 2) {
+                    } else if (terrainDrop <= 6 || radial < 2) {
                         int actualTop = Math.min(by, Math.max(groundTop, innerGround + 1));
                         int bridgeMax = Math.min(actualTop, groundTop + 5);
                         for (int py = groundTop + 1; py <= bridgeMax; py++) {
@@ -832,7 +855,10 @@ public final class ForestDecorator {
                     }
                 }
             } else {
-                BlockState placed = state(wood, rotation, foliage, voxel, air);
+                BlockState prevHint = (mangrove && voxel.material() == Material.ROOT && by <= terrain.sample(bx, bz).waterLevel())
+                    ? Blocks.WATER.defaultBlockState()
+                    : air;
+                BlockState placed = state(wood, rotation, foliage, voxel, prevHint);
                 sink.accept(bx, by, bz, placed, leaves, thin);
                 if (!leaves && voxel.y() == 0 && !mangrove) {
                     int colGround = terrain.sample(bx, bz).height();
@@ -1160,8 +1186,28 @@ public final class ForestDecorator {
     ) {
         int colGround = terrain.sample(bx, bz).height();
         int groundTop = colGround + 1;
+        int terrainDrop = trunkY - groundTop;
+        if (voxel.y() > 0) {
+            if (origY < groundTop || chunk.isOutsideBuildHeight(origY) || insideStructureVoxel(structureBoxes, bx, origY, bz)) {
+                return;
+            }
+            boolean supported = terrainDrop <= 0;
+            if (!supported && terrainDrop <= 2) {
+                Direction towardTrunk = directionToward(bx, bz, trunkX, trunkZ);
+                int innerGround = terrain.sample(bx + towardTrunk.getStepX(), bz + towardTrunk.getStepZ()).height();
+                supported = innerGround + 1 >= origY - 1;
+            }
+            if (supported) {
+                pos.set(bx, origY, bz);
+                BlockState prev = chunk.getBlockState(pos);
+                if (isReplaceableSurface(prev) || prev.is(BlockTags.LEAVES)) {
+                    chunk.setBlockState(pos, state(wood, rotation, foliage, voxel, prev));
+                }
+            }
+            return;
+        }
         if (!insideStructureVoxel(structureBoxes, bx, groundTop, bz)) {
-            int drop = origY - groundTop;
+            int drop = terrainDrop;
             int radial = Math.max(Math.abs(bx - trunkX), Math.abs(bz - trunkZ));
             if (drop == 0) {
                 if (!chunk.isOutsideBuildHeight(origY)) {
@@ -1917,11 +1963,24 @@ public final class ForestDecorator {
 
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
+                if (level.isOutsideBuildHeight(origin.getY())) {
+                    continue;
+                }
                 pos.set(origin.getX() + dx, origin.getY(), origin.getZ() + dz);
+                if (!level.ensureCanWrite(pos)) {
+                    continue;
+                }
                 BlockState atBase = level.getBlockState(pos);
                 if (atBase.is(BlockTags.LOGS) || SizedWoodParts.isSizedLog(atBase)) {
                     for (int dy = 1; dy <= 10; dy++) {
-                        pos.set(origin.getX() + dx, origin.getY() - dy, origin.getZ() + dz);
+                        int py = origin.getY() - dy;
+                        if (level.isOutsideBuildHeight(py)) {
+                            break;
+                        }
+                        pos.set(origin.getX() + dx, py, origin.getZ() + dz);
+                        if (!level.ensureCanWrite(pos)) {
+                            break;
+                        }
                         BlockState below = level.getBlockState(pos);
                         if (!below.isAir() && !below.is(Blocks.WATER) && !below.is(BlockTags.LEAVES)) {
                             break;
@@ -1939,14 +1998,25 @@ public final class ForestDecorator {
             int curX = origin.getX() + dx;
             int curZ = origin.getZ() + dz;
 
-            int curY;
-            for (curY = origin.getY(); isTrunkOrRoot(level.getBlockState(pos.set(curX, curY, curZ))); curZ += dz) {
+            int curY = origin.getY();
+            if (level.isOutsideBuildHeight(curY)) {
+                continue;
+            }
+            for (int scan = 0; scan < 3; scan++) {
+                pos.set(curX, curY, curZ);
+                if (!level.ensureCanWrite(pos) || !isTrunkOrRoot(level.getBlockState(pos))) {
+                    break;
+                }
                 curX += dx;
+                curZ += dz;
             }
 
             Direction wallFace = dir.getOpposite();
 
             for (int step = 0; step < 3; step++) {
+                if (level.isOutsideBuildHeight(curY) || !level.ensureCanWrite(pos.set(curX, curY, curZ))) {
+                    break;
+                }
                 int groundY = findSolidGround(level, curX, curY + 1, curZ, 12);
                 if (groundY == Integer.MIN_VALUE) {
                     break;
@@ -1954,14 +2024,6 @@ public final class ForestDecorator {
 
                 int drop = curY - 1 - groundY;
                 if (drop <= 0) {
-                    if (drop == 0) {
-                        pos.set(curX, curY, curZ);
-                        BlockState prev = level.getBlockState(pos);
-                        if (prev.isAir() || prev.is(Blocks.WATER)) {
-                            level.setBlock(pos, waterlog(WoodParts.state(wood, 0, Part.LOWER_SLAB), prev), flags);
-                        }
-                    }
-
                     curX += dx;
                     curZ += dz;
                 } else {
@@ -1970,7 +2032,14 @@ public final class ForestDecorator {
 
                     for (int dy = 1; dy <= maxDrop; actualDrop = dy++) {
                         int by = curY - dy;
-                        BlockState wallBehind = level.getBlockState(pos.set(curX - dx, by, curZ - dz));
+                        if (level.isOutsideBuildHeight(by)) {
+                            break;
+                        }
+                        pos.set(curX - dx, by, curZ - dz);
+                        if (!level.ensureCanWrite(pos)) {
+                            break;
+                        }
+                        BlockState wallBehind = level.getBlockState(pos);
                         if (wallBehind.isAir() || wallBehind.is(Blocks.WATER)) {
                             break;
                         }
@@ -1978,7 +2047,13 @@ public final class ForestDecorator {
 
                     for (int dy = 1; dy <= actualDrop; dy++) {
                         int by = curY - dy;
+                        if (level.isOutsideBuildHeight(by)) {
+                            break;
+                        }
                         pos.set(curX, by, curZ);
+                        if (!level.ensureCanWrite(pos)) {
+                            break;
+                        }
                         BlockState prev = level.getBlockState(pos);
                         if (prev.isAir() || prev.is(Blocks.WATER)) {
                             boolean atFoot = dy == actualDrop && actualDrop == drop;

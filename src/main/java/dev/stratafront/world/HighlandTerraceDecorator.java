@@ -1052,7 +1052,7 @@ public final class HighlandTerraceDecorator {
         }
         if (stream == null) return EMPTY_TENT;
         try (InputStream in = stream) {
-            CompoundTag root = NbtIo.readCompressed(in, NbtAccounter.unlimitedHeap());
+            CompoundTag root = NbtIo.readCompressed(in, NbtAccounter.create(2L * 1024L * 1024L));
             ListTag paletteTag = root.getListOrEmpty("palette");
             BlockState[] palette = new BlockState[paletteTag.size()];
             for (int i = 0; i < paletteTag.size(); i++) {

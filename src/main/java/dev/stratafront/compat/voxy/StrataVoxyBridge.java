@@ -9,13 +9,13 @@ import dev.stratafront.world.StrataSurfaceProvider;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import mobius.voxyseedgen.terrain.ColumnSpans;
 import mobius.voxyseedgen.terrain.SeedTerrain;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -35,7 +35,7 @@ import net.minecraft.world.level.biome.Biome;
  */
 public final class StrataVoxyBridge {
     private static final AtomicBoolean INITIALIZED = new AtomicBoolean(false);
-    private static final Set<StrataVoxyBridge> ACTIVE = ConcurrentHashMap.newKeySet();
+    private static final ConcurrentHashMap<ServerLevel, StrataVoxyBridge> ACTIVE = new ConcurrentHashMap<>();
 
     private static final AtomicLong SESSIONS_CREATED = new AtomicLong();
     private static final AtomicLong REJECTED_HEIGHT = new AtomicLong();
@@ -47,6 +47,7 @@ public final class StrataVoxyBridge {
     private static final boolean PROXY_FEATURES_ENABLED =
         !"false".equalsIgnoreCase(System.getProperty("stratafront.voxy.proxyFeatures", "true"));
 
+    private final ServerLevel level;
     private final StrataVoxySeedGenContract.TerrainSource source;
     private final int minY;
     private final int maxYExclusive;
@@ -58,10 +59,12 @@ public final class StrataVoxyBridge {
     private final ThreadLocal<ColumnSpans> scratchSpans;
 
     private StrataVoxyBridge(
+        ServerLevel level,
         StrataVoxySeedGenContract.TerrainSource source,
         Map<BiomeKind, Holder<Biome>> biomeHolders,
         Holder<Biome> fallbackBiome
     ) {
+        this.level = level;
         this.source = source;
         this.minY = source.descriptor().minY();
         this.maxYExclusive = source.descriptor().maxYExclusive();
@@ -77,6 +80,12 @@ public final class StrataVoxyBridge {
             return;
         }
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> closeAll("server stopping"));
+        ServerLevelEvents.UNLOAD.register((server, world) -> {
+            StrataVoxyBridge removed = ACTIVE.remove(world);
+            if (removed != null) {
+                removed.close();
+            }
+        });
         Stratafront.LOGGER.info("[StrataFront VoxySeedGen] Registered optional Voxy SeedGen bridge lifecycle hooks.");
     }
 
@@ -119,8 +128,11 @@ public final class StrataVoxyBridge {
         );
         StrataVoxySeedGenContract.TerrainSource source = StrataVoxySeedGenContract.wrapProvider(provider, decorator);
 
-        StrataVoxyBridge bridge = new StrataVoxyBridge(source, biomeHolders, fallback);
-        ACTIVE.add(bridge);
+        StrataVoxyBridge bridge = new StrataVoxyBridge(level, source, biomeHolders, fallback);
+        StrataVoxyBridge previous = ACTIVE.put(level, bridge);
+        if (previous != null) {
+            previous.close();
+        }
         SESSIONS_CREATED.incrementAndGet();
         Stratafront.LOGGER.info(
             "[StrataFront VoxySeedGen] Activated StrataFront surface source for {} (Voxy SeedGen 0.3.1 bridge, proxyFeatures={})",
@@ -154,34 +166,40 @@ public final class StrataVoxyBridge {
         }
 
         ColumnSpans columnSpans = scratchSpans.get();
-
-        boolean built = source.buildTile(
-            x0, z0, size, stride,
-            () -> closed.get() || Thread.currentThread().isInterrupted(),
-            new StrataVoxySeedGenContract.TileSpanSink() {
-                @Override
-                public boolean wantsChunk(int chunkX, int chunkZ) {
-                    return sink.wantsChunk(chunkX, chunkZ);
-                }
-
-                @Override
-                public void acceptColumn(int blockX, int blockZ, int step, List<StrataVoxySeedGenContract.VerticalSpan> spans) {
-                    columnSpans.clear();
-                    for (int i = 0; i < spans.size(); i++) {
-                        StrataVoxySeedGenContract.VerticalSpan s = spans.get(i);
-                        Holder<Biome> biomeHolder = biomeHolders.getOrDefault(s.biome(), fallbackBiome);
-                        columnSpans.add(s.relBottomY(), s.relTopY(), s.state(), biomeHolder, s.blockLight(), s.skyLight());
+        boolean built;
+        try {
+            built = source.buildTile(
+                x0, z0, size, stride,
+                () -> closed.get() || Thread.currentThread().isInterrupted(),
+                new StrataVoxySeedGenContract.TileSpanSink() {
+                    @Override
+                    public boolean wantsChunk(int chunkX, int chunkZ) {
+                        return sink.wantsChunk(chunkX, chunkZ);
                     }
-                    sink.column(blockX, blockZ, step, columnSpans);
-                    COLUMNS_EMITTED.incrementAndGet();
-                }
 
-                @Override
-                public void chunkFinished(int chunkX, int chunkZ) {
-                    sink.chunkFinished(chunkX, chunkZ);
+                    @Override
+                    public void acceptColumn(int blockX, int blockZ, int step, List<StrataVoxySeedGenContract.VerticalSpan> spans) {
+                        columnSpans.clear();
+                        for (int i = 0; i < spans.size(); i++) {
+                            StrataVoxySeedGenContract.VerticalSpan s = spans.get(i);
+                            Holder<Biome> biomeHolder = biomeHolders.getOrDefault(s.biome(), fallbackBiome);
+                            columnSpans.add(s.relBottomY(), s.relTopY(), s.state(), biomeHolder, s.blockLight(), s.skyLight());
+                        }
+                        sink.column(blockX, blockZ, step, columnSpans);
+                        COLUMNS_EMITTED.incrementAndGet();
+                    }
+
+                    @Override
+                    public void chunkFinished(int chunkX, int chunkZ) {
+                        sink.chunkFinished(chunkX, chunkZ);
+                    }
                 }
+            );
+        } finally {
+            if (closed.get()) {
+                scratchSpans.remove();
             }
-        );
+        }
         if (built) {
             TILES_BUILT.incrementAndGet();
         } else {
@@ -192,15 +210,17 @@ public final class StrataVoxyBridge {
 
     public void close() {
         if (closed.compareAndSet(false, true)) {
-            ACTIVE.remove(this);
+            ACTIVE.remove(level, this);
             scratchSpans.remove();
             source.close();
         }
     }
 
     private static void closeAll(String reason) {
-        for (StrataVoxyBridge bridge : List.copyOf(ACTIVE)) {
-            bridge.close();
+        for (Map.Entry<ServerLevel, StrataVoxyBridge> entry : ACTIVE.entrySet()) {
+            if (ACTIVE.remove(entry.getKey(), entry.getValue())) {
+                entry.getValue().close();
+            }
         }
         if (SESSIONS_CREATED.get() > 0) {
             Stratafront.LOGGER.info(

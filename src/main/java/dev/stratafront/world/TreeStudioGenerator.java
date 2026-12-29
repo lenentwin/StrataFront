@@ -551,13 +551,13 @@ public final class TreeStudioGenerator extends FlatLevelSource {
         }
         var level = source.getLevel();
         int baseY = generator.groundY(level.getMinY()) + 1;
-        clearPlot(level, located.plot(), baseY, located.minZ());
         try {
-            int count = WindBrokenTreeDecorator.loadNbtToPlot(
+            WindBrokenTreeDecorator.Template tpl = WindBrokenTreeDecorator.loadExportedTemplate(category, name);
+            clearPlot(level, located.plot(), baseY, located.minZ());
+            int count = WindBrokenTreeDecorator.placeTemplateOnPlot(
                 level,
                 new BlockPos(located.plot().centerX(), baseY, located.centerZ()),
-                category,
-                name
+                tpl
             );
             source.sendSystemMessage(Component.literal("Загружено " + count + " блоков из " + category + "/" + name + ".nbt.")
                 .withStyle(ChatFormatting.GREEN));

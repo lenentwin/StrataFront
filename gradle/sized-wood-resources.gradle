@@ -306,6 +306,7 @@ tasks.register('generateSizedWoodResources') {
             addTag("data/minecraft/tags/${registry}/wooden_stairs.json", stairs)
         }
         addTag("${data}/tags/block/smooth_wood_parts.json", blocks)
+        write('data/minecraft/tags/block/mineable/axe.json', [replace: false, values: ['#stratafront_wgo:smooth_wood_parts']])
         language.each { locale, entries ->
             def path = "${assets}/lang/${locale}.json"
             write(path, template(path) + entries)

@@ -28,6 +28,9 @@ public final class RegionalTrees {
         for (int i = 0; i < RegionalTrees.Willows.SHAPES.length(); i++) {
             RegionalTrees.Willows.SHAPES.set(i, null);
         }
+        for (int i = 0; i < RegionalTrees.Willows.V4_SHAPES.length(); i++) {
+            RegionalTrees.Willows.V4_SHAPES.set(i, null);
+        }
     }
 
     static RegionalTrees.Policy policy(TerrainEngine terrain, long seed, int x, int z, TerrainEngine.Column c) {

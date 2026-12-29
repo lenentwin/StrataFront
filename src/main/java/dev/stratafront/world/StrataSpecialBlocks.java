@@ -10,35 +10,22 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.MapColor;
 
 public final class StrataSpecialBlocks {
-    public static final Block LAYERED_TRAVERTINE;
-    public static final Item LAYERED_TRAVERTINE_ITEM;
-    public static final Block SALT_BLOCK;
-    public static final Item SALT_BLOCK_ITEM;
-    public static final Block SALT_CRUST;
-    public static final Item SALT_CRUST_ITEM;
-    public static final Block PINK_SALT_BLOCK;
-    public static final Item PINK_SALT_BLOCK_ITEM;
-    private static boolean initialized;
-
-    static {
-        LAYERED_TRAVERTINE = registerBlock("layered_travertine", MapColor.SAND, 1.35F, 5.5F, SoundType.CALCITE);
-        LAYERED_TRAVERTINE_ITEM = registerItem("layered_travertine", LAYERED_TRAVERTINE);
-
-        SALT_BLOCK = registerBlock("salt_block", MapColor.QUARTZ, 1.15F, 4.5F, SoundType.CALCITE);
-        SALT_BLOCK_ITEM = registerItem("salt_block", SALT_BLOCK);
-
-        SALT_CRUST = registerBlock("salt_crust", MapColor.TERRACOTTA_WHITE, 0.95F, 3.8F, SoundType.CALCITE);
-        SALT_CRUST_ITEM = registerItem("salt_crust", SALT_CRUST);
-
-        PINK_SALT_BLOCK = registerBlock("pink_salt_block", MapColor.TERRACOTTA_PINK, 1.2F, 4.8F, SoundType.CALCITE);
-        PINK_SALT_BLOCK_ITEM = registerItem("pink_salt_block", PINK_SALT_BLOCK);
-    }
+    public static volatile Block LAYERED_TRAVERTINE;
+    public static volatile Item LAYERED_TRAVERTINE_ITEM;
+    public static volatile Block SALT_BLOCK;
+    public static volatile Item SALT_BLOCK_ITEM;
+    public static volatile Block SALT_CRUST;
+    public static volatile Item SALT_CRUST_ITEM;
+    public static volatile Block PINK_SALT_BLOCK;
+    public static volatile Item PINK_SALT_BLOCK_ITEM;
+    private static volatile boolean initialized;
 
     private static Block registerBlock(String id, MapColor color, float destroyTime, float explosionResistance, SoundType sound) {
         Identifier name = Stratafront.id(id);
@@ -65,8 +52,20 @@ public final class StrataSpecialBlocks {
     private StrataSpecialBlocks() {
     }
 
-    public static void initialize() {
+    public static synchronized void initialize() {
         if (!initialized) {
+            LAYERED_TRAVERTINE = registerBlock("layered_travertine", MapColor.SAND, 1.35F, 5.5F, SoundType.CALCITE);
+            LAYERED_TRAVERTINE_ITEM = registerItem("layered_travertine", LAYERED_TRAVERTINE);
+
+            SALT_BLOCK = registerBlock("salt_block", MapColor.QUARTZ, 1.15F, 4.5F, SoundType.CALCITE);
+            SALT_BLOCK_ITEM = registerItem("salt_block", SALT_BLOCK);
+
+            SALT_CRUST = registerBlock("salt_crust", MapColor.TERRACOTTA_WHITE, 0.95F, 3.8F, SoundType.CALCITE);
+            SALT_CRUST_ITEM = registerItem("salt_crust", SALT_CRUST);
+
+            PINK_SALT_BLOCK = registerBlock("pink_salt_block", MapColor.TERRACOTTA_PINK, 1.2F, 4.8F, SoundType.CALCITE);
+            PINK_SALT_BLOCK_ITEM = registerItem("pink_salt_block", PINK_SALT_BLOCK);
+
             initialized = true;
             CreativeModeTabEvents.modifyOutputEvent(
                 ResourceKey.create(Registries.CREATIVE_MODE_TAB, Identifier.withDefaultNamespace("natural_blocks"))
@@ -80,38 +79,51 @@ public final class StrataSpecialBlocks {
     }
 
     public static BlockState travertine() {
-        return LAYERED_TRAVERTINE.defaultBlockState();
+        Block b = LAYERED_TRAVERTINE;
+        return b != null ? b.defaultBlockState() : Blocks.CALCITE.defaultBlockState();
     }
 
     public static boolean isTravertine(BlockState state) {
-        return state != null && state.is(LAYERED_TRAVERTINE);
+        Block b = LAYERED_TRAVERTINE;
+        return state != null && b != null && state.is(b);
     }
 
     public static BlockState saltBlock() {
-        return SALT_BLOCK.defaultBlockState();
+        Block b = SALT_BLOCK;
+        return b != null ? b.defaultBlockState() : Blocks.CALCITE.defaultBlockState();
     }
 
     public static boolean isSaltBlock(BlockState state) {
-        return state != null && state.is(SALT_BLOCK);
+        Block b = SALT_BLOCK;
+        return state != null && b != null && state.is(b);
     }
 
     public static BlockState saltCrust() {
-        return SALT_CRUST.defaultBlockState();
+        Block b = SALT_CRUST;
+        return b != null ? b.defaultBlockState() : Blocks.SMOOTH_SANDSTONE.defaultBlockState();
     }
 
     public static boolean isSaltCrust(BlockState state) {
-        return state != null && state.is(SALT_CRUST);
+        Block b = SALT_CRUST;
+        return state != null && b != null && state.is(b);
     }
 
     public static BlockState pinkSaltBlock() {
-        return PINK_SALT_BLOCK.defaultBlockState();
+        Block b = PINK_SALT_BLOCK;
+        return b != null ? b.defaultBlockState() : ((Block) Blocks.DYED_TERRACOTTA.pink()).defaultBlockState();
     }
 
     public static boolean isPinkSaltBlock(BlockState state) {
-        return state != null && state.is(PINK_SALT_BLOCK);
+        Block b = PINK_SALT_BLOCK;
+        return state != null && b != null && state.is(b);
     }
 
     public static boolean isSalt(BlockState state) {
-        return state != null && (state.is(SALT_BLOCK) || state.is(SALT_CRUST) || state.is(PINK_SALT_BLOCK));
+        if (state == null) {
+            return false;
+        }
+        return (SALT_BLOCK != null && state.is(SALT_BLOCK))
+            || (SALT_CRUST != null && state.is(SALT_CRUST))
+            || (PINK_SALT_BLOCK != null && state.is(PINK_SALT_BLOCK));
     }
 }

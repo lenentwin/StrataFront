@@ -217,8 +217,11 @@ public final class FieldShrubs {
                         continue;
                     }
                     BlockState below = dev.stratafront.world.ColumnBlocks.computeSurfaceLayer(terrain, seed, ground, bx, bz).surface();
-                    boolean soil = below.is(BlockTags.DIRT) || below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.PODZOL)
-                        || below.is(Blocks.COARSE_DIRT) || below.is(Blocks.ROOTED_DIRT) || below.is(Blocks.DIRT) || below.is(Blocks.MUD);
+                    // Strictly tag-free check (safe on SGVK/DH/Voxy worker threads before/during tag rebinding)
+                    boolean soil = below.is(Blocks.GRASS_BLOCK) || below.is(Blocks.DIRT) || below.is(Blocks.COARSE_DIRT)
+                        || below.is(Blocks.PODZOL) || below.is(Blocks.ROOTED_DIRT) || below.is(Blocks.MOSS_BLOCK)
+                        || below.is(Blocks.PALE_MOSS_BLOCK) || below.is(Blocks.MYCELIUM)
+                        || below.is(Blocks.MUD) || below.is(Blocks.MUDDY_MANGROVE_ROOTS);
                     boolean aridGround = below.is(Blocks.SAND) || below.is(Blocks.RED_SAND) || below.is(Blocks.TERRACOTTA);
                     if (!soil && !(palette.arid && aridGround)) {
                         continue;

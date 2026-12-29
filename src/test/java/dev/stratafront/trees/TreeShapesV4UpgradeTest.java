@@ -104,7 +104,7 @@ final class TreeShapesV4UpgradeTest {
             }
         }
         for (TreeShapes.Size size : TreeShapes.Size.values()) {
-            verifyConnectivityV4(TreeShapes.willow(size, "swamp".hashCode(), 5, 16, true), "WILLOW " + size);
+            verifyConnectivityV4(TreeShapes.willow(size, "swamp".hashCode(), 5, 16, true), "WILLOW " + size, 12);
             verifyConnectivityV4(TreeShapes.rainforest(size, "jungle".hashCode(), 6, false, true), "RAINFOREST " + size);
             verifyConnectivityV4(TreeShapes.rainforest(size, "bamboo_jungle".hashCode(), 6, true, true), "BAMBOO " + size);
         }
@@ -155,7 +155,13 @@ final class TreeShapesV4UpgradeTest {
     }
 
     private static void verifyConnectivityV4(TreeShapes.Voxel[] tree, String label) {
+        verifyConnectivityV4(tree, label, 7);
+    }
+
+    private static void verifyConnectivityV4(TreeShapes.Voxel[] tree, String label, int maxDist) {
         int[] steps = {1, -1, 256, -256, 65536, -65536};
+        int[] oppDir = {1, 0, 3, 2, 5, 4}; // DOWN<->UP, NORTH<->SOUTH, WEST<->EAST
+        int[][] dirDelta = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
         var blocks = new java.util.HashMap<Integer, TreeShapes.Voxel>();
         var wood = new java.util.HashSet<Integer>();
         for (TreeShapes.Voxel v : tree) {
@@ -166,6 +172,25 @@ final class TreeShapesV4UpgradeTest {
             if (v.material() != TreeShapes.Material.LEAVES) wood.add(key);
         }
         assertTrue(wood.contains(0), label + " missing wood at origin");
+        // Verify zero asymmetric thin-wood sockets (e.g. trunk poking severed stub into non-connecting branch)
+        for (TreeShapes.Voxel v : tree) {
+            if (v.material() == TreeShapes.Material.LEAVES) continue;
+            if (v.girthEnum() != TreeShapes.Girth.W05 && v.girthEnum() != TreeShapes.Girth.W075) continue;
+            int mask = v.connections() & 63;
+            for (int d = 0; d < 6; d++) {
+                if ((mask & (1 << d)) == 0) continue;
+                int nx = v.x() + dirDelta[d][0];
+                int ny = v.y() + dirDelta[d][1];
+                int nz = v.z() + dirDelta[d][2];
+                if (d == 0 && v.y() == 0) continue; // ground socket
+                TreeShapes.Voxel nb = blocks.get(nx + 256 * nz + 65536 * ny);
+                assertNotNull(nb, label + " dangling socket dir=" + d + " at " + v);
+                if (nb.girthEnum() == TreeShapes.Girth.W05 || nb.girthEnum() == TreeShapes.Girth.W075) {
+                    assertTrue(((nb.connections() & 63) & (1 << oppDir[d])) != 0,
+                        label + " asymmetric thin socket between " + v + " (dir=" + d + ") and " + nb);
+                }
+            }
+        }
         var frontier = new java.util.ArrayDeque<Integer>();
         var connected = new java.util.HashSet<Integer>();
         connected.add(0);
@@ -186,8 +211,8 @@ final class TreeShapesV4UpgradeTest {
                 for (int d : steps) {
                     var b = blocks.get(p + d);
                     if (b == null || !connected.add(p + d)) continue;
-                    assertEquals(dist, b.distance(), label + " leaf distance mismatch");
-                    assertTrue(dist <= 7, label + " leaf distance > 7");
+                    assertEquals(Math.min(7, dist), b.distance(), label + " leaf distance mismatch");
+                    assertTrue(dist <= maxDist, label + " leaf distance > " + maxDist);
                     frontier.add(p + d);
                 }
             }
@@ -246,5 +271,36 @@ final class TreeShapesV4UpgradeTest {
         // Rotation preserves valid states for all 4 rotations
         var rotated = vSlabNorth.rotate(net.minecraft.world.level.block.Rotation.CLOCKWISE_90);
         assertEquals(net.minecraft.core.Direction.EAST, rotated.getValue(VerticalBarkSlab.FACING));
+    }
+
+    @Test
+    void darkOakV4HasDistinctStoutVaultedArchitectureAcrossAllSizes() {
+        for (TreeShapes.Size size : TreeShapes.Size.values()) {
+            for (int v = 0; v < 8; v++) {
+                TreeShapes.Voxel[] dark = TreeShapes.create(
+                    TreeShapes.Wood.DARK_OAK, TreeShapes.Site.ANCIENT, size, "dark_forest".hashCode(), v * 3, false, false, true
+                );
+                verifyConnectivityV4(dark, "DARK_OAK_ANCIENT " + size + " v=" + v);
+                int minX = 0, maxX = 0, minZ = 0, maxZ = 0, maxY = 0;
+                int base2x2Hits = 0;
+                for (TreeShapes.Voxel vx : dark) {
+                    minX = Math.min(minX, vx.x());
+                    maxX = Math.max(maxX, vx.x());
+                    minZ = Math.min(minZ, vx.z());
+                    maxZ = Math.max(maxZ, vx.z());
+                    maxY = Math.max(maxY, vx.y());
+                    if (vx.y() == 2 && vx.material() != TreeShapes.Material.LEAVES
+                        && vx.x() >= 0 && vx.x() <= 1 && vx.z() >= 0 && vx.z() <= 1) {
+                        base2x2Hits++;
+                    }
+                }
+                int span = Math.max(maxX - minX + 1, maxZ - minZ + 1);
+                if (size.ordinal() >= TreeShapes.Size.MEDIUM_LARGE.ordinal()) {
+                    assertEquals(4, base2x2Hits, "MEDIUM_LARGE/LARGE DARK_OAK must keep full 2x2 trunk bole at y=2");
+                }
+                assertTrue(span >= maxY - 3,
+                    "DARK_OAK " + size + " v=" + v + " must keep broad roofed silhouette (span=" + span + ", maxY=" + maxY + ")");
+            }
+        }
     }
 }

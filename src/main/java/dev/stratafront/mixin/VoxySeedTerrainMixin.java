@@ -29,11 +29,15 @@ public abstract class VoxySeedTerrainMixin implements StrataSeedTerrainAccess {
     private static final Unsafe STRATAFRONT_UNSAFE = resolveUnsafe();
 
     @Unique
-    private StrataVoxyBridge stratafront$bridge;
+    private volatile StrataVoxyBridge stratafront$bridge;
+
+    @Unique
+    private volatile boolean stratafront$shell;
 
     @Override
     public void stratafront$setBridge(StrataVoxyBridge bridge) {
         this.stratafront$bridge = bridge;
+        this.stratafront$shell = true;
     }
 
     @Unique
@@ -77,6 +81,8 @@ public abstract class VoxySeedTerrainMixin implements StrataSeedTerrainAccess {
         StrataVoxyBridge bridge = this.stratafront$bridge;
         if (bridge != null) {
             cir.setReturnValue(bridge.seed());
+        } else if (this.stratafront$shell) {
+            cir.setReturnValue(0L);
         }
     }
 
@@ -85,6 +91,8 @@ public abstract class VoxySeedTerrainMixin implements StrataSeedTerrainAccess {
         StrataVoxyBridge bridge = this.stratafront$bridge;
         if (bridge != null) {
             cir.setReturnValue(bridge.minY());
+        } else if (this.stratafront$shell) {
+            cir.setReturnValue(0);
         }
     }
 
@@ -93,6 +101,8 @@ public abstract class VoxySeedTerrainMixin implements StrataSeedTerrainAccess {
         StrataVoxyBridge bridge = this.stratafront$bridge;
         if (bridge != null) {
             cir.setReturnValue(bridge.maxYExclusive());
+        } else if (this.stratafront$shell) {
+            cir.setReturnValue(0);
         }
     }
 
@@ -109,6 +119,8 @@ public abstract class VoxySeedTerrainMixin implements StrataSeedTerrainAccess {
         StrataVoxyBridge bridge = this.stratafront$bridge;
         if (bridge != null) {
             cir.setReturnValue(bridge.buildTile(x0, z0, size, stride, sink));
+        } else if (this.stratafront$shell) {
+            cir.setReturnValue(false);
         }
     }
 }

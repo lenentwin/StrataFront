@@ -37,9 +37,10 @@ public final class GrownTrees {
     public static Boolean place(TreeGrower grower, boolean mega, Feature vanillaFeature, ServerLevel level,
                                 ChunkGenerator generator, RandomSource random, BlockPos origin) {
         TreeShapes.Wood wood = WOODS.get(grower);
-        if (wood == null || !(generator instanceof StrataGenerator)) {
+        if (wood == null || !(generator instanceof StrataGenerator strata)) {
             return null;
         }
+        boolean v4 = strata.settings().isV4OrLater();
         String biome = level.getBiome(origin).unwrapKey().map(key -> key.identifier().getPath()).orElse("forest");
         TreeShapes.Site site = ForestDecorator.site(biome);
         int variant = random.nextInt(TreeShapes.VARIANTS);
@@ -49,7 +50,8 @@ public final class GrownTrees {
         TreeShapes.Size[] sizes = TreeShapes.Size.values();
         int preferred = mega ? sizes.length - 1 : Math.min(sizes.length - 1, (random.nextInt(5) + random.nextInt(5) + 1) / 2);
         for (int size = preferred; size >= 0; size--) {
-            var shape = TreeShapes.create(wood, site, sizes[size], biome.hashCode(), variant, mega);
+            boolean sil = v4 && !mega && TreeShapes.supportsSilhouette(wood, site, sizes[size]);
+            var shape = TreeShapes.create(wood, site, sizes[size], biome.hashCode(), variant, mega, sil, v4);
             List<Placement> placed = prepare(level, origin, wood, shape, rotation, foliage, floweringSeed, mega);
             if (placed == null) {
                 continue;
@@ -79,7 +81,8 @@ public final class GrownTrees {
      */
     public static Boolean placeWorldGen(TreeFeature feature, WorldGenLevel level, ChunkGenerator generator,
                                         RandomSource random, BlockPos origin) {
-        if (!(generator instanceof StrataGenerator)) return null;
+        if (!(generator instanceof StrataGenerator strata)) return null;
+        boolean v4 = strata.settings().isV4OrLater();
         if (level.isOutsideBuildHeight(origin.getY()) || !level.ensureCanWrite(origin)) return false;
 
         BlockState below = level.getBlockState(origin.below());
@@ -105,7 +108,7 @@ public final class GrownTrees {
             : new TreeShapes.Size[]{ TreeShapes.Size.SMALL, TreeShapes.Size.MEDIUM_SMALL };
 
         for (TreeShapes.Size size : candidates) {
-            TreeShapes.Voxel[] shape = TreeShapes.create(wood, site, size, biome.hashCode(), variant, false);
+            TreeShapes.Voxel[] shape = TreeShapes.create(wood, site, size, biome.hashCode(), variant, false, false, v4);
             List<Placement> placed = prepareWorldGen(level, origin, wood, shape, rotation, foliage, floweringSeed);
             if (placed == null || placed.isEmpty()) continue;
 

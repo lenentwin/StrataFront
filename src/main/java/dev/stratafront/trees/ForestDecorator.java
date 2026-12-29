@@ -463,6 +463,19 @@ public final class ForestDecorator {
             }
             double jitter = 0.88 + 0.24 * unit(TreeShapes.mix(random + 911L));
             int totalHeight = Math.clamp((int) Math.round(wood.height * site.height * size.height * jitter), 5, 34);
+            if (this.terrain.settings().isV4OrLater()) {
+                if (wood == Wood.BIRCH) {
+                    int bonus = size.ordinal() >= Size.MEDIUM_LARGE.ordinal() ? 5 : (size == Size.MEDIUM ? 4 : 3);
+                    totalHeight = Math.clamp((int) Math.round(totalHeight * 1.28) + bonus, 11, 31);
+                } else if (wood == Wood.POPLAR) {
+                    totalHeight = Math.clamp((int) Math.round(totalHeight * 1.24) + 2, 11, 29);
+                } else if (wood == Wood.SPRUCE && size.ordinal() >= Size.MEDIUM_LARGE.ordinal()) {
+                    int lodVariant = index(random >>> 33, 30);
+                    if (lodVariant % 5 < 2 || (size == Size.LARGE && lodVariant % 2 == 0)) {
+                        totalHeight = Math.clamp((int) Math.round(totalHeight * (size == Size.LARGE ? 1.38 : 1.34)), 25, 35);
+                    }
+                }
+            }
             int crownRadius = Math.clamp((int) Math.round(wood.radius * site.radius * size.spread * 0.82), 2, 9);
             int crownShape = willow ? 7 : wood.crown.ordinal();
             int crownBottom = switch (crownShape) {
@@ -697,7 +710,10 @@ public final class ForestDecorator {
                 }
 
                 emitExactTreeShape(terrain, plant.wood(), rotation, plant.foliage(), plant.shape(), x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
-                if (plant.wood() != Wood.MANGROVE && column.slope() > 0.22 && x >= minX - 2 && x <= maxX + 2 && z >= minZ - 2 && z <= maxZ + 2) {
+                double slopeRootThreshold = terrain.settings().isV4OrLater() ? 0.38 : 0.22;
+                boolean slopeRootAllowed = plant.wood() != Wood.MANGROVE
+                    && (!terrain.settings().isV4OrLater() || (plant.wood() != Wood.BIRCH && plant.wood() != Wood.POPLAR));
+                if (slopeRootAllowed && column.slope() > slopeRootThreshold && x >= minX - 2 && x <= maxX + 2 && z >= minZ - 2 && z <= maxZ + 2) {
                     emitExactSlopeRoots(terrain, plant.wood(), x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
                 }
             }
@@ -1010,8 +1026,11 @@ public final class ForestDecorator {
                                         }
                                     }
 
-                                    if (plant.wood() != Wood.MANGROVE
-                                        && column.slope() > 0.22
+                                    double slopeRootThreshold = terrain.settings().isV4OrLater() ? 0.38 : 0.22;
+                                    boolean slopeRootAllowed = plant.wood() != Wood.MANGROVE
+                                        && (!terrain.settings().isV4OrLater() || (plant.wood() != Wood.BIRCH && plant.wood() != Wood.POPLAR));
+                                    if (slopeRootAllowed
+                                        && column.slope() > slopeRootThreshold
                                         && x >= minX - 2
                                         && x <= maxX + 2
                                         && z >= minZ - 2
@@ -1829,7 +1848,7 @@ public final class ForestDecorator {
             }
         }
 
-        if (chunk == null && wood != Wood.MANGROVE) {
+        if (chunk == null && wood != Wood.MANGROVE && wood != Wood.BIRCH && wood != Wood.POPLAR) {
             drapeRootsOnLevel(level, wood, origin);
         }
     }
@@ -1844,7 +1863,7 @@ public final class ForestDecorator {
             Site site = site(biomeKey);
             int clampedVariant = Math.floorMod(variant, 30);
             int rot = rotation & 3;
-            ForestDecorator.Template template = new ForestDecorator.Template(wood, site, age, biomeKey.hashCode(), clampedVariant);
+            ForestDecorator.Template template = new ForestDecorator.Template(wood, site, age, biomeKey.hashCode(), clampedVariant, true);
             Voxel[] shape = template.legacy();
             int minX = chunk != null ? chunk.getPos().getMinBlockX() : Integer.MIN_VALUE;
             int maxX = chunk != null ? minX + 15 : Integer.MAX_VALUE;
@@ -1886,7 +1905,7 @@ public final class ForestDecorator {
                 }
             }
 
-            if (chunk == null && wood != Wood.MANGROVE) {
+            if (chunk == null && wood != Wood.MANGROVE && wood != Wood.BIRCH && wood != Wood.POPLAR) {
                 drapeRootsOnLevel(level, wood, origin);
             }
         }
@@ -2301,7 +2320,7 @@ public final class ForestDecorator {
         private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.CachedTree>> SHAPES = new AtomicReferenceArray<>(SHAPE_CACHE_SIZE);
 
         Template(Wood wood, Site site, Size size, int biome, int variant) {
-            this(wood, site, size, biome, variant, true);
+            this(wood, site, size, biome, variant, false);
         }
 
         private int slot() {

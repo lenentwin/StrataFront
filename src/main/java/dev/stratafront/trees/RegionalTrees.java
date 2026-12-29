@@ -189,10 +189,12 @@ public final class RegionalTrees {
             };
             Voxel[] shape;
             if (p == RegionalTrees.Policy.BANK_WILLOW) {
-                shape = RegionalTrees.Willows.SHAPES.get(variant);
+                boolean v4 = terrain.settings().isV4OrLater();
+                AtomicReferenceArray<Voxel[]> cache = v4 ? RegionalTrees.Willows.V4_SHAPES : RegionalTrees.Willows.SHAPES;
+                shape = cache.get(variant);
                 if (shape == null) {
-                    shape = TreeShapes.willow(WillowSize.SMALL, 1683450898, variant, 16);
-                    RegionalTrees.Willows.SHAPES.compareAndSet(variant, null, shape);
+                    shape = TreeShapes.willow(Size.SMALL, 1683450898, variant, 16, v4);
+                    cache.compareAndSet(variant, null, shape);
                 }
             } else {
                 ForestDecorator.Template template = new ForestDecorator.Template(wood, site, size, c.biome().key().hashCode(), variant, terrain.settings().isV4OrLater());
@@ -327,5 +329,6 @@ public final class RegionalTrees {
 
     private static final class Willows {
         static final AtomicReferenceArray<Voxel[]> SHAPES = new AtomicReferenceArray<>(30);
+        static final AtomicReferenceArray<Voxel[]> V4_SHAPES = new AtomicReferenceArray<>(30);
     }
 }

@@ -181,7 +181,7 @@ final class TreeShapes {
     }
 
     static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega, boolean silhouettes) {
-        return create(wood, site, size, biomeSalt, variant, mega, silhouettes, true);
+        return create(wood, site, size, biomeSalt, variant, mega, silhouettes, false);
     }
 
     static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega, boolean silhouettes, boolean v4Upgrades) {
@@ -191,7 +191,7 @@ final class TreeShapes {
     private enum Jungle { NONE, GROVE, BAMBOO }
 
     static Voxel[] rainforest(Size size, int biomeSalt, int variant, boolean bamboo) {
-        return rainforest(size, biomeSalt, variant, bamboo, true);
+        return rainforest(size, biomeSalt, variant, bamboo, false);
     }
 
     static Voxel[] rainforest(Size size, int biomeSalt, int variant, boolean bamboo, boolean v4Upgrades) {
@@ -201,6 +201,9 @@ final class TreeShapes {
 
     private static Voxel[] create(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega,
                                   boolean silhouettes, Jungle jungle, boolean v4Upgrades) {
+        if (v4Upgrades) {
+            return createV4(wood, site, size, biomeSalt, variant, mega, silhouettes, jungle);
+        }
         boolean shaped = silhouettes && !mega && supportsSilhouette(wood, site, size);
         boolean birch = shaped && wood == Wood.BIRCH;
         SplittableRandom random = new SplittableRandom(mix(biomeSalt * 0x759B6A113224F923L
@@ -334,6 +337,796 @@ final class TreeShapes {
         return tree.finish();
     }
 
+    // =========================================================================
+    // V4 Architectural Tree Rework (StrataFront 1.3.0+):
+    //   - Crisp, well-spaced primary boughs with intentional Y-forks (no cluttered wood piles)
+    //   - Minimum-error 6-connected branch stepping + anatomical parent-child BranchLog sockets
+    //   - Zero roots on Birch (and Poplar/Acacia/Alder/Larch/Azalea); minimal tight buttresses only on mature giants
+    //   - Tall graceful Birches across all ages & emergent tall Spruces in regular forests
+    //   - Preserves rich, airy layered foliage canopies and 100% 6-connected leaf distances (1..7)
+    // =========================================================================
+
+    private static Voxel[] createV4(Wood wood, Site site, Size size, int biomeSalt, int variant, boolean mega,
+                                    boolean silhouettes, Jungle jungle) {
+        SplittableRandom random = new SplittableRandom(mix(biomeSalt * 0x759B6A113224F923L
+            ^ wood.ordinal() * 0xB5297A4DC13FF775L ^ variant * 0x9E3779B97F4A7C15L
+            ^ (size.ordinal() - Size.MEDIUM.ordinal()) * 0xAC564B05DBCECE33L));
+        int scaffold = variant % 6;
+        int canopy = variant / 6;
+        int height = Math.max(5, (int) Math.round((wood.height + scaffold % 3 - 1
+            + random.nextDouble(-0.85, 0.85)) * site.height * size.height));
+        double crownRadius = wood.radius * site.radius * size.spread * (0.88 + canopy * 0.065);
+        double heading = random.nextDouble(Math.PI * 2.0);
+        double lean = switch (scaffold) {
+            case 0 -> 0.40;
+            case 1 -> 1.15;
+            case 2 -> 1.75;
+            case 3 -> 2.35;
+            case 4 -> 0.95;
+            default -> 2.05;
+        };
+        lean *= site.lean * (0.62 + size.spread * 0.38);
+
+        boolean birch = wood == Wood.BIRCH;
+        boolean spruce = wood == Wood.SPRUCE;
+        boolean larch = wood == Wood.LARCH;
+        boolean poplar = wood == Wood.POPLAR;
+        boolean conifer = spruce || larch;
+        boolean woodland = wood == Wood.ALDER || larch;
+
+        // Tall, graceful northern birches across all sizes (stately white poles without telegraph-pole extremes)
+        if (birch) {
+            int bonus = switch (size) {
+                case SMALL -> 3;
+                case MEDIUM_SMALL -> 4;
+                case MEDIUM -> 4;
+                case MEDIUM_LARGE -> 5;
+                case LARGE -> 5;
+            };
+            height = Math.clamp((int) Math.round(height * 1.28) + bonus, 11, 31);
+            lean *= 0.36;
+        } else if (poplar) {
+            height = Math.clamp((int) Math.round(height * 1.24) + 2, 11, 29);
+            lean *= 0.24;
+        } else if (wood == Wood.ACACIA) {
+            lean = Math.max(1.8, lean * 1.15 + 0.95);
+        } else if (wood == Wood.ALDER) {
+            height = Math.max(7, height);
+            lean *= 0.52;
+        } else if (larch) {
+            height = Math.clamp(height <= 22 ? height : 22 + (height - 21) / 2, 10, 29);
+            lean *= 0.22;
+        } else if (wood == Wood.PALE_OAK) {
+            height = Math.clamp((int) Math.round(height * 1.12), 8, 28);
+            lean *= 0.65;
+        } else if (spruce) {
+            // Proud straight conifer shafts — never drunk bottom wiggles
+            lean *= 0.20;
+        }
+
+        boolean giantSpruce = spruce && size == Size.LARGE && (site == Site.ANCIENT || mega);
+        // Emergent tall spruces (~40% of ML/L spruces in normal forests) so taiga skylines have dramatic spires
+        boolean emergentSpruce = spruce && !giantSpruce && size.ordinal() >= Size.MEDIUM_LARGE.ordinal()
+            && (variant % 5 < 2 || (size == Size.LARGE && variant % 2 == 0));
+        if (giantSpruce) {
+            height = Math.clamp((int) Math.round(height * 1.28), 28, 41);
+            crownRadius *= 1.18;
+        } else if (emergentSpruce) {
+            double boost = size == Size.LARGE ? 1.40 : 1.34;
+            height = Math.clamp((int) Math.round(height * boost), 25, 35);
+            crownRadius *= 0.98;
+        }
+
+        boolean fat2x2 = !woodland && !birch && !poplar && !giantSpruce && (mega
+            || (size == Size.LARGE && (wood == Wood.OAK || wood == Wood.DARK_OAK || wood == Wood.PALE_OAK
+                || wood == Wood.JUNGLE || wood == Wood.CHERRY || wood == Wood.MANGROVE || spruce))
+            || (wood == Wood.JUNGLE && height >= 20));
+        if (fat2x2 && size == Size.LARGE && !emergentSpruce) {
+            height = Math.min(36, (int) Math.round(height * 1.12));
+            crownRadius *= 1.12;
+        }
+
+        Builder tree = new Builder(random);
+        Point[] trunk = new Point[height + 1];
+        trunk[0] = new Point(0, 0, 0);
+        if (giantSpruce) {
+            placeSquare(tree, trunk[0], -1, 1, Girth.W15);
+        } else if (fat2x2) {
+            Girth base = (wood == Wood.JUNGLE || wood == Wood.DARK_OAK || (site == Site.ANCIENT && size == Size.LARGE))
+                ? Girth.W125 : Girth.W10;
+            placeSquare(tree, trunk[0], 0, 1, base);
+        } else {
+            tree.putWood(trunk[0], Material.LOG_Y, birch ? birchGirthV4(size, 0.0) : trunkGirthV4(wood, size, 0.0));
+        }
+
+        boolean allowGentleSway = !conifer && !birch && !poplar && wood != Wood.JUNGLE
+            && !giantSpruce && size.ordinal() >= Size.MEDIUM.ordinal() && height >= 9;
+        for (int y = 1; y <= height; y++) {
+            double progress = (double) y / height;
+            double bend = (giantSpruce || emergentSpruce ? lean * 0.16 : lean) * progress * progress;
+            double sway = 0.0;
+            if (allowGentleSway) {
+                double amp = (scaffold == 2 || scaffold == 5) ? 0.85 : 0.42;
+                sway = Math.sin(progress * Math.PI) * amp;
+                if (size.ordinal() >= Size.MEDIUM_LARGE.ordinal() && site != Site.ALPINE) {
+                    sway += Math.sin(progress * Math.PI * 2.0) * 0.28;
+                }
+            }
+            Point prior = trunk[y - 1];
+            Point next = new Point(
+                (int) Math.round(Math.cos(heading) * bend + Math.sin(heading) * sway),
+                y,
+                (int) Math.round(Math.sin(heading) * bend - Math.cos(heading) * sway)
+            );
+            trunk[y] = next;
+            if (giantSpruce) {
+                if (progress < 0.22) {
+                    lineSquare(tree, prior, next, -1, 1, Girth.W15);
+                } else if (progress < 0.40) {
+                    lineCross(tree, prior, next, Girth.W125);
+                } else if (progress < 0.62) {
+                    lineSquare(tree, prior, next, 0, 1, Girth.W10);
+                } else {
+                    tree.line(prior, next, progress < 0.84 ? Girth.W075 : Girth.W05);
+                }
+            } else if (fat2x2) {
+                // Smooth multi-stage taper: 2x2 (2.0b) -> W15 (1.5b) -> W125 (1.25b) -> W10 (1.0b) -> W075
+                if (progress < 0.30) {
+                    lineSquare(tree, prior, next, 0, 1, Girth.W10);
+                } else if (progress < 0.54) {
+                    tree.line(prior, next, Girth.W15);
+                } else if (progress < 0.76) {
+                    tree.line(prior, next, Girth.W125);
+                } else if (progress < 0.90) {
+                    tree.line(prior, next, Girth.W10);
+                } else {
+                    tree.line(prior, next, Girth.W075);
+                }
+            } else {
+                Girth girth = birch ? birchGirthV4(size, progress) : trunkGirthV4(wood, size, progress);
+                tree.line(prior, next, girth);
+            }
+        }
+        tree.trunkLength = tree.wood.size();
+
+        // Roots in v4: STRICTLY ZERO on Birch (and Poplar/Acacia/Alder/Larch/Azalea) and ZERO on small/medium trees.
+        // Only mature giants / fat2x2 / ancient broadleaves carry 2-4 compact, grounded buttress flares.
+        if (wood == Wood.MANGROVE) {
+            mangroveRootsV4(tree, trunk, heading, scaffold);
+        } else if (giantSpruce || fat2x2
+            || (size == Size.MEDIUM_LARGE && (wood == Wood.OAK || wood == Wood.DARK_OAK || wood == Wood.PALE_OAK))) {
+            tree.rootStart = tree.wood.size();
+            int rootCount = giantSpruce ? 4 : (wood == Wood.CHERRY ? 2 : (fat2x2 ? 3 : 2));
+            double rootReach = giantSpruce ? 2.15 : (wood == Wood.CHERRY ? 1.35 : (fat2x2 ? 1.75 : 1.30));
+            double offset = giantSpruce ? 0.95 : (fat2x2 ? 0.52 : 0.0);
+            compactButtressRootsV4(tree, trunk, heading, scaffold, rootCount, rootReach, offset, giantSpruce || (fat2x2 && wood != Wood.CHERRY));
+            tree.rootEnd = tree.wood.size();
+        }
+
+        if (jungle != Jungle.NONE || wood == Wood.JUNGLE) {
+            rainforestV4(tree, trunk, crownRadius, heading, scaffold, canopy, size, jungle == Jungle.BAMBOO);
+            return tree.finish(true);
+        }
+        if (wood == Wood.ALDER) {
+            alderV4(tree, trunk, crownRadius, heading, scaffold, size);
+            return tree.finish(true);
+        }
+        if (larch) {
+            larchV4(tree, trunk, crownRadius, heading, scaffold, canopy);
+            return tree.finish(true);
+        }
+        if (birch) {
+            silverBirchV4(tree, trunk, crownRadius, heading, scaffold, canopy, size);
+            return tree.finish(true);
+        }
+        if (poplar) {
+            poplarV4(tree, trunk, crownRadius, heading, scaffold, canopy, size);
+            return tree.finish(true);
+        }
+        if (spruce) {
+            int spire = size.ordinal() >= Size.MEDIUM.ordinal() ? 3 : 2;
+            whorledSpruceV4(tree, trunk, crownRadius, heading, scaffold, canopy, size, giantSpruce, emergentSpruce, spire);
+            return tree.finish(true);
+        }
+        sculptedBroadleafV4(tree, wood, trunk, crownRadius, heading, scaffold, canopy, size);
+        return tree.finish(true);
+    }
+
+    private static Girth birchGirthV4(Size size, double progress) {
+        if (size == Size.LARGE && progress < 0.16) return Girth.W10;
+        if (size.ordinal() >= Size.MEDIUM_LARGE.ordinal() && progress < 0.52) return Girth.W075;
+        if (size == Size.MEDIUM && progress < 0.42) return Girth.W075;
+        return Girth.W05;
+    }
+
+    private static Girth trunkGirthV4(Wood wood, Size size, double progress) {
+        boolean slender = wood == Wood.BIRCH || wood == Wood.POPLAR || wood == Wood.ACACIA
+            || wood == Wood.AZALEA || wood == Wood.LARCH || wood == Wood.ALDER;
+        if (slender) {
+            return switch (size) {
+                case SMALL -> Girth.W05;
+                case MEDIUM_SMALL -> progress < 0.30 ? Girth.W075 : Girth.W05;
+                case MEDIUM -> progress < 0.20 ? Girth.W10 : progress < 0.65 ? Girth.W075 : Girth.W05;
+                case MEDIUM_LARGE -> progress < 0.18 ? Girth.W10 : progress < 0.62 ? Girth.W075 : Girth.W05;
+                case LARGE -> progress < 0.24 ? Girth.W125 : progress < 0.56 ? Girth.W10 : progress < 0.84 ? Girth.W075 : Girth.W05;
+            };
+        }
+        return switch (size) {
+            case SMALL -> progress < 0.35 ? Girth.W075 : Girth.W05;
+            case MEDIUM_SMALL -> progress < 0.28 ? Girth.W10 : progress < 0.72 ? Girth.W075 : Girth.W05;
+            case MEDIUM -> progress < 0.22 ? Girth.W10 : progress < 0.68 ? Girth.W075 : Girth.W05;
+            case MEDIUM_LARGE -> progress < 0.24 ? Girth.W125 : progress < 0.60 ? Girth.W10 : progress < 0.85 ? Girth.W075 : Girth.W05;
+            case LARGE -> progress < 0.20 ? Girth.W125 : progress < 0.58 ? Girth.W10 : progress < 0.84 ? Girth.W075 : Girth.W05;
+        };
+    }
+
+    // Compact, grounded buttress flares — 2 to 4 short tapered root toes hugging the trunk base instead of sprawling spider-legs.
+    private static void compactButtressRootsV4(Builder tree, Point[] trunk, double heading, int scaffold,
+                                               int count, double reach, double trunkOffset, boolean tallCollar) {
+        double cx = trunkOffset > 0.3 && trunkOffset < 0.8 ? 0.5 : 0.0;
+        double cz = cx;
+        for (int i = 0; i < count; i++) {
+            double angle = heading + (scaffold * 0.45) + i * (Math.PI * 2.0 / count) + tree.random.nextDouble(-0.28, 0.28);
+            double cos = Math.cos(angle);
+            double sin = Math.sin(angle);
+            double r1 = trunkOffset + 0.95;
+            double r2 = trunkOffset + reach * tree.random.nextDouble(0.85, 1.12);
+            Point shoulder = new Point((int) Math.round(cx + cos * r1), tallCollar && i % 2 == 0 ? 1 : 0, (int) Math.round(cz + sin * r1));
+            Point foot = new Point((int) Math.round(cx + cos * r2), 0, (int) Math.round(cz + sin * r2));
+            Point anchor = trunk[Math.min(trunk.length - 1, shoulder.y())];
+            tree.line(anchor, shoulder, Girth.W10);
+            tree.line(shoulder, foot, Girth.W10);
+        }
+    }
+
+    private static void mangroveRootsV4(Builder tree, Point[] trunk, double heading, int scaffold) {
+        int count = 4;
+        for (int i = 0; i < count; i++) {
+            double angle = heading + i * (Math.PI * 0.5) + tree.random.nextDouble(-0.24, 0.24);
+            Point origin = trunk[Math.min(trunk.length - 1, 3)];
+            Point knee = radial(origin, angle, 2.0 + (i % 2) * 0.4, -1);
+            Point foot = radial(origin, angle, 3.0 + ((i + scaffold) % 2) * 0.8, -origin.y());
+            tree.cleanBranch(origin, knee, Girth.W075, true);
+            tree.cleanBranch(knee, foot, Girth.W05, false);
+            tree.putWood(foot, Material.ROOT, Girth.W10);
+            tree.putWood(foot.move(0, 1, 0), Material.ROOT, Girth.W10);
+        }
+    }
+
+    // Tall graceful silver birch: long bare white trunk, zero roots, 3-6 crisp ascending boughs with clean forks & lush feathery tufts.
+    private static void silverBirchV4(Builder tree, Point[] trunk, double radius, double heading, int scaffold, int canopy, Size size) {
+        int h = trunk.length - 1;
+        int first = Math.max(5, (int) Math.round(h * (size.ordinal() <= Size.MEDIUM_SMALL.ordinal() ? 0.48 : 0.52)));
+        int count = switch (size) {
+            case SMALL -> 3;
+            case MEDIUM_SMALL -> 4;
+            case MEDIUM -> 5;
+            case MEDIUM_LARGE -> 6;
+            case LARGE -> 6;
+        };
+        double maxReach = Math.clamp(radius * 0.94, 2.5, 4.6);
+        for (int i = 0; i < count; i++) {
+            double t = count <= 1 ? 0.5 : (double) i / (count - 1);
+            int y = Math.clamp(first + (int) Math.round((h - 2 - first) * t), first, h - 1);
+            double angle = heading + i * 2.39996323 + tree.random.nextDouble(-0.22, 0.22);
+            double envelope = 0.62 + 0.38 * Math.sin(Math.PI * (0.14 + 0.78 * t));
+            double reach = Math.max(2.0, maxReach * envelope * tree.random.nextDouble(0.88, 1.08));
+            int rise = Math.max(2, (int) Math.round(reach * (0.72 + 0.30 * t)));
+            Point origin = trunk[y];
+            Point elbow = radial(origin, angle, reach * 0.55, Math.max(1, rise / 2));
+            Point tip = radial(origin, angle + (i % 2 == 0 ? 0.14 : -0.14), reach, rise);
+            tree.cleanBranch(origin, elbow, Girth.W05, true);
+            tree.cleanBranch(elbow, tip, Girth.W05, false);
+
+            // Lush airy feathery birch foliage clusters + delicate hanging whips (full crown without hiding crisp white trunk)
+            double pad = 1.65 + 0.14 * size.ordinal();
+            tree.tuft(elbow.move(0, 1, 0), pad * 0.95, 1.55, pad * 0.95);
+            tree.tuft(tip, pad * 1.15, 1.78, pad * 1.15);
+            Point whip = radial(tip, angle, 1.0, 0);
+            int drop = 2 + (t < 0.75 && (i + canopy) % 2 == 0 ? 1 : 0);
+            for (int k = 0; k <= drop; k++) tree.leaves.add(whip.move(0, -k, 0));
+
+            // One crisp secondary fork on longer lower/middle boughs of mature birches
+            if (size.ordinal() >= Size.MEDIUM.ordinal() && reach >= 2.8 && t < 0.78) {
+                double sideAngle = angle + (i % 2 == 0 ? 0.66 : -0.66);
+                Point forkTip = radial(elbow, sideAngle, reach * 0.48, Math.max(1, rise / 2));
+                tree.cleanBranch(elbow, forkTip, Girth.W05, false);
+                tree.tuft(forkTip, pad * 1.02, 1.60, pad * 1.02);
+                Point sideWhip = radial(forkTip, sideAngle, 1.0, 0);
+                for (int k = 0; k <= 2; k++) tree.leaves.add(sideWhip.move(0, -k, 0));
+            }
+        }
+        // Soft inner foliage linking the upper crown cleanly + graceful pointed apical plume
+        for (int y = first + 2; y <= h; y += 2) {
+            double t = (double) (y - first) / Math.max(1, h - first);
+            double r = 1.45 + 0.55 * Math.sin(Math.PI * t);
+            tree.tuft(trunk[y], r, 1.45, r);
+        }
+        Point top = trunk[h];
+        tree.tuft(top.move(0, 1, 0), 1.80, 2.25, 1.80);
+        for (int k = 1; k <= 3 + (size.ordinal() >= Size.MEDIUM_LARGE.ordinal() ? 1 : 0); k++) {
+            tree.leaves.add(top.move(0, k, 0));
+        }
+    }
+
+    // Slender autumn poplar column: clean sharply-ascending candle branches (60-75°) with full glowing flame canopy.
+    private static void poplarV4(Builder tree, Point[] trunk, double radius, double heading, int scaffold, int canopy, Size size) {
+        int h = trunk.length - 1;
+        int first = Math.max(4, (int) Math.round(h * 0.34));
+        int count = switch (size) {
+            case SMALL -> 3;
+            case MEDIUM_SMALL -> 4;
+            case MEDIUM -> 5;
+            case MEDIUM_LARGE -> 6;
+            case LARGE -> 6;
+        };
+        double maxReach = Math.clamp(radius * 0.75, 1.9, 3.5);
+        for (int i = 0; i < count; i++) {
+            double t = count <= 1 ? 0.5 : (double) i / (count - 1);
+            int y = Math.clamp(first + (int) Math.round((h - 3 - first) * t), first, h - 2);
+            double angle = heading + i * 2.39996323 + tree.random.nextDouble(-0.20, 0.20);
+            double belly = Math.sin(Math.PI * (0.16 + 0.76 * t));
+            double reach = Math.max(1.5, maxReach * (0.50 + 0.50 * belly));
+            int rise = Math.max(2, (int) Math.round(reach * 1.40));
+            Point origin = trunk[y];
+            Point tip = radial(origin, angle, reach, Math.min(rise, h - y + 1));
+            tree.cleanBranch(origin, tip, Girth.W05, true);
+            double lobe = Math.max(1.55, reach * 0.85);
+            tree.tuft(radial(origin, angle, reach * 0.5, rise / 2), lobe * 0.96, 1.85, lobe * 0.96);
+            tree.tuft(tip, lobe * 1.08, 2.05, lobe * 1.08);
+        }
+        for (int y = first; y <= h; y += 2) {
+            double t = (double) (y - first) / Math.max(1, h - first);
+            double r = 1.55 + 0.85 * Math.sin(Math.PI * t);
+            tree.tuft(trunk[y], r, 1.75, r);
+        }
+        tree.tuft(trunk[h].move(0, 1, 0), 1.65, 2.55, 1.65);
+        for (int k = 1; k <= 3; k++) tree.leaves.add(trunk[h].move(0, k, 0));
+    }
+
+    // Crisp tiered spruce: straight spire shaft, 3-4 clean drooping boughs per whorl (no 9-spoke saucers),
+    // lush tapered needle skirts, crisp skylight bands between tiers, and sharp needle pinnacle.
+    private static void whorledSpruceV4(Builder tree, Point[] trunk, double radius, double heading,
+                                        int scaffold, int canopy, Size size, boolean giant, boolean emergent, int spire) {
+        int h = trunk.length - 1;
+        int bottom = Math.min(h - 3, Math.max(4, (int) Math.round(h * (giant ? 0.27 : emergent ? 0.28 : 0.26 + 0.02 * (scaffold % 3)))));
+        int tier = 0;
+        for (int y = bottom; y <= h - 2; tier++) {
+            double t = (double) (y - bottom) / Math.max(1, h - bottom);
+            double reach = Math.max(1.2, radius * (1.16 - 0.96 * t));
+            double phase = heading + tier * 2.39996323 + tree.random.nextDouble(-0.14, 0.14);
+            int count = giant && t < 0.35 ? 5 : (reach >= 3.2 ? 4 : 3);
+            for (int i = 0; i < count; i++) {
+                int stagger = (i + tier) % 2 == 0 ? 0 : (y + 1 <= h - 2 ? 1 : 0);
+                Point base = trunk[y + stagger];
+                double angle = phase + i * (Math.PI * 2.0 / count) + tree.random.nextDouble(-0.15, 0.15);
+                double span = reach * tree.random.nextDouble(0.86, 1.08);
+                double slope = 0.20 + 0.14 * (1.0 - t) + tree.random.nextDouble(-0.06, 0.06);
+                int droop = Math.clamp((int) Math.round(span * slope), 0, Math.min(3, Math.max(0, base.y() - 3)));
+                spruceBoughV4(tree, base, angle, span, droop, giant && t < 0.45 && span > 4.2);
+            }
+            int step = giant && t < 0.62 ? 5 : (emergent && t < 0.60 ? 4 : (reach > 3.2 ? 4 : 3));
+            y += step;
+        }
+        // Light inner needle wrap around trunk + crisp pinnacle
+        for (int y = bottom; y <= h; y++) {
+            double t = (double) (y - bottom) / Math.max(1, h - bottom);
+            double r = 1.18 + Math.min(0.68, 0.13 * radius) * (1.0 - t);
+            if (giant && y < h * 0.72) r += 0.42;
+            tree.tuft(trunk[y], r, 1.02, r);
+        }
+        if (spire > 1) tree.tuft(trunk[h].move(0, 1, 0), 1.12, 1.18, 1.12);
+        for (int k = 1; k <= spire; k++) tree.leaves.add(trunk[h].move(0, k, 0));
+    }
+
+    private static void spruceBoughV4(Builder tree, Point base, double angle, double span, int droop, boolean thickBase) {
+        Point elbow = radial(base, angle, span * 0.56, -droop / 2);
+        Point woodTip = radial(base, angle, Math.max(1.0, span - 0.75), -Math.max(0, droop - 1));
+        Point leafTip = radial(base, angle, span, -droop);
+        tree.cleanBranch(base, elbow, thickBase ? Girth.W075 : Girth.W05, true);
+        if (!elbow.equals(woodTip)) {
+            tree.cleanBranch(elbow, woodTip, Girth.W05, false);
+        }
+        // Preserve the lush tapered spruce needle skirt around the clean single bough
+        double ux = Math.cos(angle), uz = Math.sin(angle);
+        double spread = Math.min(1.42, span * 0.24);
+        int dx = leafTip.x() - base.x(), dz = leafTip.z() - base.z();
+        for (int z = Math.min(0, dz) - 2; z <= Math.max(0, dz) + 2; z++) {
+            for (int x = Math.min(0, dx) - 2; x <= Math.max(0, dx) + 2; x++) {
+                double along = x * ux + z * uz;
+                if (along < 0.25 || along > span + 0.95) continue;
+                double t = along / (span + 0.95);
+                double side = Math.abs(x * uz - z * ux);
+                double width = 0.64 + spread * 4.0 * t * (1.0 - t);
+                if (side > width + tree.random.nextDouble(-0.18, 0.16)) continue;
+                double fall = droop * t * t + side * 0.36;
+                int drop = Math.min(base.y() - 2, (int) Math.round(fall + tree.random.nextDouble(-0.22, 0.22)));
+                Point p = base.move(x, -drop, z);
+                tree.leaves.add(p);
+                if (side < width * 0.72 || tree.random.nextDouble() < 0.38) tree.leaves.add(p.move(0, drop > 0 ? 1 : -1, 0));
+                if (p.y() > 2 && t > 0.52 && tree.random.nextDouble() < 0.16) tree.leaves.add(p.move(0, -1, 0));
+            }
+        }
+        tree.tuft(leafTip, 1.08, 1.36, 1.08);
+        tree.leaves.add(woodTip.move(0, droop > 0 ? 1 : -1, 0));
+    }
+
+    // Sculpted architectural broadleaf (Oak, Dark Oak, Pale Oak, Cherry, Acacia, Mangrove, Azalea):
+    // 3-5 clearly separated primary limbs radiating cleanly from the trunk, each with a sharp Y-fork into open air
+    // carrying lush separate leaf pads so the wooden skeleton reads unmistakably from below!
+    private static void sculptedBroadleafV4(Builder tree, Wood wood, Point[] trunk, double radius,
+                                            double heading, int scaffold, int canopy, Size size) {
+        int h = trunk.length - 1;
+        if (wood == Wood.ACACIA) {
+            acaciaV4(tree, trunk, radius, heading, scaffold, canopy, size);
+            return;
+        }
+        int count = switch (size) {
+            case SMALL -> 3;
+            case MEDIUM_SMALL -> 3;
+            case MEDIUM -> 4;
+            case MEDIUM_LARGE -> 4;
+            case LARGE -> 4 + (scaffold % 2);
+        };
+        if (wood == Wood.CHERRY && count > 4) count = 4;
+
+        double reachMul = switch (wood) {
+            case DARK_OAK -> 1.24;
+            case CHERRY -> 1.20;
+            case OAK -> 1.20;
+            case PALE_OAK -> 0.98;
+            case MANGROVE -> 1.06;
+            default -> 0.96;
+        };
+        double startLow = switch (wood) {
+            case DARK_OAK -> 0.38;
+            case CHERRY -> 0.40;
+            case PALE_OAK -> 0.50;
+            case OAK -> 0.42;
+            default -> 0.46;
+        };
+        double startHigh = switch (wood) {
+            case DARK_OAK -> 0.64;
+            case CHERRY -> 0.66;
+            case PALE_OAK -> 0.78;
+            default -> 0.74;
+        };
+        double lobe = Math.clamp(radius * (wood == Wood.DARK_OAK ? 0.60 : wood == Wood.CHERRY ? 0.62 : 0.56), 1.95, 3.95);
+        double depth = (wood == Wood.CHERRY ? 1.85 : wood == Wood.DARK_OAK ? 2.40 : 2.10)
+            + 0.08 * canopy + 0.07 * radius;
+        depth *= 0.74 + 0.26 * size.height;
+
+        // Rounded majestic dome crown over the central leader (sits proudly higher than outer limb tips — never a flat V-cup!)
+        tree.tuft(trunk[h].move(0, 2, 0), lobe * 1.45, depth + 0.55, lobe * 1.40);
+        if (h >= 7) {
+            tree.tuft(trunk[Math.max(3, h - 2)].move(0, 1, 0), lobe * 1.15, depth * 0.92, lobe * 1.15);
+        }
+
+        Girth primaryGirth = size.ordinal() >= Size.MEDIUM_LARGE.ordinal() ? Girth.W075 : Girth.W05;
+        Girth secondaryGirth = size == Size.LARGE ? Girth.W075 : Girth.W05;
+
+        // Distribute primary limbs evenly around 2*PI with subtle organic jitter so NO two limbs collide into a knot
+        int[] order = new int[count];
+        for (int i = 0; i < count; i++) order[i] = i;
+        for (int i = count - 1; i > 0; i--) {
+            int j = tree.random.nextInt(i + 1);
+            int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+        }
+        for (int i = 0; i < count; i++) {
+            double t = count <= 1 ? 0.5 : (double) i / (count - 1);
+            int sector = order[i];
+            double angle = heading + sector * (Math.PI * 2.0 / count) + tree.random.nextDouble(-0.20, 0.20);
+            double asym = 1.0 + 0.14 * Math.cos(angle - heading);
+            double reach = Math.min(11.0, radius * reachMul * (1.14 - 0.24 * t) * asym * tree.random.nextDouble(0.90, 1.08));
+            int originY = Math.clamp((int) Math.round(h * (startLow + (startHigh - startLow) * t)), 2, Math.max(2, h - 1));
+            Point origin = trunk[originY];
+
+            // Outer limbs stay slightly below apex h so the crown forms a lush natural dome
+            int rise = switch (wood) {
+                case CHERRY -> Math.max(1, (int) Math.round((h - originY) * 0.52 + (i % 2)));
+                case PALE_OAK -> Math.max(2, (int) Math.round((h - originY) * 0.80 + 1));
+                default -> Math.max(1, (int) Math.round((h - originY) * 0.62 + (t * 1.2 - 0.5)));
+            };
+
+            if (size == Size.SMALL) {
+                Point tip = radial(origin, angle, Math.max(1.8, reach * 0.90), rise);
+                tree.cleanBranch(origin, tip, Girth.W05, true);
+                tree.tuft(tip.move(0, 1, 0), lobe * 1.12, depth, lobe * 1.08);
+                continue;
+            }
+
+            // Muscular 2-stage primary limb -> clean Y-fork at 58% reach into two diverging slender sub-branches
+            Point elbow = radial(origin, angle - 0.10, reach * 0.34, Math.max(1, rise / 3));
+            Point fork = radial(origin, angle, reach * 0.58, Math.max(1, (rise * 2) / 3));
+            tree.cleanBranch(origin, elbow, primaryGirth, true);
+            tree.cleanBranch(elbow, fork, secondaryGirth, false);
+
+            double forkSpread = 0.54 + tree.random.nextDouble(-0.07, 0.10);
+            double subReach = Math.max(1.8, reach * 0.43);
+            int upLeft = Math.max(1, rise - (fork.y() - origin.y()));
+            int upRight = Math.max(0, rise - (fork.y() - origin.y()) - 1);
+            Point leftTip = radial(fork, angle - forkSpread, subReach * 1.04, upLeft);
+            Point rightTip = radial(fork, angle + forkSpread, subReach * 0.92, upRight);
+            tree.cleanBranch(fork, leftTip, Girth.W05, false);
+            tree.cleanBranch(fork, rightTip, Girth.W05, false);
+
+            // Lush organic canopy pads perched over the fork & both tips (preserving our beloved rich foliage!)
+            tree.tuft(fork.move(0, 1, 0), lobe * 0.96, depth * 0.92, lobe * 0.94);
+            tree.tuft(leftTip.move(0, 1, 0), lobe * 1.18, depth * 1.04, lobe * 1.12);
+            tree.tuft(rightTip.move(0, 1, 0), lobe * 1.10, depth * 0.98, lobe * 1.14);
+
+            // Pale oak signature hanging wisps at branch ends
+            if (wood == Wood.PALE_OAK) {
+                for (Point tip : new Point[]{leftTip, rightTip}) {
+                    for (int k = 0; k < 2; k++) {
+                        Point hang = radial(tip, angle + (k == 0 ? -0.4 : 0.4), 1.4, 0);
+                        int drop = 2 + tree.random.nextInt(3);
+                        for (int dy = 0; dy <= drop && hang.y() - dy >= 2; dy++) {
+                            tree.leaves.add(hang.move(0, -dy, 0));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Iconic clean savanna acacia: leaning trunk splitting sharply into 2-3 diagonal V-arms holding wide umbrella plates.
+    private static void acaciaV4(Builder tree, Point[] trunk, double radius, double heading, int scaffold, int canopy, Size size) {
+        int h = trunk.length - 1;
+        int arms = size == Size.SMALL ? 2 : (size.ordinal() >= Size.MEDIUM_LARGE.ordinal() ? 3 : 2 + (scaffold % 2));
+        double capR = Math.clamp(radius * 0.72, 2.5, 4.9);
+        tree.tuft(trunk[h].move(0, 1, 0), capR * 1.05, 1.48, capR * 1.02);
+        for (int i = 0; i < arms; i++) {
+            double t = arms <= 1 ? 0.5 : (double) i / (arms - 1);
+            int originY = Math.clamp((int) Math.round(h * (0.52 + 0.24 * t)), 3, Math.max(3, h - 1));
+            Point origin = trunk[originY];
+            double angle = heading + i * (Math.PI * 2.0 / arms) + tree.random.nextDouble(-0.28, 0.28);
+            double reach = Math.min(9.5, radius * (1.12 - 0.16 * t) * tree.random.nextDouble(0.90, 1.12));
+            int rise = Math.max(2, (int) Math.round((h - originY) * 0.85 + 2));
+            Point elbow = radial(origin, angle, reach * 0.56, Math.max(1, (rise * 2) / 3));
+            Point tip = radial(origin, angle, reach, rise);
+            tree.cleanBranch(origin, elbow, size.ordinal() >= Size.MEDIUM_LARGE.ordinal() ? Girth.W075 : Girth.W05, true);
+            tree.cleanBranch(elbow, tip, Girth.W05, false);
+            tree.tuft(tip.move(0, 1, 0), capR * 1.16, 1.48, capR * 1.12);
+            if (size.ordinal() >= Size.MEDIUM.ordinal() && i < 2) {
+                Point forkTip = radial(elbow, angle + (i == 0 ? 0.72 : -0.72), reach * 0.46, Math.max(1, rise / 3 + 1));
+                tree.cleanBranch(elbow, forkTip, Girth.W05, false);
+                tree.tuft(forkTip.move(0, 1, 0), capR * 0.96, 1.38, capR * 0.94);
+            }
+        }
+    }
+
+    // Crisp V4 rainforest emergent: straight monumental bole, 4-6 well-spaced wide parasol limbs with clean forks & lush tropical tiers.
+    private static void rainforestV4(Builder tree, Point[] trunk, double radius, double heading, int scaffold,
+                                     int canopy, Size size, boolean bamboo) {
+        int h = trunk.length - 1;
+        double spread = Math.min(12.5, radius * (bamboo ? 0.96 : 1.08));
+        double cap = Math.clamp(spread * 0.78, 2.5, 5.8);
+        tree.tuft(trunk[h].move(0, 1, 0), cap, 2.55, cap * 0.96);
+        int arms = switch (size) {
+            case SMALL -> 3;
+            case MEDIUM_SMALL -> 4;
+            case MEDIUM -> 4 + (scaffold % 2);
+            case MEDIUM_LARGE -> 5;
+            case LARGE -> 6;
+        };
+        if (bamboo && arms > 3) arms--;
+        for (int i = 0; i < arms; i++) {
+            double t = arms <= 1 ? 0.5 : (double) i / (arms - 1);
+            int originY = Math.clamp((int) Math.round(h * (0.42 + 0.44 * t)), 4, Math.max(4, h - 1));
+            Point origin = trunk[originY];
+            double angle = heading + i * 2.39996323 + tree.random.nextDouble(-0.20, 0.20);
+            double reach = spread * (0.70 + 0.40 * t) * tree.random.nextDouble(0.92, 1.08);
+            int rise = Math.max(1, (int) Math.round(reach * 0.34));
+            Point fork = radial(origin, angle, reach * 0.56, Math.max(1, rise / 2));
+            Point tip = radial(origin, angle + 0.18, reach, rise);
+            Girth baseG = size.ordinal() >= Size.MEDIUM.ordinal() ? Girth.W075 : Girth.W05;
+            tree.cleanBranch(origin, fork, baseG, true);
+            tree.cleanBranch(fork, tip, Girth.W05, false);
+            double pad = Math.clamp(spread * (0.46 + 0.16 * t), 2.15, 4.45);
+            double padH = 1.95 + 0.55 * (size.ordinal() / 4.0);
+            tree.tuft(fork.move(0, 1, 0), pad * 0.86, padH * 0.90, pad * 0.86);
+            tree.tuft(tip.move(0, 1, 0), pad * 1.12, padH * 1.05, pad * 1.08);
+            if (size.ordinal() >= Size.MEDIUM.ordinal() && t >= 0.35) {
+                Point side = radial(fork, angle - 0.68, reach * 0.48, Math.max(1, rise / 2));
+                tree.cleanBranch(fork, side, Girth.W05, false);
+                tree.tuft(side.move(0, 1, 0), pad * 1.02, padH * 0.96, pad * 1.04);
+            }
+        }
+    }
+
+    // Crisp V4 Larch: staggered slender drooping-then-upturned boughs every 2 blocks with lush golden needle sprays.
+    private static void larchV4(Builder tree, Point[] trunk, double radius, double heading, int scaffold, int canopy) {
+        int h = trunk.length - 1;
+        int first = Math.max(4, (int) Math.round(h * 0.28));
+        int tier = 0;
+        for (int y = first; y <= h - 2; y += 2, tier++) {
+            double t = (double) (y - first) / Math.max(1, h - 2 - first);
+            double span = Math.max(1.5, radius * (1.06 - 0.78 * t) * tree.random.nextDouble(0.88, 1.08));
+            int count = (t < 0.55 && span > 3.0) ? 2 : 1;
+            double baseAngle = heading + tier * 2.39996323 + tree.random.nextDouble(-0.18, 0.18);
+            for (int k = 0; k < count; k++) {
+                double angle = baseAngle + k * Math.PI + (k > 0 ? tree.random.nextDouble(-0.35, 0.35) : 0.0);
+                double bSpan = k == 0 ? span : span * 0.74;
+                Point base = trunk[Math.min(h - 2, y + k)];
+                int drop = base.y() >= 5 && bSpan > 2.8 && t < 0.55 ? 1 : 0;
+                Point elbow = radial(base, angle, bSpan * 0.60, -drop);
+                Point tip = radial(base, angle, bSpan, 1 - drop);
+                tree.cleanBranch(base, elbow, bSpan > 4.2 ? Girth.W075 : Girth.W05, true);
+                tree.cleanBranch(elbow, tip, Girth.W05, false);
+                tree.tuft(radial(base, angle, bSpan * 0.32, 0), 1.48, 1.25, 1.48);
+                tree.tuft(elbow, 1.62, 1.32, 1.62);
+                tree.tuft(tip, 1.56, 1.45, 1.56);
+                tree.leaves.add(tip.move(0, 1, 0));
+                if (bSpan > 3.0 && (tier + canopy) % 2 == 0) {
+                    tree.leaves.add(elbow.move(0, -1, 0));
+                    tree.leaves.add(elbow.move(0, -2, 0));
+                }
+            }
+        }
+        for (int y = h - 3; y <= h; y++) tree.tuft(trunk[y], 1.48, 1.25, 1.48);
+        tree.leaves.add(trunk[h].move(0, 1, 0));
+        tree.leaves.add(trunk[h].move(0, 2, 0));
+    }
+
+    // Crisp V4 Alder: clean coppice stool with 1-2 clearly separated ascending side leaders and uncluttered upper forks.
+    private static void alderV4(Builder tree, Point[] trunk, double radius, double heading, int scaffold, Size size) {
+        int h = trunk.length - 1;
+        int stems = size == Size.SMALL || (size != Size.LARGE && scaffold % 3 == 0) ? 1 : 2;
+        double lobe = Math.clamp(radius * 0.54, 1.75, 2.85);
+        double depth = Math.clamp(h * 0.19, 1.90, 3.10);
+        tree.tuft(trunk[h].move(0, 1, 0), lobe, depth, lobe * 1.05);
+        for (int i = 0; i < stems; i++) {
+            double angle = heading + Math.PI + (stems == 1 ? 0 : (i == 0 ? -1.05 : 1.05))
+                + tree.random.nextDouble(-0.22, 0.22);
+            double span = Math.max(2.4, radius * tree.random.nextDouble(0.84, 1.06));
+            Point origin = trunk[Math.min(h - 2, 1 + i)];
+            int rise = Math.max(3, (int) Math.round(h * tree.random.nextDouble(0.76, 0.94)) - origin.y() - i);
+            Point knee = radial(origin, angle, span * 0.52, Math.max(1, rise / 3));
+            Point fork = radial(origin, angle + 0.12, span * 0.84, (2 * rise) / 3);
+            Point tip = radial(origin, angle, span, rise);
+            tree.cleanBranch(origin, knee, size.ordinal() >= Size.MEDIUM.ordinal() ? Girth.W075 : Girth.W05, true);
+            tree.cleanBranch(knee, fork, Girth.W05, false);
+            tree.cleanBranch(fork, tip, Girth.W05, false);
+            tree.tuft(tip.move(0, 1, 0), lobe * 1.05, depth, lobe);
+            if (size.ordinal() >= Size.MEDIUM.ordinal()) {
+                double side = angle + (i == 0 ? -1.08 : 1.08);
+                Point fan = radial(fork, side, lobe * 0.95, Math.max(1, rise / 5));
+                tree.cleanBranch(fork, fan, Girth.W05, false);
+                tree.tuft(fan, lobe * 0.90, depth * 0.84, lobe * 0.92);
+            }
+        }
+        int shoots = 2 + (size.ordinal() >= Size.MEDIUM_LARGE.ordinal() ? 1 : 0);
+        for (int i = 0; i < shoots; i++) {
+            double t = shoots <= 1 ? 0.5 : (double) i / (shoots - 1);
+            Point base = trunk[Math.clamp((int) Math.round(h * (0.48 + 0.34 * t)), 2, h - 1)];
+            double angle = heading + (i - 0.5) * 1.65 + tree.random.nextDouble(-0.24, 0.24);
+            Point end = radial(base, angle, radius * (0.78 - 0.22 * t), 1 + h / 8);
+            tree.cleanBranch(base, end, Girth.W05, true);
+            tree.tuft(end.move(0, 1, 0), lobe * 0.88, depth * 0.85, lobe * 0.88);
+        }
+    }
+
+    // Crisp V4 Weeping Willow: 3-5 graceful arching boughs (no 200-block wood broccoli!), minimal grounded bank roots,
+    // and full lush 6-9 block weeping foliage curtains draping down over the water.
+    private static Voxel[] willowV4(Size age, int biomeSalt, int variant, int sizeUnits) {
+        double scale = sizeUnits / 16.0;
+        int scaffold = variant % 6;
+        int canopy = variant / 6;
+        int baseHeight = switch (age) {
+            case SMALL -> 7;
+            case MEDIUM_SMALL -> 9;
+            case MEDIUM -> 12;
+            case MEDIUM_LARGE -> 15;
+            case LARGE -> 18;
+        };
+        double baseRadius = switch (age) {
+            case SMALL -> 3.6;
+            case MEDIUM_SMALL -> 4.7;
+            case MEDIUM -> 5.8;
+            case MEDIUM_LARGE -> 6.9;
+            case LARGE -> 8.0;
+        };
+        int fringe = switch (age) {
+            case SMALL -> 3;
+            case MEDIUM_SMALL -> 4;
+            case MEDIUM -> 5;
+            case MEDIUM_LARGE -> 6;
+            case LARGE -> 7;
+        };
+        SplittableRandom random = new SplittableRandom(mix(biomeSalt * 0xD6E8FEB86659FD93L
+            ^ (age.ordinal() + 1) * 0xA0761D6478BD642FL ^ variant * 0x632BE59BD9B4E019L));
+        Builder tree = new Builder(random);
+        int height = Math.max(5, (int) Math.round((baseHeight + (scaffold % 3 - 1) * 0.8) * scale));
+        double spread = baseRadius * (0.90 + canopy * 0.06) * scale;
+        double heading = random.nextDouble(Math.PI * 2.0);
+        double lean = scale * (0.9 + scaffold * 0.30);
+
+        Point[] trunk = new Point[height + 1];
+        trunk[0] = new Point(0, 0, 0);
+        boolean fatWillow = age == Size.LARGE;
+        if (fatWillow) {
+            placeSquare(tree, trunk[0], 0, 1, Girth.W125);
+        } else {
+            tree.putWood(trunk[0], Material.LOG_Y, trunkGirthV4(Wood.OAK, age, 0.0));
+        }
+        for (int y = 1; y <= height; y++) {
+            double progress = y / (double) height;
+            trunk[y] = radial(new Point(0, y, 0), heading, lean * progress * progress, 0);
+            if (fatWillow && progress < 0.45) {
+                Girth band = progress < 0.22 ? Girth.W125 : Girth.W10;
+                lineSquare(tree, trunk[y - 1], trunk[y], 0, 1, band);
+            } else {
+                tree.line(trunk[y - 1], trunk[y], trunkGirthV4(Wood.OAK, age, progress));
+            }
+        }
+        tree.trunkLength = tree.wood.size();
+
+        // Compact bank-anchoring roots only on MEDIUM+ willows (2 on MEDIUM, 3 on ML/LARGE -> 4-9 blocks instead of 26!)
+        if (age.ordinal() >= Size.MEDIUM.ordinal()) {
+            tree.rootStart = tree.wood.size();
+            int rootCount = age == Size.MEDIUM ? 2 : 3;
+            double rootReach = fatWillow ? 1.85 : 1.40;
+            compactButtressRootsV4(tree, trunk, heading, scaffold, rootCount, rootReach, fatWillow ? 0.55 : 0.0, fatWillow);
+            tree.rootEnd = tree.wood.size();
+        }
+
+        // Lush central dome crown
+        Point crown = trunk[height];
+        tree.tuft(crown.move(0, 1, 0), Math.max(2.15, spread * 0.68), 2.4 + scale * 0.72, Math.max(2.15, spread * 0.66));
+        if (height >= 6) {
+            tree.tuft(trunk[Math.max(3, (int) (height * 0.78))], Math.max(1.75, spread * 0.50), 1.75, Math.max(1.75, spread * 0.50));
+        }
+
+        int arms = switch (age) {
+            case SMALL -> 3;
+            case MEDIUM_SMALL -> 4;
+            case MEDIUM -> 4;
+            case MEDIUM_LARGE -> 5;
+            case LARGE -> 5;
+        };
+        Girth primaryLimb = age.ordinal() >= Size.MEDIUM_LARGE.ordinal() ? Girth.W075 : Girth.W05;
+        for (int arm = 0; arm < arms; arm++) {
+            double t = arms <= 1 ? 0.5 : (double) arm / (arms - 1);
+            double angle = heading + arm * (2.0 * Math.PI / arms) + random.nextDouble(-0.22, 0.22);
+            double reach = spread * random.nextDouble(0.86, 1.12);
+            int rootY = Math.clamp((int) Math.round(height * (0.48 + 0.28 * t)), 2, Math.max(2, height - 1));
+            Point base = trunk[rootY];
+            int lift = Math.max(2, (int) Math.round(height * (0.24 + (arm % 2) * 0.05)));
+            Point arch = radial(base, angle, reach * 0.58, lift + Math.max(1, height / 9));
+            Point tip = radial(base, angle + (arm % 2 == 0 ? 0.12 : -0.10), reach, Math.max(0, lift - 1));
+            tree.cleanBranch(base, arch, primaryLimb, true);
+            tree.cleanBranch(arch, tip, Girth.W05, false);
+
+            double cushion = Math.max(1.55, spread * (0.36 + canopy * 0.020));
+            tree.tuft(arch.move(0, 1, 0), cushion * 1.25, 1.85 + scale * 0.50, cushion * 1.22);
+            tree.tuft(tip.move(0, 1, 0), cushion * 1.15, 1.62 + scale * 0.40, cushion * 1.15);
+
+            // One crisp secondary weeping fork on mature willows
+            Point[] curtainAnchors;
+            if (age.ordinal() >= Size.MEDIUM_LARGE.ordinal()) {
+                double sideAngle = angle + (arm % 2 == 0 ? 0.56 : -0.56);
+                Point sideTip = radial(arch, sideAngle, reach * 0.46, -1);
+                tree.cleanBranch(arch, sideTip, Girth.W05, false);
+                tree.tuft(sideTip.move(0, 1, 0), cushion * 1.02, 1.50, cushion * 1.02);
+                curtainAnchors = new Point[]{tip, sideTip, radial(tip, angle + Math.PI / 2.0, 1.3, 0), radial(tip, angle - Math.PI / 2.0, 1.3, 0)};
+            } else {
+                curtainAnchors = new Point[]{tip, radial(tip, angle + Math.PI / 2.0, 1.2, 0), radial(tip, angle - Math.PI / 2.0, 1.2, 0)};
+            }
+
+            double facingDot = Math.cos(angle - heading);
+            int maxCurtain = (age.ordinal() >= Size.MEDIUM.ordinal() && facingDot > 0.25) ? 9 : 7;
+            int bonus = (age.ordinal() >= Size.MEDIUM.ordinal() && facingDot > 0.25) ? 2 : 0;
+            for (int c = 0; c < curtainAnchors.length; c++) {
+                Point anchor = curtainAnchors[c];
+                tree.leaves.add(anchor);
+                int length = (int) Math.round(fringe * Math.sqrt(scale)) + (arm + c + canopy) % 3 - 1 + bonus;
+                willowCurtain(tree, anchor, angle, Math.max(2, Math.min(maxCurtain, length)), (arm + c) % 2 == 0);
+            }
+        }
+        return tree.finish(true);
+    }
+
     private static void placeSquare(Builder tree, Point origin, int min, int max, Girth girth) {
         for (int dz = min; dz <= max; dz++) {
             for (int dx = min; dx <= max; dx++) {
@@ -414,10 +1207,13 @@ final class TreeShapes {
     }
 
     static Voxel[] willow(Size age, int biomeSalt, int variant, int sizeUnits) {
-        return willow(age, biomeSalt, variant, sizeUnits, true);
+        return willow(age, biomeSalt, variant, sizeUnits, false);
     }
 
     static Voxel[] willow(Size age, int biomeSalt, int variant, int sizeUnits, boolean v4Upgrades) {
+        if (v4Upgrades) {
+            return willowV4(age, biomeSalt, variant, sizeUnits);
+        }
         double scale = sizeUnits / 16.0;
         int scaffold = variant % 6;
         int canopy = variant / 6;
@@ -1047,6 +1843,7 @@ final class TreeShapes {
         final SplittableRandom random;
         final long leafSalt;
         final Map<Point, WoodCell> wood = new LinkedHashMap<>();
+        final Map<Point, Integer> explicitSockets = new HashMap<>();
         final Set<Point> leaves = new HashSet<>();
         int trunkLength;
         int rootStart = -1;
@@ -1059,6 +1856,93 @@ final class TreeShapes {
 
         void putWood(Point point, Material material, Girth girth) {
             wood.put(point, new WoodCell(material, girth));
+        }
+
+        private static int dirBit(int dx, int dy, int dz) {
+            if (dy < 0) return 1 << 0; // DOWN
+            if (dy > 0) return 1 << 1; // UP
+            if (dz < 0) return 1 << 2; // NORTH
+            if (dz > 0) return 1 << 3; // SOUTH
+            if (dx < 0) return 1 << 4; // WEST
+            return 1 << 5;             // EAST
+        }
+
+        private void linkSocket(Point a, Point b) {
+            int dx = b.x() - a.x();
+            int dy = b.y() - a.y();
+            int dz = b.z() - a.z();
+            explicitSockets.merge(a, dirBit(dx, dy, dz), (old, bit) -> old | bit);
+            explicitSockets.merge(b, dirBit(-dx, -dy, -dz), (old, bit) -> old | bit);
+        }
+
+        /**
+         * Crisp minimum-error 6-connected 3D branch rasterizer: steps strictly ONE axis per voxel,
+         * picking the candidate step closest to the true 3D line segment start -> end, and records
+         * exact anatomical parent-child sockets so neighboring branches never weld sideways into a clump.
+         */
+        void cleanBranch(Point start, Point end, Girth girth, boolean fromTrunk) {
+            int x = start.x(), y = start.y(), z = start.z();
+            int ex = end.x(), ey = end.y(), ez = end.z();
+            int totalDx = ex - x, totalDy = ey - y, totalDz = ez - z;
+            int totalSteps = Math.abs(totalDx) + Math.abs(totalDy) + Math.abs(totalDz);
+            if (totalSteps == 0) return;
+
+            double lenSq = (double) totalDx * totalDx + (double) totalDy * totalDy + (double) totalDz * totalDz;
+            Point prev = start;
+            for (int step = 0; step < totalSteps; step++) {
+                int bestAxis = -1;
+                double bestErr = Double.POSITIVE_INFINITY;
+                for (int axis = 0; axis < 3; axis++) {
+                    int nx = x, ny = y, nz = z;
+                    if (axis == 0) {
+                        if (x == ex) continue;
+                        nx += Integer.compare(ex, x);
+                    } else if (axis == 1) {
+                        if (y == ey) continue;
+                        ny += Integer.compare(ey, y);
+                    } else {
+                        if (z == ez) continue;
+                        nz += Integer.compare(ez, z);
+                    }
+                    double rx = nx - start.x();
+                    double ry = ny - start.y();
+                    double rz = nz - start.z();
+                    double t = (rx * totalDx + ry * totalDy + rz * totalDz) / lenSq;
+                    double px = rx - t * totalDx;
+                    double py = ry - t * totalDy;
+                    double pz = rz - t * totalDz;
+                    double err = px * px + py * py + pz * pz;
+                    if (err < bestErr) {
+                        bestErr = err;
+                        bestAxis = axis;
+                    }
+                }
+                Material mat;
+                if (bestAxis == 0) {
+                    x += Integer.compare(ex, x);
+                    mat = Material.LOG_X;
+                } else if (bestAxis == 1) {
+                    y += Integer.compare(ey, y);
+                    mat = Material.LOG_Y;
+                } else {
+                    z += Integer.compare(ez, z);
+                    mat = Material.LOG_Z;
+                }
+                Point cur = new Point(x, y, z);
+                boolean existed = wood.containsKey(cur);
+                if (!existed) {
+                    wood.put(cur, new WoodCell(mat, girth));
+                }
+                // Record exact anatomical socket edges along the branch (skip overriding trunk's own socket map on start)
+                if (step > 0 || !fromTrunk) {
+                    linkSocket(prev, cur);
+                } else {
+                    // First branch voxel emerging from trunk connects back strictly toward its trunk attachment face
+                    int dx = prev.x() - cur.x(), dy = prev.y() - cur.y(), dz = prev.z() - cur.z();
+                    explicitSockets.merge(cur, dirBit(dx, dy, dz), (old, bit) -> old | bit);
+                }
+                prev = cur;
+            }
         }
 
         void line(Point start, Point end, Girth girth) {
@@ -1270,8 +2154,13 @@ final class TreeShapes {
                     case LOG_Z -> Material.BARK_Z;
                     default -> cell.material();
                 };
-                byte connections = (girth == Girth.W05 || girth == Girth.W075)
-                    ? branchConnections(point, cell.material()) : 0;
+                byte connections = 0;
+                if (girth == Girth.W05 || girth == Girth.W075) {
+                    Integer explicit = !trunk ? explicitSockets.get(point) : null;
+                    connections = explicit != null
+                        ? (byte) (explicit & 63)
+                        : branchConnections(point, cell.material());
+                }
                 if (isRoot) connections = (byte) (connections | ROOT_FLAG);
                 result.add(new Voxel(point.x(), point.y(), point.z(), material,
                     (byte) detail.ordinal(), (byte) girth.ordinal(), connections));

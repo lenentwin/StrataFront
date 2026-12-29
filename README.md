@@ -8,6 +8,8 @@
 
 **StrataFront: WorldGen Overhaul** (`stratafront_wgo`) is a standalone Overworld world generator for **Minecraft Java 26.3 (Fabric)** combining geological relief, watershed hydrology, analytical tectonic cave systems, procedural forests with multi-scale wood, ambient ground clutter, and a live interactive **Atlas** editor.
 
+# Honorable Mention:
+## randomguy464 (tester and bug report)
 ---
 
 ## Highlights

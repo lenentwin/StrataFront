@@ -85,15 +85,21 @@ public final class StrataSgvkVegetationSampler {
                 || terrain.saltDesertLakeAt(x, z, col).present())) {
             return false;
         }
-        BiomeKind b = col.biome();
+        BiomeKind b = (terrain != null && terrain.settings().isV4OrLater() && !TerrainEngine.isHorizonFastMode())
+            ? dev.stratafront.terrain.BiomeTransitions.resolveSurfaceBiome(terrain, terrain.seed(), x, z, col)
+            : col.biome();
         boolean coldBiome = b == BiomeKind.SNOWY_PLAINS
             || b == BiomeKind.SNOWY_TAIGA
             || b == BiomeKind.FROZEN_PEAKS
             || b == BiomeKind.JAGGED_PEAKS
             || b == BiomeKind.GROVE
             || b == BiomeKind.TUNDRA;
-        boolean coldTemp = col.temperature() <= -0.45 && col.height() >= 82;
-        boolean alpineSnow = col.temperature() <= -0.18 && col.height() >= 145;
+        double snowJitter = (terrain != null && terrain.settings().isV4OrLater())
+            ? TerrainNoise.simplex(terrain.seed() ^ 0x534E4F57L, x, z, 28.0) * 0.075
+                + TerrainNoise.simplex(terrain.seed() ^ 0x534E4F58L, x, z, 9.5) * 0.035
+            : 0.0;
+        boolean coldTemp = col.temperature() + snowJitter <= -0.45 && col.height() >= 82;
+        boolean alpineSnow = col.temperature() + snowJitter <= -0.18 && col.height() >= 145;
         return (coldBiome || coldTemp || alpineSnow)
             && (surface.is(Blocks.GRASS_BLOCK) || surface.is(Blocks.PODZOL) || surface.is(Blocks.DIRT)
                 || surface.is(Blocks.COARSE_DIRT) || surface.is(Blocks.STONE) || surface.is(Blocks.ANDESITE)

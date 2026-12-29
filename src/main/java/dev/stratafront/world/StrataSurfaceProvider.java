@@ -206,10 +206,20 @@ public interface StrataSurfaceProvider extends AutoCloseable {
             int x2 = cellX0 + stepBlocks - 1 - q;
             int z1 = cellZ0 + q;
             int z2 = cellZ0 + stepBlocks - 1 - q;
-            StrataSurfaceProvider.SurfaceSample s0 = this.sampleExact(x1, z1);
-            StrataSurfaceProvider.SurfaceSample s1 = this.sampleExact(x2, z1);
-            StrataSurfaceProvider.SurfaceSample s2 = this.sampleExact(x1, z2);
-            StrataSurfaceProvider.SurfaceSample s3 = this.sampleExact(x2, z2);
+            boolean prevSuppressed = BiomeTransitions.isSurfaceBlendSuppressed();
+            BiomeTransitions.setSurfaceBlendSuppressed(true);
+            StrataSurfaceProvider.SurfaceSample s0;
+            StrataSurfaceProvider.SurfaceSample s1;
+            StrataSurfaceProvider.SurfaceSample s2;
+            StrataSurfaceProvider.SurfaceSample s3;
+            try {
+                s0 = this.sampleExact(x1, z1);
+                s1 = this.sampleExact(x2, z1);
+                s2 = this.sampleExact(x1, z2);
+                s3 = this.sampleExact(x2, z2);
+            } finally {
+                BiomeTransitions.setSurfaceBlendSuppressed(prevSuppressed);
+            }
             if (steepRidge) {
                 StrataSurfaceProvider.SurfaceSample highest = center;
                 if (s0.topSolidY() > highest.topSolidY()) {

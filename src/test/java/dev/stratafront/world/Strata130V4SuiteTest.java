@@ -862,6 +862,75 @@ final class Strata130V4SuiteTest {
     }
 
     @Test
+    void universalSurfaceBlendingSmoothsSaltDesertAndContrastingBorders() {
+        long seed = PRIMARY_SEED;
+        TerrainEngine engine = sharedV4Engine();
+
+        // Find a real dry non-pinned SALT_DESERT <-> neighboring green/savanna/desert border on sharedV4Engine()
+        int borderX = Integer.MIN_VALUE;
+        int borderZ = Integer.MIN_VALUE;
+        BiomeKind foundNeighbor = null;
+        TerrainEngine.setHorizonFastMode(true);
+        try {
+            outer:
+            for (int dz = -1400; dz <= 1400; dz += 48) {
+                for (int dx = -1400; dx <= 1400; dx += 48) {
+                    int x = -20062 + dx;
+                    int z = 59946 + dz;
+                    TerrainEngine.Column c = engine.sample(x, z);
+                    if (c.biome() != BiomeKind.SALT_DESERT || c.waterLevel() > c.height()
+                        || c.river() || c.lake() || c.coastalDrop() > 0.0 || engine.wonderAt(x, z).present()) {
+                        continue;
+                    }
+                    TerrainEngine.Column nb = engine.sample(x + 48, z);
+                    BiomeKind nbb = nb.biome();
+                    boolean dryLandNeighbor = nbb == BiomeKind.SAVANNA || nbb == BiomeKind.TALLGRASS_SAVANNA
+                        || nbb == BiomeKind.PLAINS || nbb == BiomeKind.STEPPE || nbb == BiomeKind.DESERT
+                        || nbb == BiomeKind.YELLOWSTONE_BASIN || nbb == BiomeKind.BADLANDS || nbb == BiomeKind.FOREST;
+                    if (dryLandNeighbor && nb.waterLevel() <= nb.height() && !nb.river() && !nb.lake()
+                        && nb.coastalDrop() == 0.0 && Math.abs(c.height() - nb.height()) <= 16) {
+                        borderX = x + 24;
+                        borderZ = z;
+                        foundNeighbor = nbb;
+                        break outer;
+                    }
+                }
+            }
+        } finally {
+            TerrainEngine.setHorizonFastMode(false);
+        }
+        assertNotEquals(Integer.MIN_VALUE, borderX, "Expected a dry SALT_DESERT <-> land neighbor border near (-20062,59946)");
+
+        int blendedCols = 0;
+        int bufferBlocks = 0;
+        int saltBlocks = 0;
+        int neighborBlocks = 0;
+        for (int dz = -96; dz <= 96; dz += 2) {
+            for (int dx = -96; dx <= 96; dx += 2) {
+                int x = borderX + dx;
+                int z = borderZ + dz;
+                TerrainEngine.Column col = engine.sample(x, z);
+                TerrainEngine.Column surfCol = dev.stratafront.terrain.BiomeTransitions.resolveSurfaceColumn(engine, seed, x, z, col);
+                BlockState top = ColumnBlocks.computeSurfaceLayer(engine, seed, col, x, z).surface();
+                if (surfCol != col) {
+                    blendedCols++;
+                    if (top.is(Blocks.SAND) || top.is(Blocks.COARSE_DIRT) || top.is(Blocks.ROOTED_DIRT)
+                        || top.is(Blocks.PACKED_MUD) || StrataSpecialBlocks.isSaltCrust(top)) {
+                        bufferBlocks++;
+                    }
+                }
+                if (StrataSpecialBlocks.isSalt(top)) saltBlocks++;
+                if (top.is(Blocks.GRASS_BLOCK) || top.is(Blocks.SAND) || top.is(Blocks.COARSE_DIRT)) neighborBlocks++;
+            }
+        }
+        System.out.printf("[Strata130V4] Universal 1x1 border blend (%d,%d, neighbor=%s): blended=%d, buffer=%d, salt=%d, neighborBlocks=%d%n",
+            borderX, borderZ, foundNeighbor, blendedCols, bufferBlocks, saltBlocks, neighborBlocks);
+        assertTrue(blendedCols > 60, "Expected wide 1x1 surface blending across salt_desert border, got " + blendedCols);
+        assertTrue(bufferBlocks > 20, "Expected intermediate buffer substrates (salt_crust/sand/coarse_dirt/rooted_dirt), got " + bufferBlocks);
+        assertTrue(saltBlocks > 60 && neighborBlocks > 60, "Expected both sides of border in test window");
+    }
+
+    @Test
     void frozenOceanHasColdBufferAndSmoothTemperatureIceRamp() {
         long seed = PRIMARY_SEED;
         TerrainEngine engine = sharedV4Engine();

@@ -958,6 +958,9 @@ public final class TerrainEngine {
             -1.5,
             1.5
         );
+        if (this.settings.isV4OrLater() && this.fastLandBiomeAt(bx, bz, rawH, 0.08) == BiomeKind.SALT_DESERT) {
+            return false;
+        }
         return temperature > -0.42 && temperature < 0.55;
     }
 
@@ -1713,6 +1716,15 @@ public final class TerrainEngine {
                 if (vs.influence() > 0.3) {
                     if (this.settings.rule(BiomeKind.VOLCANIC_CALDERA).weight() > 0.0) {
                         biome = BiomeKind.VOLCANIC_CALDERA;
+                        if (this.settings.isV4OrLater()) {
+                            double volcEco = 1.0 - TerrainNoise.smoother(0.30, 0.50, vs.influence());
+                            selected = new TerrainEngine.Selection(
+                                BiomeKind.VOLCANIC_CALDERA,
+                                Math.max(selected.ecotone(), volcEco),
+                                selected.dryLandscape(),
+                                selected.redSediments()
+                            );
+                        }
                     }
 
                     if (vs.inCaldera() && !vs.active() && surface < vs.fluidY()) {
@@ -1883,7 +1895,8 @@ public final class TerrainEngine {
                 && surface <= 212.0
                 && slope < 0.42
                 && temperature > -0.48
-                && temperature < 0.62) {
+                && temperature < 0.62
+                && humidity > -0.44) {
                 double haloWeight = vs.influence() > 0.04 && vs.influence() < 0.31
                     ? TerrainNoise.smoother(0.04, 0.14, vs.influence())
                         * (1.0 - TerrainNoise.smoother(0.22, 0.31, vs.influence()))
@@ -1906,11 +1919,12 @@ public final class TerrainEngine {
                             * (1.0 - TerrainNoise.smoother(188.0 + 6.0 * edgeWarp, 210.0 + 6.0 * edgeWarp, surface));
                         double slopeFade = 1.0 - TerrainNoise.smoother(0.26 + 0.04 * edgeWarp, 0.42 + 0.04 * edgeWarp, slope);
                         double tempFade = TerrainNoise.smoother(-0.48, -0.34, temperature) * (1.0 - TerrainNoise.smoother(0.46, 0.62, temperature));
-                        double ysStrength = fieldStrength * elevFade * slopeFade * tempFade;
+                        double humFade = TerrainNoise.smoother(-0.44 + 0.04 * edgeWarp, -0.18 + 0.04 * edgeWarp, humidity);
+                        double ysStrength = fieldStrength * elevFade * slopeFade * tempFade * humFade;
                         if (ysStrength > 0.06) {
                             biome = BiomeKind.YELLOWSTONE_BASIN;
                             // Replace overwritten biome's stale ecotone with Yellowstone's true smooth border ecotone!
-                            double ysEcotone = 1.0 - TerrainNoise.smoother(0.06, 0.32, ysStrength);
+                            double ysEcotone = 1.0 - TerrainNoise.smoother(0.06, 0.36, ysStrength);
                             selected = new TerrainEngine.Selection(
                                 BiomeKind.YELLOWSTONE_BASIN,
                                 ysEcotone,
@@ -2327,9 +2341,10 @@ public final class TerrainEngine {
                     - limitPenalty;
                 double upperBound = baseScore + maxPatch;
                 BiomeKind kind = candidate.biome();
+                boolean isDesertGroup = kind == BiomeKind.DESERT || (this.settings.isV4OrLater() && kind == BiomeKind.SALT_DESERT);
                 if (!(upperBound <= secondScore)
                     || (
-                        kind == BiomeKind.DESERT
+                        isDesertGroup
                             ? !(upperBound <= desertScore)
                             : (
                                 kind != BiomeKind.BADLANDS && kind != BiomeKind.WOODED_BADLANDS && kind != BiomeKind.BRYCE_HOODOOS
@@ -2342,7 +2357,14 @@ public final class TerrainEngine {
                     double score = baseScore + patchPreference;
                     switch (kind) {
                         case DESERT:
-                            desertScore = score;
+                            desertScore = Math.max(desertScore, score);
+                            break;
+                        case SALT_DESERT:
+                            if (this.settings.isV4OrLater()) {
+                                desertScore = Math.max(desertScore, score);
+                            } else {
+                                otherScore = Math.max(otherScore, score);
+                            }
                             break;
                         case BADLANDS:
                         case WOODED_BADLANDS:
@@ -2370,7 +2392,8 @@ public final class TerrainEngine {
             double mixWidth = (0.065 + 0.035 * this.boundaryWarp) * (1.0 - 0.4 * TerrainNoise.smoother(0.26, 0.8, slope));
             if (firstClimate != null && secondClimate != null) {
                 double climateGap = Math.hypot(firstClimate.temperature() - secondClimate.temperature(), firstClimate.humidity() - secondClimate.humidity());
-                mixWidth *= TerrainNoise.lerp(1.0, 0.45, TerrainNoise.smoother(0.22, 0.9, climateGap));
+                double gapFloor = this.settings.isV4OrLater() ? 0.68 : 0.45;
+                mixWidth *= TerrainNoise.lerp(1.0, gapFloor, TerrainNoise.smoother(0.22, 0.9, climateGap));
             }
 
             if (terrestrial) {
@@ -2907,6 +2930,44 @@ public final class TerrainEngine {
 
         public boolean waterfall() {
             return this.waterfallDrop > 0;
+        }
+
+        /**
+         * Returns a surface-blended view of this column adopting the donor's biome and transition scalars
+         * while preserving this column's exact physical elevation, water, slope, geology, and cave/river state.
+         */
+        public Column withSurfaceDonor(Column donor) {
+            if (donor == null || donor == this) {
+                return this;
+            }
+            return new Column(
+                this.height,
+                this.waterLevel,
+                donor.biome,
+                this.temperature,
+                this.humidity,
+                this.slope,
+                this.riverInfluence,
+                this.lakeInfluence,
+                this.lakeShoreline,
+                this.lake,
+                this.strataOffset,
+                this.mineral,
+                this.fold,
+                this.waterfallDrop,
+                this.waterfallX,
+                this.waterfallZ,
+                Math.max(this.ecotone, donor.ecotone),
+                donor.dryLandscape,
+                donor.redSediments,
+                this.weatheredSlope,
+                this.deposition,
+                this.lakeFlora,
+                this.underground,
+                this.river,
+                this.hydraulicHead,
+                this.coastalDrop
+            );
         }
     }
 

@@ -45,6 +45,7 @@ final class RiverNetwork {
         List<LakeBasins.Basin> basins = lakeSurvey.survey(island);
         List<LakeBasins.Basin> aligned = new ArrayList<>(basins.size());
         List<RiverNetwork.Station> lakeHeads = new ArrayList<>(basins.size());
+        List<java.util.Set<RiverReach>> lakeAttached = new ArrayList<>(basins.size());
 
         for (LakeBasins.Basin original : basins) {
             LakeBasins.Basin basin = align(original, island, courses, lakeSurvey, margin);
@@ -53,16 +54,24 @@ final class RiverNetwork {
             }
 
             RiverNetwork.Station lake = new RiverNetwork.Station(basin.water());
+            java.util.Set<RiverReach> attached = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
-            for (RiverNetwork.Course course : courses) {
+            for (int ci = 0; ci < courses.length; ci++) {
+                RiverNetwork.Course course = courses[ci];
                 if (course != null && near(course, island, basin.shape(), margin)) {
                     attachLake(course, island, basin, lake, margin);
+                    attached.add(course.reach);
+                    int nextIdx = downstream[ci];
+                    if (nextIdx >= 0 && courses[nextIdx] != null) {
+                        attached.add(courses[nextIdx].reach);
+                    }
                 }
             }
 
             stations.add(lake);
             aligned.add(basin);
             lakeHeads.add(lake);
+            lakeAttached.add(attached);
         }
 
         if (lakeSurvey.enabled()) {
@@ -100,18 +109,27 @@ final class RiverNetwork {
                             );
                             if (sourceLake != null && (v3 || LakeBasins.isSeparated(sourceLake, aligned))) {
                                 RiverNetwork.Station lake = new RiverNetwork.Station(sourceLake.water());
+                                java.util.Set<RiverReach> attached = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
                                 connect(lake, course.first(), 0.0, 0.0);
                                 course.first().lake = true;
+                                attached.add(course.reach);
 
-                                for (RiverNetwork.Course other : courses) {
+                                for (int oi = 0; oi < courses.length; oi++) {
+                                    RiverNetwork.Course other = courses[oi];
                                     if (other != null && near(other, island, sourceLake.shape(), margin)) {
                                         attachLake(other, island, sourceLake, lake, margin);
+                                        attached.add(other.reach);
+                                        int nextIdx = downstream[oi];
+                                        if (nextIdx >= 0 && courses[nextIdx] != null) {
+                                            attached.add(courses[nextIdx].reach);
+                                        }
                                     }
                                 }
 
                                 stations.add(lake);
                                 aligned.add(sourceLake);
                                 lakeHeads.add(lake);
+                                lakeAttached.add(attached);
                             }
                         }
                     }
@@ -208,7 +226,7 @@ final class RiverNetwork {
             int lakeWater = (int)lakeHeads.get(i).level;
             LakeBasins.Basin settled = original.atWater(lakeWater);
             if (carvers != null && lakeWater > 63
-                && isLakeRimBreachedByLowerValley(island, drainage, carvers, settled, lakeWater)) {
+                && isLakeRimBreachedByLowerValley(island, drainage, carvers, lakeAttached.get(i), settled, lakeWater)) {
                 continue;
             }
             result.add(settled);
@@ -250,15 +268,20 @@ final class RiverNetwork {
     }
 
     private static boolean isLakeRimBreachedByLowerValley(
-        Island island, Drainage drainage, Drainage.ValleyCarverGrid carvers, LakeBasins.Basin basin, int lakeWater
+        Island island,
+        Drainage drainage,
+        Drainage.ValleyCarverGrid carvers,
+        java.util.Set<RiverReach> attachedReaches,
+        LakeBasins.Basin basin,
+        int lakeWater
     ) {
         LakeBasins.Shape shape = basin.shape();
         double waterCeiling = lakeWater - 1.0;
-        if (!drainage.hasLowerCarverNear(carvers, null, shape.x(), shape.z(), shape.reach(), waterCeiling)) {
+        if (!drainage.hasLowerCarverNear(carvers, attachedReaches, shape.x(), shape.z(), shape.reach(), waterCeiling)) {
             return false;
         }
-        double[] rings = {0.90, 1.15, 1.45};
-        boolean isMajor = basin.tier() == LakeBasins.Tier.MAJOR;
+        double[] rings = {0.90, 1.08, 1.24};
+        boolean isLarge = basin.tier() == LakeBasins.Tier.MAJOR || basin.tier() == LakeBasins.Tier.REGIONAL;
         int breached = 0;
         double maxDrop = 0.0;
         for (int a = 0; a < 20; a++) {
@@ -270,24 +293,24 @@ final class RiverNetwork {
                 double v = sa * rf * shape.minor();
                 double px = shape.x() + (u * shape.cos() - v * shape.sin());
                 double pz = shape.z() + (u * shape.sin() + v * shape.cos());
-                if (shape.radiusAt(px, pz) > 1.28 || !drainage.hasLowerCarverNear(carvers, null, px, pz, 0.0, waterCeiling)) {
+                if (shape.radiusAt(px, pz) > 1.24 || !drainage.hasLowerCarverNear(carvers, attachedReaches, px, pz, 0.0, waterCeiling)) {
                     continue;
                 }
                 double raw = island.height(px, pz);
-                double carved = drainage.lowerValleySurface(carvers, null, px, pz, raw, waterCeiling);
+                double carved = drainage.lowerValleySurface(carvers, attachedReaches, px, pz, raw, waterCeiling);
                 if (!Double.isNaN(carved) && carved < lakeWater - 1.5) {
                     breached++;
                     double drop = lakeWater - carved;
                     if (drop > maxDrop) {
                         maxDrop = drop;
                     }
-                    if (!isMajor || (breached >= 2 && maxDrop >= 3.0)) {
+                    if (!isLarge || (breached >= 2 && maxDrop >= 3.0)) {
                         return true;
                     }
                 }
             }
         }
-        return isMajor ? (breached >= 2 && maxDrop >= 3.0) : (breached >= 1 && maxDrop >= 1.5);
+        return isLarge ? (breached >= 2 && maxDrop >= 3.0) : (breached >= 1 && maxDrop >= 1.5);
     }
 
     private static void joinCrossingCourses(RiverNetwork.Course[] courses, double margin) {
@@ -361,7 +384,10 @@ final class RiverNetwork {
         RiverReach reach, Island island, double scale, double maximumGrade, TerrainSettings settings, List<RiverNetwork.Station> all
     ) {
         double chord = Math.hypot(reach.x(1.0) - reach.x(reach.start()), reach.z(1.0) - reach.z(reach.start()));
-        int count = Math.clamp((int)Math.ceil(chord * scale / 10.0), 8, 160);
+        boolean narrowV4 = settings.isV4OrLater() && reach.width(0.5) * scale < 16.0;
+        int count = narrowV4
+            ? Math.clamp((int)Math.ceil(chord * scale / 6.0), 10, 240)
+            : Math.clamp((int)Math.ceil(chord * scale / 10.0), 8, 160);
         RiverNetwork.Station[] stations = new RiverNetwork.Station[count + 1];
         double[] x = new double[count + 1];
         double[] z = new double[count + 1];
@@ -386,7 +412,10 @@ final class RiverNetwork {
             center[i] = island.height(wx, wz);
             double banks = center[i];
 
-            for (double across = -1.32; across <= 1.33; across += 0.33) {
+            double acrossStart = narrowV4 ? -1.56 : -1.32;
+            double acrossEnd = narrowV4 ? 1.57 : 1.33;
+            double acrossStep = narrowV4 ? 0.31 : 0.33;
+            for (double across = acrossStart; across <= acrossEnd; across += acrossStep) {
                 double bx = wx - dz * normal * across * width;
                 double bz = wz + dx * normal * across * width;
                 if (Double.doubleToRawLongBits(bx) != Double.doubleToRawLongBits(wx) || Double.doubleToRawLongBits(bz) != Double.doubleToRawLongBits(wz)) {

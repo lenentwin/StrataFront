@@ -37,7 +37,7 @@ final class BiomeAndOresOverhaulTest {
         "alder_carr", "larch_woodland",
         "steppe", "prairie", "mediterranean_scrubland", "tallgrass_savanna",
         "tundra", "coral_atoll", "barrier_reef", "abyssal_ocean", "volcanic_ocean",
-        "yellowstone_basin"
+        "yellowstone_basin", "salt_desert"
     };
     private static final String[] NEW_CLUTTER = {
         "red_mushroom_cluster", "brown_mushroom_cluster",
@@ -369,7 +369,7 @@ final class BiomeAndOresOverhaulTest {
         JsonObject en = loadJson("/assets/stratafront_wgo/lang/en_us.json");
         JsonObject ru = loadJson("/assets/stratafront_wgo/lang/ru_ru.json");
         JsonObject pickaxe = loadJson("/data/minecraft/tags/block/mineable/pickaxe.json");
-        assertEquals(33, pickaxe.getAsJsonArray("values").size(), "All 32 strata ores + layered_travertine must be mineable with pickaxe");
+        assertEquals(36, pickaxe.getAsJsonArray("values").size(), "All 32 strata ores + layered_travertine + 3 salt blocks must be mineable with pickaxe");
 
         Path clientJar = Path.of(System.getProperty("user.home"), ".gradle", "caches", "fabric-loom", "26.3", "minecraft-client.jar");
         Map<String, BufferedImage> hostImgs = new HashMap<>();

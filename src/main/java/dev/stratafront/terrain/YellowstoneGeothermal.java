@@ -308,70 +308,95 @@ public final class YellowstoneGeothermal {
     }
 
     private static Sample sampleHotSpring(long salt, double dx, double dz, double raw, double minRimRaw) {
-        double rx = TerrainNoise.lerp(9.5, 14.5, TerrainNoise.unit(TerrainNoise.mix(salt + 11L)));
-        double rz = rx * TerrainNoise.lerp(0.74, 1.0, TerrainNoise.unit(TerrainNoise.mix(salt + 13L)));
+        double rx = TerrainNoise.lerp(9.5, 15.0, TerrainNoise.unit(TerrainNoise.mix(salt + 11L)));
+        double rz = rx * TerrainNoise.lerp(0.68, 0.96, TerrainNoise.unit(TerrainNoise.mix(salt + 13L)));
         double ang = TerrainNoise.unit(TerrainNoise.mix(salt + 17L)) * Math.PI * 2.0;
         double cos = Math.cos(ang);
         double sin = Math.sin(ang);
         double u = dx * cos + dz * sin;
         double v = -dx * sin + dz * cos;
-        double warp = 0.14 * TerrainNoise.simplex(salt + 19L, u, v, 11.0);
-        double r = Math.hypot(u / rx, v / rz) + warp;
-        if (r >= 1.32) {
+        // Two-octave domain warp for organic lobed hot-spring rims instead of oval discs
+        double warpU = u + 2.4 * TerrainNoise.simplex(salt + 19L, u, v, 13.0)
+            + 0.95 * TerrainNoise.simplex(salt + 21L, u, v, 5.2);
+        double warpV = v + 2.4 * TerrainNoise.simplex(salt + 25L, u + 19.0, v - 13.0, 13.0)
+            + 0.95 * TerrainNoise.simplex(salt + 27L, u - 11.0, v + 23.0, 5.2);
+        double r = Math.hypot(warpU / rx, warpV / rz);
+        if (r >= 1.40) {
             return Sample.NONE;
         }
 
         // Strictly recessed below the lowest surrounding perimeter point -> guaranteed watertight & zero cliff pedestals
         int poolY = Math.max(66, (int) Math.floor(minRimRaw) - 1);
 
-        if (r < 0.82) {
+        if (r < 0.80) {
             // Watertight turquoise thermal spring bowl (deep sapphire core -> golden-yellow shelf)
-            double depthFactor = 1.0 - TerrainNoise.smoother(0.18, 0.80, r);
+            double depthFactor = 1.0 - TerrainNoise.smoother(0.18, 0.78, r);
             double bed = poolY - 1.0 - depthFactor * 4.5;
             boolean vent = r < 0.24 && TerrainNoise.simplex(salt + 23L, dx, dz, 4.5) > 0.20;
-            int mat = vent ? MAT_POOL_VENT : (r < 0.62 ? MAT_POOL_DEEP : MAT_POOL_YELLOW);
+            int mat = vent ? MAT_POOL_VENT : (r < 0.60 ? MAT_POOL_DEEP : MAT_POOL_YELLOW);
             return new Sample(1.0, bed, poolY, true, mat, true);
         }
 
-        if (r < 1.14) {
+        double edgeFeather = TerrainNoise.simplex(salt + 29L, dx, dz, 5.5) * 0.5
+            + TerrainNoise.simplex(salt + 33L, dx, dz, 2.8) * 0.5;
+        if (r < 1.12) {
             // Guaranteed watertight mineral rim (>= poolY + 1) that blends gently into upslope banks
-            double rimTarget = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.2, raw, 0.35));
-            int mat = r < 0.98 ? MAT_RING_ORANGE : MAT_SINTER;
+            double rimTarget = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.15, raw, 0.35));
+            double orangeEdge = 0.96 + 0.05 * edgeFeather;
+            int mat = r < orangeEdge ? MAT_RING_ORANGE : MAT_SINTER;
             return new Sample(1.0, rimTarget, TerrainEngine.NO_WATER, false, mat, true);
         }
 
-        // Smooth sinter skirt blending back into meadow terrain (C0 continuous with r=1.14 rimTarget)
-        double skirt = 1.0 - TerrainNoise.smoother(1.14, 1.32, r);
-        double rimTarget = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.2, raw, 0.35));
+        // Smooth dithered sinter skirt fading organically into surrounding meadow grass (zero circular stamps)
+        double skirt = 1.0 - TerrainNoise.smoother(1.12, 1.40, r);
+        double rimTarget = Math.max(poolY + 1.0, TerrainNoise.lerp(poolY + 1.15, raw, 0.35));
         double outY = TerrainNoise.lerp(raw, rimTarget, skirt);
-        return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, r < 1.22 ? MAT_SINTER : MAT_NONE, r < 1.20);
+        double sinterCutoff = 1.18 + 0.16 * edgeFeather;
+        return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, r < sinterCutoff ? MAT_SINTER : MAT_NONE, r < 1.22);
     }
 
     private static Sample sampleGeyserCone(long salt, double dx, double dz, double raw, double centerRaw) {
-        double radius = TerrainNoise.lerp(5.5, 8.5, TerrainNoise.unit(TerrainNoise.mix(salt + 31L)));
+        double rx = TerrainNoise.lerp(5.2, 8.4, TerrainNoise.unit(TerrainNoise.mix(salt + 31L)));
+        double rz = rx * TerrainNoise.lerp(0.68, 0.95, TerrainNoise.unit(TerrainNoise.mix(salt + 35L)));
+        double ang = TerrainNoise.unit(TerrainNoise.mix(salt + 39L)) * Math.PI * 2.0;
+        double cos = Math.cos(ang);
+        double sin = Math.sin(ang);
+        double u = dx * cos + dz * sin;
+        double v = -dx * sin + dz * cos;
+        // Organic domain-warped mound & irregular sinter runoff apron (eliminates geometric white circles!)
+        double warpU = u + 1.65 * TerrainNoise.simplex(salt + 43L, u, v, 8.5)
+            + 0.65 * TerrainNoise.simplex(salt + 45L, u, v, 3.8);
+        double warpV = v + 1.65 * TerrainNoise.simplex(salt + 47L, u + 17.0, v - 11.0, 8.5)
+            + 0.65 * TerrainNoise.simplex(salt + 49L, u - 9.0, v + 19.0, 3.8);
         double dist = Math.hypot(dx, dz);
-        double r = dist / radius;
-        if (r >= 1.35) {
+        double r = Math.hypot(warpU / rx, warpV / rz);
+        if (r >= 1.46) {
             return Sample.NONE;
         }
 
         int baseY = Math.max(66, (int) Math.floor(centerRaw));
-        double coneHeight = TerrainNoise.lerp(3.2, 5.4, TerrainNoise.unit(TerrainNoise.mix(salt + 37L)));
+        double coneHeight = TerrainNoise.lerp(3.0, 5.2, TerrainNoise.unit(TerrainNoise.mix(salt + 37L)));
         if (dist <= 1.05) {
             // Steaming central vent throat (MAGMA_BLOCK over travertine/tuff -> triggers periodic geyser eruptions!)
             double ventY = Math.floor(baseY + coneHeight - 1.0);
             return new Sample(1.0, ventY, TerrainEngine.NO_WATER, false, MAT_GEYSER_VENT, true);
         }
-        if (r < 1.0) {
-            double profile = 1.0 - TerrainNoise.smoother(0.14, 1.0, r);
-            double rough = 0.35 * TerrainNoise.simplex(salt + 41L, dx, dz, 3.5);
-            double coneY = baseY + coneHeight * Math.pow(profile, 1.25) + rough;
-            return new Sample(1.0, Math.max(raw, coneY), TerrainEngine.NO_WATER, false, MAT_GEYSER_CONE, true);
+        double feather = TerrainNoise.simplex(salt + 53L, dx, dz, 4.6) * 0.6
+            + TerrainNoise.simplex(salt + 59L, dx, dz, 2.3) * 0.4;
+        if (r < 0.96) {
+            double profile = 1.0 - TerrainNoise.smoother(0.14, 0.96, r);
+            double rough = 0.42 * TerrainNoise.simplex(salt + 41L, dx, dz, 3.5);
+            double coneY = baseY + coneHeight * Math.pow(profile, 1.32) + rough;
+            int mat = (r < 0.80 + 0.14 * feather) ? MAT_GEYSER_CONE : MAT_SINTER;
+            return new Sample(1.0, Math.max(raw, coneY), TerrainEngine.NO_WATER, false, mat, true);
         }
 
-        // Sinter runoff apron around the geyser cone
-        double skirt = 1.0 - TerrainNoise.smoother(1.0, 1.35, r);
-        double outY = TerrainNoise.lerp(raw, Math.max(raw, baseY + 0.4), skirt);
-        return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, r < 1.22 ? MAT_SINTER : MAT_NONE, true);
+        // Irregular, fractured sinter runoff streaks fading naturally into meadow soil/grass
+        double skirt = 1.0 - TerrainNoise.smoother(0.96, 1.46, r);
+        double outY = TerrainNoise.lerp(raw, Math.max(raw, baseY + 0.35), skirt);
+        // Mineral runoff tongue stretches slightly farther along +u than across v
+        double runoffBonus = u > 0.0 ? 0.12 * TerrainNoise.smoother(0.0, rx * 0.8, u) * (1.0 - TerrainNoise.smoother(0.2, 0.9, Math.abs(v) / Math.max(1.0, rz))) : 0.0;
+        double sinterCutoff = 1.04 + runoffBonus + 0.24 * feather;
+        return new Sample(skirt, outY, TerrainEngine.NO_WATER, false, r < sinterCutoff ? MAT_SINTER : MAT_NONE, r < 1.15);
     }
 }

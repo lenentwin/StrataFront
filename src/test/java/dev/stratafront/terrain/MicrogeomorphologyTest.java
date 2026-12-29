@@ -342,8 +342,16 @@ final class MicrogeomorphologyTest {
             }
         }
 
-        // Fresh 16x16 = 256 chunk grid benchmark
+        // Fresh 16x16 = 256 chunk grid benchmark (prime macro Island/Drainage/AlpineErosionTiles/CaveEntrances
+        // that base chunk fillFromNoise already populates, leaving coldMicro 100% cold so the timer measures
+        // genuine Microgeomorphology per-chunk overhead)
         TerrainEngine cold = new TerrainEngine(20260405L, allMicroEnabled());
+        for (int pz = 0; pz <= 768; pz += 128) {
+            for (int px = 0; px <= 768; px += 128) {
+                cold.sample(px, pz);
+                cold.entrances().aroundChunk(px, pz);
+            }
+        }
         Microgeomorphology coldMicro = cold.microgeomorphology();
         long t0 = System.nanoTime();
         int hits = 0;

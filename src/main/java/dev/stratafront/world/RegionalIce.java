@@ -94,10 +94,15 @@ public final class RegionalIce {
             }
         }
 
-        if (c.biome() != BiomeKind.FROZEN_OCEAN && c.temperature() > -0.62) {
+        if (!polarOpen(c, 12)) {
             return FloeSample.NONE;
         }
-        if (!polarOpen(c, 18) || c.temperature() > -0.62) {
+
+        // Organic thermal front wave so the sea-ice boundary undulates into natural bays & drift tongues
+        double tempWave = 0.055 * TerrainNoise.simplex(seed ^ 0x54454D50L, x, z, 520.0)
+            + 0.025 * TerrainNoise.simplex(seed ^ 0x54454D51L, x, z, 190.0);
+        double effTemp = c.temperature() + tempWave;
+        if (effTemp > -0.46) {
             return FloeSample.NONE;
         }
 
@@ -107,33 +112,37 @@ public final class RegionalIce {
         double frontWave = 0.016 * TerrainNoise.simplex(seed ^ 0x46524F4E54L, x, z, 340.0)
             + 0.007 * TerrainNoise.simplex(seed ^ 0x46524F4E55L, x, z, 130.0);
         double effOffshore = offshore + frontWave;
-        if (effOffshore < 0.055) {
+        if (effOffshore < 0.052) {
             return FloeSample.NONE;
         }
 
-        // Continuous pack progression p in [0..1] from outer marginal ice zone -> deep pack-ice ocean
-        double offshoreProg = smoother(0.055, 0.24, effOffshore);
-        double coldProg = smoother(-0.60, -0.92, c.temperature());
-        double pack = offshoreProg * (0.45 + 0.55 * coldProg);
-        if (pack <= 0.04) {
+        // Strictly continuous multiplicative pack progression p in [0..1] anchored at 0 along ALL axes:
+        // temperature (aligned with snowy land coasts ~ -0.48..-0.86), offshore distance, and bathymetric depth.
+        // Zero discontinuity jump at the thermal front -> smooth fade from sparse small triangles -> mid floes -> deep pack plates!
+        double coldProg = smoother(-0.46, -0.88, effTemp);
+        double offshoreProg = smoother(0.052, 0.23, effOffshore);
+        double depthProg = smoother(12.0, 22.0, c.waterLevel() - c.height());
+        double pack = coldProg * Math.pow(offshoreProg, 0.85) * depthProg;
+        if (pack <= 0.015) {
             return FloeSample.NONE;
         }
 
-        // Stage 3 (Deep offshore, pack >= 0.56): Massive multi-chunk tabular polygonal/triangular pack-ice plates
+        // Stage 3 (Deep offshore, pack >= 0.48): Massive multi-chunk tabular polygonal/triangular pack-ice plates
         // separated by crisp straight dark-water fracture leads (Voronoi F2-F1 + diagonal cleavage)
-        if (pack >= 0.54) {
-            double plateProg = smoother(0.54, 0.90, pack);
-            double leadWidth = lerp(0.145, 0.052, plateProg);
-            double plateEdge = voronoiFracturePlate(seed ^ V4_TRI_SALT ^ 0x504C415445L, x, z, 118.0, leadWidth, 0.62 + 0.34 * plateProg);
+        if (pack >= 0.48) {
+            double plateProg = smoother(0.48, 0.88, pack);
+            double leadWidth = lerp(0.185, 0.052, plateProg);
+            double plateFill = 0.96 * smoother(0.0, 0.85, plateProg);
+            double plateEdge = voronoiFracturePlate(seed ^ V4_TRI_SALT ^ 0x504C415445L, x, z, 118.0, leadWidth, plateFill);
             if (plateEdge > 0.0) {
                 // Secondary sharp triangular fracture crack slicing across massive plates
                 double crack = voronoiEdgeDist(seed ^ V4_TRI_SALT ^ 0x435241434BL, x, z, 54.0);
-                double crackWidth = lerp(0.075, 0.025, plateProg);
+                double crackWidth = lerp(0.085, 0.025, plateProg);
                 if (crack > crackWidth) {
                     boolean deepCore = plateEdge > 0.12 && crack > crackWidth + 0.07;
-                    if (deepCore && plateProg > 0.25) {
+                    if (deepCore && plateProg > 0.24) {
                         // Raised snow-capped tabular ice floe (+1 freeboard, 1-2 block packed/blue ice keel)
-                        return new FloeSample(Kind.POLAR, Blocks.SNOW_BLOCK.defaultBlockState(), 1, plateProg > 0.60 ? 2 : 1);
+                        return new FloeSample(Kind.POLAR, Blocks.SNOW_BLOCK.defaultBlockState(), 1, plateProg > 0.56 ? 2 : 1);
                     }
                     BlockState surf = plateEdge > 0.06 ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.ICE.defaultBlockState();
                     return new FloeSample(Kind.POLAR, surf, 0, 1);
@@ -141,25 +150,26 @@ public final class RegionalIce {
             }
         }
 
-        // Stage 2 (Mid-pack, pack in [0.24..0.82]): Medium sharp angular triangular & polygonal floes (24..55 blocks)
-        if (pack >= 0.24) {
-            double midProg = smoother(0.24, 0.66, pack);
-            double midTri = triangularFloeEdge(seed ^ V4_TRI_SALT ^ 0x4D49445452L, x, z, 44.0, 0.28 + 0.50 * midProg);
+        // Stage 2 (Mid-pack, pack >= 0.20): Medium sharp angular triangular & polygonal floes (24..55 blocks)
+        if (pack >= 0.20) {
+            double midProg = smoother(0.20, 0.64, pack);
+            double midFill = 0.80 * midProg;
+            double midTri = triangularFloeEdge(seed ^ V4_TRI_SALT ^ 0x4D49445452L, x, z, 44.0, midFill);
             if (midTri > 0.0) {
-                boolean thickCore = midTri > 0.34 && midProg > 0.35;
+                boolean thickCore = midTri > 0.30 && midProg > 0.28;
                 if (thickCore) {
-                    return new FloeSample(Kind.POLAR, Blocks.PACKED_ICE.defaultBlockState(), midTri > 0.56 ? 1 : 0, 1);
+                    return new FloeSample(Kind.POLAR, Blocks.PACKED_ICE.defaultBlockState(), midTri > 0.54 ? 1 : 0, 1);
                 }
-                BlockState surf = midTri > 0.22 ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.ICE.defaultBlockState();
-                return new FloeSample(Kind.POLAR, surf, 0, midTri > 0.25 ? 1 : 0);
+                BlockState surf = midTri > 0.20 ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.ICE.defaultBlockState();
+                return new FloeSample(Kind.POLAR, surf, 0, midTri > 0.24 ? 1 : 0);
             }
         }
 
-        // Stage 1 (Outer marginal zone, pack in [0.04..0.62]): Small crisp triangular ice floes & brash shards (8..20 blocks)
-        double smallProb = lerp(0.14, 0.62, smoother(0.04, 0.45, pack));
+        // Stage 1 (Outer marginal zone, pack > 0.015): Sparse -> denser crisp small triangular ice shards (8..20 blocks)
+        double smallProb = 0.64 * smoother(0.015, 0.44, pack);
         double smallTri = triangularFloeEdge(seed ^ V4_TRI_SALT ^ 0x534D414C4CL, x, z, 17.5, smallProb);
         if (smallTri > 0.0) {
-            BlockState surf = smallTri > 0.38 ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.ICE.defaultBlockState();
+            BlockState surf = smallTri > 0.36 ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.ICE.defaultBlockState();
             return new FloeSample(Kind.POLAR, surf, 0, 0);
         }
 
@@ -235,9 +245,10 @@ public final class RegionalIce {
                     double eCA = sign * ((ax - cx) * (pz - cz) - (az - cz) * (px - cx)) / Math.max(1.0E-4, Math.hypot(ax - cx, az - cz));
                     double minEdge = Math.min(eAB, Math.min(eBC, eCA));
 
-                    // Deterministic margin shrink so adjacent triangular floes have clean dark-water leads between them;
-                    // normalize by equilateral triangle inradius scale (~0.19) so output spans [0..1] for core/keel thresholds.
-                    double shrink = 0.09 + 0.14 * (((triHash >>> 16) & 255L) / 255.0);
+                    // Deterministic margin shrink + smooth probability taper so floes near the thermal front
+                    // shrink gracefully into smaller triangular shards instead of getting sliced straight along an isoline.
+                    double taper = smoother(0.0, 0.16, fillChance - present);
+                    double shrink = 0.09 + 0.14 * (((triHash >>> 16) & 255L) / 255.0) + (1.0 - taper) * 0.22;
                     double rawEdge = minEdge - shrink + bevel;
                     if (rawEdge > 0.0) {
                         double val = Math.clamp(rawEdge / 0.19, 0.0, 1.0);
@@ -300,9 +311,10 @@ public final class RegionalIce {
         if (roll >= fillChance) {
             return 0.0;
         }
+        double taper = smoother(0.0, 0.18, fillChance - roll);
         double edge = (d2 - d1) * 0.5;
         double jag = 0.015 * TerrainNoise.simplex(seed + 71L, x, z, cellSize * 0.18);
-        return Math.max(0.0, edge - leadWidth + jag);
+        return Math.max(0.0, edge - leadWidth - (1.0 - taper) * 0.18 + jag);
     }
 
     private static double voronoiEdgeDist(long seed, int x, int z, double cellSize) {
@@ -343,7 +355,8 @@ public final class RegionalIce {
             && c.riverInfluence() < 0.055
             && c.coastalDrop() <= 0.0
             && c.biome() != BiomeKind.VOLCANIC_CALDERA
-            && c.biome() != BiomeKind.YELLOWSTONE_BASIN;
+            && c.biome() != BiomeKind.YELLOWSTONE_BASIN
+            && c.biome() != BiomeKind.SALT_DESERT;
     }
 
     private static boolean polarOpen(TerrainEngine.Column c, int depth) {
@@ -397,7 +410,11 @@ public final class RegionalIce {
                     // In v4+, cover ALL cold/frozen sea water (including shallow nearshore depth 1..20 and glacial fjord mouths)
                     // so vanilla freeze_top_layer sheet ice along beaches is actively cleared back to open water AND fjord brash spawns!
                     boolean polarSea = polar && c.seaWater() && (v4
-                        ? (c.biome() == BiomeKind.FROZEN_OCEAN || c.temperature() < -0.58 || terrain.glacialFjordBrashAt(x, z) > 0.14)
+                        ? (c.biome() == BiomeKind.FROZEN_OCEAN
+                            || c.biome() == BiomeKind.COLD_OCEAN
+                            || c.biome() == BiomeKind.DEEP_COLD_OCEAN
+                            || c.temperature() < -0.18
+                            || terrain.glacialFjordBrashAt(x, z) > 0.14)
                         : (c.biome() == BiomeKind.FROZEN_OCEAN && polarOpen(c, 21)));
                     if (coldLake || polarSea) {
                         int y = c.waterLevel();

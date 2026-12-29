@@ -18,24 +18,47 @@ import net.minecraft.world.level.material.MapColor;
 public final class StrataSpecialBlocks {
     public static final Block LAYERED_TRAVERTINE;
     public static final Item LAYERED_TRAVERTINE_ITEM;
+    public static final Block SALT_BLOCK;
+    public static final Item SALT_BLOCK_ITEM;
+    public static final Block SALT_CRUST;
+    public static final Item SALT_CRUST_ITEM;
+    public static final Block PINK_SALT_BLOCK;
+    public static final Item PINK_SALT_BLOCK_ITEM;
     private static boolean initialized;
 
     static {
-        Identifier name = Stratafront.id("layered_travertine");
+        LAYERED_TRAVERTINE = registerBlock("layered_travertine", MapColor.SAND, 1.35F, 5.5F, SoundType.CALCITE);
+        LAYERED_TRAVERTINE_ITEM = registerItem("layered_travertine", LAYERED_TRAVERTINE);
+
+        SALT_BLOCK = registerBlock("salt_block", MapColor.QUARTZ, 1.15F, 4.5F, SoundType.CALCITE);
+        SALT_BLOCK_ITEM = registerItem("salt_block", SALT_BLOCK);
+
+        SALT_CRUST = registerBlock("salt_crust", MapColor.TERRACOTTA_WHITE, 0.95F, 3.8F, SoundType.CALCITE);
+        SALT_CRUST_ITEM = registerItem("salt_crust", SALT_CRUST);
+
+        PINK_SALT_BLOCK = registerBlock("pink_salt_block", MapColor.TERRACOTTA_PINK, 1.2F, 4.8F, SoundType.CALCITE);
+        PINK_SALT_BLOCK_ITEM = registerItem("pink_salt_block", PINK_SALT_BLOCK);
+    }
+
+    private static Block registerBlock(String id, MapColor color, float destroyTime, float explosionResistance, SoundType sound) {
+        Identifier name = Stratafront.id(id);
         ResourceKey<Block> blockKey = ResourceKey.create(Registries.BLOCK, name);
         BlockBehaviour.Properties props = BlockBehaviour.Properties.of()
             .setId(blockKey)
-            .mapColor(MapColor.SAND)
+            .mapColor(color)
             .requiresCorrectToolForDrops()
-            .strength(1.35F, 5.5F)
-            .sound(SoundType.CALCITE);
-        LAYERED_TRAVERTINE = Registry.register(BuiltInRegistries.BLOCK, blockKey, new Block(props));
+            .strength(destroyTime, explosionResistance)
+            .sound(sound);
+        return Registry.register(BuiltInRegistries.BLOCK, blockKey, new Block(props));
+    }
 
+    private static Item registerItem(String id, Block block) {
+        Identifier name = Stratafront.id(id);
         ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, name);
-        LAYERED_TRAVERTINE_ITEM = Registry.register(
+        return Registry.register(
             BuiltInRegistries.ITEM,
             itemKey,
-            new BlockItem(LAYERED_TRAVERTINE, new Item.Properties().setId(itemKey).useBlockDescriptionPrefix())
+            new BlockItem(block, new Item.Properties().setId(itemKey).useBlockDescriptionPrefix())
         );
     }
 
@@ -47,7 +70,12 @@ public final class StrataSpecialBlocks {
             initialized = true;
             CreativeModeTabEvents.modifyOutputEvent(
                 ResourceKey.create(Registries.CREATIVE_MODE_TAB, Identifier.withDefaultNamespace("natural_blocks"))
-            ).register(output -> output.accept(LAYERED_TRAVERTINE_ITEM));
+            ).register(output -> {
+                output.accept(LAYERED_TRAVERTINE_ITEM);
+                output.accept(SALT_BLOCK_ITEM);
+                output.accept(SALT_CRUST_ITEM);
+                output.accept(PINK_SALT_BLOCK_ITEM);
+            });
         }
     }
 
@@ -57,5 +85,33 @@ public final class StrataSpecialBlocks {
 
     public static boolean isTravertine(BlockState state) {
         return state != null && state.is(LAYERED_TRAVERTINE);
+    }
+
+    public static BlockState saltBlock() {
+        return SALT_BLOCK.defaultBlockState();
+    }
+
+    public static boolean isSaltBlock(BlockState state) {
+        return state != null && state.is(SALT_BLOCK);
+    }
+
+    public static BlockState saltCrust() {
+        return SALT_CRUST.defaultBlockState();
+    }
+
+    public static boolean isSaltCrust(BlockState state) {
+        return state != null && state.is(SALT_CRUST);
+    }
+
+    public static BlockState pinkSaltBlock() {
+        return PINK_SALT_BLOCK.defaultBlockState();
+    }
+
+    public static boolean isPinkSaltBlock(BlockState state) {
+        return state != null && state.is(PINK_SALT_BLOCK);
+    }
+
+    public static boolean isSalt(BlockState state) {
+        return state != null && (state.is(SALT_BLOCK) || state.is(SALT_CRUST) || state.is(PINK_SALT_BLOCK));
     }
 }

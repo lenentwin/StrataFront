@@ -29,7 +29,8 @@ final class HydrologyV3ArtifactsAndCacheTest {
                 .getAsJsonObject();
             JsonObject raw = preset.getAsJsonObject("dimensions").getAsJsonObject("minecraft:overworld")
                 .getAsJsonObject("generator").getAsJsonObject("biome_source").getAsJsonObject("settings");
-            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow();
+            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow()
+                .withAlgorithmVersion(TerrainSettings.V3_ALGORITHM_VERSION);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }

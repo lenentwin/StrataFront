@@ -826,14 +826,18 @@ public final class ColumnBlocks {
     }
 
     static BlockState bedrockMaterial(TerrainEngine terrain, int x, int y, int z, TerrainEngine.Column column) {
-        if (terrain.settings().isV4OrLater()) {
+        boolean v4 = terrain.settings().isV4OrLater();
+        if (v4) {
             dev.stratafront.terrain.NaturalWonders.Sample w = terrain.wonderAt(x, z);
             if (w.present() && w.materialCode() != dev.stratafront.terrain.NaturalWonders.MAT_NONE && column.height() - y <= 48) {
                 int mc = w.materialCode();
                 if (mc == dev.stratafront.terrain.NaturalWonders.MAT_TRAVERTINE_RIM
                     || mc == dev.stratafront.terrain.NaturalWonders.MAT_TRAVERTINE_POOL
-                    || mc == dev.stratafront.terrain.NaturalWonders.MAT_TRAVERTINE_VENT) {
-                    int band = Math.floorMod(y, 4);
+                    || mc == dev.stratafront.terrain.NaturalWonders.MAT_TRAVERTINE_VENT
+                    || (mc == dev.stratafront.terrain.NaturalWonders.MAT_TRAVERTINE_EDGE && column.height() - y <= 8)) {
+                    double wave = TerrainNoise.simplex(9703L, x * 0.6 + y * 0.3, z * 0.6 - y * 0.25, 11.0) * 1.4
+                        + (unit01(hash(9707L, x, y, z)) - 0.5) * 0.7;
+                    int band = Math.floorMod((int) Math.round(y + wave), 4);
                     return switch (band) {
                         case 0, 2 -> StrataSpecialBlocks.travertine();
                         case 1 -> Blocks.CALCITE.defaultBlockState();
@@ -848,13 +852,26 @@ public final class ColumnBlocks {
                     }
                     return pick < 0.48 ? Blocks.BASALT.defaultBlockState() : (pick < 0.80 ? Blocks.SMOOTH_BASALT.defaultBlockState() : Blocks.POLISHED_BASALT.defaultBlockState());
                 }
+                if (mc == dev.stratafront.terrain.NaturalWonders.MAT_BASALT_EDGE && column.height() - y <= 10) {
+                    double n = TerrainNoise.simplex(9721L, x + y * 0.4, z - y * 0.4, 9.0)
+                        + (unit01(hash(9723L, x, y, z)) - 0.5) * 0.22;
+                    return n > 0.25 ? Blocks.BASALT.defaultBlockState() : (n < -0.25 ? Blocks.TUFF.defaultBlockState() : Blocks.ANDESITE.defaultBlockState());
+                }
                 if (mc == dev.stratafront.terrain.NaturalWonders.MAT_SALT_RIDGE
-                    || mc == dev.stratafront.terrain.NaturalWonders.MAT_SALT_FLOOR) {
-                    return (y & 1) == 0 ? Blocks.CALCITE.defaultBlockState() : Blocks.SMOOTH_QUARTZ.defaultBlockState();
+                    || mc == dev.stratafront.terrain.NaturalWonders.MAT_SALT_FLOOR
+                    || mc == dev.stratafront.terrain.NaturalWonders.MAT_SALT_PINK
+                    || (mc == dev.stratafront.terrain.NaturalWonders.MAT_SALT_EDGE && column.height() - y <= 6)) {
+                    double sn = TerrainNoise.simplex(9727L, x * 0.7 + y * 0.5, z * 0.7 - y * 0.4, 9.0)
+                        + (unit01(hash(9729L, x, y, z)) - 0.5) * 0.35;
+                    if (mc == dev.stratafront.terrain.NaturalWonders.MAT_SALT_PINK) {
+                        return sn > -0.10 ? StrataSpecialBlocks.pinkSaltBlock() : StrataSpecialBlocks.saltBlock();
+                    }
+                    return sn > -0.05 ? StrataSpecialBlocks.saltBlock() : Blocks.CALCITE.defaultBlockState();
                 }
                 if (mc == dev.stratafront.terrain.NaturalWonders.MAT_CENOTE_WALL
                     || mc == dev.stratafront.terrain.NaturalWonders.MAT_CENOTE_BED) {
-                    double n = TerrainNoise.simplex(9711L, x + y * 0.6, z - y * 0.4, 10.0);
+                    double n = TerrainNoise.simplex(9711L, x + y * 0.6, z - y * 0.4, 10.0)
+                        + (unit01(hash(9713L, x, y, z)) - 0.5) * 0.20;
                     return n > 0.25 ? Blocks.CALCITE.defaultBlockState() : (n < -0.25 ? Blocks.DRIPSTONE_BLOCK.defaultBlockState() : Blocks.MOSSY_COBBLESTONE.defaultBlockState());
                 }
             }
@@ -864,14 +881,28 @@ public final class ColumnBlocks {
         boolean contactActive = terrain.settings().waterWindTracesEnabled() && depth >= 0 && depth <= 160;
         if (depth >= 0 && depth <= 260 && y >= 51) {
             if (kind == BiomeKind.YELLOWSTONE_BASIN && depth <= 42) {
+                double ysCore = terrain.yellowstoneStrengthAt(x, z, column);
                 double n = TerrainNoise.simplex(9733L, x * 0.75 + y * 0.45, z * 0.75 - y * 0.35, 14.0);
-                if (n > 0.34) {
-                    return StrataSpecialBlocks.travertine();
+                // Smoothly fade geothermal rock bands near the basin border (no sudden underground rock wall)
+                if (ysCore > 0.32 + 0.18 * n) {
+                    if (n > 0.34) {
+                        return StrataSpecialBlocks.travertine();
+                    }
+                    if (n > 0.06) {
+                        return Blocks.TUFF.defaultBlockState();
+                    }
+                    return n < -0.32 ? Blocks.CALCITE.defaultBlockState() : Blocks.ANDESITE.defaultBlockState();
                 }
-                if (n > 0.06) {
-                    return Blocks.TUFF.defaultBlockState();
+            }
+            if (kind == BiomeKind.SALT_DESERT && depth <= 16) {
+                double saltCore = 1.0 - TerrainNoise.smoother(0.15, 0.85, column.ecotone());
+                double n = TerrainNoise.simplex(9743L, x * 0.7 + y * 0.3, z * 0.7 - y * 0.3, 18.0);
+                if (saltCore > 0.30 + 0.20 * n) {
+                    if (n > 0.25) {
+                        return StrataSpecialBlocks.saltBlock();
+                    }
+                    return n < -0.35 ? Blocks.SANDSTONE.defaultBlockState() : Blocks.CALCITE.defaultBlockState();
                 }
-                return n < -0.32 ? Blocks.CALCITE.defaultBlockState() : Blocks.ANDESITE.defaultBlockState();
             }
             if (kind == BiomeKind.WHITE_CLIFFS && depth <= 140) {
                 if (contactActive) {
@@ -888,7 +919,8 @@ public final class ColumnBlocks {
                 double macro = TerrainNoise.simplex(9401L, x * 0.65 + y * 0.3, z * 0.65 - y * 0.22, 42.0);
                 double streak = TerrainNoise.simplex(9407L, x * 1.15, z * 1.15 + y * 0.16, 16.0);
                 double grain = TerrainNoise.simplex(9411L, x + y * 0.7, z - y * 0.6, 6.0);
-                double m = macro * 0.58 + streak * 0.28 + grain * 0.14;
+                double m = macro * 0.58 + streak * 0.28 + grain * 0.14
+                    + (v4 ? (unit01(hash(9413L, x, y, z)) - 0.5) * 0.12 : 0.0);
                 double highFade = Math.clamp((y - 171) / 56.0, 0.0, 1.0);
                 double edgeBlend = Math.max(column.ecotone() * 0.85, highFade);
                 double chalkDrive = m - edgeBlend * 0.92;
@@ -916,7 +948,11 @@ public final class ColumnBlocks {
             }
 
             if (kind == BiomeKind.BRYCE_HOODOOS && depth <= 56) {
-                int band = Math.floorMod(y + (int)Math.round(column.strataOffset() * 0.18), 15);
+                double bandBlend = v4
+                    ? TerrainNoise.simplex(9421L, x * 0.8 + y * 0.35, z * 0.8 - y * 0.25, 11.0) * 0.55
+                        + (unit01(hash(9423L, x, y, z)) - 0.5) * 0.70
+                    : 0.0;
+                int band = Math.floorMod((int) Math.round(y + column.strataOffset() * 0.18 + bandBlend), 15);
 
                 return switch (band) {
                     case 0, 1 -> ((Block)Blocks.DYED_TERRACOTTA.red()).defaultBlockState();
@@ -931,7 +967,11 @@ public final class ColumnBlocks {
 
             if (kind == BiomeKind.TSINGY_SPIRES && depth <= 34) {
                 double lift = terrain.tsingyLiftAt(x, z, column);
-                int stratum = Math.floorMod(y + (int)Math.round(column.strataOffset() * 0.14), 10);
+                double bandBlend = v4
+                    ? TerrainNoise.simplex(9431L, x * 0.8 + y * 0.35, z * 0.8 - y * 0.25, 11.0) * 0.50
+                        + (unit01(hash(9433L, x, y, z)) - 0.5) * 0.65
+                    : 0.0;
+                int stratum = Math.floorMod((int) Math.round(y + column.strataOffset() * 0.14 + bandBlend), 10);
                 if (lift > 13.5 && depth <= 8) {
                     return switch (stratum) {
                         case 0, 1, 5 -> Blocks.CALCITE.defaultBlockState();
@@ -969,7 +1009,11 @@ public final class ColumnBlocks {
                 if (v3CleanRock) {
                     double macro = TerrainNoise.simplex(9301L, x * 0.55 + y * 0.32, z * 0.55 - y * 0.24, 135.0);
                     double streak = TerrainNoise.simplex(9307L, x * 0.9, z * 0.9 + y * 0.2, 52.0);
-                    double mix = macro * 0.72 + streak * 0.28 - terrain.mountainIncisionAt(x, z) * 0.30;
+                    double blend3d = v4
+                        ? TerrainNoise.simplex(9313L, x + y * 0.65, z - y * 0.55, 12.0) * 0.050
+                            + (unit01(hash(9317L, x, y, z)) - 0.5) * 0.105
+                        : 0.0;
+                    double mix = macro * 0.72 + streak * 0.28 + blend3d - terrain.mountainIncisionAt(x, z) * 0.30;
                     if (mix < -0.45) {
                         return Blocks.DEEPSLATE.defaultBlockState();
                     }
@@ -1020,7 +1064,8 @@ public final class ColumnBlocks {
                 double streak = TerrainNoise.simplex(9457L, x * 1.12, z * 1.12 + y * 0.14, 18.0);
                 double grain = TerrainNoise.simplex(9461L, x + y * 0.75, z - y * 0.65, 6.5);
                 double waveWet = y <= 72 ? -0.34 * (1.0 - Math.max(0.0, (y - 63) / 9.0)) : 0.0;
-                double m = mass * 0.58 + streak * 0.28 + grain * 0.14 + waveWet;
+                double m = mass * 0.58 + streak * 0.28 + grain * 0.14 + waveWet
+                    + (v4 ? (unit01(hash(9463L, x, y, z)) - 0.5) * 0.11 : 0.0);
                 if (warmDry) {
                     if (m < -0.42) {
                         return Blocks.TERRACOTTA.defaultBlockState();
@@ -1060,7 +1105,10 @@ public final class ColumnBlocks {
                 return Blocks.STONE.defaultBlockState();
             }
 
-            if (y >= 93 && depth <= 96) {
+            double volCutY = v4
+                ? 93.0 + TerrainNoise.simplex(9119L, x * 0.7, z * 0.7, 22.0) * 6.0 + (unit01(hash(9121L, x, y, z)) - 0.5) * 4.0
+                : 93.0;
+            if (y >= volCutY && depth <= 96) {
                 double vInf = terrain.volcanoInfluenceAt(x, z);
                 if (vInf > 0.14) {
                     double edgeNoise = 0.5 + 0.5 * TerrainNoise.simplex(9117L, x, z, 36.0);
@@ -1068,7 +1116,8 @@ public final class ColumnBlocks {
                     if (blendDrive > 0.3) {
                         double patchA = TerrainNoise.simplex(9101L, x * 0.7 + y * 0.25, z * 0.7 - y * 0.2, 26.0);
                         double patchB = TerrainNoise.simplex(9107L, x, z + y * 0.35, 11.0);
-                        double rockMix = patchA * 0.68 + patchB * 0.32;
+                        double rockMix = patchA * 0.68 + patchB * 0.32
+                            + (v4 ? (unit01(hash(9109L, x, y, z)) - 0.5) * 0.12 : 0.0);
                         double lavaCh = terrain.volcanoLavaChannelAt(x, z);
                         if (lavaCh > 0.56 && depth == 0) {
                             return CaveLiquids.lava();
@@ -1111,7 +1160,10 @@ public final class ColumnBlocks {
                 }
             }
 
-            if (y >= 75
+            double mtnCutY = v4
+                ? 75.0 + TerrainNoise.simplex(9229L, x * 0.7, z * 0.7, 24.0) * 6.5 + (unit01(hash(9231L, x, y, z)) - 0.5) * 4.5
+                : 75.0;
+            if (y >= mtnCutY
                 && depth <= 260
                 && kind != BiomeKind.WHITE_CLIFFS
                 && kind != BiomeKind.BRYCE_HOODOOS
@@ -1145,7 +1197,11 @@ public final class ColumnBlocks {
                     double wallShade = -Math.clamp((slope - 0.58) * 0.32, 0.0, 0.20);
                     double talusTone = -sediment * 0.08;
 
-                    double m = batholith * 0.64 + flow * 0.22 + bedWave + edgeBreak * 0.05
+                    double blend3d = v4
+                        ? TerrainNoise.simplex(9223L, x + y * 0.65, z - y * 0.55, 12.0) * 0.048
+                            + (unit01(hash(9227L, x, y, z)) - 0.5) * 0.115
+                        : 0.0;
+                    double m = batholith * 0.64 + flow * 0.22 + bedWave + edgeBreak * 0.05 + blend3d
                         + provTone + couloirAO + ridgeHighlight + wallShade + talusTone;
 
                     if (m < -0.46) {
@@ -1271,6 +1327,12 @@ public final class ColumnBlocks {
                     return ysLayer;
                 }
             }
+            if (column.biome() == BiomeKind.SALT_DESERT) {
+                ColumnBlocks.SurfaceLayer saltLayer = saltDesertSurfaceLayer(terrain, seed, column, x, z);
+                if (saltLayer != null) {
+                    return saltLayer;
+                }
+            }
         }
         ColumnBlocks.SurfaceLayer layer = defaultSurfaceLayer(terrain, seed, column, x, z);
         if (column.seaWater()) {
@@ -1302,13 +1364,35 @@ public final class ColumnBlocks {
             }
             case dev.stratafront.terrain.NaturalWonders.MAT_TRAVERTINE_VENT ->
                 new ColumnBlocks.SurfaceLayer(Blocks.MAGMA_BLOCK.defaultBlockState(), StrataSpecialBlocks.travertine(), 2);
+            case dev.stratafront.terrain.NaturalWonders.MAT_TRAVERTINE_EDGE -> {
+                BlockState edge = n > 0.25
+                    ? StrataSpecialBlocks.travertine()
+                    : (n > -0.10
+                        ? Blocks.CALCITE.defaultBlockState()
+                        : (n > -0.40 ? StrataSpecialBlocks.saltCrust() : Blocks.SMOOTH_SANDSTONE.defaultBlockState()));
+                yield new ColumnBlocks.SurfaceLayer(edge, StrataSpecialBlocks.travertine(), 2);
+            }
             case dev.stratafront.terrain.NaturalWonders.MAT_SALT_RIDGE -> {
-                BlockState crust = p < 0.55 ? Blocks.CALCITE.defaultBlockState() : Blocks.QUARTZ_BLOCK.defaultBlockState();
-                yield new ColumnBlocks.SurfaceLayer(crust, Blocks.CALCITE.defaultBlockState(), 3);
+                BlockState crust = p < 0.52
+                    ? StrataSpecialBlocks.saltCrust()
+                    : (p < 0.84 ? StrataSpecialBlocks.saltBlock() : Blocks.CALCITE.defaultBlockState());
+                yield new ColumnBlocks.SurfaceLayer(crust, StrataSpecialBlocks.saltBlock(), 3);
             }
             case dev.stratafront.terrain.NaturalWonders.MAT_SALT_FLOOR -> {
-                BlockState mirror = n > 0.15 ? Blocks.SMOOTH_QUARTZ.defaultBlockState() : Blocks.CALCITE.defaultBlockState();
-                yield new ColumnBlocks.SurfaceLayer(mirror, Blocks.CALCITE.defaultBlockState(), 3);
+                BlockState mirror = n > 0.22
+                    ? StrataSpecialBlocks.saltBlock()
+                    : (n < -0.25 ? Blocks.SMOOTH_QUARTZ.defaultBlockState() : Blocks.CALCITE.defaultBlockState());
+                yield new ColumnBlocks.SurfaceLayer(mirror, StrataSpecialBlocks.saltBlock(), 3);
+            }
+            case dev.stratafront.terrain.NaturalWonders.MAT_SALT_PINK -> {
+                BlockState pink = p < 0.72 ? StrataSpecialBlocks.pinkSaltBlock() : StrataSpecialBlocks.saltBlock();
+                yield new ColumnBlocks.SurfaceLayer(pink, StrataSpecialBlocks.saltBlock(), 3);
+            }
+            case dev.stratafront.terrain.NaturalWonders.MAT_SALT_EDGE -> {
+                BlockState edge = n > 0.15
+                    ? StrataSpecialBlocks.saltCrust()
+                    : (n < -0.28 ? Blocks.SAND.defaultBlockState() : StrataSpecialBlocks.saltBlock());
+                yield new ColumnBlocks.SurfaceLayer(edge, StrataSpecialBlocks.saltBlock(), 2);
             }
             case dev.stratafront.terrain.NaturalWonders.MAT_BASALT_COL -> {
                 double hp = TerrainNoise.unit(TerrainNoise.mix(w.hexSalt() + 19L));
@@ -1321,6 +1405,17 @@ public final class ColumnBlocks {
                 double hp = TerrainNoise.unit(TerrainNoise.mix(w.hexSalt() + 19L));
                 BlockState wet = hp < 0.55 ? Blocks.BLACKSTONE.defaultBlockState() : Blocks.POLISHED_BLACKSTONE.defaultBlockState();
                 yield new ColumnBlocks.SurfaceLayer(wet, Blocks.BASALT.defaultBlockState(), 6);
+            }
+            case dev.stratafront.terrain.NaturalWonders.MAT_BASALT_EDGE -> {
+                // Organic volcanic scree/pebble/tuff transition around basalt columns (no abrupt drop onto bright grass)
+                BlockState scree = height <= 65
+                    ? (n > 0.10 ? Blocks.BLACKSTONE.defaultBlockState() : Blocks.GRAVEL.defaultBlockState())
+                    : (n > 0.34
+                        ? Blocks.BASALT.defaultBlockState()
+                        : (n > 0.04
+                            ? Blocks.TUFF.defaultBlockState()
+                            : (n > -0.26 ? Blocks.GRAVEL.defaultBlockState() : Blocks.COARSE_DIRT.defaultBlockState())));
+                yield new ColumnBlocks.SurfaceLayer(scree, Blocks.TUFF.defaultBlockState(), 2);
             }
             case dev.stratafront.terrain.NaturalWonders.MAT_CENOTE_RIM -> {
                 BlockState rim = p < 0.64 ? Blocks.MOSS_BLOCK.defaultBlockState() : Blocks.MOSSY_COBBLESTONE.defaultBlockState();
@@ -1385,24 +1480,128 @@ public final class ColumnBlocks {
                 default -> null;
             };
         }
-        // Background Yellowstone basin meadow with subtle pale sinter veins & conifer podzol patches
+        // Background Yellowstone basin meadow with smooth ecotone fade into surrounding plains/meadows/taiga
         if (column.waterLevel() > column.height()) {
             return null;
         }
-        double sinterStreak = noise(seed ^ 0x59535349L, x / 22.0, z / 22.0);
-        if (sinterStreak > 0.52 && column.slope() < 0.26) {
+        double ysCore = terrain.yellowstoneStrengthAt(x, z, column);
+        double coreFade = TerrainNoise.smoother(0.24, 0.82, ysCore);
+        if (coreFade <= 0.04) {
+            // Outer border zone falls through to defaultSurfaceLayer + RegionalSurface for seamless biome blending!
+            return null;
+        }
+        double sinterStreak = noise(seed ^ 0x59535349L, x / 24.0, z / 24.0)
+            + 0.25 * noise(seed ^ 0x5953534AL, x / 8.5, z / 8.5);
+        double sinterThreshold = TerrainNoise.lerp(0.95, 0.56, coreFade);
+        if (sinterStreak > sinterThreshold && column.slope() < 0.26) {
             BlockState crust = p < 0.55 ? StrataSpecialBlocks.travertine() : Blocks.CALCITE.defaultBlockState();
             return new ColumnBlocks.SurfaceLayer(crust, Blocks.TUFF.defaultBlockState(), 2);
         }
-        if (sinterStreak < -0.46) {
+        double podzolThreshold = TerrainNoise.lerp(-0.96, -0.52, coreFade);
+        if (sinterStreak < podzolThreshold) {
             return new ColumnBlocks.SurfaceLayer(Blocks.PODZOL.defaultBlockState(), Blocks.DIRT.defaultBlockState(), 3);
         }
-        if (column.slope() > 0.42) {
+        if (column.slope() > 0.42 && coreFade > 0.35) {
             BlockState rock = p < 0.5 ? Blocks.TUFF.defaultBlockState() : StrataSpecialBlocks.travertine();
             return new ColumnBlocks.SurfaceLayer(rock, Blocks.TUFF.defaultBlockState(), 2);
         }
-        BlockState meadow = p < 0.84 ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.COARSE_DIRT.defaultBlockState();
+        double coarseRate = 0.14 * coreFade;
+        BlockState meadow = p < (1.0 - coarseRate) ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.COARSE_DIRT.defaultBlockState();
         return new ColumnBlocks.SurfaceLayer(meadow, Blocks.DIRT.defaultBlockState(), 3);
+    }
+
+    private static ColumnBlocks.SurfaceLayer saltDesertSurfaceLayer(
+        TerrainEngine terrain, long seed, TerrainEngine.Column column, int x, int z
+    ) {
+        dev.stratafront.terrain.SaltDesertLakes.Sample sl = terrain.saltDesertLakeAt(x, z, column);
+        double n = noise(seed ^ 0x53414C54L, x / 12.0, z / 12.0);
+        double fine = noise(seed ^ 0x53414C55L, x / 4.8, z / 4.8);
+        double p = unit01(hash(seed ^ 0x53414C56L, x, column.height(), z));
+
+        if (sl.present() && sl.materialCode() != dev.stratafront.terrain.SaltDesertLakes.MAT_NONE) {
+            return switch (sl.materialCode()) {
+                case dev.stratafront.terrain.SaltDesertLakes.MAT_BRINE_BED -> {
+                    BlockState bed = n > 0.18
+                        ? StrataSpecialBlocks.pinkSaltBlock()
+                        : (n < -0.28 ? Blocks.SAND.defaultBlockState() : StrataSpecialBlocks.saltBlock());
+                    yield new ColumnBlocks.SurfaceLayer(bed, StrataSpecialBlocks.saltBlock(), 3);
+                }
+                case dev.stratafront.terrain.SaltDesertLakes.MAT_PINK_CRUST -> {
+                    BlockState spit = (n + 0.4 * fine) > -0.05
+                        ? StrataSpecialBlocks.pinkSaltBlock()
+                        : StrataSpecialBlocks.saltBlock();
+                    yield new ColumnBlocks.SurfaceLayer(spit, StrataSpecialBlocks.saltBlock(), 2);
+                }
+                case dev.stratafront.terrain.SaltDesertLakes.MAT_PINK_RIM -> {
+                    BlockState rim = p < 0.48
+                        ? StrataSpecialBlocks.pinkSaltBlock()
+                        : (p < 0.80 ? StrataSpecialBlocks.saltBlock() : StrataSpecialBlocks.saltCrust());
+                    yield new ColumnBlocks.SurfaceLayer(rim, StrataSpecialBlocks.saltBlock(), 3);
+                }
+                case dev.stratafront.terrain.SaltDesertLakes.MAT_ALKALI_SKIRT -> {
+                    BlockState skirt = (n + 0.3 * fine) > -0.08
+                        ? StrataSpecialBlocks.saltCrust()
+                        : (p < 0.55 ? StrataSpecialBlocks.saltBlock() : Blocks.SAND.defaultBlockState());
+                    yield new ColumnBlocks.SurfaceLayer(skirt, StrataSpecialBlocks.saltBlock(), 2);
+                }
+                default -> null;
+            };
+        }
+
+        // Submerged natural LakeBasin inside SALT_DESERT -> crystalline pink-salt / white-salt bed
+        if (column.waterLevel() > column.height()) {
+            if (column.lake()) {
+                BlockState bed = n > 0.12 ? StrataSpecialBlocks.pinkSaltBlock() : StrataSpecialBlocks.saltBlock();
+                return new ColumnBlocks.SurfaceLayer(bed, StrataSpecialBlocks.saltBlock(), 3);
+            }
+            return null;
+        }
+
+        // Smooth ecotone transition between Salt Desert interior <-> Desert (sand) and Savanna (coarse dirt / dry grass)
+        double macro = noise(seed ^ 0x53414C57L, x / 38.0, z / 38.0);
+        double core = 1.0 - TerrainNoise.smoother(0.06, 0.88, column.ecotone());
+        double saltSignal = core + macro * 0.24 + n * 0.14 + fine * 0.08;
+
+        if (column.slope() > 0.44) {
+            BlockState cliffRock = n > 0.25 ? Blocks.CALCITE.defaultBlockState() : Blocks.SANDSTONE.defaultBlockState();
+            return new ColumnBlocks.SurfaceLayer(cliffRock, Blocks.SANDSTONE.defaultBlockState(), 2);
+        }
+
+        // Interior evaporite salt crust, pure halite pans, and subtle pink alkali flats
+        if (saltSignal > 0.62) {
+            if (macro > 0.36 && n > 0.18) {
+                BlockState pan = p < 0.72 ? StrataSpecialBlocks.saltBlock() : StrataSpecialBlocks.pinkSaltBlock();
+                return new ColumnBlocks.SurfaceLayer(pan, StrataSpecialBlocks.saltBlock(), 3);
+            }
+            BlockState top = (n + 0.35 * fine) > 0.24
+                ? StrataSpecialBlocks.saltBlock()
+                : (n < -0.45 ? Blocks.CALCITE.defaultBlockState() : StrataSpecialBlocks.saltCrust());
+            return new ColumnBlocks.SurfaceLayer(top, StrataSpecialBlocks.saltBlock(), 3);
+        }
+
+        // Mid-transition: cracked salt crust mingling with alkali sand / sandstone
+        if (saltSignal > 0.34) {
+            BlockState mid = (n + 0.4 * fine) > 0.05
+                ? StrataSpecialBlocks.saltCrust()
+                : Blocks.SAND.defaultBlockState();
+            return new ColumnBlocks.SurfaceLayer(mid, Blocks.SANDSTONE.defaultBlockState(), 2);
+        }
+
+        // Outer border: seamlessly dissolves into Desert sand (dry side) or Savanna coarse dirt / grass (humid side)
+        if (column.humidity() < -0.43 || column.dryLandscape() > 0.45) {
+            BlockState desertEdge = (saltSignal > 0.22 && fine > 0.28)
+                ? StrataSpecialBlocks.saltCrust()
+                : Blocks.SAND.defaultBlockState();
+            return new ColumnBlocks.SurfaceLayer(desertEdge, Blocks.SANDSTONE.defaultBlockState(), 3);
+        }
+        if (saltSignal > 0.18) {
+            BlockState savEdge = n > 0.15
+                ? Blocks.SAND.defaultBlockState()
+                : (fine > 0.0 ? Blocks.COARSE_DIRT.defaultBlockState() : Blocks.PACKED_MUD.defaultBlockState());
+            return new ColumnBlocks.SurfaceLayer(savEdge, Blocks.DIRT.defaultBlockState(), 2);
+        }
+        // Let outer savanna-edge columns fall through to natural grass/soil + RegionalSurface
+        return null;
     }
 
     private static ColumnBlocks.SurfaceLayer defaultSurfaceLayer(TerrainEngine terrain, long seed, TerrainEngine.Column column, int x, int z) {
@@ -1645,7 +1844,105 @@ public final class ColumnBlocks {
                             return new ColumnBlocks.SurfaceLayer(lavaRock, bedrockMaterial(terrain, x, height - 1, z, column), 0);
                         }
                     } else {
-                        if (kind == BiomeKind.BEACH
+                        // Dedicated STONY_SHORE handler (v4+): heterogeneous coastal cobble, bedrock, shingle gravel & sheltered sand coves
+                        if (terrain.settings().isV4OrLater() && kind == BiomeKind.STONY_SHORE) {
+                            BlockState hostRock = bedrockMaterial(terrain, x, height, z, column);
+                            double shingle = noise(seed ^ 0x53544F4EL, x / 17.0, z / 17.0) + 0.35 * grains;
+                            double rockBand = column.slope() * 1.15 + (0.5 - coherent) * 0.45 + shingle * 0.28;
+                            if (rockBand > 0.42) {
+                                BlockState top = grains > 0.24
+                                    ? Blocks.COBBLESTONE.defaultBlockState()
+                                    : (grains < -0.28 && column.humidity() > -0.05 ? Blocks.MOSSY_COBBLESTONE.defaultBlockState() : hostRock);
+                                return new ColumnBlocks.SurfaceLayer(top, hostRock, 1);
+                            }
+                            if (rockBand > 0.14) {
+                                BlockState top = blendPatch > 0.32 ? Blocks.ANDESITE.defaultBlockState() : Blocks.GRAVEL.defaultBlockState();
+                                return new ColumnBlocks.SurfaceLayer(top, hostRock, 2);
+                            }
+                            // Occasional tiny sheltered sandy/pebble pocket even on rocky shores
+                            BlockState pocket = (height <= 65 && shingle < -0.22)
+                                ? Blocks.SAND.defaultBlockState()
+                                : Blocks.GRAVEL.defaultBlockState();
+                            return new ColumnBlocks.SurfaceLayer(pocket, hostRock, 2);
+                        }
+
+                        // Ocean beaches & small sandy/gravelly coves along ordinary coasts (v4+ heterogeneous overhaul!)
+                        if (terrain.settings().isV4OrLater()
+                            && dryness <= 0.62
+                            && kind != BiomeKind.STONY_SHORE
+                            && kind != BiomeKind.SEA_CLIFFS
+                            && kind != BiomeKind.WHITE_CLIFFS
+                            && kind != BiomeKind.SWAMP
+                            && kind != BiomeKind.MANGROVE_SWAMP
+                            && kind != BiomeKind.DESERT_OASIS
+                            && kind != BiomeKind.SALT_DESERT
+                            && (kind == BiomeKind.BEACH || (height <= 71 && terrain.inlandAt(x, z) <= 0.048 && (TerrainEngine.isHorizonFastMode() || terrain.nearSurf(x, z))))) {
+                            double[] cStyle = new double[2];
+                            terrain.coastalStyleAt(x, z, cStyle);
+                            double beachStyle = cStyle[0];
+                            double cove = cStyle[1];
+                            double maxBeachH = 65.5 + 3.2 * beachStyle + 1.8 * cove;
+                            double shoreHeight = Math.max(0.0, (height - 63.0) / Math.max(2.6, maxBeachH - 63.0));
+                            double baseDrive = kind == BiomeKind.BEACH
+                                ? 0.92 + 0.10 * beachStyle
+                                : 0.62 + 0.24 * beachStyle + 0.26 * cove;
+                            double beachDrive = baseDrive
+                                - shoreHeight * 0.78
+                                + (coherent - 0.5) * 0.34
+                                + transition * 0.16
+                                + column.deposition() * 0.10
+                                + dither * 0.025;
+
+                            if (beachDrive > 0.38) {
+                                // Heterogeneous sand / gravel / coastal rock / embedded dune turf distribution!
+                                double sedMacro = noise(seed ^ 0x42434831L, x / 26.0, z / 26.0);
+                                double sedMeso = noise(seed ^ 0x42434832L, x / 9.5, z / 9.5);
+                                double gravelDrive = (1.0 - beachStyle) * 0.42 + sedMacro * 0.45 + sedMeso * 0.28 + column.slope() * 0.55;
+                                double rockDrive = (1.0 - beachStyle) * 0.32 + column.slope() * 1.10 + sedMeso * 0.35 - cove * 0.30;
+
+                                // Embedded upper-beach grass/soil turf hummocks so coastal grass grows organically on dunes!
+                                boolean upperDune = height >= 65 && beachDrive < 0.66 && column.slope() < 0.28;
+                                double turfPatch = noise(seed ^ 0x42434833L, x / 7.5, z / 7.5) + 0.45 * blendPatch;
+                                if (upperDune && turfPatch > 0.46 + (beachDrive - 0.38) * 0.75) {
+                                    BlockState turfTop = turfPatch > 0.72
+                                        ? Blocks.GRASS_BLOCK.defaultBlockState()
+                                        : (grains > 0.1 ? Blocks.ROOTED_DIRT.defaultBlockState() : Blocks.COARSE_DIRT.defaultBlockState());
+                                    return new ColumnBlocks.SurfaceLayer(turfTop, Blocks.SAND.defaultBlockState(), 2);
+                                }
+
+                                // Rocky cobble/andesite clusters on exposed points & steeper toes
+                                if (rockDrive > 0.64 && height <= 67) {
+                                    BlockState hostRock = bedrockMaterial(terrain, x, height, z, column);
+                                    BlockState stone = sedMeso > 0.25
+                                        ? Blocks.COBBLESTONE.defaultBlockState()
+                                        : (sedMeso < -0.20 ? Blocks.ANDESITE.defaultBlockState() : hostRock);
+                                    return new ColumnBlocks.SurfaceLayer(stone, hostRock, 1);
+                                }
+
+                                // Shingle & pebble gravel lenses along tide line and mixed beaches
+                                if (gravelDrive > 0.38 && (height <= 65 || gravelDrive > 0.54)) {
+                                    BlockState grav = (sedMeso > 0.48 && column.slope() > 0.14)
+                                        ? Blocks.COBBLESTONE.defaultBlockState()
+                                        : Blocks.GRAVEL.defaultBlockState();
+                                    return new ColumnBlocks.SurfaceLayer(grav, Blocks.GRAVEL.defaultBlockState(), 2);
+                                }
+
+                                // Pure warm coastal sand over sandstone
+                                return new ColumnBlocks.SurfaceLayer(
+                                    Blocks.SAND.defaultBlockState(), Blocks.SANDSTONE.defaultBlockState(), 3 + (int)(patches * 2.0)
+                                );
+                            }
+
+                            if (beachDrive > 0.24) {
+                                // Organic sandy-grassy backshore collar (mixes grass, coarse dirt & rooted dirt instead of rigid brown ring)
+                                BlockState collar = (coherent + grains * 0.35 > 0.62)
+                                    ? Blocks.GRASS_BLOCK.defaultBlockState()
+                                    : (grains + blendPatch * 0.4 > 0.20
+                                        ? Blocks.ROOTED_DIRT.defaultBlockState()
+                                        : Blocks.COARSE_DIRT.defaultBlockState());
+                                return new ColumnBlocks.SurfaceLayer(collar, Blocks.DIRT.defaultBlockState(), 2);
+                            }
+                        } else if (kind == BiomeKind.BEACH
                             || height <= 67
                                 && dryness <= 0.62
                                 && kind != BiomeKind.STONY_SHORE

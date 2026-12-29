@@ -7,9 +7,12 @@ import java.util.List;
  * Deterministic cell-anchored rare natural wonders for StrataFront v4+:
  * <ol>
  *   <li>{@link Kind#CENOTE}: Karst sinkhole ("Eye of the Sky") with open sunlit oculus, 3D overhanging roof, mossy ledges, and deep clear pool.</li>
- *   <li>{@link Kind#TRAVERTINE}: Cascading watertight travertine thermal terrace pools (Pamukkale style) on volcano flanks &amp; geothermal slopes.</li>
- *   <li>{@link Kind#SALT_FLAT}: Dead-flat endorheic Salar de Uyuni mirror basin with hexagonal salt-crust ridges and thin reflective water film.</li>
- *   <li>{@link Kind#BASALT_COLUMNS}: Giant's Causeway stepped hexagonal basalt prisms on dramatic rocky/volcanic coastlines.</li>
+ *   <li>{@link Kind#TRAVERTINE}: Monumental cascading watertight travertine thermal terraces (Pamukkale style, ~7x scale)
+ *       bound to Salt Desert / volcanic geothermal flanks with wide seamless terrain blending.</li>
+ *   <li>{@link Kind#SALT_FLAT}: Vast organic Salar de Uyuni mirror basin (~3x scale) bound strictly to {@link BiomeKind#SALT_DESERT}
+ *       with broken natural evaporite crust ridges (no mathematical honeycomb) and thin reflective water film.</li>
+ *   <li>{@link Kind#BASALT_COLUMNS}: Organic Giant's Causeway stepped basalt organ-pipes bound strictly to volcanic/basalt coastlines
+ *       with domain-warped irregular headlands and a wide volcanic scree/tuff coastal transition.</li>
  * </ol>
  * All macro geometry and materials are pure {@code (x, z)} functions evaluated in {@link TerrainEngine} + {@code ColumnBlocks},
  * guaranteeing zero chunk-border seams, full cave/tree suppression, and 1:1 visibility in SGVK / Voxy / DH LODs with zero cold {@link Drainage} calls.
@@ -28,6 +31,10 @@ public final class NaturalWonders {
     public static final int MAT_SALT_FLOOR = 8;
     public static final int MAT_BASALT_COL = 9;
     public static final int MAT_BASALT_WET = 10;
+    public static final int MAT_TRAVERTINE_EDGE = 11;
+    public static final int MAT_SALT_EDGE = 12;
+    public static final int MAT_SALT_PINK = 13;
+    public static final int MAT_BASALT_EDGE = 14;
 
     private static final double SQRT3 = Math.sqrt(3.0);
 
@@ -48,6 +55,20 @@ public final class NaturalWonders {
         }
     }
 
+    /**
+     * Lightweight, Drainage-free world context provided by {@link TerrainEngine} during wonder placement
+     * so wonders bind strictly to true biomes and volcanic geology without duplicating climate math.
+     */
+    interface SurveyContext {
+        boolean isSaltDesert(int blockX, int blockZ, double rawHeight, double slope);
+
+        boolean isNearSaltDesert(int blockX, int blockZ, double rawHeight, double slope);
+
+        boolean isVolcanicCoast(int blockX, int blockZ);
+
+        double temperatureAt(int blockX, int blockZ, double rawHeight);
+    }
+
     public record Spec(
         Kind kind,
         double sampleX,
@@ -61,7 +82,7 @@ public final class NaturalWonders {
         long salt
     ) {
         double maxExtentSample(double scale) {
-            return (this.radiusBlocks * 1.32 + 12.0) / Math.max(0.25, scale);
+            return (Math.max(this.radiusBlocks, this.auxRadiusBlocks) * 1.48 + 16.0) / Math.max(0.25, scale);
         }
     }
 
@@ -95,14 +116,14 @@ public final class NaturalWonders {
     private NaturalWonders() {
     }
 
-    static List<Spec> survey(Island island, TerrainSettings settings) {
+    static List<Spec> survey(Island island, TerrainSettings settings, SurveyContext ctx) {
         if (!settings.isV4OrLater()) {
             return List.of();
         }
         double scale = Math.max(0.25, settings.effectiveScale());
-        List<Spec> found = new ArrayList<>(8);
+        List<Spec> found = new ArrayList<>(10);
 
-        // 1. Volcano-flank Travertine Thermal Terraces (volcanoInfluence in [0.20..0.55])
+        // 1. Volcano-flank Monumental Travertine Thermal Terraces (~7x scale)
         Island.VolcanoSpec volcano = island.volcano();
         if (volcano != null) {
             Spec volcanoTravertine = placeVolcanoTravertine(island, volcano, scale);
@@ -111,27 +132,28 @@ public final class NaturalWonders {
             }
         }
 
-        // 2. Coastal Hexagonal Basalt Columns (Giant's Causeway) — ray-surveyed along coastline
-        Spec basalt = placeBasaltColumns(island, scale, found);
+        // 2. Volcanic-Coast Basalt Columns (Giant's Causeway) — strictly volcanic/basalt coastlines
+        Spec basalt = placeBasaltColumns(island, scale, found, ctx);
         if (basalt != null) {
             found.add(basalt);
         }
 
-        // 3. Sub-cell grid (~1 wonder per ~5,000 world blocks across the 15360-unit cell)
-        // 5x5 grid inside 15360 -> 3072 internal units (~6144 blocks at scale=2.0), picking eligible wonders
-        final int grid = 5;
+        // 3. Sub-cell survey inside the 15360-unit cell:
+        //    - Cenote: warm/temperate karst uplands
+        //    - Salt Flat (~3x scale): STRICTLY inside SALT_DESERT biome
+        //    - Salt-Desert / Saline-Slope Travertine (~7x scale): STRICTLY inside/bordering SALT_DESERT
+        final int grid = 8;
         final double step = Island.SIZE / (double) grid;
+        int cenoteCount = 0;
+        int saltFlatCount = 0;
+        int travertineCount = found.stream().anyMatch(s -> s.kind() == Kind.TRAVERTINE) ? 1 : 0;
+
         for (int gz = 0; gz < grid; gz++) {
             for (int gx = 0; gx < grid; gx++) {
                 long cellSalt = TerrainNoise.hash(island.seed ^ 0x574F4E444552L, gx, gz);
-                double roll = TerrainNoise.unit(TerrainNoise.mix(cellSalt + 1L));
-                // Target ~1 wonder per ~5000 blocks across land sub-cells
-                if (roll > 0.62) {
-                    continue;
-                }
                 double sx = island.originX + (gx + 0.22 + 0.56 * TerrainNoise.unit(TerrainNoise.mix(cellSalt + 3L))) * step;
                 double sz = island.originZ + (gz + 0.22 + 0.56 * TerrainNoise.unit(TerrainNoise.mix(cellSalt + 5L))) * step;
-                if (!withinCellMargin(island, sx, sz, 210.0 / scale)) {
+                if (!withinCellMargin(island, sx, sz, 480.0 / scale)) {
                     continue;
                 }
 
@@ -147,10 +169,10 @@ public final class NaturalWonders {
                 }
 
                 double raw = island.height(sx, sz);
-                if (raw < 72.0 || raw > 175.0) {
+                if (raw < 68.0 || raw > 195.0) {
                     continue;
                 }
-                double probe = 18.0 / scale;
+                double probe = 24.0 / scale;
                 double hE = island.height(sx + probe, sz);
                 double hW = island.height(sx - probe, sz);
                 double hS = island.height(sx, sz + probe);
@@ -159,18 +181,69 @@ public final class NaturalWonders {
                 double gradZ = (hS - hN) / (2.0 * probe * scale);
                 double slope = Math.hypot(gradX, gradZ);
 
-                // Keep well separated from any already-placed wonder
-                if (tooClose(found, sx, sz, 480.0 / scale)) {
+                if (tooClose(found, sx, sz, 620.0 / scale)) {
                     continue;
                 }
 
-                double tNoise = TerrainNoise.noise(island.worldSeed + 500L, sx, sz, 7800.0);
-                double hNoise = TerrainNoise.noise(island.worldSeed + 505L, sx, sz, 5600.0);
-                double kindRoll = TerrainNoise.unit(TerrainNoise.mix(cellSalt + 11L));
+                int wx = (int) Math.round((sx - TerrainEngine.ORIGIN_X) * scale);
+                int wz = (int) Math.round((sz - TerrainEngine.ORIGIN_Z) * scale);
+                boolean inSaltDesert = ctx != null && ctx.isSaltDesert(wx, wz, raw, slope);
+                boolean nearSaltDesert = inSaltDesert || (ctx != null && ctx.isNearSaltDesert(wx, wz, raw, slope));
+                double temp = ctx != null
+                    ? ctx.temperatureAt(wx, wz, raw)
+                    : TerrainNoise.noise(island.worldSeed + 500L, sx, sz, 7800.0);
 
+                double roll = TerrainNoise.unit(TerrainNoise.mix(cellSalt + 1L));
                 Spec candidate = null;
-                if (raw >= 78.0 && raw <= 156.0 && slope < 0.24 && tNoise > -0.35 && kindRoll < 0.42) {
-                    // Cenote "Eye of the Sky"
+
+                // Priority A: Vast 3x Salar de Uyuni Mirror Salt Flat — STRICTLY inside SALT_DESERT biome
+                if (inSaltDesert && saltFlatCount < 2 && raw >= 67.0 && raw <= 146.0 && slope < 0.14 && roll < 0.85) {
+                    double rad = TerrainNoise.lerp(245.0, 345.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 29L)));
+                    double aux = rad * TerrainNoise.lerp(0.68, 0.94, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 33L)));
+                    if (withinCellMargin(island, sx, sz, (rad * 1.48 + 32.0) / scale)) {
+                        double ang = TerrainNoise.unit(TerrainNoise.mix(cellSalt + 35L)) * Math.PI * 2.0;
+                        // Verify surrounding perimeter stays dry land & reasonably level so mirror basin integrates smoothly
+                        double perim = (rad * 0.85) / scale;
+                        double pE = island.height(sx + perim, sz);
+                        double pW = island.height(sx - perim, sz);
+                        double pS = island.height(sx, sz + perim);
+                        double pN = island.height(sx, sz - perim);
+                        double minP = Math.min(raw, Math.min(Math.min(pE, pW), Math.min(pS, pN)));
+                        double maxP = Math.max(raw, Math.max(Math.max(pE, pW), Math.max(pS, pN)));
+                        if (island.inlandAt(sx + perim, sz) > 0.05
+                            && island.inlandAt(sx - perim, sz) > 0.05
+                            && island.inlandAt(sx, sz + perim) > 0.05
+                            && island.inlandAt(sx, sz - perim) > 0.05
+                            && minP >= 66.0
+                            && maxP - minP <= 26.0) {
+                            int flatY = Math.clamp((int) Math.floor(Math.min(raw, minP + 2.5)) - 1, 65, 144);
+                            candidate = new Spec(
+                                Kind.SALT_FLAT, sx, sz, rad, aux, flatY, flatY, Math.cos(ang), Math.sin(ang), cellSalt
+                            );
+                            saltFlatCount++;
+                        }
+                    }
+                }
+
+                // Priority B: Monumental 7x Travertine Cascades — STRICTLY bound to Salt Desert / saline basin slopes
+                if (candidate == null && nearSaltDesert && travertineCount < 2
+                    && raw >= 76.0 && raw <= 188.0 && slope >= 0.055 && slope <= 0.24) {
+                    double invLen = 1.0 / Math.max(1.0E-6, slope);
+                    double downX = -gradX * invLen;
+                    double downZ = -gradZ * invLen;
+                    double rad = TerrainNoise.lerp(115.0, 162.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 31L)));
+                    double aux = rad * TerrainNoise.lerp(0.72, 0.90, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 37L)));
+                    if (withinCellMargin(island, sx, sz, (rad * 1.48 + 32.0) / scale)) {
+                        candidate = tryBuildTravertine(island, sx, sz, raw, downX, downZ, rad, aux, scale, cellSalt);
+                        if (candidate != null) {
+                            travertineCount++;
+                        }
+                    }
+                }
+
+                // Priority C: Karst Cenote "Eye of the Sky" (warm/temperate karst uplands, outside Salt Desert)
+                if (candidate == null && !inSaltDesert && cenoteCount < 3 && roll < 0.28
+                    && raw >= 78.0 && raw <= 156.0 && slope < 0.24 && temp > -0.35) {
                     double minRim = Math.min(Math.min(hE, hW), Math.min(hS, hN));
                     if (minRim >= 76.0) {
                         double rad = TerrainNoise.lerp(28.0, 38.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 17L)));
@@ -180,21 +253,9 @@ public final class NaturalWonders {
                         int waterY = Math.max(64, rimY - drop);
                         if (rimY - waterY >= 12) {
                             candidate = new Spec(Kind.CENOTE, sx, sz, rad, oculus, rimY, waterY, 1.0, 0.0, cellSalt);
+                            cenoteCount++;
                         }
                     }
-                } else if (raw >= 70.0 && raw <= 148.0 && slope < 0.20 && hNoise < 0.28 && tNoise > -0.25 && kindRoll < 0.78) {
-                    // Mirror Salt Flat (Salar de Uyuni)
-                    double rad = TerrainNoise.lerp(84.0, 128.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 29L)));
-                    int flatY = Math.clamp((int) Math.floor(raw) - 2, 66, 144);
-                    candidate = new Spec(Kind.SALT_FLAT, sx, sz, rad, rad * 0.78, flatY, flatY, 1.0, 0.0, cellSalt);
-                } else if (raw >= 84.0 && raw <= 172.0 && slope >= 0.08 && slope <= 0.36 && tNoise > -0.35) {
-                    // Geothermal hillside Travertine Terraces (fallback when no volcano is nearby)
-                    double invLen = 1.0 / Math.max(1.0E-6, slope);
-                    double downX = -gradX * invLen;
-                    double downZ = -gradZ * invLen;
-                    double rad = TerrainNoise.lerp(38.0, 52.0, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 31L)));
-                    double aux = rad * TerrainNoise.lerp(0.62, 0.76, TerrainNoise.unit(TerrainNoise.mix(cellSalt + 37L)));
-                    candidate = tryBuildTravertine(island, sx, sz, raw, downX, downZ, rad, aux, scale, cellSalt);
                 }
 
                 if (candidate != null) {
@@ -203,7 +264,6 @@ public final class NaturalWonders {
             }
         }
 
-        // Guarantee at least 1 Cenote or Salt Flat on warm/temperate landmass cells if grid rolled sparse
         return found.isEmpty() ? List.of() : List.copyOf(found);
     }
 
@@ -219,7 +279,7 @@ public final class NaturalWonders {
         double scale,
         long salt
     ) {
-        double probeSpan = (rad * 0.85) / scale;
+        double probeSpan = (rad * 0.80) / scale;
         double topX = sx - downX * probeSpan;
         double topZ = sz - downZ * probeSpan;
         double botX = sx + downX * probeSpan;
@@ -229,28 +289,29 @@ public final class NaturalWonders {
         }
         double topRaw = island.height(topX, topZ);
         double botRaw = island.height(botX, botZ);
-        if (botRaw < 68.0 || topRaw > 246.0) {
+        if (botRaw < 67.0 || topRaw > 250.0) {
             return null;
         }
         double spanDrop = topRaw - botRaw;
-        double spanTiers = (1.70 * rad) / 8.0;
-        int stepDrop = Math.clamp((int) Math.round(spanDrop / spanTiers), 1, 3);
+        double stepLen = 13.0;
+        double spanTiers = (1.60 * rad) / stepLen;
+        int stepDrop = Math.clamp((int) Math.round(spanDrop / spanTiers), 1, 2);
         double expectedDrop = spanTiers * stepDrop;
-        if (spanDrop < 5.0 || spanDrop > spanTiers * 3.0 + 5.0 || Math.abs(spanDrop - expectedDrop) > 7.5) {
+        if (spanDrop < 9.0 || spanDrop > spanTiers * 2.4 + 8.0 || Math.abs(spanDrop - expectedDrop) > 13.0) {
             return null;
         }
         double midExpected = 0.5 * (topRaw + botRaw);
-        if (Math.abs(centerRaw - midExpected) > 7.5) {
+        if (Math.abs(centerRaw - midExpected) > 13.0) {
             return null;
         }
-        double latSpan = (aux * 0.70) / scale;
+        double latSpan = (aux * 0.68) / scale;
         double hL = island.height(sx - downZ * latSpan, sz + downX * latSpan);
         double hR = island.height(sx + downZ * latSpan, sz - downX * latSpan);
-        if (Math.abs(hL - centerRaw) > 9.5 || Math.abs(hR - centerRaw) > 9.5) {
+        if (Math.abs(hL - centerRaw) > 16.0 || Math.abs(hR - centerRaw) > 16.0) {
             return null;
         }
-        // Anchor tier 0 at along = -rad so tier at along = -0.85*rad aligns right at topRaw
-        int baseY = Math.max(67, (int) Math.round(topRaw + (0.15 * rad / 8.0) * stepDrop));
+        // Anchor tier 0 smoothly at along = -rad so upper cascade merges cleanly with upslope hillside
+        int baseY = Math.max(68, (int) Math.round(topRaw + (0.20 * rad / stepLen) * stepDrop));
         return new Spec(Kind.TRAVERTINE, sx, sz, rad, aux, baseY, baseY - stepDrop, downX, downZ, salt);
     }
 
@@ -258,24 +319,24 @@ public final class NaturalWonders {
         long salt = TerrainNoise.mix(v.salt() ^ 0x747261766572L);
         double bestScore = Double.NEGATIVE_INFINITY;
         Spec best = null;
-        for (int k = 0; k < 12; k++) {
-            double ang = v.notchAngle() + Math.PI * 0.5 + k * (Math.PI / 6.0);
-            double dist = v.radius() * (0.46 + 0.18 * TerrainNoise.unit(TerrainNoise.mix(salt + k * 7L)));
+        for (int k = 0; k < 16; k++) {
+            double ang = v.notchAngle() + Math.PI * 0.5 + k * (Math.PI / 8.0);
+            double dist = v.radius() * (0.48 + 0.18 * TerrainNoise.unit(TerrainNoise.mix(salt + k * 7L)));
             double sx = v.worldX() + Math.cos(ang) * dist;
             double sz = v.worldZ() + Math.sin(ang) * dist;
             Island.VolcanoSample vs = island.sampleVolcano(sx, sz);
-            if (vs.influence() < 0.20 || vs.influence() > 0.55 || vs.inCaldera() || vs.lavaChannel() > 0.05) {
+            if (vs.influence() < 0.18 || vs.influence() > 0.52 || vs.inCaldera() || vs.lavaChannel() > 0.04) {
                 continue;
             }
             if (island.inlandAt(sx, sz) < 0.08) {
                 continue;
             }
             double raw = island.height(sx, sz);
-            if (raw < 82.0 || raw > 240.0) {
+            if (raw < 80.0 || raw > 240.0) {
                 continue;
             }
-            double rad = TerrainNoise.lerp(42.0, 58.0, TerrainNoise.unit(TerrainNoise.mix(salt + 41L)));
-            if (!withinCellMargin(island, sx, sz, (rad * 1.35 + 24.0) / scale)) {
+            double rad = TerrainNoise.lerp(118.0, 165.0, TerrainNoise.unit(TerrainNoise.mix(salt + 41L)));
+            if (!withinCellMargin(island, sx, sz, (rad * 1.48 + 32.0) / scale)) {
                 continue;
             }
             // Verify entire terrace perimeter stays clear of active lava channels and caldera rim
@@ -294,15 +355,15 @@ public final class NaturalWonders {
             }
             double downX = Math.cos(ang);
             double downZ = Math.sin(ang);
-            double aux = rad * TerrainNoise.lerp(0.64, 0.78, TerrainNoise.unit(TerrainNoise.mix(salt + 43L)));
+            double aux = rad * TerrainNoise.lerp(0.72, 0.88, TerrainNoise.unit(TerrainNoise.mix(salt + 43L)));
             Spec candidate = tryBuildTravertine(island, sx, sz, raw, downX, downZ, rad, aux, scale, salt);
             if (candidate == null) {
                 continue;
             }
-            double probeSpan = (rad * 0.85) / scale;
+            double probeSpan = (rad * 0.80) / scale;
             double spanDrop = island.height(sx - downX * probeSpan, sz - downZ * probeSpan)
                 - island.height(sx + downX * probeSpan, sz + downZ * probeSpan);
-            double score = 24.0 - Math.abs(spanDrop - 20.0) * 0.5 - Math.abs(vs.influence() - 0.36) * 25.0;
+            double score = 30.0 - Math.abs(spanDrop - 28.0) * 0.35 - Math.abs(vs.influence() - 0.34) * 25.0;
             if (score > bestScore) {
                 bestScore = score;
                 best = candidate;
@@ -311,74 +372,102 @@ public final class NaturalWonders {
         return best;
     }
 
-    private static Spec placeBasaltColumns(Island island, double scale, List<Spec> existing) {
+    /**
+     * Places Giant's Causeway basalt columns STRICTLY on genuine volcanic/basalt coastlines
+     * (BASALT_SHIELD geology or coastal volcanic edifice — never on ordinary green meadow beaches).
+     */
+    private static Spec placeBasaltColumns(Island island, double scale, List<Spec> existing, SurveyContext ctx) {
         long salt = TerrainNoise.mix(island.seed ^ 0x626173616C74L);
         double bestScore = Double.NEGATIVE_INFINITY;
         Spec best = null;
-        int rays = 36;
-        for (int i = 0; i < rays; i++) {
-            double ang = (i + TerrainNoise.unit(TerrainNoise.mix(salt + i * 13L)) * 0.6) * (Math.PI * 2.0 / rays);
-            double cos = Math.cos(ang);
-            double sin = Math.sin(ang);
-            // Binary-search the shoreline along this ray from island center outward
-            double lo = 0.25;
-            double hi = 1.45;
-            double rx = Math.max(800.0, island.radiusX());
-            double rz = Math.max(800.0, island.radiusZ());
-            double xLo = island.centerX() + cos * rx * lo;
-            double zLo = island.centerZ() + sin * rz * lo;
-            double xHi = island.centerX() + cos * rx * hi;
-            double zHi = island.centerZ() + sin * rz * hi;
-            if (island.inlandAt(xLo, zLo) <= 0.0 || island.inlandAt(xHi, zHi) >= 0.0) {
-                continue;
-            }
-            for (int iter = 0; iter < 10; iter++) {
-                double mid = 0.5 * (lo + hi);
-                double mx = island.centerX() + cos * rx * mid;
-                double mz = island.centerZ() + sin * rz * mid;
-                if (island.inlandAt(mx, mz) > 0.0) {
-                    lo = mid;
-                } else {
-                    hi = mid;
+
+        // Scan 1: Coarse grid coast-crossing search (works for BOTH classic islands AND profiled continents/Pangaea)
+        int grid = 14;
+        double step = Island.SIZE / (double) grid;
+        double probe = 48.0 / scale;
+        for (int gz = 1; gz < grid; gz++) {
+            for (int gx = 1; gx < grid; gx++) {
+                double sx0 = island.originX + (gx + 0.5) * step;
+                double sz0 = island.originZ + (gz + 0.5) * step;
+                double in0 = island.inlandAt(sx0, sz0);
+                // Look for cells close to the waterline where land transitions to open sea
+                if (Math.abs(in0) > 0.14) {
+                    continue;
                 }
-            }
-            double sx = island.centerX() + cos * rx * lo;
-            double sz = island.centerZ() + sin * rz * lo;
-            if (!withinCellMargin(island, sx, sz, 115.0 / scale)) {
-                continue;
-            }
-            if (tooClose(existing, sx, sz, 450.0 / scale)) {
-                continue;
-            }
-            double shoreH = island.height(sx, sz);
-            double inlandX = sx - cos * (42.0 / scale);
-            double inlandZ = sz - sin * (42.0 / scale);
-            double seaX = sx + cos * (36.0 / scale);
-            double seaZ = sz + sin * (36.0 / scale);
-            double inlandH = island.height(inlandX, inlandZ);
-            double seaH = island.height(seaX, seaZ);
-            if (seaH >= 61.5 || inlandH < 72.0 || inlandH > 145.0) {
-                continue;
-            }
-            // Prefer dramatic rocky/volcanic shores with clean sea drop
-            double volcanoBonus = island.volcano() != null
-                ? 15.0 * TerrainNoise.smoother(2600.0, 600.0, Math.hypot(sx - island.volcano().worldX(), sz - island.volcano().worldZ()))
-                : 0.0;
-            double score = volcanoBonus + Math.min(25.0, inlandH - 63.0) - Math.abs(shoreH - 65.0) * 1.5;
-            if (score > bestScore) {
-                bestScore = score;
-                double rad = TerrainNoise.lerp(46.0, 66.0, TerrainNoise.unit(TerrainNoise.mix(salt + 59L)));
-                double aux = rad * TerrainNoise.lerp(0.68, 0.85, TerrainNoise.unit(TerrainNoise.mix(salt + 61L)));
-                int cliffTop = Math.clamp((int) Math.floor(inlandH), 74, 96);
-                // dirX/dirZ points INLAND (from sea toward cliff)
-                best = new Spec(Kind.BASALT_COLUMNS, sx, sz, rad, aux, cliffTop, 63, -cos, -sin, salt);
+                // Find shoreline gradient (pointing inland) via finite differences
+                double inE = island.inlandAt(sx0 + probe, sz0);
+                double inW = island.inlandAt(sx0 - probe, sz0);
+                double inS = island.inlandAt(sx0, sz0 + probe);
+                double inN = island.inlandAt(sx0, sz0 - probe);
+                double gxIn = inE - inW;
+                double gzIn = inS - inN;
+                double gLen = Math.hypot(gxIn, gzIn);
+                if (gLen < 1.0E-5) {
+                    continue;
+                }
+                double dirInX = gxIn / gLen;
+                double dirInZ = gzIn / gLen;
+
+                // Bracket inlandAt == 0 along the local shoreline normal
+                double lo = -step * 0.55;
+                double hi = step * 0.55;
+                double vLo = island.inlandAt(sx0 + dirInX * lo, sz0 + dirInZ * lo);
+                double vHi = island.inlandAt(sx0 + dirInX * hi, sz0 + dirInZ * hi);
+                if (!(vLo < 0.0 && vHi > 0.0)) {
+                    continue;
+                }
+                for (int iter = 0; iter < 10; iter++) {
+                    double mid = 0.5 * (lo + hi);
+                    if (island.inlandAt(sx0 + dirInX * mid, sz0 + dirInZ * mid) > 0.0) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                double sx = sx0 + dirInX * hi;
+                double sz = sz0 + dirInZ * hi;
+                if (!withinCellMargin(island, sx, sz, 180.0 / scale)) {
+                    continue;
+                }
+                if (tooClose(existing, sx, sz, 520.0 / scale)) {
+                    continue;
+                }
+
+                int wx = (int) Math.round((sx - TerrainEngine.ORIGIN_X) * scale);
+                int wz = (int) Math.round((sz - TerrainEngine.ORIGIN_Z) * scale);
+                boolean nearVolcano = island.volcano() != null
+                    && Math.hypot(sx - island.volcano().worldX(), sz - island.volcano().worldZ()) < 2600.0;
+                boolean volcanicCoast = nearVolcano || (ctx != null && ctx.isVolcanicCoast(wx, wz));
+                if (!volcanicCoast) {
+                    continue;
+                }
+
+                double shoreH = island.height(sx, sz);
+                double inlandH = island.height(sx + dirInX * (58.0 / scale), sz + dirInZ * (58.0 / scale));
+                double seaH = island.height(sx - dirInX * (44.0 / scale), sz - dirInZ * (44.0 / scale));
+                if (seaH >= 61.5 || inlandH < 69.0 || inlandH > 152.0) {
+                    continue;
+                }
+
+                double volcanoBonus = nearVolcano
+                    ? 24.0 * TerrainNoise.smoother(2600.0, 450.0, Math.hypot(sx - island.volcano().worldX(), sz - island.volcano().worldZ()))
+                    : 0.0;
+                double score = volcanoBonus + Math.min(24.0, inlandH - 63.0) - Math.abs(shoreH - 65.0) * 1.4;
+                if (score > bestScore) {
+                    bestScore = score;
+                    long siteSalt = TerrainNoise.hash(salt, gx, gz);
+                    double rad = TerrainNoise.lerp(66.0, 94.0, TerrainNoise.unit(TerrainNoise.mix(siteSalt + 59L)));
+                    double aux = rad * TerrainNoise.lerp(0.76, 1.08, TerrainNoise.unit(TerrainNoise.mix(siteSalt + 61L)));
+                    int cliffTop = Math.clamp((int) Math.floor(inlandH), 74, 98);
+                    best = new Spec(Kind.BASALT_COLUMNS, sx, sz, rad, aux, cliffTop, 63, dirInX, dirInZ, siteSalt);
+                }
             }
         }
         return best;
     }
 
     private static boolean withinCellMargin(Island island, double sx, double sz, double marginSample) {
-        double m = Math.min(marginSample, Island.SIZE * 0.20);
+        double m = Math.min(marginSample, Island.SIZE * 0.22);
         return sx >= island.originX + m
             && sx <= island.originX + Island.SIZE - m
             && sz >= island.originZ + m
@@ -418,7 +507,7 @@ public final class NaturalWonders {
             }
             double dx = dSampleX * scale;
             double dz = dSampleZ * scale;
-            double maxBlocks = spec.radiusBlocks() * 1.32 + 12.0;
+            double maxBlocks = Math.max(spec.radiusBlocks(), spec.auxRadiusBlocks()) * 1.48 + 16.0;
             if (dx * dx + dz * dz > maxBlocks * maxBlocks) {
                 continue;
             }
@@ -452,8 +541,6 @@ public final class NaturalWonders {
         double bedRipple = 1.6 * TerrainNoise.simplex(spec.salt() + 109L, dx, dz, 14.0);
 
         if (r <= 1.04) {
-            // Deep turquoise cenote pool extending under the overhanging limestone rim;
-            // wall reaches waterY + 1.5 right at r = 0.96 so zero dry air trench can form around the pool
             double wallRise = TerrainNoise.smoother(0.64, 0.96, r);
             double poolBed = TerrainNoise.lerp(bedCenter + bedRipple, waterY + 1.5, wallRise * wallRise);
             boolean wet = r < 0.98 && poolBed < waterY;
@@ -462,7 +549,6 @@ public final class NaturalWonders {
             }
             int outWater = wet ? waterY : TerrainEngine.NO_WATER;
 
-            // 3D Overhanging oculus roof ring (r in [oculusRatio..1.04]) so diagonal sunlight beams pour through center
             int ohBottom = NO_OVERHANG;
             int ohTop = NO_OVERHANG;
             if (r >= oculusRatio) {
@@ -482,7 +568,6 @@ public final class NaturalWonders {
             );
         }
 
-        // Outer rim skirt: seamlessly join overhang topY = max(rimY, raw) at r = 1.04 so sloped hills never expose a floating roof slit
         double skirt = 1.0 - TerrainNoise.smoother(1.04, 1.24, r);
         double safeRim = Math.max(raw, rimY);
         double outY = TerrainNoise.lerp(raw, safeRim, skirt);
@@ -492,6 +577,10 @@ public final class NaturalWonders {
         );
     }
 
+    /**
+     * Monumental (~7x area) Pamukkale cascading travertine amphitheater with wide organic scalloped pools,
+     * narrow natural calcified rims, 100% watertight basins, and a broad stair-free seamless skirt into the slope.
+     */
     private static Sample sampleTravertine(Spec spec, double dx, double dz, double raw) {
         double dirX = spec.dirX();
         double dirZ = spec.dirZ();
@@ -500,51 +589,61 @@ public final class NaturalWonders {
 
         double lenR = spec.radiusBlocks();
         double latR = spec.auxRadiusBlocks();
-        double nx = along / lenR;
-        double nz = across / latR;
-        double warp = 0.08 * TerrainNoise.simplex(spec.salt() + 201L, along, across, 24.0);
-        double ellR = Math.hypot(nx, nz) + warp;
-        if (ellR >= 1.24) {
+        // Multi-scale organic domain warp for natural fan-shaped mineral apron (zero geometric oval)
+        double warpAlong = along + 16.0 * TerrainNoise.simplex(spec.salt() + 201L, along, across, 74.0)
+            + 5.5 * TerrainNoise.simplex(spec.salt() + 203L, along, across, 26.0);
+        double warpAcross = across + 16.0 * TerrainNoise.simplex(spec.salt() + 205L, along + 41.0, across - 29.0, 74.0)
+            + 5.5 * TerrainNoise.simplex(spec.salt() + 207L, along - 19.0, across + 37.0, 26.0);
+        double nx = warpAlong / lenR;
+        double nz = warpAcross / latR;
+        double ellR = Math.hypot(nx, nz);
+        if (ellR >= 1.38) {
             return Sample.NONE;
         }
 
-        // Scalloped semicircular Pamukkale basin tiers descending along +along
-        double stepLen = 8.0;
-        double lobe1 = Math.sin(across * 0.13 + 0.6) * 1.45;
-        double lobe2 = Math.cos(across * 0.25 - 1.1) * 0.72;
-        double curvedAlong = along + lenR + (across * across) * 0.0085 + lobe1 + lobe2;
-        int tier = Math.max(0, (int) Math.floor(curvedAlong / stepLen));
-        double frac = (curvedAlong / stepLen) - tier;
+        // Broad scalloped Pamukkale terraces descending along +along with natural multi-scale lobe waves
+        double stepLen = 13.0;
+        double lobeWarp = 6.2 * TerrainNoise.simplex(spec.salt() + 209L, along * 0.45, across, 34.0)
+            + 2.6 * TerrainNoise.simplex(spec.salt() + 213L, along * 0.75, across, 14.0);
+        // Gentle lateral bowl arch (scales cleanly with latR so wide flanks never dive by 20 blocks!)
+        double acrossNorm = across / Math.max(24.0, latR);
+        double curvedAlong = along + lenR + acrossNorm * acrossNorm * 14.0 + lobeWarp;
+        double exactTier = Math.max(0.0, curvedAlong / stepLen);
+        int tier = (int) Math.floor(exactTier);
+        double frac = exactTier - tier;
 
-        // Uniform per-tier quantized water level (never stepped mid-pool by per-column raw!)
-        int stepDrop = Math.clamp(spec.baseY() - spec.waterY(), 1, 3);
+        int stepDrop = Math.clamp(spec.baseY() - spec.waterY(), 1, 2);
         int tierWaterY = Math.max(65, spec.baseY() - tier * stepDrop);
+        // Smooth unquantized elevation curve used for outer skirt blending -> ZERO staircase teeth on the skirt!
+        double smoothTierY = Math.max(65.0, spec.baseY() - exactTier * stepDrop);
 
-        if (ellR <= 0.98) {
-            // Watertight basin check: thick solid rim at front lip (frac >= 0.66),
-            // back step wall (frac < 0.14), and outer flank wall (ellR >= 0.78) so water NEVER leaks!
-            boolean isRim = frac >= 0.66 || frac < 0.14 || ellR >= 0.78;
+        double edgeFeather = TerrainNoise.simplex(spec.salt() + 223L, dx, dz, 14.0) * 0.65
+            + TerrainNoise.simplex(spec.salt() + 227L, dx, dz, 5.5) * 0.35;
+
+        if (ellR <= 0.88) {
+            // Watertight scalloped pools: ~68% water per tier, crisp 2-3b calcified rim lip + back step + flank wall
+            boolean isRim = frac >= 0.78 || frac < 0.10 || ellR >= 0.76;
             if (isRim) {
-                double bump = (frac >= 0.66 && frac < 0.84 && ellR < 0.90) ? 0.35 : 0.0;
-                double lipH = tierWaterY + 1.0 + bump;
-                // Keep back/flank rim raised cleanly above higher adjacent tier too
-                if (frac < 0.14 && tier > 0) {
+                double lipBump = (frac >= 0.78 && frac < 0.90 && ellR < 0.80) ? 0.25 : 0.0;
+                double lipH = tierWaterY + 1.0 + lipBump;
+                if (frac < 0.10 && tier > 0) {
                     lipH = Math.max(lipH, Math.max(65, spec.baseY() - (tier - 1) * stepDrop) + 1.0);
                 }
-                if (ellR > 0.88) {
-                    double edgeT = TerrainNoise.smoother(0.88, 0.98, ellR);
-                    double outerRim = Math.max(tierWaterY + 1.0, TerrainNoise.lerp(tierWaterY + 1.0, raw, 0.55));
-                    lipH = TerrainNoise.lerp(lipH, outerRim, edgeT);
+                if (ellR > 0.80) {
+                    double flankT = TerrainNoise.smoother(0.80, 0.88, ellR);
+                    // At ellR = 0.88 seamlessly meet smoothSkirtStart (>= tierWaterY + 1 at pool rim, smooth outside)
+                    double smoothTarget = Math.max(tierWaterY + 1.0, TerrainNoise.lerp(smoothTierY + 1.0, raw, 0.38));
+                    lipH = TerrainNoise.lerp(lipH, smoothTarget, flankT);
                 }
                 return new Sample(
                     Kind.TRAVERTINE, 1.0, lipH, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
                     MAT_TRAVERTINE_RIM, true, true, false, spec.salt() ^ tier
                 );
             } else {
-                // Enclosed 1-block-deep warm mineral pool
+                // Wide 1-block-deep luminous mineral terrace pool
                 double poolBed = tierWaterY - 1.0;
-                double ventNoise = TerrainNoise.simplex(spec.salt() + 211L, along, across, 11.0);
-                boolean isVent = frac > 0.30 && frac < 0.56 && ellR < 0.58 && ventNoise > 0.56;
+                double ventNoise = TerrainNoise.simplex(spec.salt() + 211L, along, across, 16.0);
+                boolean isVent = frac > 0.26 && frac < 0.64 && ellR < 0.62 && ventNoise > 0.60;
                 return new Sample(
                     Kind.TRAVERTINE, 1.0, poolBed, tierWaterY, true, NO_OVERHANG, NO_OVERHANG,
                     isVent ? MAT_TRAVERTINE_VENT : MAT_TRAVERTINE_POOL, true, true, true, spec.salt() ^ tier
@@ -552,57 +651,106 @@ public final class NaturalWonders {
             }
         }
 
-        // Smooth terraced travertine apron blending cleanly back into surrounding volcano/hillside terrain
-        double skirt = 1.0 - TerrainNoise.smoother(0.98, 1.24, ellR);
-        double outerRim = Math.max(tierWaterY + 1.0, TerrainNoise.lerp(tierWaterY + 1.0, raw, 0.55));
-        double outY = TerrainNoise.lerp(raw, outerRim, skirt);
+        // Broad, gentle travertine-to-desert/slope apron (ellR in [0.88..1.38]) with zero staircase artifacts
+        double skirt = 1.0 - TerrainNoise.smoother(0.88, 1.38, ellR);
+        double smoothEdgeH = TerrainNoise.lerp(smoothTierY + 1.0, raw, 0.38);
+        // Protect right next to ellR = 0.88 against dipping below adjacent tierWaterY + 1
+        double rimGuard = 1.0 - TerrainNoise.smoother(0.88, 0.94, ellR);
+        double safeEdgeH = TerrainNoise.lerp(smoothEdgeH, Math.max(tierWaterY + 1.0, smoothEdgeH), rimGuard);
+        double outY = TerrainNoise.lerp(raw, safeEdgeH, skirt);
+
+        int mat;
+        if (ellR < 0.98 + 0.06 * edgeFeather) {
+            mat = MAT_TRAVERTINE_RIM;
+        } else if (ellR < 1.20 + 0.14 * edgeFeather) {
+            mat = MAT_TRAVERTINE_EDGE;
+        } else {
+            mat = MAT_NONE;
+        }
         return new Sample(
             Kind.TRAVERTINE, skirt, outY, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
-            ellR < 1.12 ? MAT_TRAVERTINE_RIM : MAT_NONE, true, ellR < 1.10, false, spec.salt()
+            mat, true, ellR < 1.16, false, spec.salt()
         );
     }
 
+    /**
+     * Vast (~3x radius) organic Salar de Uyuni mirror basin inside {@link BiomeKind#SALT_DESERT}.
+     * Replaces the old mathematical honeycomb grid with an expansive unbroken mirror water sheet punctuated by
+     * irregular domain-warped Voronoi evaporite ridges, broken salt spits, pink-salt shallows, and a wide alkali shore.
+     */
     private static Sample sampleSaltFlat(Spec spec, double dx, double dz, double raw) {
-        double R = spec.radiusBlocks();
-        double warpX = dx + 14.0 * TerrainNoise.simplex(spec.salt() + 301L, dx, dz, 78.0);
-        double warpZ = dz + 14.0 * TerrainNoise.simplex(spec.salt() + 303L, dx, dz, 78.0);
-        double r = Math.hypot(warpX, warpZ) / R;
-        if (r >= 1.24) {
+        double rx = spec.radiusBlocks();
+        double rz = spec.auxRadiusBlocks();
+        double dirX = spec.dirX();
+        double dirZ = spec.dirZ();
+        double u = dx * dirX + dz * dirZ;
+        double v = -dx * dirZ + dz * dirX;
+
+        // Large-scale natural playa bays & peninsulas
+        double warpU = u + 44.0 * TerrainNoise.simplex(spec.salt() + 301L, u, v, 210.0)
+            + 14.0 * TerrainNoise.simplex(spec.salt() + 305L, u, v, 64.0);
+        double warpV = v + 44.0 * TerrainNoise.simplex(spec.salt() + 303L, u + 83.0, v - 59.0, 210.0)
+            + 14.0 * TerrainNoise.simplex(spec.salt() + 307L, u - 47.0, v + 71.0, 64.0);
+        double r = Math.hypot(warpU / rx, warpV / rz);
+        if (r >= 1.38) {
             return Sample.NONE;
         }
 
         int flatY = spec.waterY();
-        if (r < 0.84) {
-            // Hexagonal Salar de Uyuni salt-crust polygons (13-block hex grid)
-            double hexEdge = hexEdgeDistance(dx, dz, 13.0);
-            boolean isRidge = r >= 0.76 || hexEdge < 0.115;
-            if (isRidge) {
+        double shoreNoise = TerrainNoise.simplex(spec.salt() + 311L, dx, dz, 26.0) * 0.65
+            + TerrainNoise.simplex(spec.salt() + 313L, dx, dz, 9.0) * 0.35;
+
+        if (r < 0.80) {
+            // Expansive unbroken mirror sheet with scattered organic salt spits & irregular broken desiccation ridges
+            // (NO uniform honeycomb grid!)
+            double crustZone = TerrainNoise.simplex(spec.salt() + 317L, dx, dz, 96.0)
+                + 0.35 * TerrainNoise.simplex(spec.salt() + 319L, dx, dz, 34.0);
+            double edgeDist = warpedVoronoiEdge(spec.salt() + 323L, dx, dz, 52.0, 12.0);
+            boolean dryShoreShelf = r > 0.72 + 0.05 * shoreNoise;
+            boolean saltBar = crustZone > 0.66 && r > 0.24;
+            boolean brokenRidge = crustZone > 0.14 && edgeDist < 0.048 && shoreNoise > -0.18;
+
+            if (dryShoreShelf || saltBar || brokenRidge) {
                 return new Sample(
                     Kind.SALT_FLAT, 1.0, flatY, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
                     MAT_SALT_RIDGE, true, true, false, spec.salt()
                 );
             }
-            // Thin 1-block reflective mirror water sheet over luminous quartz/calcite crust
+            // Thin 1-block reflective mirror water over luminous white/pink evaporite salt floor
+            boolean pinkShoal = crustZone < -0.34 && shoreNoise > 0.12;
             return new Sample(
                 Kind.SALT_FLAT, 1.0, flatY - 1.0, flatY, true, NO_OVERHANG, NO_OVERHANG,
-                MAT_SALT_FLOOR, true, true, false, spec.salt()
+                pinkShoal ? MAT_SALT_PINK : MAT_SALT_FLOOR, true, true, false, spec.salt()
             );
         }
 
-        // Watertight endorheic rim smoothly blending into surrounding terrain across full r in [0.84..1.24]
-        double riseT = TerrainNoise.smoother(0.84, 1.24, r);
-        double fallT = 1.0 - TerrainNoise.smoother(0.94, 1.24, r);
-        double lipY = flatY + 1.0 + 1.5 * TerrainNoise.smoother(0.84, 0.94, r);
+        // Wide, gentle watertight alkali rim smoothly fading into the surrounding Salt Desert (r in [0.80..1.38])
+        double riseT = TerrainNoise.smoother(0.80, 1.38, r);
+        double fallT = 1.0 - TerrainNoise.smoother(0.90, 1.38, r);
+        double lipY = flatY + 1.0 + 1.2 * TerrainNoise.smoother(0.80, 0.90, r);
         double outY = raw >= lipY
             ? TerrainNoise.lerp(lipY, raw, riseT)
             : TerrainNoise.lerp(raw, lipY, fallT);
-        double inf = r < 0.94 ? 1.0 : fallT;
+        double inf = r < 0.90 ? 1.0 : fallT;
+        int mat;
+        if (r < 0.90 + 0.05 * shoreNoise) {
+            mat = MAT_SALT_RIDGE;
+        } else if (r < 1.18 + 0.14 * shoreNoise) {
+            mat = MAT_SALT_EDGE;
+        } else {
+            mat = MAT_NONE;
+        }
         return new Sample(
             Kind.SALT_FLAT, inf, outY, TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
-            r < 0.91 ? MAT_SALT_RIDGE : MAT_NONE, true, r < 1.06, false, spec.salt()
+            mat, true, r < 1.12, false, spec.salt()
         );
     }
 
+    /**
+     * Organic Giant's Causeway basalt columns on volcanic coastlines:
+     * rotated &amp; subtly domain-warped hex prisms, natural cliff-following terraced benches &amp; sea stacks,
+     * and a broad volcanic scree/tuff/blackstone coastal transition (zero abrupt oval stamp on grass).
+     */
     private static Sample sampleBasaltColumns(Spec spec, double dx, double dz, double raw) {
         double R = spec.radiusBlocks();
         double latR = spec.auxRadiusBlocks();
@@ -611,15 +759,42 @@ public final class NaturalWonders {
         double along = dx * dirX + dz * dirZ;
         double across = -dx * dirZ + dz * dirX;
 
-        double ellR = Math.hypot(along / R, across / latR);
-        if (ellR >= 1.22) {
+        // Irregular headland silhouette (breaks any artificial ellipse)
+        double warpAlong = along + 16.0 * TerrainNoise.simplex(spec.salt() + 401L, along, across, 54.0)
+            + 5.5 * TerrainNoise.simplex(spec.salt() + 403L, along, across, 19.0);
+        double warpAcross = across + 16.0 * TerrainNoise.simplex(spec.salt() + 405L, along + 37.0, across - 23.0, 54.0)
+            + 5.5 * TerrainNoise.simplex(spec.salt() + 407L, along - 21.0, across + 31.0, 19.0);
+        double ellR = Math.hypot(warpAlong / R, warpAcross / latR);
+        if (ellR >= 1.44) {
             return Sample.NONE;
         }
 
-        // Pure (x, z) pointy-top hexagonal column lattice (exact axial-cube rounding)
-        double hexSize = 2.85;
-        double qf = (SQRT3 / 3.0 * dx - (1.0 / 3.0) * dz) / hexSize;
-        double rf = ((2.0 / 3.0) * dz) / hexSize;
+        double edgeNoise = TerrainNoise.simplex(spec.salt() + 419L, dx, dz, 11.0) * 0.65
+            + TerrainNoise.simplex(spec.salt() + 421L, dx, dz, 4.5) * 0.35;
+
+        // Wide volcanic scree/basalt-gravel transition ring outside the prism headland (zero hex bumps under grass!)
+        if (ellR >= 1.06) {
+            double apron = 1.0 - TerrainNoise.smoother(1.06, 1.44, ellR);
+            int mat = ellR < 1.24 + 0.15 * edgeNoise ? MAT_BASALT_EDGE : MAT_NONE;
+            if (mat == MAT_NONE) {
+                return Sample.NONE;
+            }
+            return new Sample(
+                Kind.BASALT_COLUMNS, apron * 0.25, raw, raw < 63.0 ? 63 : TerrainEngine.NO_WATER, false,
+                NO_OVERHANG, NO_OVERHANG, mat, true, ellR < 1.18, false, spec.salt()
+            );
+        }
+
+        // Rotate + subtly domain-warp the hex lattice so prisms look like fractured volcanic cooling joints, not a CAD grid
+        double rot = TerrainNoise.unit(TerrainNoise.mix(spec.salt() + 409L)) * (Math.PI / 3.0);
+        double cosR = Math.cos(rot);
+        double sinR = Math.sin(rot);
+        double rxLocal = dx * cosR - dz * sinR + 0.85 * TerrainNoise.simplex(spec.salt() + 411L, dx, dz, 28.0);
+        double rzLocal = dx * sinR + dz * cosR + 0.85 * TerrainNoise.simplex(spec.salt() + 413L, dx + 29.0, dz - 17.0, 28.0);
+
+        double hexSize = 2.95;
+        double qf = (SQRT3 / 3.0 * rxLocal - (1.0 / 3.0) * rzLocal) / hexSize;
+        double rf = ((2.0 / 3.0) * rzLocal) / hexSize;
         double sf = -qf - rf;
         long rq = Math.round(qf);
         long rr = Math.round(rf);
@@ -633,61 +808,87 @@ public final class NaturalWonders {
             rr = -rq - rs;
         }
 
-        // Exact hex center in local world blocks
-        double hx = hexSize * (SQRT3 * rq + (SQRT3 * 0.5) * rr);
-        double hz = hexSize * (1.5 * rr);
+        // Unrotate hex center back to local world offsets for coherent per-column terrace height
+        double hrx = hexSize * (SQRT3 * rq + (SQRT3 * 0.5) * rr);
+        double hrz = hexSize * (1.5 * rr);
+        double hx = hrx * cosR + hrz * sinR;
+        double hz = -hrx * sinR + hrz * cosR;
         double hAlong = hx * dirX + hz * dirZ;
         double hAcross = -hx * dirZ + hz * dirX;
-        double hEll = Math.hypot(hAlong / R, hAcross / latR);
-        if (hEll >= 1.15) {
-            return Sample.NONE;
-        }
+        double hWarpAlong = hAlong + 16.0 * TerrainNoise.simplex(spec.salt() + 401L, hAlong, hAcross, 54.0)
+            + 5.5 * TerrainNoise.simplex(spec.salt() + 403L, hAlong, hAcross, 19.0);
+        double hWarpAcross = hAcross + 16.0 * TerrainNoise.simplex(spec.salt() + 405L, hAlong + 37.0, hAcross - 23.0, 54.0)
+            + 5.5 * TerrainNoise.simplex(spec.salt() + 407L, hAlong - 21.0, hAcross + 31.0, 19.0);
+        double hEll = Math.hypot(hWarpAlong / R, hWarpAcross / latR);
 
         long hSalt = TerrainNoise.hash(spec.salt() ^ 0x484558L, (int) rq, (int) rr);
-        double inlandProg = TerrainNoise.clamp((hAlong / R + 0.85) / 1.70, 0.0, 1.0);
-        // Dramatic Giant's Causeway stepped profile: submerged offshore prisms -> coastal causeway -> cliff organ-pipes
-        double baseTarget = TerrainNoise.lerp(59.0, spec.baseY(), Math.pow(inlandProg, 1.18));
-        double stepJitter = (TerrainNoise.unit(TerrainNoise.mix(hSalt + 3L)) - 0.42) * (3.0 + 7.0 * inlandProg);
-        // Quantize column tops into crisp stepped organ-pipe terraces
-        double rawColH = baseTarget + stepJitter;
-        double colH = Math.floor(rawColH * 0.5) * 2.0 + (TerrainNoise.unit(TerrainNoise.mix(hSalt + 7L)) < 0.5 ? 0.0 : 1.0);
 
-        double blend = 1.0 - TerrainNoise.smoother(0.84, 1.14, hEll);
-        double outY = blend >= 0.99 ? colH : Math.floor(TerrainNoise.lerp(raw, colH, blend));
+        // Coherent geological basalt benches (3-4 tiered terraces + offshore sea-stack clusters, not uniform white noise!)
+        double benchNoise = TerrainNoise.simplex(spec.salt() + 427L, hx, hz, 26.0);
+        double clusterNoise = TerrainNoise.simplex(spec.salt() + 431L, hx, hz, 12.0);
+        double inlandProg = TerrainNoise.clamp((hAlong / R + 0.82) / 1.64, 0.0, 1.0);
+
+        // Follow coastal relief smoothly per hex center while sculpting stepped organ-pipe terraces
+        // (never depend on per-block 'raw' inside colH so every individual hex prism keeps a crisp flat top!)
+        double cliffAnchor = TerrainNoise.lerp(59.0, spec.baseY() + 2.0, Math.pow(inlandProg, 1.22));
+        double terraceStep = Math.floor((benchNoise * 0.5 + 0.5) * 3.6) * 2.5 - 3.5;
+        double localStep = (TerrainNoise.unit(TerrainNoise.mix(hSalt + 3L)) - 0.5) * (2.0 + 3.2 * inlandProg);
+        // Occasional dramatic offshore sea-stack basalt clusters jutting out of surf
+        double seaStack = (inlandProg < 0.38 && clusterNoise > 0.44) ? (clusterNoise - 0.44) * 14.0 : 0.0;
+        // Narrow natural fractures between column groups
+        double fracture = Math.abs(TerrainNoise.simplex(spec.salt() + 433L, hx, hz, 19.0)) < 0.065 ? -3.0 : 0.0;
+
+        double colH = Math.floor((cliffAnchor + terraceStep + localStep + seaStack + fracture) * 0.5) * 2.0
+            + (TerrainNoise.unit(TerrainNoise.mix(hSalt + 7L)) < 0.45 ? 0.0 : 1.0);
+
+        // Smooth transition from crisp hex columns (hEll < 0.78) -> volcanic scree/tuff slope (0.78..1.08)
+        double colStrength = 1.0 - TerrainNoise.smoother(0.76, 1.06, hEll);
+        double outY = colStrength >= 0.98 ? colH : TerrainNoise.lerp(raw, colH, colStrength);
         boolean wet = outY < 63.0;
-        int mat = blend < 0.18 ? MAT_NONE : (outY <= 65.5 ? MAT_BASALT_WET : MAT_BASALT_COL);
+        int mat;
+        if (colStrength > 0.34 + 0.14 * edgeNoise) {
+            mat = outY <= 65.5 ? MAT_BASALT_WET : MAT_BASALT_COL;
+        } else {
+            mat = MAT_BASALT_EDGE;
+        }
 
         return new Sample(
-            Kind.BASALT_COLUMNS, blend, outY, wet ? 63 : TerrainEngine.NO_WATER, false, NO_OVERHANG, NO_OVERHANG,
-            mat, true, blend > 0.25, false, hSalt
+            Kind.BASALT_COLUMNS, Math.max(colStrength, 0.35), outY, wet ? 63 : TerrainEngine.NO_WATER, false,
+            NO_OVERHANG, NO_OVERHANG, mat, true, colStrength > 0.15, false, hSalt
         );
     }
 
     /**
-     * Normalized distance from the nearest edge of a pointy-top hexagonal tiling ({@code 0} on ridge, {@code 1} at hex center).
+     * Domain-warped Voronoi edge distance ({@code (F2 - F1) * 0.5}) for natural irregular salt desiccation polygons
+     * instead of artificial regular honeycombs.
      */
-    private static double hexEdgeDistance(double x, double z, double size) {
-        double qf = (SQRT3 / 3.0 * x - (1.0 / 3.0) * z) / size;
-        double rf = ((2.0 / 3.0) * z) / size;
-        double sf = -qf - rf;
-        long rq = Math.round(qf);
-        long rr = Math.round(rf);
-        long rs = Math.round(sf);
-        double dq = Math.abs(rq - qf);
-        double dr = Math.abs(rr - rf);
-        double ds = Math.abs(rs - sf);
-        if (dq > dr && dq > ds) {
-            rq = -rr - rs;
-        } else if (dr > ds) {
-            rr = -rq - rs;
+    private static double warpedVoronoiEdge(long seed, double x, double z, double cellSize, double warpAmp) {
+        double wx = x + warpAmp * TerrainNoise.simplex(seed + 11L, x, z, cellSize * 1.4)
+            + (warpAmp * 0.35) * TerrainNoise.simplex(seed + 13L, x, z, cellSize * 0.45);
+        double wz = z + warpAmp * TerrainNoise.simplex(seed + 17L, x + 53.0, z - 37.0, cellSize * 1.4)
+            + (warpAmp * 0.35) * TerrainNoise.simplex(seed + 19L, x - 29.0, z + 41.0, cellSize * 0.45);
+        double px = wx / cellSize;
+        double pz = wz / cellSize;
+        int gx = (int) Math.floor(px);
+        int gz = (int) Math.floor(pz);
+        double d1 = Double.POSITIVE_INFINITY;
+        double d2 = Double.POSITIVE_INFINITY;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int cx = gx + dx;
+                int cz = gz + dz;
+                long h = TerrainNoise.hash(seed, cx, cz);
+                double fx = cx + 0.15 + 0.70 * ((h & 255L) / 255.0);
+                double fz = cz + 0.15 + 0.70 * (((h >>> 8) & 255L) / 255.0);
+                double d = Math.hypot(px - fx, pz - fz);
+                if (d < d1) {
+                    d2 = d1;
+                    d1 = d;
+                } else if (d < d2) {
+                    d2 = d;
+                }
+            }
         }
-        double cx = size * (SQRT3 * rq + (SQRT3 * 0.5) * rr);
-        double cz = size * (1.5 * rr);
-        double lx = Math.abs(x - cx);
-        double lz = Math.abs(z - cz);
-        // Distance to nearest of 6 hex edges (inradius = size * sqrt(3) / 2)
-        double inradius = size * (SQRT3 * 0.5);
-        double edgeDist = Math.max(lx, lx * 0.5 + lz * (SQRT3 * 0.5));
-        return TerrainNoise.clamp(1.0 - edgeDist / inradius, 0.0, 1.0);
+        return (d2 - d1) * 0.5;
     }
 }

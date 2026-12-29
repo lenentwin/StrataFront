@@ -745,11 +745,14 @@ public final class StrataSgvkTileBuilder {
                             } else {
                                 sink.appendSpan(colIdx, keelTop, liqTopExcl, sink.idFor(farFloe.surfaceBlock()), biomeIdx, 15);
                             }
-                        } else {
+                        } else if (!this.terrain.settings().isV4OrLater() || !tCol.seaWater()) {
                             if (liqTopExcl - 1 > cursor) {
                                 sink.appendSpan(colIdx, cursor, liqTopExcl - 1, sink.idFor(sample.liquidBlock()), biomeIdx, 11);
                             }
                             sink.appendSpan(colIdx, liqTopExcl - 1, liqTopExcl, sink.idFor(ICE), biomeIdx, 15);
+                        } else {
+                            // In v4+, if sub-corner supersampling saw ice but center sea column is open water, keep open water cleanly
+                            sink.appendSpan(colIdx, cursor, liqTopExcl, sink.idFor(sample.liquidBlock()), biomeIdx, liqLight);
                         }
                     } else if (liqTopExcl > cursor) {
                         sink.appendSpan(colIdx, cursor, liqTopExcl, sink.idFor(sample.liquidBlock()), biomeIdx, liqLight);

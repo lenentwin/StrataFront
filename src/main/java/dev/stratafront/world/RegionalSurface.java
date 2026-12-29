@@ -41,8 +41,14 @@ public final class RegionalSurface {
                 case MANGROVE_SWAMP:
                 case ALPINE_VALLEY:
                 case ALPINE_CRAGS:
-                case YELLOWSTONE_BASIN:
+                case SALT_DESERT:
                     return existing;
+                case YELLOWSTONE_BASIN:
+                    // Allow Yellowstone outer ecotone border to blend neighboring regional surfaces seamlessly!
+                    if (c.ecotone() <= 0.45) {
+                        return existing;
+                    }
+                    // fall through to smooth regional surface blending on outer fringe
                 default:
                     RegionalHabitat.Region region = BiomeTransitions.resolveSurfaceRegion(terrain, seed, x, z, c);
                     BlockState top = existing.surface();

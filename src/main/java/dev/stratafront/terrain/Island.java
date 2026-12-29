@@ -72,7 +72,7 @@ final class Island {
     private final MarineRelief.Config marineRelief;
     private final double resistanceThickness;
     private final Island.VolcanoSpec volcano;
-    private final List<NaturalWonders.Spec> wonders;
+    private volatile List<NaturalWonders.Spec> wonders;
     private static final ThreadLocal<double[]> SAMPLE_SCRATCH = ThreadLocal.withInitial(() -> new double[8]);
     private static final ThreadLocal<Boolean> COARSE_PREVIEW = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
@@ -299,12 +299,28 @@ final class Island {
                 && !this.mountainField.isEmpty()
             ? GlacialValley.survey(this, settings.option(WorldOption.FJORD_FREQUENCY), this.v4Glaciers)
             : null;
-        this.wonders = NaturalWonders.survey(this, settings);
+        this.wonders = settings.isV4OrLater() ? null : List.of();
         this.siblingHeight = siblingHeight;
     }
 
+    List<NaturalWonders.Spec> ensureWonders(TerrainSettings settings, NaturalWonders.SurveyContext ctx) {
+        List<NaturalWonders.Spec> list = this.wonders;
+        if (list != null) {
+            return list;
+        }
+        synchronized (this) {
+            list = this.wonders;
+            if (list == null) {
+                list = NaturalWonders.survey(this, settings, ctx);
+                this.wonders = list;
+            }
+            return list;
+        }
+    }
+
     List<NaturalWonders.Spec> wonders() {
-        return this.wonders;
+        List<NaturalWonders.Spec> list = this.wonders;
+        return list != null ? list : List.of();
     }
 
     double centerX() {
@@ -1056,8 +1072,35 @@ final class Island {
     private double coastalApron(double x, double z, double inland, double province, double piedmont) {
         double sea = 63.0;
         double width = TerrainNoise.lerp(0.082 * this.coastApron, 0.016, province);
+        double wx = x * this.scale;
+        double wz = z * this.scale;
+        double beachStyle = 0.0;
+        double covePocket = 0.0;
+        boolean coastalV4 = this.v4Glaciers && province < 0.72 && inland > 0.0 && inland < width * 1.92;
+        if (coastalV4) {
+            // Variable shoreline beach widths & sheltered sandy coves along ordinary coasts (not just under sea cliffs!)
+            double nonCliff = 1.0 - TerrainNoise.smoother(0.14, 0.72, province);
+            double macroCoast = 0.5 + 0.36 * TerrainNoise.simplex(this.worldSeed + 8811L, wx, wz, 560.0)
+                + 0.14 * TerrainNoise.simplex(this.worldSeed + 8813L, wx, wz, 165.0);
+            beachStyle = TerrainNoise.clamp(macroCoast, 0.0, 1.0) * nonCliff;
+            double coveRaw = TerrainNoise.simplex(this.worldSeed + 8817L, wx, wz, 118.0)
+                + 0.35 * TerrainNoise.simplex(this.worldSeed + 8819L, wx, wz, 46.0);
+            covePocket = TerrainNoise.smoother(0.18, 0.86, coveRaw) * nonCliff;
+            double widthMul = TerrainNoise.lerp(0.68, 1.55, beachStyle) + 0.35 * covePocket;
+            width *= TerrainNoise.lerp(1.0, widthMul, nonCliff);
+        }
         double t = TerrainNoise.clamp(inland / width, 0.0, 1.0);
-        double rise = TerrainNoise.lerp(t * (1.85 - 0.85 * t), TerrainNoise.smoother(0.0, 1.0, t), province);
+        double rise;
+        if (coastalV4 && t < 1.0) {
+            // Blend from steep convex shore on rocky headlands -> gentle concave beach shelf on wide beaches & coves
+            double convexRise = t * (1.85 - 0.85 * t);
+            double concaveRise = Math.pow(t, 1.58);
+            double gentleFactor = TerrainNoise.clamp(beachStyle * 0.82 + covePocket * 0.58, 0.0, 1.0);
+            double shoreRise = TerrainNoise.lerp(convexRise, concaveRise, gentleFactor);
+            rise = TerrainNoise.lerp(shoreRise, TerrainNoise.smoother(0.0, 1.0, t), province);
+        } else {
+            rise = TerrainNoise.lerp(t * (1.85 - 0.85 * t), TerrainNoise.smoother(0.0, 1.0, t), province);
+        }
         double cliff = TerrainNoise.smoother(0.16, 0.7, province)
             * TerrainNoise.smoother(0.0, 22.0, this.coastalPlateauMax)
             * (1.0 - TerrainNoise.smoother(0.65, 1.0, this.landFill));
@@ -1077,8 +1120,6 @@ final class Island {
 
                 if (seaward < 0.0) {
                     double distance = 48.0 * inland / (inland - seaward);
-                    double wx = x * this.scale;
-                    double wz = z * this.scale;
                     double weathering = TerrainNoise.simplex(this.seed + 341L, wx, wz, 126.0) * 0.65
                         + TerrainNoise.simplex(this.seed + 343L, wx, wz, 42.0) * 0.25
                         + TerrainNoise.simplex(this.seed + 344L, wx, wz, 15.0) * 0.1;
@@ -1092,7 +1133,29 @@ final class Island {
             rise = TerrainNoise.lerp(rise, face, cliff);
         }
 
-        return TerrainNoise.lerp(sea, Math.max(sea, piedmont), rise);
+        double out = TerrainNoise.lerp(sea, Math.max(sea, piedmont), rise);
+
+        // Coastal zone microrelief (v4+): gentle storm berm ridge + backshore dune hummocks/undulations,
+        // strictly >= sea + 0.01 so waterline invariant (inland < 0) == seaWater() always holds.
+        if (this.v4Glaciers && inland > 0.0 && t < 0.98 && cliff < 0.25) {
+            double nonCliff = 1.0 - TerrainNoise.smoother(0.05, 0.25, cliff);
+            double fadeEnds = TerrainNoise.smoother(0.03, 0.14, t) * (1.0 - TerrainNoise.smoother(0.55, 0.96, t));
+            if (fadeEnds > 0.0) {
+                // Gentle foreshore storm berm ridge & shallow back-berm swell (calm slope so sandy beaches stay BEACH!)
+                double bermEnv = TerrainNoise.smoother(0.06, 0.16, t) * (1.0 - TerrainNoise.smoother(0.20, 0.40, t));
+                double bermWave = 0.65 + 0.35 * TerrainNoise.simplex(this.worldSeed + 8821L, wx, wz, 76.0);
+                double berm = bermEnv * (0.28 + 0.52 * beachStyle + 0.28 * covePocket) * bermWave;
+                // Broad, gently rolling backshore dune undulations on wider sandy beaches
+                double hummockEnv = TerrainNoise.smoother(0.20, 0.42, t) * (1.0 - TerrainNoise.smoother(0.64, 0.95, t));
+                double hummock = TerrainNoise.simplex(this.worldSeed + 8823L, wx * 0.85, wz * 1.15, 54.0) * 0.68
+                    + TerrainNoise.simplex(this.worldSeed + 8827L, wx, wz, 26.0) * 0.32;
+                double duneLift = hummockEnv * (0.22 + 0.95 * beachStyle + 0.42 * covePocket) * hummock;
+                // Subtle rocky shore micro-bench on narrow headlands
+                double rockStep = (1.0 - beachStyle) * fadeEnds * 0.55 * TerrainNoise.simplex(this.worldSeed + 8831L, wx, wz, 26.0);
+                out = Math.max(sea + 0.05, out + nonCliff * (berm + duneLift + rockStep));
+            }
+        }
+        return out;
     }
 
     private double coastOffset(double coastline, double distance) {

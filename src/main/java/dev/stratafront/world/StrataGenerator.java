@@ -626,7 +626,9 @@ public final class StrataGenerator extends ChunkGenerator {
         int[] zs = z1 - z0 <= 2 ? new int[]{zm} : new int[]{z0, zm, z1};
         for (int pz : zs) {
             for (int px : xs) {
-                if (terrain.wonderAt(px, pz).present() || terrain.yellowstoneAt(px, pz).present()) {
+                if (terrain.wonderAt(px, pz).present()
+                    || terrain.yellowstoneAt(px, pz).present()
+                    || terrain.saltDesertLakeAt(px, pz).present()) {
                     return true;
                 }
             }

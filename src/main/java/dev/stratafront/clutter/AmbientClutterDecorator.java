@@ -73,7 +73,8 @@ public final class AmbientClutterDecorator {
                 TerrainEngine.Column col = terrain.sample(bx, bz);
                 if (terrain.settings().isV4OrLater()
                     && (terrain.wonderAt(bx, bz).present()
-                        || (col.biome() == BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(bx, bz).present()))) {
+                        || (col.biome() == BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(bx, bz).present())
+                        || (col.biome() == BiomeKind.SALT_DESERT && terrain.saltDesertLakeAt(bx, bz).present()))) {
                     continue;
                 }
                 int surfaceY = col.height();
@@ -144,6 +145,23 @@ public final class AmbientClutterDecorator {
                                                 }
                                             }
 
+                                            // Coastal & Salt Desert flora (v4+): 1:1 synced with SGVK via shared CoastalFlora sampler
+                                            if (terrain.settings().isV4OrLater()) {
+                                                dev.stratafront.world.CoastalFlora.Plant coastPlant =
+                                                    dev.stratafront.world.CoastalFlora.sampleColumn(terrain, seed, bx, bz, col, below, 1);
+                                                if (coastPlant != null) {
+                                                    if (coastPlant.isTall()) {
+                                                        if (y + 1 < chunk.getMaxY() && chunk.getBlockState(pos.set(bx, y + 1, bz)).isAir()) {
+                                                            chunk.setBlockState(pos.set(bx, y, bz), coastPlant.lower());
+                                                            chunk.setBlockState(pos.set(bx, y + 1, bz), coastPlant.upper());
+                                                        }
+                                                    } else {
+                                                        chunk.setBlockState(pos.set(bx, y, bz), coastPlant.lower());
+                                                    }
+                                                    continue;
+                                                }
+                                            }
+
                                             if (biome == BiomeKind.BEACH
                                                 || surfaceY <= terrain.bounds().seaLevel() + 10
                                                     && slope <= 0.4
@@ -174,9 +192,14 @@ public final class AmbientClutterDecorator {
                                                         continue;
                                                     }
 
-                                                    if (surfaceY >= terrain.bounds().seaLevel() + 2 && cluster > 0.62 && roll < 0.19) {
+                                                    if (!terrain.settings().isV4OrLater() && surfaceY >= terrain.bounds().seaLevel() + 2 && cluster > 0.62 && roll < 0.19) {
                                                         chunk.setBlockState(pos.set(bx, y, bz), Blocks.SHORT_DRY_GRASS.defaultBlockState());
                                                     }
+                                                    continue;
+                                                }
+                                                if (below.is(Blocks.GRAVEL) && cluster > 0.40 && roll < 0.18) {
+                                                    int cnt = 2 + (int)(unit(mix(h + 33L)) * 5.2);
+                                                    chunk.setBlockState(pos.set(bx, y, bz), ClutterBlocks.RIVER_PEBBLES.withCount(cnt, false));
                                                     continue;
                                                 }
 
@@ -581,12 +604,19 @@ public final class AmbientClutterDecorator {
                     && !(terrain.settings().isV4OrLater()
                         && (terrain.wonderAt(bx, bz).present()
                             || terrain.yellowstoneAt(bx, bz).present()
+                            || terrain.saltDesertLakeAt(bx, bz).present()
                             || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, seed, bx, bz)
                             || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, col, seed, bx, bz)))) {
                     BiomeKind biome = col.biome();
                     if (biome != BiomeKind.TSINGY_SPIRES || !(terrain.tsingyLiftAt(bx, bz, col) >= 1.2) && !(pick >= 0.24)) {
                         if (biome == BiomeKind.BEACH && col.slope() <= 0.24 && pick < 0.28) {
                             placeBeachDriftwood(chunk, terrain, bx, bz, x0, z0, bits, pos);
+                        } else if (terrain.settings().isV4OrLater()
+                            && (biome == BiomeKind.BEACH || biome == BiomeKind.STONY_SHORE)
+                            && col.slope() <= 0.34
+                            && pick >= 0.34
+                            && pick < (biome == BiomeKind.STONY_SHORE ? 0.58 : 0.44)) {
+                            placeBoulder(chunk, terrain, bx, bz, x0, z0, biome, bits, pos, seed, structureBoxes);
                         } else {
                             if ((biome == BiomeKind.STONY_SHORE || biome == BiomeKind.SEA_CLIFFS)
                                 && col.slope() <= 0.2
@@ -1662,7 +1692,8 @@ public final class AmbientClutterDecorator {
             || state.is(Blocks.CLAY)
             || state.is(Blocks.SANDSTONE)
             || state.is(Blocks.RED_SANDSTONE)
-            || state.is(Blocks.TERRACOTTA);
+            || state.is(Blocks.TERRACOTTA)
+            || dev.stratafront.world.StrataSpecialBlocks.isSaltCrust(state);
     }
 
     private static boolean isSoil(BlockState state) {

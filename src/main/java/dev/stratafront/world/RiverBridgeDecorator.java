@@ -278,7 +278,7 @@ public final class RiverBridgeDecorator {
                     postBlock = Blocks.ACACIA_LOG.defaultBlockState();
                     stairBlock = Blocks.ACACIA_STAIRS.defaultBlockState();
                 }
-                case DESERT, DESERT_OASIS, BADLANDS, WOODED_BADLANDS -> {
+                case DESERT, DESERT_OASIS, SALT_DESERT, BADLANDS, WOODED_BADLANDS -> {
                     deckBlock = Blocks.SMOOTH_SANDSTONE.defaultBlockState();
                     deckSlab = Blocks.SANDSTONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM);
                     railBlock = Blocks.SANDSTONE_WALL.defaultBlockState();

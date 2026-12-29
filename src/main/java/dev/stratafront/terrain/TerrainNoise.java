@@ -214,15 +214,15 @@ public final class TerrainNoise {
         return weight * weight * (x * GRADIENT_X[direction] + z * GRADIENT_Z[direction]);
     }
 
-    static double clamp(double value, double minimum, double maximum) {
+    public static double clamp(double value, double minimum, double maximum) {
         return Math.max(minimum, Math.min(maximum, value));
     }
 
-    static double smooth(double minimum, double maximum, double value) {
+    public static double smooth(double minimum, double maximum, double value) {
         return fade(clamp((value - minimum) / (maximum - minimum), 0, 1));
     }
 
-    static double smoother(double minimum, double maximum, double value) {
+    public static double smoother(double minimum, double maximum, double value) {
         double t = clamp((value - minimum) / (maximum - minimum), 0, 1);
         return t * t * t * (t * (t * 6 - 15) + 10);
     }
@@ -232,7 +232,7 @@ public final class TerrainNoise {
         return Math.max(a, b) + overlap * overlap / (4 * width);
     }
 
-    static double lerp(double from, double to, double ratio) {
+    public static double lerp(double from, double to, double ratio) {
         return from + (to - from) * ratio;
     }
 

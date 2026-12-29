@@ -1498,5 +1498,13 @@
   "stratafront_wgo.editor.temperature_mode.3.help": "Более тёплый центр мира вокруг спавна с плавным похолоданием к ледяным окраинам.",
   "stratafront_wgo.editor.temperature_band_length": "Длина пояса климата",
   "stratafront_wgo.editor.temperature_band_length.short": "Длина пояса",
-  "stratafront_wgo.editor.temperature_band_length.help": "Расстояние в блоках между холодным и жарким поясами для циклического, градиентного и радиального режимов (2 000–120 000)."
+  "stratafront_wgo.editor.temperature_band_length.help": "Расстояние в блоках между холодным и жарким поясами для циклического, градиентного и радиального режимов (2 000–120 000).",
+  "biome.stratafront_wgo.salt_desert": "Соляная пустыня",
+  "stratafront_wgo.command.salt_desert": "соляная пустыня",
+  "block.stratafront_wgo.salt_block": "Блок соли",
+  "item.stratafront_wgo.salt_block": "Блок соли",
+  "block.stratafront_wgo.salt_crust": "Солевая корка",
+  "item.stratafront_wgo.salt_crust": "Солевая корка",
+  "block.stratafront_wgo.pink_salt_block": "Блок розовой соли",
+  "item.stratafront_wgo.pink_salt_block": "Блок розовой соли"
 }

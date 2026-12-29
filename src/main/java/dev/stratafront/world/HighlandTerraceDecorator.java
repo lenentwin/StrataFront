@@ -394,7 +394,8 @@ public final class HighlandTerraceDecorator {
                 if (inStructure(structureBoxes, wx, y + 1, wz)) continue;
                 if (terrain.settings().isV4OrLater()
                     && (terrain.wonderAt(wx, wz).present()
-                        || (col.biome() == BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(wx, wz).present()))) {
+                        || (col.biome() == BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(wx, wz).present())
+                        || (col.biome() == BiomeKind.SALT_DESERT && terrain.saltDesertLakeAt(wx, wz).present()))) {
                     continue;
                 }
 

@@ -141,6 +141,7 @@ public final class LakePlantDecorator {
         }
         if (settings.isV4OrLater()
             && (terrain.wonderAt(x, z).present()
+                || column.biome() == dev.stratafront.terrain.BiomeKind.SALT_DESERT
                 || (column.biome() == dev.stratafront.terrain.BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(x, z).present()))) {
             return;
         }
@@ -207,6 +208,7 @@ public final class LakePlantDecorator {
                             int bz = z0 + z;
                             if (settings.isV4OrLater()
                                 && (terrain.wonderAt(bx, bz).present()
+                                    || column.biome() == dev.stratafront.terrain.BiomeKind.SALT_DESERT
                                     || (column.biome() == dev.stratafront.terrain.BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(bx, bz).present()))) {
                                 continue;
                             }

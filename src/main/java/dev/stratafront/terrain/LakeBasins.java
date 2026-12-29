@@ -240,7 +240,7 @@ final class LakeBasins {
                             maxPerimeterRise = ph - ground;
                         }
                     }
-                    if (maxPerimeterRise > 48.0) {
+                    if (maxPerimeterRise > 64.0) {
                         continue;
                     }
                     double rot = TerrainNoise.unit(TerrainNoise.mix(tryLoc + 23L)) * TAU;

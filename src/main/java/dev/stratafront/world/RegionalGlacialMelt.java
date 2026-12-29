@@ -80,7 +80,8 @@ public final class RegionalGlacialMelt {
         if (y < 69 || y > 268 || y < minY || y > maxY) {
             return false;
         }
-        if (col.waterLevel() > y || col.river() || col.lake() || col.waterfall() || col.underground().present()) {
+        if (col.waterLevel() > y || col.river() || col.lake() || col.waterfall() || col.underground().present()
+            || col.riverInfluence() > 0.12 || col.lakeInfluence() > 0.12) {
             return false;
         }
         if (col.temperature() > -0.15 || col.slope() > 0.22 || terrain.volcanoInfluenceAt(x, z) > 0.08
@@ -110,6 +111,14 @@ public final class RegionalGlacialMelt {
             return false;
         }
         return true;
+    }
+
+    private static boolean inChunkSealsWater(ChunkAccess chunk, int x0, int z0, int nx, int waterY, int nz, MutableBlockPos pos) {
+        if (nx < x0 || nx >= x0 + 16 || nz < z0 || nz >= z0 + 16) {
+            return true;
+        }
+        BlockState st = chunk.getBlockState(pos.set(nx, waterY, nz));
+        return st.isSolid() || st.is(Blocks.WATER);
     }
 
     /**
@@ -155,6 +164,10 @@ public final class RegionalGlacialMelt {
                     && braidedNeighborSealsWater(terrain, seed, x - 1, z, waterY, minY, maxY)
                     && braidedNeighborSealsWater(terrain, seed, x, z + 1, waterY, minY, maxY)
                     && braidedNeighborSealsWater(terrain, seed, x, z - 1, waterY, minY, maxY)
+                    && inChunkSealsWater(chunk, x0, z0, x + 1, waterY, z, pos)
+                    && inChunkSealsWater(chunk, x0, z0, x - 1, waterY, z, pos)
+                    && inChunkSealsWater(chunk, x0, z0, x, waterY, z + 1, pos)
+                    && inChunkSealsWater(chunk, x0, z0, x, waterY, z - 1, pos)
                     && chunk.getBlockState(pos.set(x, y, z)).isSolid()
                     && chunk.getBlockState(pos.set(x, y - 1, z)).isSolid()
                     && chunk.getBlockState(pos.set(x, y - 2, z)).isSolid()

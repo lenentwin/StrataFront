@@ -75,11 +75,14 @@ public final class StrataSgvkVegetationSampler {
             || surface.is(Blocks.PACKED_ICE)
             || surface.is(Blocks.BLUE_ICE)
             || surface.is(Blocks.MAGMA_BLOCK)
-            || dev.stratafront.world.StrataSpecialBlocks.isTravertine(surface)) {
+            || dev.stratafront.world.StrataSpecialBlocks.isTravertine(surface)
+            || dev.stratafront.world.StrataSpecialBlocks.isSalt(surface)) {
             return false;
         }
         if (terrain != null && terrain.settings().isV4OrLater()
-            && (terrain.wonderAt(x, z).present() || terrain.yellowstoneAt(x, z, col).present())) {
+            && (terrain.wonderAt(x, z).present()
+                || terrain.yellowstoneAt(x, z, col).present()
+                || terrain.saltDesertLakeAt(x, z, col).present())) {
             return false;
         }
         BiomeKind b = col.biome();
@@ -166,6 +169,19 @@ public final class StrataSgvkVegetationSampler {
                 }
             });
             if (placedRiparian[0]) {
+                return;
+            }
+        }
+
+        // 3.5. Coastal & Salt Desert flora (shared 1:1 with chunk AmbientClutterDecorator!)
+        if (!snowy) {
+            dev.stratafront.world.CoastalFlora.Plant coastPlant =
+                dev.stratafront.world.CoastalFlora.sampleColumn(terrain, seed, x, z, col, surfaceBlock, stride);
+            if (coastPlant != null) {
+                sink.accept(groundY + 1, coastPlant.lower());
+                if (coastPlant.isTall() && groundY + 2 <= maxY) {
+                    sink.accept(groundY + 2, coastPlant.upper());
+                }
                 return;
             }
         }

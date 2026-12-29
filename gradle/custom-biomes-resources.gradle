@@ -271,6 +271,20 @@ tasks.register('generateCustomBiomeResources') {
                 grass: '#9aa958',
                 foliage: '#5e7e4b',
                 dry_foliage: '#a8884a'
+            ],
+            [
+                id: 'salt_desert',
+                base: 'desert',
+                temperature: 1.85,
+                downfall: 0.0,
+                has_precipitation: false,
+                sky: '#9dc6ea',
+                fog: '#e4ddd2',
+                water: '#e27fa3',
+                water_fog: '#964060',
+                grass: '#c2b46b',
+                foliage: '#9fa25d',
+                dry_foliage: '#c9b578'
             ]
         ]
 
@@ -342,7 +356,7 @@ tasks.register('generateCustomBiomeResources') {
         def originalLand = [
             'white_cliffs', 'sea_cliffs', 'shield', 'desert_oasis',
             'bryce_hoodoos', 'yosemite_valley', 'tsingy_spires', 'volcanic_caldera',
-            'alpine_valley', 'alpine_crags', 'yellowstone_basin'
+            'alpine_valley', 'alpine_crags', 'yellowstone_basin', 'salt_desert'
         ].collect { "${ns}:${it}" }
         def newLand = [
             'steppe', 'prairie', 'mediterranean_scrubland', 'tallgrass_savanna', 'tundra'
@@ -369,7 +383,7 @@ tasks.register('generateCustomBiomeResources') {
             'has_structure/mineshaft_mesa': ["${ns}:bryce_hoodoos"],
             'has_structure/stronghold': landSurface,
             'has_structure/ruined_portal_standard': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:alpine_valley"] + newLand,
-            'has_structure/ruined_portal_desert': ["${ns}:desert_oasis"],
+            'has_structure/ruined_portal_desert': ["${ns}:desert_oasis", "${ns}:salt_desert"],
             'has_structure/ruined_portal_jungle': ["${ns}:tsingy_spires"],
             'has_structure/ruined_portal_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:volcanic_caldera", "${ns}:alpine_valley", "${ns}:alpine_crags"],
             'has_structure/ruined_portal_ocean': newOcean,
@@ -414,7 +428,8 @@ tasks.register('generateCustomBiomeResources') {
             'is_cold': ["${ns}:tundra", "${ns}:abyssal_ocean", "${ns}:alpine_crags"],
             'is_mountain': ["${ns}:alpine_valley", "${ns}:alpine_crags"],
             'is_snowy': ["${ns}:tundra"],
-            'is_dry': ["${ns}:steppe", "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"]
+            'is_dry': ["${ns}:steppe", "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland", "${ns}:salt_desert"],
+            'is_desert': ["${ns}:salt_desert"]
         ]
         commonTags.each { tagPath, values ->
             write("data/c/tags/worldgen/biome/${tagPath}.json", [

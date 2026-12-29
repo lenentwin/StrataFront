@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "stratafront_wgo:block/salt_crust_top",
+    "side": "stratafront_wgo:block/salt_crust_side"
+  }
+}

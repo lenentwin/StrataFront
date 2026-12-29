@@ -38,7 +38,12 @@ public enum BiomeKind {
     ALPINE_VALLEY("stratafront_wgo", 0x5d9c66),
     ALPINE_CRAGS("stratafront_wgo", 0x8c9399),
     // Geothermal basin biome (v4).
-    YELLOWSTONE_BASIN("stratafront_wgo", 0x4ec3c7);
+    YELLOWSTONE_BASIN("stratafront_wgo", 0x4ec3c7),
+    // Saline evaporite desert & pink brine lakes biome (v4).
+    SALT_DESERT("stratafront_wgo", 0xe8dfd3),
+    // Boreal/cool non-freezing ocean transition biomes (v4, vanilla MC IDs appended at end to preserve v0..v3 ordinals).
+    COLD_OCEAN(0x3d57d6),
+    DEEP_COLD_OCEAN(0x2038a2);
 
     private final String namespace;
     private final String key = name().toLowerCase(Locale.ROOT);

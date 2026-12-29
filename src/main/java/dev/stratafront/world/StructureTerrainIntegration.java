@@ -363,7 +363,7 @@ final class StructureTerrainIntegration {
         BlockState wallAccent;
         BlockState buttressLog;
         switch (biome) {
-            case DESERT, DESERT_OASIS, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> {
+            case DESERT, DESERT_OASIS, SALT_DESERT, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> {
                 wallPrimary = Blocks.SMOOTH_SANDSTONE.defaultBlockState();
                 wallAccent = Blocks.CUT_SANDSTONE.defaultBlockState();
                 buttressLog = Blocks.CHISELED_SANDSTONE.defaultBlockState();

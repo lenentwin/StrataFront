@@ -314,7 +314,8 @@ public final class RegionalAtmosphere {
                 return RegionalBiomes.isRegionalBiomeKey(path)
                     || "alpine_valley".equals(path)
                     || "alpine_crags".equals(path)
-                    || "yellowstone_basin".equals(path);
+                    || "yellowstone_basin".equals(path)
+                    || "salt_desert".equals(path);
             })
             .orElse(false);
     }

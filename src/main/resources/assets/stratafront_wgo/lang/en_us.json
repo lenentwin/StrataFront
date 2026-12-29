@@ -1498,5 +1498,13 @@
   "stratafront_wgo.editor.temperature_mode.3.help": "Warmer central heartland around spawn that gradually cools toward frozen polar outer seas.",
   "stratafront_wgo.editor.temperature_band_length": "Climate band length",
   "stratafront_wgo.editor.temperature_band_length.short": "Band length",
-  "stratafront_wgo.editor.temperature_band_length.help": "Distance in blocks between cold and hot climate belts for Loop, Gradient, and Radial temperature modes (2,000–120,000)."
+  "stratafront_wgo.editor.temperature_band_length.help": "Distance in blocks between cold and hot climate belts for Loop, Gradient, and Radial temperature modes (2,000–120,000).",
+  "biome.stratafront_wgo.salt_desert": "Salt Desert",
+  "stratafront_wgo.command.salt_desert": "Salt Desert",
+  "block.stratafront_wgo.salt_block": "Salt Block",
+  "item.stratafront_wgo.salt_block": "Salt Block",
+  "block.stratafront_wgo.salt_crust": "Salt Crust",
+  "item.stratafront_wgo.salt_crust": "Salt Crust",
+  "block.stratafront_wgo.pink_salt_block": "Pink Salt Block",
+  "item.stratafront_wgo.pink_salt_block": "Pink Salt Block"
 }

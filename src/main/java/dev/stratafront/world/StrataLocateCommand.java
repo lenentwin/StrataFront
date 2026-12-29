@@ -111,6 +111,7 @@ public final class StrataLocateCommand {
             .then(Commands.literal("cherry_valley").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.CHERRY_VALLEY)))
             .then(Commands.literal("tsingy").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.TSINGY)))
             .then(Commands.literal("yellowstone").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.YELLOWSTONE)))
+            .then(Commands.literal("salt_desert").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.SALT_DESERT)))
             .then(Commands.literal("cancel").executes(ctx -> cancelSearch(ctx.getSource())))
             .then(Commands.literal("cliff").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.CLIFF)))
             .then(Commands.literal("trench").executes(ctx -> startSearch(ctx.getSource(), SearchTarget.TRENCH)))
@@ -287,7 +288,7 @@ public final class StrataLocateCommand {
             case WATERFALL, TRENCH -> null;
             case RIFT -> settings.mountains() <= 0.01 ? message("no_rift") : null;
             case CHERRY_VALLEY, TSINGY -> settings.rule(target.biome).weight() <= 0.0 ? message("no_biome", message(target.labelKey)) : null;
-            case YELLOWSTONE -> !settings.isV4OrLater()
+            case YELLOWSTONE, SALT_DESERT -> !settings.isV4OrLater()
                 ? message("requires_v4", message(target.labelKey))
                 : (settings.rule(target.biome).weight() <= 0.0 ? message("no_biome", message(target.labelKey)) : null);
             case CLIFF -> !(settings.option(WorldOption.COASTAL_PLATEAU_MAX) < 1.0)
@@ -315,34 +316,57 @@ public final class StrataLocateCommand {
     }
 
     static int[] findBiome(TerrainEngine engine, int originX, int originZ, BiomeKind target, BooleanSupplier cancelled) {
-        if (!(engine.settings().rule(target).weight() <= 0.0) && boxIntersectsHorizontalLimit(originX, originZ, 13440L)) {
-            for (int r = 0; r <= 140; r++) {
-                for (int dz = -r; dz <= r; dz++) {
-                    int stride = Math.abs(dz) == r ? 1 : 2 * r;
+        if (engine.settings().rule(target).weight() <= 0.0) {
+            return null;
+        }
+        boolean extendedRange = target == BiomeKind.SALT_DESERT || target == BiomeKind.YELLOWSTONE_BASIN;
+        long maxReach = extendedRange ? 66560L : 13440L;
+        if (!boxIntersectsHorizontalLimit(originX, originZ, maxReach)) {
+            return null;
+        }
+        int[] hit = null;
+        TerrainEngine.setHorizonFastMode(true);
+        try {
+            hit = searchBiomeRings(engine, originX, originZ, target, 0, 140, 96L, cancelled);
+            if (hit == null && extendedRange && !cancelled.getAsBoolean()) {
+                hit = searchBiomeRings(engine, originX, originZ, target, 53, 260, 256L, cancelled);
+            }
+        } finally {
+            TerrainEngine.setHorizonFastMode(false);
+        }
+        if (hit == null || cancelled.getAsBoolean()) {
+            return null;
+        }
+        TerrainEngine.Column exact = engine.sample(hit[0], hit[2]);
+        return new int[]{hit[0], exact.height(), hit[2]};
+    }
 
-                    for (int dx = -r; dx <= r; dx += stride) {
-                        if (cancelled.getAsBoolean()) {
-                            return null;
-                        }
+    private static int[] searchBiomeRings(
+        TerrainEngine engine, int originX, int originZ, BiomeKind target, int minRing, int maxRing, long step, BooleanSupplier cancelled
+    ) {
+        for (int r = minRing; r <= maxRing; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = r == 0 ? 1 : (Math.abs(dz) == r ? 1 : 2 * r);
 
-                        long lx = originX + dx * 96L;
-                        long lz = originZ + dz * 96L;
-                        if (withinHorizontalLimit(lx, lz)) {
-                            int x = (int)lx;
-                            int z = (int)lz;
-                            TerrainEngine.Column col = engine.sample(x, z);
-                            if (engine.surfaceBiome(x, z, col) == target) {
-                                return new int[]{x, col.height(), z};
-                            }
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) {
+                        return null;
+                    }
+
+                    long lx = originX + dx * step;
+                    long lz = originZ + dz * step;
+                    if (withinHorizontalLimit(lx, lz)) {
+                        int x = (int)lx;
+                        int z = (int)lz;
+                        TerrainEngine.Column col = engine.sample(x, z);
+                        if (engine.surfaceBiome(x, z, col) == target) {
+                            return new int[]{x, col.height(), z};
                         }
                     }
                 }
             }
-
-            return null;
-        } else {
-            return null;
         }
+        return null;
     }
 
     static int[] findTrench(TerrainEngine engine, int originX, int originZ, BooleanSupplier cancelled) {
@@ -728,7 +752,7 @@ public final class StrataLocateCommand {
                         }
                     };
                 }
-                case CHERRY_VALLEY, TSINGY, YELLOWSTONE -> {
+                case CHERRY_VALLEY, TSINGY, YELLOWSTONE, SALT_DESERT -> {
                     int[] hit = StrataLocateCommand.findBiome(engine, fx, fz, this.target.biome, this::cancelled);
                     yield () -> {
                         Component label = StrataLocateCommand.message(this.target.labelKey);
@@ -746,7 +770,7 @@ public final class StrataLocateCommand {
                         case WONDER_SALT_FLAT -> dev.stratafront.terrain.NaturalWonders.Kind.SALT_FLAT;
                         default -> dev.stratafront.terrain.NaturalWonders.Kind.BASALT_COLUMNS;
                     };
-                    int[] hit = engine.nearestWonder(kind, fx, fz, 3, this::cancelled);
+                    int[] hit = engine.nearestWonder(kind, fx, fz, 5, this::cancelled);
                     yield () -> {
                         Component label = StrataLocateCommand.message(this.target.labelKey);
                         if (hit == null) {
@@ -878,6 +902,7 @@ public final class StrataLocateCommand {
         CHERRY_VALLEY(BiomeKind.CHERRY_GROVE, "cherry", null, null, null, null),
         TSINGY(BiomeKind.TSINGY_SPIRES, "tsingy", null, null, null, null),
         YELLOWSTONE(BiomeKind.YELLOWSTONE_BASIN, "yellowstone", null, null, null, null),
+        SALT_DESERT(BiomeKind.SALT_DESERT, "salt_desert", null, null, null, null),
         CLIFF(null, null, null, null, null, null),
         TRENCH(null, null, null, null, null, null),
         ATOLL(null, null, null, null, null, null),

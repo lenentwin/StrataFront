@@ -98,14 +98,20 @@ public final class RegionalPlants {
             return !s.isAir() && s.getFluidState().isEmpty() && !s.is(Blocks.MAGMA_BLOCK) && !s.is(Blocks.ICE) && !s.is(Blocks.FROSTED_ICE);
         }
 
-        boolean soil = s.is(BlockTags.DIRT)
-            || s.is(Blocks.GRASS_BLOCK)
+        boolean soil = s.is(Blocks.GRASS_BLOCK)
             || s.is(Blocks.DIRT)
             || s.is(Blocks.COARSE_DIRT)
             || s.is(Blocks.PODZOL)
             || s.is(Blocks.ROOTED_DIRT)
             || s.is(Blocks.MOSS_BLOCK)
             || s.is(Blocks.PALE_MOSS_BLOCK);
+        if (!soil) {
+            try {
+                soil = s.is(BlockTags.DIRT);
+            } catch (IllegalStateException ignored) {
+                // Headless / pre-tag-binding SGVK or JUnit context
+            }
+        }
 
         return switch (kind) {
             case THORN_SCRUB -> soil
@@ -115,8 +121,10 @@ public final class RegionalPlants {
                 || s.is(Blocks.SANDSTONE)
                 || s.is(Blocks.RED_SANDSTONE)
                 || s.is(Blocks.TERRACOTTA);
+            case FEATHER_GRASS -> soil || s.is(Blocks.SAND) || s.is(Blocks.RED_SAND);
+            case WORMWOOD -> soil || rock(s) || s.is(Blocks.SAND) || s.is(Blocks.RED_SAND) || StrataSpecialBlocks.isSaltCrust(s);
             default -> soil;
-            case SEDGE -> soil || s.is(Blocks.CLAY) || s.is(Blocks.PACKED_MUD);
+            case SEDGE -> soil || s.is(Blocks.CLAY) || s.is(Blocks.PACKED_MUD) || s.is(Blocks.SAND) || s.is(Blocks.GRAVEL);
             case JUNIPER, TUNDRA_SHRUB, ALPINE_TUFT -> soil || rock(s) || s.is(Blocks.SNOW_BLOCK);
             case STONE_LICHEN -> rock(s);
         };

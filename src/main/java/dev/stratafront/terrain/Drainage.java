@@ -1499,7 +1499,8 @@ final class Drainage {
                         carve,
                         false,
                         mini.wet(),
-                        mini.span()
+                        mini.span(),
+                        mini.bankFloor()
                     );
                 }
             }
@@ -1518,7 +1519,8 @@ final class Drainage {
         } else {
             double halfWidthBlocks = match.span * 0.5;
             double carve = match.carve;
-            if (this.miniBuckets != null && !match.wet && match.caveCeiling <= 0.0 && match.score < 1.9) {
+            double bankFloor = match.bankFloor;
+            if (this.miniBuckets != null && !match.wet && match.caveCeiling <= 0.0 && match.score <= 1.9) {
                 MiniSubRiver.Sample mini = MiniSubRiver.evaluate(this.miniBuckets, this.chuteCellSize, this.scale, x, z, surface, this.v3Hydrology);
                 if (mini != null) {
                     double miniCarve = mini.carve() * this.carveFadeForOverburden(surface, mini.water(), mini.span() * 0.5, mountainValley);
@@ -1536,10 +1538,14 @@ final class Drainage {
                             Math.max(carve, miniCarve),
                             false,
                             true,
-                            mini.span()
+                            mini.span(),
+                            Math.max(bankFloor, mini.bankFloor())
                         );
                     }
                     carve = Math.max(carve, miniCarve);
+                    if (Double.isFinite(mini.bankFloor())) {
+                        bankFloor = Math.max(bankFloor, mini.bankFloor());
+                    }
                 }
             }
             if (!Double.isNaN(surface)
@@ -1611,7 +1617,8 @@ final class Drainage {
                 carve,
                 match.passageCore,
                 match.wet,
-                match.span
+                match.span,
+                bankFloor
             );
         }
     }
@@ -1968,6 +1975,91 @@ final class Drainage {
             }
         }
         return false;
+    }
+
+    boolean hasLowerCarverNear(
+        ValleyCarverGrid grid, java.util.Set<RiverReach> excludeSet, double wx, double wz, double pad, double waterCeiling
+    ) {
+        if (grid == null || grid.isEmpty()) {
+            return false;
+        }
+        double lx = wx - this.island.originX;
+        double lz = wz - this.island.originZ;
+        if (pad <= 0.0) {
+            RiverReach[] bucket = grid.bucketAt(lx, lz);
+            if (bucket == null) {
+                return false;
+            }
+            for (int i = 0; i < bucket.length; i++) {
+                RiverReach seg = bucket[i];
+                if ((excludeSet == null || !excludeSet.contains(seg)) && seg.minWater < waterCeiling && seg.lowerBound(lx, lz) < this.searchLimit) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        int cellSize = 1 << grid.shift;
+        int rawX0 = Math.floorDiv((int) Math.floor(lx - pad), cellSize);
+        int rawX1 = Math.floorDiv((int) Math.ceil(lx + pad), cellSize);
+        int rawZ0 = Math.floorDiv((int) Math.floor(lz - pad), cellSize);
+        int rawZ1 = Math.floorDiv((int) Math.ceil(lz + pad), cellSize);
+        int gx0 = Math.max(0, rawX0 - grid.minCellX);
+        int gx1 = Math.min(grid.dimX - 1, rawX1 - grid.minCellX);
+        int gz0 = Math.max(0, rawZ0 - grid.minCellZ);
+        int gz1 = Math.min(grid.dimZ - 1, rawZ1 - grid.minCellZ);
+        for (int gz = gz0; gz <= gz1; gz++) {
+            int row = gz * grid.dimX;
+            for (int gx = gx0; gx <= gx1; gx++) {
+                RiverReach[] bucket = grid.buckets[row + gx];
+                if (bucket == null) {
+                    continue;
+                }
+                for (int i = 0; i < bucket.length; i++) {
+                    RiverReach seg = bucket[i];
+                    if ((excludeSet == null || !excludeSet.contains(seg)) && seg.minWater < waterCeiling && seg.lowerBoundPadded(lx, lz, pad) < this.searchLimit) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    double lowerValleySurface(
+        ValleyCarverGrid grid, java.util.Set<RiverReach> excludeSet, double wx, double wz, double raw, double waterCeiling
+    ) {
+        if (grid == null || grid.isEmpty() || raw <= 54.0) {
+            return Double.NaN;
+        }
+        double lx = wx - this.island.originX;
+        double lz = wz - this.island.originZ;
+        RiverReach[] bucket = grid.bucketAt(lx, lz);
+        if (bucket == null) {
+            return Double.NaN;
+        }
+        Drainage.Match probe = MATCH.get();
+        probe.reset();
+        probe.surface = raw;
+        probe.excludeReach = null;
+        probe.maxWaterCeiling = waterCeiling;
+        try {
+            for (int i = 0; i < bucket.length; i++) {
+                RiverReach seg = bucket[i];
+                if ((excludeSet == null || !excludeSet.contains(seg)) && seg.minWater < waterCeiling && seg.lowerBound(lx, lz) < this.searchLimit) {
+                    this.accumulate(seg, probe, lx, lz);
+                }
+            }
+            if (probe.carve <= 0.5) {
+                return Double.NaN;
+            }
+            double landApron = TerrainNoise.smoother(54.0, 65.0, raw);
+            double cut = landApron * probe.carve;
+            return cut <= 0.5 ? Double.NaN : raw - cut;
+        } finally {
+            probe.reach = null;
+            probe.excludeReach = null;
+            probe.maxWaterCeiling = Double.POSITIVE_INFINITY;
+        }
     }
 
     double lowerValleySurface(ValleyCarverGrid grid, RiverReach exclude, double wx, double wz, double raw, double waterCeiling) {
@@ -2338,6 +2430,32 @@ final class Drainage {
 
                     double segOverburdenFade = this.carveFadeForOverburden(surface, height, width * this.scale, mountainValley);
                     match.carve = Math.max(match.carve, (surface - target) * open * segOverburdenFade);
+                    // Protective low-bank containment floor in v3+ for narrow streams (< 18b half-width): prevents small
+                    // sloped mountain streams from exposing hanging 1-block water walls without disturbing wide riverbanks.
+                    if (this.v3Hydrology
+                        && width * this.scale < 18.0
+                        && bedOffset >= -0.95
+                        && covers
+                        && tunnel < 0.55
+                        && open > 0.0
+                        && segment.waterfallSite() < 0.0
+                        && height > 63.0) {
+                        double rimTarget = height + 1.05;
+                        if (surface - match.carve < rimTarget && rimTarget - surface <= 6.5) {
+                            double rimOuter = width * 1.08 + 2.4 / this.scale;
+                            double rimFadeEnd = Math.min(width + bankRun, rimOuter + Math.max(5.0 / this.scale, bankRun * 0.40));
+                            double rimWeight = (1.0 - TerrainNoise.smoother(rimOuter, Math.max(rimOuter + 1.0E-4, rimFadeEnd), bankDistance))
+                                * open
+                                * segOverburdenFade;
+                            if (rimWeight > 0.0) {
+                                double baseY = Math.min(surface, rimTarget);
+                                double floorY = TerrainNoise.lerp(baseY, rimTarget, rimWeight);
+                                if (floorY > match.bankFloor) {
+                                    match.bankFloor = floorY;
+                                }
+                            }
+                        }
+                    }
                 }
 
                 boolean openWet = bedOffset < 0.0 && tunnel < 0.55 && covers;
@@ -2588,6 +2706,10 @@ final class Drainage {
     }
 
     boolean isNearLake(double worldX, double worldZ, double rawY) {
+        return this.isNearLake(worldX, worldZ, rawY, 0.04);
+    }
+
+    boolean isNearLake(double worldX, double worldZ, double rawY, double edgeThreshold) {
         if (this.lakes == null) {
             return false;
         }
@@ -2602,7 +2724,7 @@ final class Drainage {
         List<LakeBasins.Basin> cellBasins = buckets.get(bj * bucketSide + bi);
         for (int i = 0; i < cellBasins.size(); i++) {
             LakeBasins.Sample sample = cellBasins.get(i).sample(worldX, worldZ, rawY);
-            if (sample.interior() || sample.influence() >= 0.04 || sample.shoreline() >= 0.04) {
+            if (sample.interior() || sample.influence() >= edgeThreshold || sample.shoreline() >= edgeThreshold) {
                 return true;
             }
         }
@@ -2820,8 +2942,27 @@ final class Drainage {
         double carve,
         boolean passageCore,
         boolean wet,
-        double span
+        double span,
+        double bankFloor
     ) {
+        Channel(
+            double influence,
+            double distance,
+            double water,
+            double bedOffset,
+            int waterfallDrop,
+            double waterfallX,
+            double waterfallZ,
+            double caveCeiling,
+            double caveDepth,
+            double carve,
+            boolean passageCore,
+            boolean wet,
+            double span
+        ) {
+            this(influence, distance, water, bedOffset, waterfallDrop, waterfallX, waterfallZ,
+                caveCeiling, caveDepth, carve, passageCore, wet, span, Double.NEGATIVE_INFINITY);
+        }
     }
 
     record ConfluenceInfo(
@@ -3076,6 +3217,7 @@ final class Drainage {
         private double competitor;
         private double surface;
         private double carve;
+        private double bankFloor = Double.NEGATIVE_INFINITY;
         private RiverReach excludeReach;
         private double maxWaterCeiling = Double.POSITIVE_INFINITY;
         private double influence;
@@ -3105,6 +3247,7 @@ final class Drainage {
             this.competitor = 0.0;
             this.surface = Double.NaN;
             this.carve = 0.0;
+            this.bankFloor = Double.NEGATIVE_INFINITY;
             this.excludeReach = null;
             this.maxWaterCeiling = Double.POSITIVE_INFINITY;
             this.wet = false;

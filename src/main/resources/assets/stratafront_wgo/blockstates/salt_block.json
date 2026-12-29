@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "stratafront_wgo:block/salt_block"
+    }
+  }
+}

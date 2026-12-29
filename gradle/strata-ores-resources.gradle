@@ -191,6 +191,9 @@ tasks.register('generateStrataOreResources') {
         // Mining level & ore compatibility tags (block + item)
         List<String> mineablePickaxe = new ArrayList<>(allPickaxe)
         mineablePickaxe << "${ns}:layered_travertine"
+        mineablePickaxe << "${ns}:salt_block"
+        mineablePickaxe << "${ns}:salt_crust"
+        mineablePickaxe << "${ns}:pink_salt_block"
         writeJson('data/minecraft/tags/block/mineable/pickaxe.json', [replace: false, values: mineablePickaxe])
         writeJson('data/minecraft/tags/block/needs_stone_tool.json', [replace: false, values: needsStone])
         writeJson('data/minecraft/tags/block/needs_iron_tool.json', [replace: false, values: needsIron])

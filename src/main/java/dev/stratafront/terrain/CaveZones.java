@@ -38,7 +38,7 @@ public record CaveZones(TerrainEngine.Column surface, WorldBounds bounds, CaveZo
 
     public static SurfaceCaveStyle surfaceCaveStyle(BiomeKind biome) {
         return switch (biome) {
-            case DESERT, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> SurfaceCaveStyle.SANDY;
+            case DESERT, SALT_DESERT, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> SurfaceCaveStyle.SANDY;
             case FOREST, BIRCH_FOREST, DARK_FOREST, FLOWER_FOREST, JUNGLE, BAMBOO_JUNGLE,
                  TSINGY_SPIRES, SWAMP, MANGROVE_SWAMP, YOSEMITE_VALLEY, DESERT_OASIS -> SurfaceCaveStyle.LUSH;
             case SNOWY_PLAINS, SNOWY_TAIGA, FROZEN_PEAKS, FROZEN_OCEAN, FROZEN_RIVER -> SurfaceCaveStyle.GLACIAL;

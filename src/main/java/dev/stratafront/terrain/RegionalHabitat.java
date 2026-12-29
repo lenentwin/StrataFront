@@ -256,8 +256,13 @@ public final class RegionalHabitat {
                 case SHIELD:
                 case ALPINE_VALLEY:
                 case ALPINE_CRAGS:
-                case YELLOWSTONE_BASIN:
+                case SALT_DESERT:
                     break;
+                case YELLOWSTONE_BASIN:
+                    if (c.ecotone() <= 0.45) {
+                        break;
+                    }
+                    return false;
                 default:
                     return false;
             }

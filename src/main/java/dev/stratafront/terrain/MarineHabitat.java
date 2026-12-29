@@ -15,7 +15,11 @@ public final class MarineHabitat {
             && c.riverInfluence() < 0.06
             && c.lakeInfluence() < 0.06
             && c.lakeShoreline() < 0.06
-            && (c.biome() == BiomeKind.OCEAN || c.biome() == BiomeKind.DEEP_OCEAN || c.biome() == BiomeKind.FROZEN_OCEAN);
+            && (c.biome() == BiomeKind.OCEAN
+                || c.biome() == BiomeKind.DEEP_OCEAN
+                || c.biome() == BiomeKind.FROZEN_OCEAN
+                || c.biome() == BiomeKind.COLD_OCEAN
+                || c.biome() == BiomeKind.DEEP_COLD_OCEAN);
     }
 
     public static int depth(TerrainEngine.Column c) {
@@ -90,7 +94,14 @@ public final class MarineHabitat {
             double exposure = Math.clamp(oceanSide * 8.0 + c.slope() + Math.max(0.0, material) * 0.26, 0.0, 1.0);
             MarineHabitat.Sample base = sample(seed, x, z, c);
             TerrainEngine.GeologicalProvince geology = terrain.geologicalProvinceAt(x, z);
-            boolean cold = c.biome() == BiomeKind.FROZEN_OCEAN || c.temperature() < -0.43;
+            boolean cold;
+            if (terrain.settings().isV4OrLater()) {
+                double polarWave = 0.075 * TerrainNoise.simplex(k + 12L, x, z, 280.0)
+                    + 0.032 * TerrainNoise.simplex(k + 13L, x, z, 82.0);
+                cold = c.temperature() + polarWave < -0.52;
+            } else {
+                cold = c.biome() == BiomeKind.FROZEN_OCEAN || c.temperature() < -0.43;
+            }
             boolean volcanic = d >= 14
                 && (
                     geology == TerrainEngine.GeologicalProvince.BASALT_SHIELD
@@ -98,7 +109,7 @@ public final class MarineHabitat {
                             && (c.slope() > 0.27 || material > 0.4)
                         || terrain.volcanoInfluenceAt(x, z) > 0.5 && material > -0.1
                 );
-            if (cold) {
+            if (cold && (!terrain.settings().isV4OrLater() || d < 55 || c.biome() == BiomeKind.FROZEN_OCEAN)) {
                 MarineHabitat.Substrate host = material > 0.45 && c.slope() < 0.18 ? MarineHabitat.Substrate.GRAVEL : MarineHabitat.Substrate.ROCK;
                 return region(
                     MarineHabitat.Region.POLAR_OCEAN,

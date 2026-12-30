@@ -12,6 +12,14 @@ tasks.register('generateRecipeAdvancements') {
         'generateWetlandReedResources',
         'generateCustomBiomeResources'
     )
+    inputs.files(
+        fileTree("src/main/resources/data/stratafront_wgo/recipe"),
+        fileTree(layout.buildDirectory.dir("generated/sizedWood/data/stratafront_wgo/recipe")),
+        fileTree(layout.buildDirectory.dir("generated/groundClutter/data/stratafront_wgo/recipe")),
+        fileTree(layout.buildDirectory.dir("generated/extendedClutter/data/stratafront_wgo/recipe")),
+        fileTree(layout.buildDirectory.dir("generated/strataOres/data/stratafront_wgo/recipe")),
+        fileTree(layout.buildDirectory.dir("generated/wetlandReeds/data/stratafront_wgo/recipe"))
+    )
     outputs.dir(generatedRecipeAdvancements)
 
     doLast {

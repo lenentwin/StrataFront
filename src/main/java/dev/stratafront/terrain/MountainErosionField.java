@@ -162,15 +162,17 @@ final class MountainErosionField {
         float[] area = new float[total];
         float[] delta = new float[total];
 
+        boolean useTopo = topologicalDrainage || v3AlpineOverhaul;
+
         // Bucket-sort scratch for legacy v0/v1 descending height order (no boxed Integer allocations!)
         final int BUCKETS = 1024;
-        int[] bucketCount = topologicalDrainage ? null : new int[BUCKETS];
-        int[] bucketOffset = topologicalDrainage ? null : new int[BUCKETS];
-        int[] sorted = topologicalDrainage ? null : new int[regionCount];
+        int[] bucketCount = useTopo ? null : new int[BUCKETS];
+        int[] bucketOffset = useTopo ? null : new int[BUCKETS];
+        int[] sorted = useTopo ? null : new int[regionCount];
 
         // Kahn topological-queue scratch for v2+ exact D8 drainage accumulation (preallocated once outside the loop)
-        int[] indegree = topologicalDrainage ? new int[total] : null;
-        int[] topo = topologicalDrainage ? new int[regionCount] : null;
+        int[] indegree = useTopo ? new int[total] : null;
+        int[] topo = useTopo ? new int[regionCount] : null;
 
         double cellBlocks = this.cell * Math.max(0.75, scale);
         double erosionScale = lerp(0.72, 1.38, clamp(erosionStrength, 0.0, 1.0));
@@ -185,7 +187,7 @@ final class MountainErosionField {
 
             final int[] order;
             final int orderCount;
-            if (topologicalDrainage) {
+            if (useTopo) {
                 // Step 1: Compute D8 steepest-descent receivers across active cells
                 for (int k = 0; k < regionCount; k++) {
                     computeReceiver(g, active[k], h, flowJitter, receiver, recvSlope);
@@ -860,6 +862,26 @@ final class MountainErosionField {
         double v11 = valley[idx + g + 1];
         if (v00 == 0.0 && v10 == 0.0 && v01 == 0.0 && v11 == 0.0) return 0.0;
         return clamp(lerp(lerp(v00, v10, u), lerp(v01, v11, u), v), 0.0, 1.0);
+    }
+
+    /** Exact conservative check: true iff any bilinearly-sampled point in [minX..maxX]x[minZ..maxZ] can exceed threshold. */
+    boolean hasValleyAboveInBox(double minX, double maxX, double minZ, double maxZ, double threshold) {
+        if (empty || valley == null) return false;
+        final int g = this.grid;
+        int ix0 = Math.max(1, (int) Math.floor((minX - originX) * this.invCell));
+        int ix1 = Math.min(g - 2, (int) Math.floor((maxX - originX) * this.invCell) + 1);
+        int iz0 = Math.max(1, (int) Math.floor((minZ - originZ) * this.invCell));
+        int iz1 = Math.min(g - 2, (int) Math.floor((maxZ - originZ) * this.invCell) + 1);
+        if (ix0 > ix1 || iz0 > iz1) return false;
+        for (int iz = iz0; iz <= iz1; iz++) {
+            int row = iz * g;
+            for (int ix = ix0; ix <= ix1; ix++) {
+                if (valley[row + ix] > threshold) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private double cubicRow(int ix, int gz, double u) {

@@ -60,6 +60,8 @@ public final class Stratafront implements ModInitializer {
                 dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
                 dev.stratafront.world.RiverBridgeDecorator.clearCaches();
                 dev.stratafront.world.CoastalCliffDecorator.clearCaches();
+                dev.stratafront.world.MarineKarst.clearCaches();
+                dev.stratafront.world.MicrogeomorphologyDecorator.clearCaches();
             }
         });
         int[] tickCounter = new int[1];
@@ -78,6 +80,8 @@ public final class Stratafront implements ModInitializer {
             dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
             dev.stratafront.world.RiverBridgeDecorator.clearCaches();
             dev.stratafront.world.CoastalCliffDecorator.clearCaches();
+            dev.stratafront.world.MarineKarst.clearCaches();
+            dev.stratafront.world.MicrogeomorphologyDecorator.clearCaches();
         });
         CompatDiagnostics.logStartupDiagnostics();
         if (CompatDiagnostics.isModLoaded("distanthorizons")) {

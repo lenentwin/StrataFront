@@ -1035,7 +1035,7 @@ public final class AmbientClutterDecorator {
 
             BlockState secondary = arid
                 ? Blocks.SMOOTH_SANDSTONE.defaultBlockState()
-                : (mossy ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.COBBLESTONE.defaultBlockState());
+                : Blocks.COBBLESTONE.defaultBlockState();
             GroundClutterBlock pebbles = arid ? ClutterBlocks.SANDSTONE_PEBBLES : (mossy ? ClutterBlocks.MOSSY_PEBBLES : ClutterBlocks.STONE_PEBBLES);
             int placed = 0;
 
@@ -1841,7 +1841,7 @@ public final class AmbientClutterDecorator {
     }
 
     private static double unit(long bits) {
-        return (bits >>> 11) * 1.110223E-16F;
+        return TerrainNoise.unit(bits);
     }
 
     @FunctionalInterface

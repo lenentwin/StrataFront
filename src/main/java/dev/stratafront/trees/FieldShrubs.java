@@ -104,6 +104,23 @@ public final class FieldShrubs {
         shape(false, true, "..p..", "p1.1p", "..s..", ".p.p.")
     };
 
+    private static final Shape[] WINDSWEPT_SHAPES = filterShapes(true, false, true);
+    private static final Shape[] COMPACT_SHAPES = filterShapes(false, false, false);
+    private static final Shape[] TALL_SHAPES = filterShapes(false, true, false);
+    private static final Shape[] SPARSE_LOW_SHAPES = filterShapes(true, false, false);
+    private static final Shape[] ALL_SHAPES = filterShapes(true, true, false);
+
+    private static Shape[] filterShapes(boolean allowSparse, boolean allowTall, boolean requireSparse) {
+        List<Shape> filtered = new ArrayList<>(SHAPES.length);
+        for (Shape candidate : SHAPES) {
+            if (requireSparse && !candidate.sparse()) continue;
+            if (candidate.sparse() && !allowSparse) continue;
+            if (candidate.tall() && !allowTall) continue;
+            filtered.add(candidate);
+        }
+        return filtered.isEmpty() ? new Shape[]{ SHAPES[0] } : filtered.toArray(Shape[]::new);
+    }
+
     private static final BiomeSpec PLAINS_SPEC = new BiomeSpec(0.24, false, true, Palette.MEADOW_OAK, Palette.MEADOW_OAK, Palette.BLOSSOM_AZALEA);
     private static final BiomeSpec MEADOW_SPEC = new BiomeSpec(0.26, false, true, Palette.BLOSSOM_AZALEA, Palette.MEADOW_OAK, Palette.CHERRY_BRAMBLE);
     private static final BiomeSpec FLOWER_SPEC = new BiomeSpec(0.28, false, true, Palette.BLOSSOM_AZALEA, Palette.CHERRY_BRAMBLE, Palette.MEADOW_OAK);
@@ -364,20 +381,15 @@ public final class FieldShrubs {
     }
 
     private static Shape pickShape(BiomeSpec spec, boolean windSwept, long bits) {
-        int start = (int) Long.remainderUnsigned(bits, SHAPES.length);
+        Shape[] pool;
         if (windSwept) {
-            for (int i = 0; i < SHAPES.length; i++) {
-                Shape candidate = SHAPES[(start + i) % SHAPES.length];
-                if (candidate.sparse() && !candidate.tall()) return candidate;
-            }
+            pool = WINDSWEPT_SHAPES;
+        } else if (spec.allowSparse()) {
+            pool = spec.allowTall() ? ALL_SHAPES : SPARSE_LOW_SHAPES;
+        } else {
+            pool = spec.allowTall() ? TALL_SHAPES : COMPACT_SHAPES;
         }
-        for (int i = 0; i < SHAPES.length; i++) {
-            Shape candidate = SHAPES[(start + i) % SHAPES.length];
-            if (candidate.sparse() && !spec.allowSparse()) continue;
-            if (candidate.tall() && !spec.allowTall()) continue;
-            return candidate;
-        }
-        return SHAPES[0];
+        return pool[(int) Long.remainderUnsigned(bits, pool.length)];
     }
 
     private static boolean clear(ChunkAccess chunk, BlockPos.MutableBlockPos position, int x, int y, int z, int height) {
@@ -398,7 +410,9 @@ public final class FieldShrubs {
             case "cherry_grove" -> CHERRY_SPEC;
             case "forest", "river" -> FOREST_SPEC;
             case "birch_forest", "old_growth_birch_forest", "white_cliffs" -> BIRCH_SPEC;
+            case "dappled_forest" -> DAPPLED_SPEC;
             case "dark_forest" -> DARK_SPEC;
+            case "pale_garden" -> PALE_SPEC;
             case "taiga", "old_growth_pine_taiga", "old_growth_spruce_taiga", "grove", "windswept_forest", "shield", "yosemite_valley" -> TAIGA_SPEC;
             case "sea_cliffs" -> PLAINS_SPEC;
             case "snowy_taiga", "snowy_plains", "frozen_river" -> SNOWY_SPEC;

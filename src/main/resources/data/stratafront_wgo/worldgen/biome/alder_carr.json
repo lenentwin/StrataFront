@@ -23,6 +23,7 @@
           "underground_water_creature": [{ "type": "minecraft:glow_squid", "count": 3, "weight": 10 }],
           "monster": [
             { "type": "minecraft:zombie", "count": 3, "weight": 90 },
+            { "type": "minecraft:zombie_villager", "count": 1, "weight": 5 },
             { "type": "minecraft:skeleton", "count": 3, "weight": 85 },
             { "type": "minecraft:spider", "count": 3, "weight": 90 },
             { "type": "minecraft:creeper", "count": 3, "weight": 85 },

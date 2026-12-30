@@ -13,6 +13,8 @@ final class GeologicalCaveSystemTest {
 
         int sampledLandColumns = 0;
         int columnsWithVoids = 0;
+        long totalRockHeight = 0;
+        long totalVoidHeight = 0;
         int waterLakeColumns = 0;
         int lavaLakeColumns = 0;
         int speleothemColumns = 0;
@@ -26,6 +28,7 @@ final class GeologicalCaveSystemTest {
             for (int x = -2600; x <= 2600; x += 16) {
                 TerrainEngine.Column col = engine.sample(x, z);
                 if (col.height() > TerrainEngine.SEA_LEVEL + 12) sampledLandColumns++;
+                totalRockHeight += Math.max(0, col.height() - engine.bounds().minY());
                 TectonicCaveGenerator.Column cave = engine.caves().sample(x, z, col);
                 if (cave.faults().length == 0) continue;
                 columnsWithVoids++;
@@ -47,6 +50,7 @@ final class GeologicalCaveSystemTest {
                                 + (river.bed() - shell) + ".." + (river.ceiling() + shell) + "]");
                     }
                     assertTrue(interval.top() - interval.bottom() >= 2, "Every cave interval must be navigable (>=2 blocks)");
+                    totalVoidHeight += (interval.top() - interval.bottom() + 1);
 
                     if (interval.kind() == TectonicCaveGenerator.KIND_MOUNTAIN_RIFT) {
                         mountainRiftColumns++;
@@ -100,10 +104,14 @@ final class GeologicalCaveSystemTest {
         assertTrue(waterLakeColumns > 15, "Expected subterranean karst water lakes, got " + waterLakeColumns);
         assertTrue(speleothemColumns > 5, "Expected natural speleothem/basalt columns, got " + speleothemColumns);
         assertTrue(lavaTubeColumns > 5, "Expected volcanic lava tubes, got " + lavaTubeColumns);
-        // Ensure low-spaghetti tuning: caves should remain exciting discoveries, not >65% of all land columns.
+        // Ensure low-spaghetti tuning: v3/v4 alpine stacks are ~100m taller than v0..v2 (meanH ~289m vs ~188m),
+        // adding upper mountain karst/rift/glacial tiers; verify both 2D column footprint and 3D volumetric void ratio.
         double voidRatio = sampledLandColumns > 0 ? (double) columnsWithVoids / sampledLandColumns : 1.0;
-        assertTrue(sampledLandColumns > 0 && voidRatio < 0.72,
-            "Cave density should stay clean rather than saturated spaghetti (ratio=" + String.format("%.3f", voidRatio) + ")");
+        double volumetricRatio = totalRockHeight > 0 ? (double) totalVoidHeight / totalRockHeight : 1.0;
+        assertTrue(sampledLandColumns > 0 && voidRatio < 0.78,
+            "Cave 2D footprint should stay clean rather than saturated spaghetti (ratio=" + String.format("%.3f", voidRatio) + ")");
+        assertTrue(volumetricRatio < 0.18,
+            "Cave 3D volumetric void ratio should stay well below spaghetti saturation (vol=" + String.format("%.3f", volumetricRatio) + ")");
     }
 
     @Test

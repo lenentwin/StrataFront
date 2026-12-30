@@ -274,9 +274,11 @@ final class MiniSubRiver {
                     if (tooClose(spawnPoints, lx, lz, minSpacingSq)) continue;
                     double fullW = b.tier() == LakeBasins.Tier.MAJOR ? 7.4 : (b.tier() == LakeBasins.Tier.REGIONAL ? 5.6 : 3.6);
                     double q = Math.max(0.8, fullW * fullW * 0.35);
+                    double wx = ux * sh.cos() - uz * sh.sin();
+                    double wz = ux * sh.sin() + uz * sh.cos();
                     List<MiniSubRiver> traced = traceV3(
                         island, drainage, lakes, scale, catchment, edgeMargin,
-                        lx, lz, ux, uz, b.water(), fullW, fullW, q, bSeed + dirIdx * 31L, Kind.MINI_CHANNEL, true,
+                        lx, lz, wx, wz, b.water(), fullW, fullW, q, bSeed + dirIdx * 31L, Kind.MINI_CHANNEL, true,
                         Double.NaN, Double.NaN, 0.0
                     );
                     if (traced != null) {

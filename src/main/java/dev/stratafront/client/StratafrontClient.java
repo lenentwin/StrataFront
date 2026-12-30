@@ -89,7 +89,7 @@ public final class StratafrontClient implements ClientModInitializer {
                 RegionalAtmosphere.putRemoteSteppeChunk(payload.chunkX(), payload.chunkZ(), payload.grid());
                 Minecraft mc = context.client();
                 if (mc.level != null && RegionalAtmosphere.isRemoteRegional()) {
-                    mc.level.clearTintCaches();
+                    pendingRemoteTintRefresh = true;
                     int minSec = Math.floorDiv(mc.level.getMinY(), 16);
                     int maxSec = Math.floorDiv(mc.level.getMaxY() - 1, 16);
                     mc.level.setSectionRangeDirty(payload.chunkX(), minSec, payload.chunkZ(), payload.chunkX(), maxSec, payload.chunkZ());
@@ -98,6 +98,7 @@ public final class StratafrontClient implements ClientModInitializer {
         );
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             activeSession = null;
+            pendingRemoteTintRefresh = false;
             RegionalAtmosphere.clearState();
             clearGeothermalVentCache();
             if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {
@@ -127,6 +128,7 @@ public final class StratafrontClient implements ClientModInitializer {
         return 1;
     }
 
+    private static boolean pendingRemoteTintRefresh = false;
     private static int steamTickCounter = 0;
     private static final int MAX_DRY_VENTS = 16;
     private static final int MAX_WET_VENTS = 16;
@@ -151,6 +153,12 @@ public final class StratafrontClient implements ClientModInitializer {
     }
 
     private static void onClientTick(Minecraft mc) {
+        if (pendingRemoteTintRefresh) {
+            pendingRemoteTintRefresh = false;
+            if (mc.level != null && RegionalAtmosphere.isRemoteRegional()) {
+                mc.level.clearTintCaches();
+            }
+        }
         if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {
             dev.stratafront.compat.sgvk.StrataSgvkCompat.onClientTick();
         }
@@ -308,6 +316,19 @@ public final class StratafrontClient implements ClientModInitializer {
                 continue;
             }
             if (state.is(net.minecraft.world.level.block.Blocks.WATER)) {
+                // Fast-skip deep open-ocean / sea-level water probing outside thermal/volcanic biomes
+                // to avoid ~1,280 wasted getBlockState/sec calls when flying over oceans.
+                if (by <= 63) {
+                    var bKey = level.getBiome(pos).unwrapKey();
+                    boolean thermalSeaHost = bKey.isPresent()
+                        && "stratafront_wgo".equals(bKey.get().identifier().getNamespace())
+                        && ("yellowstone_basin".equals(bKey.get().identifier().getPath())
+                            || "volcanic_caldera".equals(bKey.get().identifier().getPath())
+                            || "salt_desert".equals(bKey.get().identifier().getPath()));
+                    if (!thermalSeaHost) {
+                        continue;
+                    }
+                }
                 // Probe downward 1..6 blocks through deep Yellowstone sapphire pools or shallow travertine basins
                 net.minecraft.world.level.block.state.BlockState floor = null;
                 int floorY = by - 1;
@@ -349,7 +370,7 @@ public final class StratafrontClient implements ClientModInitializer {
                 }
                 if (isThermalFloor) {
                     if (isMagmaVent) {
-                        registerCachedVent(bx, by, bz, false);
+                        registerCachedVent(bx, by, bz, px, py, pz, false);
                         emitHotSpringVentSteam(level, rand, bx, by, bz);
                     } else if (rand.nextFloat() < 0.62F) {
                         double sx = bx + 0.15 + rand.nextDouble() * 0.70;
@@ -362,7 +383,7 @@ public final class StratafrontClient implements ClientModInitializer {
                     }
                 }
             } else if (isDryGeyserVent(level, bx, by, bz, state, probe)) {
-                registerCachedVent(bx, by, bz, true);
+                registerCachedVent(bx, by, bz, px, py, pz, true);
                 emitDryGeyserPlume(level, rand, bx, by, bz);
             }
         }
@@ -406,26 +427,41 @@ public final class StratafrontClient implements ClientModInitializer {
         return false;
     }
 
-    private static void registerCachedVent(int x, int y, int z, boolean dry) {
+    private static void registerCachedVent(int x, int y, int z, int px, int py, int pz, boolean dry) {
         long packed = net.minecraft.core.BlockPos.asLong(x, y, z);
-        if (dry) {
-            for (int i = 0; i < dryVentCount; i++) {
-                if (dryVentPos[i] == packed) {
-                    return;
-                }
+        long[] arr = dry ? dryVentPos : wetVentPos;
+        int count = dry ? dryVentCount : wetVentCount;
+        int limit = dry ? MAX_DRY_VENTS : MAX_WET_VENTS;
+        for (int i = 0; i < count; i++) {
+            if (arr[i] == packed) {
+                return;
             }
-            if (dryVentCount < MAX_DRY_VENTS) {
-                dryVentPos[dryVentCount++] = packed;
+        }
+        if (count < limit) {
+            arr[count] = packed;
+            if (dry) {
+                dryVentCount = count + 1;
+            } else {
+                wetVentCount = count + 1;
             }
-        } else {
-            for (int i = 0; i < wetVentCount; i++) {
-                if (wetVentPos[i] == packed) {
-                    return;
-                }
+            return;
+        }
+        long newDistSq = (long) (x - px) * (x - px) + (long) (y - py) * (y - py) + (long) (z - pz) * (z - pz);
+        int farthestIdx = -1;
+        long farthestDistSq = newDistSq;
+        for (int i = 0; i < count; i++) {
+            long p = arr[i];
+            long dx = net.minecraft.core.BlockPos.getX(p) - px;
+            long dy = net.minecraft.core.BlockPos.getY(p) - py;
+            long dz = net.minecraft.core.BlockPos.getZ(p) - pz;
+            long d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > farthestDistSq) {
+                farthestDistSq = d2;
+                farthestIdx = i;
             }
-            if (wetVentCount < MAX_WET_VENTS) {
-                wetVentPos[wetVentCount++] = packed;
-            }
+        }
+        if (farthestIdx >= 0) {
+            arr[farthestIdx] = packed;
         }
     }
 
@@ -451,8 +487,9 @@ public final class StratafrontClient implements ClientModInitializer {
     private static void emitDryGeyserPlume(
         net.minecraft.world.level.Level level, net.minecraft.util.RandomSource rand, int bx, int by, int bz
     ) {
-        // Quantize by YellowstoneGeothermal.CELL (72) where geyser centers are padded to [24..48] -> 100% unison per geyser!
-        long geyserKey = (Math.floorDiv(bx, 72) * 31L) ^ (Math.floorDiv(bz, 72) * 17L);
+        // Quantize by YellowstoneGeothermal.CELL where geyser centers are padded to [24..48] -> 100% unison per geyser!
+        int cell = dev.stratafront.terrain.YellowstoneGeothermal.CELL;
+        long geyserKey = (Math.floorDiv(bx, cell) * 31L) ^ (Math.floorDiv(bz, cell) * 17L);
         long phase = Math.floorMod(level.getGameTime() + geyserKey, 220L);
         boolean erupting = phase < 55L;
         int count = erupting ? 3 : 1;

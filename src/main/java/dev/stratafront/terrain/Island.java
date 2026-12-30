@@ -458,6 +458,13 @@ final class Island {
         return !(this.mountains <= 0.001) && this.mountainField != null && !this.mountainField.isEmpty() ? this.mountainField.sampleValleyFast(x, z) : 0.0;
     }
 
+    boolean hasMountainValleyInBox(double minX, double maxX, double minZ, double maxZ, double threshold) {
+        return !(this.mountains <= 0.001)
+            && this.mountainField != null
+            && !this.mountainField.isEmpty()
+            && this.mountainField.hasValleyAboveInBox(minX, maxX, minZ, maxZ, threshold);
+    }
+
     Island.VolcanoSpec volcano() {
         return this.volcano;
     }

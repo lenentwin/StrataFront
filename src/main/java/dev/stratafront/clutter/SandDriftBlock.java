@@ -1,6 +1,7 @@
 package dev.stratafront.clutter;
 
 import java.util.function.BooleanSupplier;
+import net.minecraft.ReportedException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
@@ -17,6 +18,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -68,23 +70,37 @@ public final class SandDriftBlock extends Block {
 
         // A ChunkAccess masks x/z to local coordinates. Never let a position wrap
         // onto the opposite edge. For live placement/shape updates do not load chunks.
-        private static ChunkAccess available(BlockGetter view, BlockPos pos) {
+        private static BlockGetter available(BlockGetter view, BlockPos pos) {
             if (view instanceof ChunkAccess chunk) return chunk.getPos().contains(pos) ? chunk : null;
             if (view instanceof Level level) {
                 return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
             }
-            return null;
+            if (view instanceof LevelReader reader) {
+                int cx = pos.getX() >> 4;
+                int cz = pos.getZ() >> 4;
+                if (!reader.hasChunk(cx, cz)) return null;
+                try {
+                    return reader.getChunk(cx, cz, ChunkStatus.EMPTY, false);
+                } catch (ReportedException | IllegalStateException e) {
+                    return null;
+                }
+            }
+            return view;
+        }
+
+        private static boolean isSand(BlockState state) {
+            return state.is(Blocks.SAND) || state.is(Blocks.RED_SAND);
         }
 
         static boolean at(BlockGetter view, BlockPos neighbor) {
-            ChunkAccess column = available(view, neighbor);
+            BlockGetter column = available(view, neighbor);
             return column != null && at(column, neighbor, column.getBlockState(neighbor));
         }
 
         static boolean at(BlockGetter view, BlockPos neighbor, BlockState state) {
             return joins(connectsTo(state), state.isAir(), () -> {
-                ChunkAccess column = available(view, neighbor);
-                return column != null && column.getBlockState(neighbor.below()).is(Blocks.SAND);
+                BlockGetter column = available(view, neighbor);
+                return column != null && isSand(column.getBlockState(neighbor.below()));
             });
         }
     }

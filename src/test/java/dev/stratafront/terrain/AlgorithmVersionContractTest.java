@@ -240,8 +240,7 @@ final class AlgorithmVersionContractTest {
 
     @Test
     void strataBiomeSourceRejectsFutureAlgorithmVersionBeforeConstructingEngine() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
 
         HolderGetter<Biome> stubBiomes = new HolderGetter<>() {
             @Override

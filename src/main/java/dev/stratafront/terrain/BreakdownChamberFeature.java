@@ -54,7 +54,7 @@ final class BreakdownChamberFeature implements CaveFeature {
         double wobble = 1.0 + 0.17 * wallRough;
         double invWobble2 = 1.0 / (wobble * wobble);
         for (Prepared c : chambers) {
-            if (c.baseY - 12 > effMax || c.baseY + 26 < effMin) continue;
+            if (c.baseY - 12 > effMax || c.baseY + c.domeHeight + 4.0 < effMin) continue;
             double ox = x - c.cx, oz = z - c.cz;
             if (ox * ox + oz * oz > c.maxRSq) continue;
             double lx = ox * c.cos + oz * c.sin;

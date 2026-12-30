@@ -13,6 +13,7 @@ final class RiverReach {
     final double maxZ;
     final double startWidth;
     final double endWidth;
+    final double pruningBound;
     final double inverseWidthSquared;
     private final double ax;
     private final double bx;
@@ -167,8 +168,21 @@ final class RiverReach {
         }
         // Provable Taylor bound on max distance between curve(t0+u*h) and chord(u), padded against FP rounding.
         this.maxChordSlack = this.sampleStep * this.sampleStep * 0.125 * (cubicAccelMax + waveAccelMax) * 1.0001 + 1.0E-9;
-        double bound = Math.max(baseMaxWidth * 1.32, 108.0 / scale);
-        this.inverseWidthSquared = 1.0 / (bound * bound);
+        double boundWidth = this.v3Hydrology ? this.maxPossibleWidth : baseMaxWidth;
+        double wideMinBound = 192.0 / scale;
+        double narrowMinBound = 108.0 / scale;
+        boolean needsWideValleyBound = this.v3Hydrology
+            && Math.max(island.height(island.originX + x, island.originZ + z), outlet) > 66.0
+            && island.hasMountainValleyInBox(
+                island.originX + this.minX - wideMinBound,
+                island.originX + this.maxX + wideMinBound,
+                island.originZ + this.minZ - wideMinBound,
+                island.originZ + this.maxZ + wideMinBound,
+                0.05
+            );
+        double minBound = needsWideValleyBound ? wideMinBound : narrowMinBound;
+        this.pruningBound = Math.max(boundWidth * 1.32, minBound);
+        this.inverseWidthSquared = 1.0 / (this.pruningBound * this.pruningBound);
     }
 
     void setConnectsDownstream(boolean connectsDownstream) {

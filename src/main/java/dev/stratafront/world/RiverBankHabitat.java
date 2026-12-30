@@ -205,9 +205,9 @@ public final class RiverBankHabitat {
         double roll = TerrainNoise.unit(bits);
         boolean soil = grassSoil(surfaceBlock);
         boolean sand = surfaceBlock.is(Blocks.SAND) || surfaceBlock.is(Blocks.RED_SAND);
-        boolean stone = surfaceBlock.is(Blocks.STONE) || surfaceBlock.is(Blocks.ANDESITE) || surfaceBlock.is(Blocks.COBBLESTONE)
-            || surfaceBlock.is(Blocks.MOSSY_COBBLESTONE) || surfaceBlock.is(Blocks.TUFF) || surfaceBlock.is(Blocks.CALCITE)
-            || surfaceBlock.is(Blocks.DIORITE) || surfaceBlock.is(Blocks.COBBLED_DEEPSLATE);
+        boolean gravel = surfaceBlock.is(Blocks.GRAVEL);
+        boolean stone = isStoneDecorGround(surfaceBlock);
+        boolean lichenRock = RegionalPlants.rock(surfaceBlock);
         boolean rim = edge.dist <= 2.1 && (y - edge.waterY) <= 1;
         double fade = 1.0 - smoothstep(2.0, 8.2, edge.dist);
         double d = density * (0.45 + 0.55 * fade);
@@ -223,15 +223,26 @@ public final class RiverBankHabitat {
             return;
         }
 
+        // Preserve exact clutter roll intervals from placeDryBankDecor so LOD flora density matches chunk placement 1:1.
         BlockState decor = null;
         switch (arch) {
             case SANDY_BEACH -> {
-                if (sand && edge.dist >= 3 && roll < 0.29 * d && grain < -0.15) {
+                if (sand && roll < 0.14 * d && grain > 0.1) {
+                    // clutter: SAND_DRIFT
+                } else if (rim && (sand || gravel) && roll < 0.20 * d) {
+                    // clutter: SEASHELLS
+                } else if (roll < 0.25 * d) {
+                    // clutter: RIVER_PEBBLES / DRIFTWOOD_ROOTS
+                } else if (sand && edge.dist >= 3 && roll < 0.29 * d && grain < -0.15) {
                     decor = Blocks.SHORT_DRY_GRASS.defaultBlockState();
                 }
             }
             case GRAVEL_BAR -> {
-                if (soil && edge.dist >= 3 && roll < 0.38 * d && grain < -0.1) {
+                if ((gravel || stone || soil) && roll < 0.26 * d) {
+                    // clutter: STONE_PEBBLES / RIVER_PEBBLES
+                } else if (roll < 0.31 * d) {
+                    // clutter: DRIFTWOOD_ROOTS
+                } else if (soil && edge.dist >= 3 && roll < 0.38 * d && grain < -0.1) {
                     decor = sedgeState();
                 }
             }
@@ -258,14 +269,18 @@ public final class RiverBankHabitat {
                 }
             }
             case ROCKY_BOULDER -> {
-                if (stone && roll < 0.27 * d && grain > 0.05) {
+                if (roll < 0.20 * d) {
+                    // clutter: MOSSY_PEBBLES / RIVER_PEBBLES
+                } else if (roll < 0.27 * d && grain > 0.05 && (c.humidity() > 0.05 ? (stone || lichenRock) : lichenRock)) {
                     decor = c.humidity() > 0.05 ? Blocks.MOSS_CARPET.defaultBlockState() : stoneLichenState();
                 } else if (soil && roll < 0.32 * d) {
                     decor = c.temperature() < -0.15 ? alpineTuftState() : Blocks.FERN.defaultBlockState();
                 }
             }
             case LIMESTONE_CHALK -> {
-                if (soil && roll < 0.29 * d) {
+                if (roll < 0.18 * d) {
+                    // clutter: STONE_PEBBLES
+                } else if (soil && roll < 0.29 * d) {
                     int p = (int) ((bits >>> 16) & 3L);
                     decor = switch (p) {
                         case 0 -> Blocks.OXEYE_DAISY.defaultBlockState();
@@ -276,7 +291,11 @@ public final class RiverBankHabitat {
                 }
             }
             case CLAY_BLUFF -> {
-                if ((soil || sand) && roll < 0.27 * d) {
+                if (roll < 0.14 * d) {
+                    // clutter: SANDSTONE_PEBBLES
+                } else if (roll < 0.20 * d) {
+                    // clutter: DRIFTWOOD_ROOTS
+                } else if ((soil || sand) && roll < 0.27 * d) {
                     boolean desertDry = isTrueDesertDryGrass(terrain, seed, x, z, c);
                     decor = (bits & 1L) == 0L
                         ? (desertDry ? Blocks.SHORT_DRY_GRASS.defaultBlockState() : (soil ? Blocks.SHORT_GRASS.defaultBlockState() : null))
@@ -286,6 +305,10 @@ public final class RiverBankHabitat {
             case ARID_WADI -> {
                 if (rim && soil && roll < 0.26 * d) {
                     decor = (bits & 1L) == 0L ? Blocks.SHORT_GRASS.defaultBlockState() : sedgeState();
+                } else if (sand && roll < 0.12 * d && grain > 0.15) {
+                    // clutter: SAND_DRIFT
+                } else if (roll < 0.19 * d) {
+                    // clutter: SANDSTONE_PEBBLES
                 } else if ((soil || sand) && roll < 0.25 * d) {
                     boolean desertDry = isTrueDesertDryGrass(terrain, seed, x, z, c);
                     int p = (int) ((bits >>> 16) & 3L);
@@ -298,7 +321,9 @@ public final class RiverBankHabitat {
                 }
             }
             case TUNDRA_FROST -> {
-                if (soil && roll < 0.28 * d) {
+                if (roll < 0.20 * d) {
+                    // clutter: DEEPSLATE_PEBBLES / RIVER_PEBBLES
+                } else if (soil && roll < 0.28 * d) {
                     decor = (bits & 1L) == 0L ? tundraShrubState() : alpineTuftState();
                 }
             }
@@ -884,10 +909,8 @@ public final class RiverBankHabitat {
         boolean soil = grassSoil(ground);
         boolean sand = ground.is(Blocks.SAND) || ground.is(Blocks.RED_SAND);
         boolean gravel = ground.is(Blocks.GRAVEL);
-        boolean stone = ground.is(Blocks.STONE) || ground.is(Blocks.ANDESITE) || ground.is(Blocks.COBBLESTONE)
-            || ground.is(Blocks.MOSSY_COBBLESTONE) || ground.is(Blocks.TUFF) || ground.is(Blocks.CALCITE)
-            || ground.is(Blocks.DIORITE) || ground.is(Blocks.COBBLED_DEEPSLATE) || ground.is(Blocks.SANDSTONE)
-            || ground.is(Blocks.RED_SANDSTONE) || ground.is(Blocks.PACKED_MUD) || ground.is(Blocks.CLAY);
+        boolean stone = isStoneDecorGround(ground);
+        boolean lichenRock = RegionalPlants.rock(ground);
         boolean rim = edge.dist <= 2.1 && (y - edge.waterY) <= 1;
         double fade = 1.0 - smoothstep(2.0, 8.2, edge.dist);
         double d = density * (0.45 + 0.55 * fade);
@@ -986,7 +1009,7 @@ public final class RiverBankHabitat {
                     decor = c.humidity() > 0.0 && (bits & 1L) == 0L
                         ? ClutterBlocks.MOSSY_PEBBLES.withCount(cnt, false)
                         : ClutterBlocks.RIVER_PEBBLES.withCount(cnt, false);
-                } else if (stone && roll < 0.27 * d && grain > 0.05) {
+                } else if (roll < 0.27 * d && grain > 0.05 && (c.humidity() > 0.05 ? (stone || lichenRock) : lichenRock)) {
                     decor = c.humidity() > 0.05 ? Blocks.MOSS_CARPET.defaultBlockState() : stoneLichenState();
                 } else if (soil && roll < 0.32 * d) {
                     decor = c.temperature() < -0.15 ? alpineTuftState() : Blocks.FERN.defaultBlockState();
@@ -1318,9 +1341,14 @@ public final class RiverBankHabitat {
         if (b == BiomeKind.SWAMP || b == BiomeKind.ALDER_CARR || b == BiomeKind.MANGROVE_SWAMP) {
             return BankArchetype.REED_MARSH;
         }
+        if (b == BiomeKind.ALPINE_VALLEY) {
+            if (style == RiverMorphology.Type.WOODED) {
+                return macro > 0.35 ? BankArchetype.GRAVEL_BAR : BankArchetype.MOSSY_WOODLAND;
+            }
+            return macro < -0.15 ? BankArchetype.GRAVEL_BAR : BankArchetype.ROCKY_BOULDER;
+        }
         if (b == BiomeKind.SHIELD || b == BiomeKind.STONY_PEAKS || b == BiomeKind.JAGGED_PEAKS
-            || b == BiomeKind.YOSEMITE_VALLEY || b == BiomeKind.ALPINE_CRAGS
-            || b == BiomeKind.ALPINE_VALLEY) {
+            || b == BiomeKind.YOSEMITE_VALLEY || b == BiomeKind.ALPINE_CRAGS) {
             return macro < -0.15 ? BankArchetype.GRAVEL_BAR : BankArchetype.ROCKY_BOULDER;
         }
 
@@ -1424,13 +1452,18 @@ public final class RiverBankHabitat {
             || old.is(Blocks.MUD);
     }
 
+    private static boolean isStoneDecorGround(BlockState b) {
+        return b.is(Blocks.STONE) || b.is(Blocks.ANDESITE) || b.is(Blocks.COBBLESTONE)
+            || b.is(Blocks.MOSSY_COBBLESTONE) || b.is(Blocks.TUFF) || b.is(Blocks.CALCITE)
+            || b.is(Blocks.DIORITE) || b.is(Blocks.GRANITE) || b.is(Blocks.BASALT)
+            || b.is(Blocks.SMOOTH_BASALT) || b.is(Blocks.DEEPSLATE)
+            || b.is(Blocks.COBBLED_DEEPSLATE) || b.is(Blocks.SANDSTONE)
+            || b.is(Blocks.RED_SANDSTONE) || b.is(Blocks.PACKED_MUD) || b.is(Blocks.CLAY);
+    }
+
     private static boolean isDecorGround(BlockState b) {
         return grassSoil(b) || b.is(Blocks.SAND) || b.is(Blocks.RED_SAND) || b.is(Blocks.GRAVEL)
-            || b.is(Blocks.CLAY) || b.is(Blocks.MUD) || b.is(Blocks.PACKED_MUD)
-            || b.is(Blocks.STONE) || b.is(Blocks.ANDESITE) || b.is(Blocks.COBBLESTONE)
-            || b.is(Blocks.MOSSY_COBBLESTONE) || b.is(Blocks.TUFF) || b.is(Blocks.CALCITE)
-            || b.is(Blocks.DIORITE) || b.is(Blocks.COBBLED_DEEPSLATE) || b.is(Blocks.SANDSTONE)
-            || b.is(Blocks.RED_SANDSTONE) || b.is(Blocks.TERRACOTTA);
+            || b.is(Blocks.MUD) || isStoneDecorGround(b) || b.is(Blocks.TERRACOTTA);
     }
 
     private static boolean grassSoil(BlockState b) {

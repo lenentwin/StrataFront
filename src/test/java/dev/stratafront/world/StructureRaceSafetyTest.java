@@ -21,8 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 final class StructureRaceSafetyTest {
     @BeforeAll
     static void bootstrapMinecraft() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
     }
 
     private static StructureManager dummyStructureManager() throws Exception {

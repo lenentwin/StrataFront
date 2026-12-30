@@ -14,37 +14,8 @@ import static org.junit.jupiter.api.Assertions.*;
 final class TreeShapesV4UpgradeTest {
 
     @BeforeAll
-    static void bootstrapMinecraft() throws Exception {
-        synchronized (Bootstrap.class) {
-            if (!Boolean.getBoolean("stratafront.test.bootstrapped")) {
-                SharedConstants.tryDetectVersion();
-                Bootstrap.bootStrap();
-                for (Object reg : new Object[]{BuiltInRegistries.BLOCK, BuiltInRegistries.ITEM, BuiltInRegistries.CREATIVE_MODE_TAB}) {
-                    boolean intr = reg != BuiltInRegistries.CREATIVE_MODE_TAB;
-                    for (Class<?> c = reg.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-                        for (var f : c.getDeclaredFields()) {
-                            if (f.getType() == boolean.class && f.getName().toLowerCase(java.util.Locale.ROOT).contains("frozen")) {
-                                f.setAccessible(true);
-                                f.setBoolean(reg, false);
-                            } else if (intr && java.util.Map.class.isAssignableFrom(f.getType())
-                                && f.getName().toLowerCase(java.util.Locale.ROOT).contains("intrusive")) {
-                                f.setAccessible(true);
-                                if (f.get(reg) == null) {
-                                    f.set(reg, new java.util.IdentityHashMap<>());
-                                }
-                            }
-                        }
-                    }
-                }
-                dev.stratafront.wetland.WetlandBlocks.initialize();
-                dev.stratafront.clutter.ClutterBlocks.initialize();
-                dev.stratafront.world.StrataOreBlocks.initialize();
-                dev.stratafront.world.StrataSpecialBlocks.initialize();
-                WoodParts.initialize();
-                dev.stratafront.world.RegionalPlants.initialize();
-                System.setProperty("stratafront.test.bootstrapped", "true");
-            }
-        }
+    static void bootstrapMinecraft() {
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
     }
 
     @Test

@@ -159,8 +159,15 @@ final class ReedBlock extends VegetationBlock implements SimpleWaterloggedBlock,
             }
         }
         int age = state.getValue(BlockStateProperties.AGE_2);
-        if (direction == Direction.UP && part < age && !neighborState.is(this)) {
-            return state.setValue(BlockStateProperties.AGE_2, part);
+        if (direction == Direction.UP) {
+            if (neighborState.is(this) && neighborState.getValue(PART) == part + 1) {
+                int aboveAge = neighborState.getValue(BlockStateProperties.AGE_2);
+                if (aboveAge >= part && aboveAge != age) {
+                    return state.setValue(BlockStateProperties.AGE_2, aboveAge);
+                }
+            } else if (part < age) {
+                return state.setValue(BlockStateProperties.AGE_2, part);
+            }
         }
         return super.updateShape(state, level, ticks, pos, direction, neighbor, neighborState, random);
     }
@@ -177,9 +184,10 @@ final class ReedBlock extends VegetationBlock implements SimpleWaterloggedBlock,
 
     @Override
     public boolean isValidBonemealTarget(LevelReader level, BlockPos pos, BlockState state, BonemealSource source) {
-        BlockState root = level.getBlockState(pos.below(state.getValue(PART)));
+        BlockPos rootPos = pos.below(state.getValue(PART));
+        BlockState root = level.getBlockState(rootPos);
         return root.is(this) && root.getValue(PART) == 0
-            && (root.getValue(BlockStateProperties.AGE_2) < 2 || root.getValue(COUNT) < MAX_COUNT);
+            && (canGrow(level, rootPos, root) || root.getValue(COUNT) < MAX_COUNT);
     }
 
     @Override
@@ -191,8 +199,8 @@ final class ReedBlock extends VegetationBlock implements SimpleWaterloggedBlock,
     public void performBonemeal(ServerLevel level, RandomSource random, BlockPos pos, BlockState state, BonemealSource source) {
         BlockPos root = pos.below(state.getValue(PART));
         BlockState rootState = level.getBlockState(root);
-        if (!rootState.is(this)) return;
-        if (rootState.getValue(BlockStateProperties.AGE_2) < 2) {
+        if (!rootState.is(this) || rootState.getValue(PART) != 0) return;
+        if (canGrow(level, root, rootState)) {
             grow(level, root, rootState);
         } else if (rootState.getValue(COUNT) < MAX_COUNT) {
             int nextCount = rootState.getValue(COUNT) + 1;
@@ -208,17 +216,23 @@ final class ReedBlock extends VegetationBlock implements SimpleWaterloggedBlock,
         }
     }
 
+    private static boolean canGrow(LevelReader level, BlockPos pos, BlockState state) {
+        int age = state.getValue(BlockStateProperties.AGE_2);
+        if (age >= 2 || !state.getValue(BlockStateProperties.WATERLOGGED)) return false;
+        BlockPos newTip = pos.above(age + 1);
+        if (level.isOutsideBuildHeight(newTip.getY()) || !level.getBlockState(newTip).isAir()) return false;
+        for (int i = 1; i <= age; i++) {
+            BlockState existing = level.getBlockState(pos.above(i));
+            if (!existing.isAir() && !existing.is(state.getBlock())) return false;
+        }
+        return true;
+    }
+
     private static void grow(ServerLevel level, BlockPos pos, BlockState state) {
+        if (!canGrow(level, pos, state)) return;
         int age = state.getValue(BlockStateProperties.AGE_2);
         int count = state.getValue(COUNT);
         int style = state.getValue(STYLE);
-        if (age >= 2 || !state.getValue(BlockStateProperties.WATERLOGGED)) return;
-        BlockPos newTip = pos.above(age + 1);
-        if (level.isOutsideBuildHeight(newTip.getY()) || !level.getBlockState(newTip).isAir()) return;
-        for (int i = 1; i <= age; i++) {
-            BlockState existing = level.getBlockState(pos.above(i));
-            if (!existing.isAir() && !existing.is(state.getBlock())) return;
-        }
         for (int i = 0; i <= age + 1; i++) {
             level.setBlock(pos.above(i), segment(state.getBlock(), age + 1, i, count, style), Block.UPDATE_ALL);
         }

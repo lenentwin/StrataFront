@@ -187,9 +187,12 @@ public final class CoastalFlora {
             if (clump < 0.46 || roll >= 0.24 * elevFactor * clump) {
                 return null;
             }
-            if (rocky && stride == 1 && pick < 0.38) {
-                BlockState lichen = RegionalPlants.state(RegionalPlants.Kind.STONE_LICHEN);
-                return lichen != null ? new Plant(lichen, null) : null;
+            if (rocky && pick < 0.38) {
+                if (stride == 1) {
+                    BlockState lichen = RegionalPlants.state(RegionalPlants.Kind.STONE_LICHEN);
+                    return lichen != null ? new Plant(lichen, null) : null;
+                }
+                return null;
             }
             if (col.temperature() < -0.25) {
                 BlockState cold = pick < 0.55
@@ -197,7 +200,7 @@ public final class CoastalFlora {
                     : RegionalPlants.state(RegionalPlants.Kind.TUNDRA_SHRUB);
                 return cold != null ? new Plant(cold, null) : null;
             }
-            if (pick < 0.44) {
+            if (gravel && pick < 0.44) {
                 BlockState sedge = RegionalPlants.state(RegionalPlants.Kind.SEDGE);
                 return sedge != null ? new Plant(sedge, null) : null;
             }

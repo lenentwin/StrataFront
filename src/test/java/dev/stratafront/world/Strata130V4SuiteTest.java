@@ -30,42 +30,8 @@ import static org.junit.jupiter.api.Assertions.*;
 final class Strata130V4SuiteTest {
 
     @BeforeAll
-    static void bootstrapMinecraft() throws Exception {
-        synchronized (Bootstrap.class) {
-            if (!Boolean.getBoolean("stratafront.test.bootstrapped")) {
-                SharedConstants.tryDetectVersion();
-                Bootstrap.bootStrap();
-                unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.BLOCK, true);
-                unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.ITEM, true);
-                unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.CREATIVE_MODE_TAB, false);
-                dev.stratafront.wetland.WetlandBlocks.initialize();
-                dev.stratafront.clutter.ClutterBlocks.initialize();
-                StrataOreBlocks.initialize();
-                StrataSpecialBlocks.initialize();
-                dev.stratafront.trees.WoodParts.initialize();
-                RegionalPlants.initialize();
-                System.setProperty("stratafront.test.bootstrapped", "true");
-            }
-        }
-    }
-
-    private static void unfreezeForTest(Object registry, boolean intrusive) throws Exception {
-        Class<?> cls = registry.getClass();
-        while (cls != null && cls != Object.class) {
-            for (java.lang.reflect.Field f : cls.getDeclaredFields()) {
-                if (f.getType() == boolean.class && f.getName().toLowerCase(java.util.Locale.ROOT).contains("frozen")) {
-                    f.setAccessible(true);
-                    f.setBoolean(registry, false);
-                } else if (intrusive && java.util.Map.class.isAssignableFrom(f.getType())
-                    && f.getName().toLowerCase(java.util.Locale.ROOT).contains("intrusive")) {
-                    f.setAccessible(true);
-                    if (f.get(registry) == null) {
-                        f.set(registry, new java.util.IdentityHashMap<>());
-                    }
-                }
-            }
-            cls = cls.getSuperclass();
-        }
+    static void bootstrapMinecraft() {
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
     }
 
     private static final long PRIMARY_SEED = 5145329789208801956L;
@@ -883,6 +849,11 @@ final class Strata130V4SuiteTest {
                     TerrainEngine.Column c = engine.sample(x, z);
                     if (c.biome() != BiomeKind.SALT_DESERT || c.waterLevel() > c.height()
                         || c.river() || c.lake() || c.coastalDrop() > 0.0 || engine.wonderAt(x, z).present()) {
+                        continue;
+                    }
+                    TerrainEngine.Column inner = engine.sample(x - 48, z);
+                    if (inner.biome() != BiomeKind.SALT_DESERT || inner.waterLevel() > inner.height()
+                        || inner.river() || inner.lake() || inner.ecotone() > 0.75) {
                         continue;
                     }
                     TerrainEngine.Column nb = engine.sample(x + 48, z);

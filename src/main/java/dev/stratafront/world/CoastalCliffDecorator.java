@@ -184,14 +184,15 @@ public final class CoastalCliffDecorator {
 
     /**
      * Read-only predictor matching {@link #place} for a single column {@code (wx, wz)}.
-     * Fast-exits when coastal formations are disabled, in far-horizon LOD mode, or away from high coastal drops.
+     * Fast-exits when coastal formations are disabled or in far-horizon LOD mode; uses the cached
+     * formation grid without a local coastalDrop gate so offshore Twelve Apostles sea stacks remain visible in LODs.
      */
     public static Top sampleTop(TerrainEngine terrain, long seed, int wx, int wz, TerrainEngine.Column col) {
         if (TerrainEngine.isHorizonFastMode()) {
             return null;
         }
         double freq = Math.clamp(terrain.settings().option(WorldOption.COASTAL_FORMATION_FREQUENCY), 0.0, 3.0);
-        if (freq <= 0.001 || col.coastalDrop() < 18.0) return null;
+        if (freq <= 0.001) return null;
         double heightMul = Math.clamp(terrain.settings().option(WorldOption.COASTAL_FORMATION_HEIGHT), 0.35, 3.0);
         int grid = (int) Math.clamp(Math.round(124.0 / Math.sqrt(Math.max(0.25, freq))), 68, 196);
         double spawnChance = Math.min(0.88, 0.58 * Math.sqrt(freq));
@@ -201,7 +202,8 @@ public final class CoastalCliffDecorator {
         int gz0 = Math.floorDiv(wz - REACH, grid);
         int gz1 = Math.floorDiv(wz + REACH, grid);
         int minY = terrain.bounds().minY() + 2;
-        int maxY = terrain.bounds().maxY() - 4;
+        // WorldBounds.maxY() is exclusive (chunk.getMaxY() + 1), so maxY - 5 matches chunk.getMaxY() - 4 in place().
+        int maxY = terrain.bounds().maxY() - 5;
         boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
 
         int bestY = Integer.MIN_VALUE;
@@ -232,7 +234,7 @@ public final class CoastalCliffDecorator {
                 }
                 if (TerrainNoise.unit(TerrainNoise.mix(spec.bits() + 57)) < 0.85) {
                     Top talus = sampleCliffFootTalusTop(terrain, col, wx, wz, spec.ax(), spec.az(), spec.seaX(), spec.seaZ(), spec.tanX(), spec.tanZ(), spec.palette(), spec.bits(), minY, maxY, waterWindTraces);
-                    if (talus != null && talus.y() > bestY) {
+                    if (talus != null && talus.y() >= bestY) {
                         bestY = talus.y();
                         bestBlock = talus.block();
                     }

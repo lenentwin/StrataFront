@@ -22,7 +22,7 @@ public final class YellowstoneGeothermal {
     public static final int MAT_GEYSER_CONE = 6;
     public static final int MAT_GEYSER_VENT = 7;
 
-    private static final int CELL = 72;
+    public static final int CELL = 72;
     private static final byte KIND_EMPTY = 0;
     private static final byte KIND_SPRING = 1;
     private static final byte KIND_GEYSER = 2;
@@ -110,7 +110,7 @@ public final class YellowstoneGeothermal {
                 double ldx = x - centerX;
                 double ldz = z - centerZ;
                 boolean springCandidate = roll < 0.48;
-                double maxReach = springCandidate ? 24.0 : 13.0;
+                double maxReach = springCandidate ? 25.0 : 15.0;
                 if (Math.abs(ldx) > maxReach || Math.abs(ldz) > maxReach) {
                     continue;
                 }

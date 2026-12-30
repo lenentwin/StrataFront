@@ -83,7 +83,8 @@ public final class RegionalTrees {
                 : 0.0;
             default -> 0.0;
         };
-        if (chance <= 0.0 || unit(TreeShapes.mix(random ^ -6707669150015165865L)) >= -Math.expm1(-chance * density * (1.0 - c.slope()))) {
+        boolean v4 = terrain.settings().isV4OrLater();
+        if (chance <= 0.0 || unit(TreeShapes.mix(random ^ -6707669150015165865L), v4) >= -Math.expm1(-chance * density * (1.0 - c.slope()))) {
             return null;
         }
         if (p != RegionalTrees.Policy.BANK_WILLOW && NaturalTransitions.meadowGlade(terrain, seed, x, z, c) > 0.57) {
@@ -92,7 +93,7 @@ public final class RegionalTrees {
         if (p == RegionalTrees.Policy.BANK_WILLOW && c.riverInfluence() < 0.25 && c.lakeInfluence() < 0.25) {
             return null;
         }
-        double sizeRoll = unit(TreeShapes.mix(random + 491L));
+        double sizeRoll = unit(TreeShapes.mix(random + 491L), v4);
         Wood wood = switch (p) {
             case DWARF_SPRUCE -> Wood.SPRUCE;
             case RARE_ACACIA, GROUP_ACACIA -> Wood.ACACIA;
@@ -154,7 +155,8 @@ public final class RegionalTrees {
                     : 0.0;
                 default -> 0.0;
             };
-            if (unit(TreeShapes.mix(random ^ -6707669150015165865L)) >= -Math.expm1(-chance * density * (1.0 - c.slope()))) {
+            boolean v4 = terrain.settings().isV4OrLater();
+            if (unit(TreeShapes.mix(random ^ -6707669150015165865L), v4) >= -Math.expm1(-chance * density * (1.0 - c.slope()))) {
                 return null;
             }
 
@@ -168,7 +170,7 @@ public final class RegionalTrees {
 
             int variant = (int)Long.remainderUnsigned(random >>> 28, 30L);
             int y = c.height() + 1;
-            double sizeRoll = unit(TreeShapes.mix(random + 491L));
+            double sizeRoll = unit(TreeShapes.mix(random + 491L), v4);
 
             Wood wood = switch (p) {
                 case DWARF_SPRUCE -> Wood.SPRUCE;
@@ -192,7 +194,6 @@ public final class RegionalTrees {
             };
             Voxel[] shape;
             if (p == RegionalTrees.Policy.BANK_WILLOW) {
-                boolean v4 = terrain.settings().isV4OrLater();
                 AtomicReferenceArray<Voxel[]> cache = v4 ? RegionalTrees.Willows.V4_SHAPES : RegionalTrees.Willows.SHAPES;
                 shape = cache.get(variant);
                 if (shape == null) {
@@ -200,8 +201,11 @@ public final class RegionalTrees {
                     cache.compareAndSet(variant, null, shape);
                 }
             } else {
-                ForestDecorator.Template template = new ForestDecorator.Template(wood, site, size, c.biome().key().hashCode(), variant, terrain.settings().isV4OrLater());
+                ForestDecorator.Template template = new ForestDecorator.Template(wood, site, size, c.biome().key().hashCode(), variant, v4);
                 shape = template.wild(c.biome(), terrain.settings().treeSilhouettesEnabled(), y, terrain.bounds().maxY());
+                if (shape == null) {
+                    return null;
+                }
             }
 
             return p == RegionalTrees.Policy.DWARF_SPRUCE
@@ -213,17 +217,18 @@ public final class RegionalTrees {
     }
 
     static boolean fits(RegionalTrees.Policy p, TerrainEngine terrain, long seed, int x, int y, int z, int rotation, ForestDecorator.Plant plant) {
-        BitSet seen = new BitSet(3249);
+        BitSet seenGround = new BitSet(SIDE * SIDE);
+        BitSet seenCanopy = p == RegionalTrees.Policy.BANK_WILLOW ? new BitSet(SIDE * SIDE) : null;
         BiomeKind origin = terrain.sample(x, z).biome();
 
         for (Voxel v : plant.shape()) {
             int dx = ForestDecorator.rotateX(v.x(), v.z(), rotation);
             int dz = ForestDecorator.rotateZ(v.x(), v.z(), rotation);
-            if (Math.abs(dx) > 28 || Math.abs(dz) > 28 || y + v.y() < terrain.bounds().minY() || y + v.y() >= terrain.bounds().maxY()) {
+            if (Math.abs(dx) > REACH || Math.abs(dz) > REACH || y + v.y() < terrain.bounds().minY() || y + v.y() >= terrain.bounds().maxY()) {
                 return false;
             }
 
-            int k = (dz + 28) * 57 + dx + 28;
+            int k = (dz + REACH) * SIDE + dx + REACH;
             int px = x + dx;
             int pz = z + dz;
             if (origin == BiomeKind.TSINGY_SPIRES && !v.isRoot() && v.y() < 7) {
@@ -234,24 +239,37 @@ public final class RegionalTrees {
                 }
             }
 
-            if (!seen.get(k)) {
-                seen.set(k);
+            boolean overhangingWillow = p == RegionalTrees.Policy.BANK_WILLOW
+                && (v.material() == TreeShapes.Material.LEAVES || (!v.isRoot() && v.y() >= 2))
+                && (Math.abs(dx) > 1 || Math.abs(dz) > 1);
+            if (overhangingWillow) {
+                if (seenGround.get(k) || seenCanopy.get(k)) {
+                    continue;
+                }
+                seenCanopy.set(k);
                 TerrainEngine.Column col = terrain.sample(px, pz);
-                boolean overhangingWillowLeaf = p == RegionalTrees.Policy.BANK_WILLOW
-                    && v.material() == TreeShapes.Material.LEAVES
-                    && (Math.abs(dx) > 1 || Math.abs(dz) > 1);
                 if (col.height() > y + 3
-                    || (!overhangingWillowLeaf && col.height() < y - 10)
-                    || (!overhangingWillowLeaf && (col.waterLevel() >= col.height() || col.river() || col.lake()))
                     || col.waterfall()
                     || col.coastalDrop() > 0.0
                     || col.underground().present()) {
                     return false;
                 }
-
-                if (!overhangingWillowLeaf
-                    && (!compatible(p, col)
-                        || p != RegionalTrees.Policy.VANILLA && policy(RegionalHabitat.classify(terrain, seed, px, pz, col)) == RegionalTrees.Policy.OPEN)) {
+            } else {
+                if (seenGround.get(k)) {
+                    continue;
+                }
+                seenGround.set(k);
+                TerrainEngine.Column col = terrain.sample(px, pz);
+                if (col.height() > y + 3
+                    || col.height() < y - 10
+                    || col.waterLevel() >= col.height()
+                    || col.river()
+                    || col.lake()
+                    || col.waterfall()
+                    || col.coastalDrop() > 0.0
+                    || col.underground().present()
+                    || !compatible(p, col)
+                    || p != RegionalTrees.Policy.VANILLA && policy(RegionalHabitat.classify(terrain, seed, px, pz, col)) == RegionalTrees.Policy.OPEN) {
                     return false;
                 }
             }
@@ -315,8 +333,8 @@ public final class RegionalTrees {
         }
     }
 
-    private static double unit(long h) {
-        return (h >>> 11) * 1.110223E-16F;
+    private static double unit(long h, boolean v4) {
+        return v4 ? TerrainNoise.unit(h) : (h >>> 11) * 1.110223E-16F;
     }
 
     enum Policy {

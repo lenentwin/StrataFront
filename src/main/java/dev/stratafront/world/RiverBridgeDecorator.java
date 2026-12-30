@@ -5,17 +5,31 @@ import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import net.minecraft.ReportedException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.block.state.properties.WallSide;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 
 /**
  * Deterministic arched footbridges across narrow open rivers (3-9 blocks water span) in StrataFront v4+.
@@ -53,6 +67,17 @@ public final class RiverBridgeDecorator {
     }
 
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed, List<BoundingBox> structureBoxes) {
+        place(null, chunk, null, terrain, seed, structureBoxes);
+    }
+
+    public static void place(
+        WorldGenLevel level,
+        ChunkAccess chunk,
+        StructureManager structures,
+        TerrainEngine terrain,
+        long seed,
+        List<BoundingBox> structureBoxes
+    ) {
         if (!terrain.settings().isV4OrLater()) {
             return;
         }
@@ -76,8 +101,8 @@ public final class RiverBridgeDecorator {
                     || spec.centerZ() + spanZ < z0 || spec.centerZ() - spanZ > z0 + 15) {
                     continue;
                 }
-                // Check whole-bridge overlap against structure boxes (identical across all chunks intersecting the bridge)
-                if (bridgeOverlapsStructure(spec, structureBoxes)) {
+                // Check whole-bridge overlap against structures centered on bridge center (identical across all intersecting chunks)
+                if (bridgeOverlapsStructure(level, chunk, spec, structureBoxes)) {
                     continue;
                 }
                 renderBridgeSlice(chunk, spec, x0, z0, pos);
@@ -301,11 +326,19 @@ public final class RiverBridgeDecorator {
         for (int along = -half - 1; along <= half + 1; along++) {
             double norm = Math.abs(along) / (double) Math.max(1, half);
             // Smooth graceful central arch over water so boats can pass cleanly underneath
-            int archLift = norm >= 1.0 ? 0 : (int) Math.round(Math.cos(norm * Math.PI * 0.5) * archPeak);
+            int archLift = archLiftAt(along, half, archPeak);
             boolean useUpperHalfSlab = norm > 0.45 && norm < 0.85 && archPeak >= 2;
             int deckY = spec.deckBaseY() + archLift;
             boolean endApproach = Math.abs(along) == half + 1;
             boolean abutment = Math.abs(along) == half;
+            BlockState connectedRail = abutment || endApproach
+                ? railBlock
+                : connectRailing(
+                    railBlock,
+                    spec.alongX(),
+                    archLiftAt(along - 1, half, archPeak) >= archLift,
+                    archLiftAt(along + 1, half, archPeak) >= archLift
+                );
 
             for (int side = -1; side <= 1; side++) {
                 int wx = spec.centerX() + (spec.alongX() ? along : side);
@@ -368,22 +401,126 @@ public final class RiverBridgeDecorator {
                 // Side railings & sturdy corner bank abutment posts
                 if (Math.abs(side) == 1) {
                     pos.set(wx, deckY + 1, wz);
-                    chunk.setBlockState(pos, abutment ? postBlock : railBlock);
+                    chunk.setBlockState(pos, abutment ? postBlock : connectedRail);
                 }
             }
         }
     }
 
-    private static boolean bridgeOverlapsStructure(BridgeSpec spec, List<BoundingBox> boxes) {
-        if (boxes == null || boxes.isEmpty()) {
-            return false;
+    private static int archLiftAt(int along, int half, int archPeak) {
+        double norm = Math.abs(along) / (double) Math.max(1, half);
+        return norm >= 1.0 ? 0 : (int) Math.round(Math.cos(norm * Math.PI * 0.5) * archPeak);
+    }
+
+    private static BlockState connectRailing(BlockState rail, boolean alongX, boolean connectNeg, boolean connectPos) {
+        Block block = rail.getBlock();
+        if (block instanceof FenceBlock) {
+            if (alongX) {
+                if (rail.hasProperty(FenceBlock.WEST)) rail = rail.setValue(FenceBlock.WEST, connectNeg);
+                if (rail.hasProperty(FenceBlock.EAST)) rail = rail.setValue(FenceBlock.EAST, connectPos);
+            } else {
+                if (rail.hasProperty(FenceBlock.NORTH)) rail = rail.setValue(FenceBlock.NORTH, connectNeg);
+                if (rail.hasProperty(FenceBlock.SOUTH)) rail = rail.setValue(FenceBlock.SOUTH, connectPos);
+            }
+            return rail;
         }
+        if (block instanceof WallBlock) {
+            WallSide negSide = connectNeg ? WallSide.LOW : WallSide.NONE;
+            WallSide posSide = connectPos ? WallSide.LOW : WallSide.NONE;
+            if (alongX) {
+                if (rail.hasProperty(WallBlock.WEST)) rail = rail.setValue(WallBlock.WEST, negSide);
+                if (rail.hasProperty(WallBlock.EAST)) rail = rail.setValue(WallBlock.EAST, posSide);
+            } else {
+                if (rail.hasProperty(WallBlock.NORTH)) rail = rail.setValue(WallBlock.NORTH, negSide);
+                if (rail.hasProperty(WallBlock.SOUTH)) rail = rail.setValue(WallBlock.SOUTH, posSide);
+            }
+            if (rail.hasProperty(WallBlock.UP)) {
+                rail = rail.setValue(WallBlock.UP, !(connectNeg && connectPos));
+            }
+            return rail;
+        }
+        return rail;
+    }
+
+    private static boolean bridgeOverlapsStructure(
+        WorldGenLevel level,
+        ChunkAccess localChunk,
+        BridgeSpec spec,
+        List<BoundingBox> boxes
+    ) {
         int spanX = spec.alongX() ? spec.halfSpan() + 1 : 1;
         int spanZ = spec.alongX() ? 1 : spec.halfSpan() + 1;
         int minX = spec.centerX() - spanX - 2;
         int maxX = spec.centerX() + spanX + 2;
         int minZ = spec.centerZ() - spanZ - 2;
         int maxZ = spec.centerZ() + spanZ + 2;
+        if (level == null) {
+            return bridgeOverlapsBoxes(boxes, minX, maxX, minZ, maxZ);
+        }
+        // Every chunk intersecting a bridge is within Chebyshev distance 1 of (centerX >> 4, centerZ >> 4),
+        // so scanRadius = 7 stays within 7 + 1 = 8 of WorldGenRegion's STRUCTURE_STARTS window for all chunks.
+        int scanRadius = 7;
+        int centerCx = Math.floorDiv(spec.centerX(), 16);
+        int centerCz = Math.floorDiv(spec.centerZ(), 16);
+        int localCx = localChunk != null ? localChunk.getPos().x() : Integer.MIN_VALUE;
+        int localCz = localChunk != null ? localChunk.getPos().z() : Integer.MIN_VALUE;
+        for (int dz = -scanRadius; dz <= scanRadius; dz++) {
+            int cz = centerCz + dz;
+            for (int dx = -scanRadius; dx <= scanRadius; dx++) {
+                int cx = centerCx + dx;
+                ChunkAccess staged;
+                if (localChunk != null && cx == localCx && cz == localCz) {
+                    staged = localChunk;
+                } else {
+                    if (!level.hasChunk(cx, cz)) {
+                        continue;
+                    }
+                    try {
+                        staged = level.getChunk(cx, cz, ChunkStatus.STRUCTURE_STARTS, false);
+                    } catch (ReportedException | IllegalStateException e) {
+                        if (!StrataGenerator.isUnavailableChunkError(e)) {
+                            throw e;
+                        }
+                        continue;
+                    }
+                }
+                if (staged == null) {
+                    continue;
+                }
+                Map<Structure, StructureStart> starts = staged.getAllStarts();
+                if (starts.isEmpty()) {
+                    continue;
+                }
+                for (StructureStart start : starts.values()) {
+                    if (start == null || !start.isValid()) {
+                        continue;
+                    }
+                    Structure structure = start.getStructure();
+                    if (structure.step() != GenerationStep.Decoration.SURFACE_STRUCTURES
+                        || structure.terrainAdaptation() == TerrainAdjustment.BURY) {
+                        continue;
+                    }
+                    BoundingBox startBox = start.getBoundingBox();
+                    if (startBox.maxX() < minX || startBox.minX() > maxX
+                        || startBox.maxZ() < minZ || startBox.minZ() > maxZ) {
+                        continue;
+                    }
+                    for (StructurePiece piece : start.getPieces()) {
+                        BoundingBox b = piece.getBoundingBox();
+                        if (b.maxX() >= minX && b.minX() <= maxX && b.maxZ() >= minZ && b.minZ() <= maxZ) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean bridgeOverlapsBoxes(List<BoundingBox> boxes, int minX, int maxX, int minZ, int maxZ) {
+        if (boxes == null || boxes.isEmpty()) {
+            return false;
+        }
         for (int i = 0; i < boxes.size(); i++) {
             BoundingBox b = boxes.get(i);
             if (b.maxX() >= minX && b.minX() <= maxX && b.maxZ() >= minZ && b.minZ() <= maxZ) {

@@ -262,10 +262,11 @@ public final class RegionalAtmosphere {
             }
         }
 
-        // Seed-safe multiplayer path: register dynamic layers gated by S2C AtmosphereConfigPayload.
-        activeRegionalTerrain = null;
+        // Seed-safe multiplayer path: reset any stale remote state from previous servers/proxies,
+        // then register dynamic layers gated by S2C AtmosphereConfigPayload.
+        clearState();
         RegionalAtmosphere.Context ctx = new RegionalAtmosphere.Context(
-            Collections.unmodifiableMap(climates), true, true, true, blockTints, true
+            Collections.unmodifiableMap(climates), true, true, false, blockTints, true
         );
         addEnvironmentLayers(layers, level, ctx, loader, irisLoaded, true, true, true);
         return ctx;

@@ -11,7 +11,9 @@ import net.minecraft.world.level.block.SweetBerryBushBlock;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.ReportedException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -24,6 +26,7 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.RandomizableContainer;
+import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -34,7 +37,13 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 
 /**
  * Adds two complementary realism & exploration features on rocky hill/mountain slopes:
@@ -66,17 +75,28 @@ public final class HighlandTerraceDecorator {
     }
 
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed, List<BoundingBox> structureBoxes) {
+        place(null, chunk, null, terrain, seed, structureBoxes);
+    }
+
+    public static void place(
+        WorldGenLevel level,
+        ChunkAccess chunk,
+        StructureManager structures,
+        TerrainEngine terrain,
+        long seed,
+        List<BoundingBox> structureBoxes
+    ) {
         int x0 = chunk.getPos().getMinBlockX();
         int z0 = chunk.getPos().getMinBlockZ();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         placeSlopeSlabs(chunk, terrain, seed, x0, z0, structureBoxes, pos);
-        placeAlpinePocketMeadows(chunk, terrain, seed, x0, z0, structureBoxes, pos);
+        placeAlpinePocketMeadows(level, chunk, terrain, seed, x0, z0, structureBoxes, pos);
         if (terrain.settings().isV4OrLater()) {
             placeRiverBaseTerraces(chunk, terrain, seed, x0, z0, structureBoxes, pos);
             placeCastleCliffLedges(chunk, terrain, seed, x0, z0, structureBoxes, pos);
         }
-        placeHighAltitudeCamps(chunk, terrain, seed, x0, z0, structureBoxes, pos);
+        placeHighAltitudeCamps(level, chunk, terrain, seed, x0, z0, structureBoxes, pos);
     }
 
     private static final int RIVER_TERRACE_GRID = 160;
@@ -463,7 +483,7 @@ public final class HighlandTerraceDecorator {
     // Alpine Grassy Pocket Meadows on regular rocky mountains
     // -------------------------------------------------------------------------
 
-    private static void placeAlpinePocketMeadows(ChunkAccess chunk, TerrainEngine terrain, long seed,
+    private static void placeAlpinePocketMeadows(WorldGenLevel level, ChunkAccess chunk, TerrainEngine terrain, long seed,
                                                  int x0, int z0, List<BoundingBox> structureBoxes,
                                                  BlockPos.MutableBlockPos pos) {
         int gx0 = Math.floorDiv(x0 - MEADOW_REACH, MEADOW_GRID);
@@ -502,7 +522,6 @@ public final class HighlandTerraceDecorator {
                     default -> false;
                 };
                 if (!rockyMountainBiome) continue;
-                if (inStructure(structureBoxes, ax, terraceY, az)) continue;
                 if (terrain.settings().isV4OrLater() && (terrain.hasWonderNear(ax, az) || terrain.yellowstoneAt(ax, az).present())) continue;
                 if (MountainWaterfalls.carvesColumn(terrain, seed, ax, az)) continue;
 
@@ -530,6 +549,12 @@ public final class HighlandTerraceDecorator {
                 if (badPerim || rockyPerim < 5 || (maxPerim - minPerim) > 13) continue;
                 // Slightly recess terraceY toward the lower-middle of the bench so it seats naturally into the slope
                 int seatedY = (minPerim + terraceY * 2) / 3;
+                // Chunk-invariant exclusion centered on (ax, az): MEADOW_REACH=30 => max chunk dist 2, scanRadius 6 => 6+2=8 <= WorldGenRegion STRUCTURE_STARTS radius.
+                if (featureOverlapsStructure(level, chunk, structureBoxes, ax, az, 6,
+                    ax - MEADOW_REACH, seatedY - 14, az - MEADOW_REACH,
+                    ax + MEADOW_REACH, seatedY + 24, az + MEADOW_REACH)) {
+                    continue;
+                }
 
                 buildMeadowSlice(chunk, terrain, ax, seatedY, az, biome, bits, x0, z0, pos);
             }
@@ -540,14 +565,15 @@ public final class HighlandTerraceDecorator {
     // High-Altitude Mountain Rest Camps (Y >= 700, 2x larger basecamp terrace)
     // -------------------------------------------------------------------------
 
-    private static void placeHighAltitudeCamps(ChunkAccess chunk, TerrainEngine terrain, long seed,
+    private static void placeHighAltitudeCamps(WorldGenLevel level, ChunkAccess chunk, TerrainEngine terrain, long seed,
                                                int x0, int z0, List<BoundingBox> structureBoxes,
                                                BlockPos.MutableBlockPos pos) {
+        int maxCampY = chunk.getMaxY() - 28;
+        if (maxCampY < CAMP_MIN_Y) return;
         int gx0 = Math.floorDiv(x0 - CAMP_REACH, CAMP_GRID);
         int gx1 = Math.floorDiv(x0 + 15 + CAMP_REACH, CAMP_GRID);
         int gz0 = Math.floorDiv(z0 - CAMP_REACH, CAMP_GRID);
         int gz1 = Math.floorDiv(z0 + 15 + CAMP_REACH, CAMP_GRID);
-        int maxCampY = chunk.getMaxY() - 28;
 
         for (int gz = gz0; gz <= gz1; gz++) {
             for (int gx = gx0; gx <= gx1; gx++) {
@@ -583,7 +609,6 @@ public final class HighlandTerraceDecorator {
                     || bestZ + CAMP_REACH < z0 || bestZ - CAMP_REACH > z0 + 15) {
                     continue;
                 }
-                if (inStructure(structureBoxes, bestX, bestY, bestZ)) continue;
                 if (MountainWaterfalls.carvesColumn(terrain, seed, bestX, bestZ)) continue;
 
                 // Validate perimeter terrain so camps sit naturally on alpine benches/saddles (no flying-saucer cliffs!)
@@ -605,6 +630,12 @@ public final class HighlandTerraceDecorator {
                 }
                 if (badPerim || (maxPerim - minPerim) > 22) continue;
                 int seatedY = (minPerim + bestY * 2) / 3;
+                // Chunk-invariant exclusion centered on (bestX, bestZ): CAMP_REACH=46 => max chunk dist 3, scanRadius 5 => 5+3=8 <= WorldGenRegion STRUCTURE_STARTS radius.
+                if (featureOverlapsStructure(level, chunk, structureBoxes, bestX, bestZ, 5,
+                    bestX - 42, seatedY - 17, bestZ - 42,
+                    bestX + 42, seatedY + 24, bestZ + 42)) {
+                    continue;
+                }
                 boolean snowySite = ColumnBlocks.isSnowSurface(terrain, seed, bestCol, bestX, bestZ);
 
                 buildCampSlice(chunk, terrain, bestX, seatedY, bestZ, bestCol.biome(), snowySite, bits, x0, z0, pos);
@@ -1154,8 +1185,98 @@ public final class HighlandTerraceDecorator {
         return t * t * (3.0 - 2.0 * t);
     }
 
+    private static boolean featureOverlapsStructure(
+        WorldGenLevel level,
+        ChunkAccess localChunk,
+        List<BoundingBox> fallbackBoxes,
+        int centerX,
+        int centerZ,
+        int scanRadius,
+        int minX,
+        int minY,
+        int minZ,
+        int maxX,
+        int maxY,
+        int maxZ
+    ) {
+        if (level == null) {
+            return boxesOverlap(fallbackBoxes, minX, minY, minZ, maxX, maxY, maxZ);
+        }
+        int centerCx = Math.floorDiv(centerX, 16);
+        int centerCz = Math.floorDiv(centerZ, 16);
+        int localCx = localChunk != null ? localChunk.getPos().x() : Integer.MIN_VALUE;
+        int localCz = localChunk != null ? localChunk.getPos().z() : Integer.MIN_VALUE;
+        for (int dz = -scanRadius; dz <= scanRadius; dz++) {
+            int cz = centerCz + dz;
+            for (int dx = -scanRadius; dx <= scanRadius; dx++) {
+                int cx = centerCx + dx;
+                ChunkAccess staged;
+                if (localChunk != null && cx == localCx && cz == localCz) {
+                    staged = localChunk;
+                } else {
+                    if (!level.hasChunk(cx, cz)) {
+                        continue;
+                    }
+                    try {
+                        staged = level.getChunk(cx, cz, ChunkStatus.STRUCTURE_STARTS, false);
+                    } catch (ReportedException | IllegalStateException e) {
+                        if (!StrataGenerator.isUnavailableChunkError(e)) {
+                            throw e;
+                        }
+                        continue;
+                    }
+                }
+                if (staged == null) {
+                    continue;
+                }
+                Map<Structure, StructureStart> starts = staged.getAllStarts();
+                if (starts.isEmpty()) {
+                    continue;
+                }
+                for (StructureStart start : starts.values()) {
+                    if (start == null || !start.isValid()) {
+                        continue;
+                    }
+                    Structure structure = start.getStructure();
+                    if (structure.step() != GenerationStep.Decoration.SURFACE_STRUCTURES
+                        || structure.terrainAdaptation() == TerrainAdjustment.BURY) {
+                        continue;
+                    }
+                    BoundingBox startBox = start.getBoundingBox();
+                    if (startBox.maxX() < minX || startBox.minX() > maxX
+                        || startBox.maxZ() < minZ || startBox.minZ() > maxZ
+                        || startBox.maxY() < minY || startBox.minY() > maxY) {
+                        continue;
+                    }
+                    for (StructurePiece piece : start.getPieces()) {
+                        BoundingBox b = piece.getBoundingBox();
+                        if (b.maxX() >= minX && b.minX() <= maxX
+                            && b.maxZ() >= minZ && b.minZ() <= maxZ
+                            && b.maxY() >= minY && b.minY() <= maxY) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean boxesOverlap(List<BoundingBox> boxes, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        if (boxes == null || boxes.isEmpty()) return false;
+        for (int i = 0; i < boxes.size(); i++) {
+            BoundingBox b = boxes.get(i);
+            if (b.maxX() >= minX && b.minX() <= maxX
+                && b.maxZ() >= minZ && b.minZ() <= maxZ
+                && b.maxY() >= minY && b.minY() <= maxY) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean inStructure(List<BoundingBox> boxes, int x, int y, int z) {
-        if (boxes.isEmpty()) return false;
+        if (boxes == null || boxes.isEmpty()) return false;
         for (int i = 0; i < boxes.size(); i++) {
             BoundingBox b = boxes.get(i);
             if (x >= b.minX() - 6 && x <= b.maxX() + 6

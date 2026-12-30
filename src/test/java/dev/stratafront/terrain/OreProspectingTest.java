@@ -174,10 +174,13 @@ final class OreProspectingTest {
                     if (shareA == shareB) continue;
 
                     boolean predictA = shareA > shareB;
+                    // Scale ground-truth upstream outcrop survey window proportionally to strataThickness
+                    // (400 blocks at legacy 38m strata, 800 blocks at 76m strata where a single band spans ~2x farther).
+                    double surveyDist = Math.max(400.0, 400.0 * (strataThickness / RockStrata.LEGACY_THICKNESS));
                     double exposureA = upstreamTargetExposureScore(
-                        island, scale, strataThickness, fork.reachA(), fork.upstreamA(), target, 400.0);
+                        island, scale, strataThickness, fork.reachA(), fork.upstreamA(), target, surveyDist);
                     double exposureB = upstreamTargetExposureScore(
-                        island, scale, strataThickness, fork.reachB(), fork.upstreamB(), target, 400.0);
+                        island, scale, strataThickness, fork.reachB(), fork.upstreamB(), target, surveyDist);
 
                     qualifyingForks++;
                     targetsTested.merge(target, 1, Integer::sum);

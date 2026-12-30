@@ -125,7 +125,9 @@ final class AlpineErosionTiles {
             tile = this.cache.computeIfAbsent(key, k -> this.buildTile(tx, tz));
             this.evictIfNeeded(key);
         }
-        tile.lastUsed = this.clock.incrementAndGet();
+        if (!tile.empty && tile.lastUsed != this.clock.get()) {
+            tile.lastUsed = this.clock.incrementAndGet();
+        }
         return tile;
     }
 
@@ -149,8 +151,18 @@ final class AlpineErosionTiles {
                 long k = entry.getKey();
                 if (k == keepKey) continue;
                 Tile cand = entry.getValue();
-                if (preferNonEmpty && cand.empty) continue;
-                if (cand.lastUsed < oldest) {
+                if (preferNonEmpty) {
+                    if (cand.empty) continue;
+                    if (cand.lastUsed < oldest) {
+                        oldest = cand.lastUsed;
+                        victimKey = k;
+                        victim = cand;
+                    }
+                } else if (cand.empty) {
+                    victimKey = k;
+                    victim = cand;
+                    break;
+                } else if (cand.lastUsed < oldest) {
                     oldest = cand.lastUsed;
                     victimKey = k;
                     victim = cand;
@@ -483,7 +495,7 @@ final class AlpineErosionTiles {
             }
         }
 
-        return new Tile(storeH, storeErode, storeSed);
+        return new Tile(storeH, storeErode, storeSed, this.clock.incrementAndGet());
     }
 
     private static void depositBilinear(float[] deltaH, float[] depositAcc, int idx, double u, double v, float amount) {
@@ -592,11 +604,12 @@ final class AlpineErosionTiles {
             this.sediment = null;
         }
 
-        Tile(float[] height, byte[] erosion, byte[] sediment) {
+        Tile(float[] height, byte[] erosion, byte[] sediment, long initialStamp) {
             this.empty = false;
             this.height = height;
             this.erosion = erosion;
             this.sediment = sediment;
+            this.lastUsed = initialStamp;
         }
 
         void sampleBicubic(double fx, double fz, double[] out) {

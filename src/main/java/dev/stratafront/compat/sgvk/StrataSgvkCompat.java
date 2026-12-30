@@ -172,9 +172,8 @@ public final class StrataSgvkCompat {
             }
 
             Stratafront.LOGGER.info(
-                "[StrataFront SGVK] Attached native TerrainSource to {} (seed={}, y=[{}..{}], replacedExisting={}).",
+                "[StrataFront SGVK] Attached native TerrainSource to {} (y=[{}..{}], replacedExisting={}).",
                 level.dimension().identifier(),
-                level.getSeed(),
                 level.getMinY(),
                 level.getMinY() + level.getHeight() - 1,
                 replacedNonNull

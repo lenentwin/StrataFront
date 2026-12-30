@@ -266,6 +266,7 @@
   "stratafront_wgo.editor.woodland_biomes.search_alias": "Shield woodland biomes",
   "stratafront_wgo.editor.woodland_biomes.help": "Also enable Alder and larch. New chunks on the Canadian Shield get distinct alder carrs by water and larch woods on cool slopes. The Shield and the desired woodland must both have positive weights. Off in the base StrataFront preset.",
   "stratafront_wgo.editor.regional_biomes": "Regional biome IDs",
+  "stratafront_wgo.editor.regional_biomes.short": "Biome IDs",
   "stratafront_wgo.editor.regional_biomes.help": "Registers the 9 regional land and ocean habitats as native biome IDs with distinct F3 names, grass/foliage/water colors, sky and fog tints, mob spawns, and full Sodium/Iris compatibility.",
   "stratafront_wgo.editor.jungle_soil": "Jungle soil",
   "stratafront_wgo.editor.jungle_soil.search_alias": "Tropical forest floor",

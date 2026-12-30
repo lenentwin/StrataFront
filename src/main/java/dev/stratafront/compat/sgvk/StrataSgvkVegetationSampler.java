@@ -302,7 +302,7 @@ public final class StrataSgvkVegetationSampler {
                 RiverBankHabitat.sampleRiparianColumn(terrain, seed, x, z, col, surfaceBlock, fullWaterCap, trackSink);
             }
             if (!placedAny[0] && stride == 1 && col.seaWater()) {
-                sampleMarineFlora(terrain, seed, x, z, col, surfaceBlock, sink);
+                sampleMarineFlora(terrain, seed, x, z, col, groundY, surfaceBlock, sink);
             }
             return;
         }
@@ -376,7 +376,7 @@ public final class StrataSgvkVegetationSampler {
         // 7. Biome-faithful vanilla grass / ferns / tall grass / desert cactus & dead bush
         // (fills what vanilla patch_grass_* / patch_tall_grass / patch_cactus place when RegionalGroundCover returns KEEP)
         if (col.slope() <= 0.52 && !col.waterfall() && !col.underground().present()) {
-            sampleBiomeGrass(seed, x, z, col, surfaceBlock, canopyShaded, stride, maxY, sink);
+            sampleBiomeGrass(seed, x, z, col, groundY, surfaceBiome, surfaceBlock, canopyShaded, stride, maxY, sink);
         }
     }
 
@@ -385,17 +385,19 @@ public final class StrataSgvkVegetationSampler {
         int x,
         int z,
         TerrainEngine.Column col,
+        int surfaceY,
+        BiomeKind surfaceBiome,
         BlockState ground,
         boolean canopyShaded,
         int stride,
         int maxY,
         PlantSink sink
     ) {
-        int y = col.height() + 1;
+        int y = surfaceY + 1;
         long h = TerrainNoise.hash(seed ^ 0x6A09E667F3BCC909L, x, z);
         double roll = TerrainNoise.unit(h);
         double clump = 0.5 + 0.5 * TerrainNoise.simplex(seed ^ 0xBB67AE8584CAA73BL, x, z, 17.0);
-        BiomeKind b = col.biome();
+        BiomeKind b = surfaceBiome != null ? surfaceBiome : col.biome();
 
         boolean grassSoil = ground.is(Blocks.GRASS_BLOCK) || ground.is(Blocks.PODZOL)
             || ground.is(Blocks.MOSS_BLOCK) || ground.is(Blocks.PALE_MOSS_BLOCK)
@@ -495,10 +497,11 @@ public final class StrataSgvkVegetationSampler {
         int x,
         int z,
         TerrainEngine.Column col,
+        int surfaceY,
         BlockState bed,
         PlantSink sink
     ) {
-        int depth = col.waterLevel() - col.height();
+        int depth = col.waterLevel() - surfaceY;
         if (depth < 2 || depth > 42) {
             return;
         }
@@ -510,7 +513,7 @@ public final class StrataSgvkVegetationSampler {
         long h = TerrainNoise.hash(seed ^ 0x3C6EF372FE94F82BL, x, z);
         double roll = TerrainNoise.unit(h);
         double patch = 0.5 + 0.5 * TerrainNoise.simplex(seed ^ 0xA54FF53A5F1D36F1L, x, z, 22.0);
-        int y = col.height() + 1;
+        int y = surfaceY + 1;
 
         // Kelp forests in deeper cool/temperate waters
         if (depth >= 6 && col.temperature() <= 0.35 && roll < 0.055 * patch) {

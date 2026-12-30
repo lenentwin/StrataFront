@@ -401,12 +401,20 @@ tasks.register('generateCustomBiomeResources') {
             'has_structure/village_snowy': ["${ns}:tundra"],
             'produces_corals_from_bonemeal': ["${ns}:coral_atoll"],
             'spawns_coral_variant_zombie_nautilus': ["${ns}:coral_atoll"],
-            'spawns_warm_variant_farm_animals': ["${ns}:coral_atoll", "${ns}:barrier_reef", "${ns}:volcanic_ocean"],
-            'spawns_warm_variant_frogs': ["${ns}:coral_atoll"],
-            'spawns_cold_variant_farm_animals': ["${ns}:tundra", "${ns}:abyssal_ocean"],
-            'spawns_cold_variant_frogs': ["${ns}:tundra"],
+            'spawns_gold_rabbits': ["${ns}:salt_desert", "${ns}:desert_oasis"],
+            'spawns_warm_variant_farm_animals': [
+                "${ns}:coral_atoll", "${ns}:barrier_reef", "${ns}:volcanic_ocean",
+                "${ns}:salt_desert", "${ns}:desert_oasis", "${ns}:bryce_hoodoos",
+                "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"
+            ],
+            'spawns_warm_variant_frogs': ["${ns}:coral_atoll", "${ns}:salt_desert", "${ns}:desert_oasis"],
+            'spawns_cold_variant_farm_animals': [
+                "${ns}:tundra", "${ns}:abyssal_ocean", "${ns}:alpine_crags",
+                "${ns}:shield", "${ns}:yellowstone_basin", "${ns}:volcanic_caldera"
+            ],
+            'spawns_cold_variant_frogs': ["${ns}:tundra", "${ns}:alpine_crags", "${ns}:shield", "${ns}:yellowstone_basin"],
             'spawns_snow_foxes': ["${ns}:tundra"],
-            'spawns_white_rabbits': ["${ns}:tundra"]
+            'spawns_white_rabbits': ["${ns}:tundra", "${ns}:alpine_crags"]
         ]
         // The two hand-authored woodland IDs replace only the Shield's visible surface.
         // Inherit exactly its classification and structure eligibility, not another template.
@@ -419,17 +427,28 @@ tasks.register('generateCustomBiomeResources') {
             ])
         }
 
-        // Common mod-compatibility tags for the 9 regional biome IDs.
+        // Common mod-compatibility tags (c:) covering all 25 custom biomes.
         def commonTags = [
+            'is_overworld': surface + caves + woods,
             'is_plains': ["${ns}:steppe", "${ns}:prairie"],
             'is_savanna': ["${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"],
+            'is_forest': ["${ns}:white_cliffs", "${ns}:shield", "${ns}:yosemite_valley", "${ns}:alpine_valley", "${ns}:yellowstone_basin", "${ns}:alder_carr", "${ns}:larch_woodland"],
+            'is_taiga': ["${ns}:shield", "${ns}:yellowstone_basin", "${ns}:larch_woodland"],
+            'is_swamp': ["${ns}:alder_carr"],
             'is_ocean': newOcean,
             'is_deep_ocean': ["${ns}:abyssal_ocean", "${ns}:volcanic_ocean"],
-            'is_cold': ["${ns}:tundra", "${ns}:abyssal_ocean", "${ns}:alpine_crags"],
-            'is_mountain': ["${ns}:alpine_valley", "${ns}:alpine_crags"],
-            'is_snowy': ["${ns}:tundra"],
-            'is_dry': ["${ns}:steppe", "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland", "${ns}:salt_desert"],
-            'is_desert': ["${ns}:salt_desert"]
+            'is_cold': ["${ns}:tundra", "${ns}:abyssal_ocean", "${ns}:alpine_crags", "${ns}:shield", "${ns}:larch_woodland", "${ns}:yellowstone_basin"],
+            'is_hot': ["${ns}:desert_oasis", "${ns}:salt_desert", "${ns}:bryce_hoodoos", "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"],
+            'is_mountain': ["${ns}:yosemite_valley", "${ns}:sea_cliffs", "${ns}:white_cliffs", "${ns}:volcanic_caldera", "${ns}:alpine_valley", "${ns}:alpine_crags", "${ns}:yellowstone_basin"],
+            'is_hill': ["${ns}:shield", "${ns}:white_cliffs", "${ns}:mediterranean_scrubland", "${ns}:yellowstone_basin"],
+            'is_badlands': ["${ns}:bryce_hoodoos"],
+            'is_jungle': ["${ns}:tsingy_spires", "${ns}:desert_oasis"],
+            'is_snowy': ["${ns}:tundra", "${ns}:alpine_crags"],
+            'is_dry': ["${ns}:steppe", "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland", "${ns}:salt_desert", "${ns}:desert_oasis", "${ns}:bryce_hoodoos", "${ns}:dry_caves"],
+            'is_wet': ["${ns}:alder_carr", "${ns}:tsingy_spires", "${ns}:wet_caves"],
+            'is_desert': ["${ns}:salt_desert", "${ns}:desert_oasis"],
+            'is_cave': caves,
+            'is_underground': caves
         ]
         commonTags.each { tagPath, values ->
             write("data/c/tags/worldgen/biome/${tagPath}.json", [

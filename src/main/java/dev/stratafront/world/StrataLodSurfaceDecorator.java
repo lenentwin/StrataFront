@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
@@ -90,6 +91,7 @@ public final class StrataLodSurfaceDecorator {
     private static final BlockState MANGROVE_ROOTS = Blocks.MANGROVE_ROOTS.defaultBlockState();
 
     private static final ThreadLocal<TileOverlay> OVERLAY_POOL = ThreadLocal.withInitial(() -> new TileOverlay(64 * 64));
+    private static final AtomicBoolean WARNED_EXCLUSION_ZONE_REFLECT = new AtomicBoolean(false);
 
     private final TerrainEngine terrain;
     private final long seed;
@@ -183,7 +185,13 @@ public final class StrataLodSurfaceDecorator {
                         return true;
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                if (WARNED_EXCLUSION_ZONE_REFLECT.compareAndSet(false, true)) {
+                    Stratafront.LOGGER.warn(
+                        "[StrataFront LOD] Failed to inspect StructurePlacement exclusionZone via reflection; skipping concentric-ring exclusion-zone check (logged once).",
+                        t
+                    );
+                }
             }
         }
         return false;
@@ -424,9 +432,19 @@ public final class StrataLodSurfaceDecorator {
         return null;
     }
 
+    private boolean overlapsV4SpecialFeature(int x, int z, TerrainEngine.Column col) {
+        return this.terrain.wonderAt(x, z).present()
+            || this.terrain.yellowstoneAt(x, z, col).present()
+            || this.terrain.saltDesertLakeAt(x, z, col).present();
+    }
+
     private boolean fitsProxySite(StructureCandidate candidate, int bx, int bz, TerrainEngine.Column center) {
         if (candidate.kind == StructureKind.MONUMENT) {
             return center.seaWater() && center.waterLevel() > center.height() && center.waterLevel() - center.height() >= 18;
+        }
+        boolean v4 = this.terrain.settings().isV4OrLater();
+        if (v4 && overlapsV4SpecialFeature(bx, bz, center)) {
+            return false;
         }
         if (candidate.kind == StructureKind.SWAMP_HUT) {
             if (center.seaWater() || center.river() || center.lake()) {
@@ -440,8 +458,10 @@ public final class StrataLodSurfaceDecorator {
             int maxH = center.height();
             int[][] probes = {{6, 0}, {-6, 0}, {0, 6}, {0, -6}};
             for (int[] off : probes) {
-                TerrainEngine.Column n = this.terrain.sample(bx + off[0], bz + off[1]);
-                if (n.seaWater() || n.river()) {
+                int px = bx + off[0];
+                int pz = bz + off[1];
+                TerrainEngine.Column n = this.terrain.sample(px, pz);
+                if (n.seaWater() || n.river() || (v4 && overlapsV4SpecialFeature(px, pz, n))) {
                     return false;
                 }
                 int nd = n.waterLevel() > n.height() ? n.waterLevel() - n.height() : 0;
@@ -479,7 +499,12 @@ public final class StrataLodSurfaceDecorator {
         int wetHits = 0;
         int[][] probes = {{r, 0}, {-r, 0}, {0, r}, {0, -r}, {r, r}, {-r, r}, {r, -r}, {-r, -r}};
         for (int[] off : probes) {
-            TerrainEngine.Column n = this.terrain.sample(bx + off[0], bz + off[1]);
+            int px = bx + off[0];
+            int pz = bz + off[1];
+            TerrainEngine.Column n = this.terrain.sample(px, pz);
+            if (v4 && overlapsV4SpecialFeature(px, pz, n)) {
+                return false;
+            }
             if (n.waterLevel() > n.height()) {
                 wetHits++;
             }
@@ -572,7 +597,8 @@ public final class StrataLodSurfaceDecorator {
             int hx = cx + (int) Math.round(Math.cos(angle) * dist);
             int hz = cz + (int) Math.round(Math.sin(angle) * dist);
             TerrainEngine.Column hc = this.terrain.sample(hx, hz);
-            if (hc.waterLevel() > hc.height() || hc.slope() > 0.58 || Math.abs(hc.height() - centerY) > 12) {
+            if (hc.waterLevel() > hc.height() || hc.slope() > 0.58 || Math.abs(hc.height() - centerY) > 12
+                || (this.terrain.settings().isV4OrLater() && overlapsV4SpecialFeature(hx, hz, hc))) {
                 continue;
             }
             int rx = 2 + (int) ((h >>> 16) & 1L);

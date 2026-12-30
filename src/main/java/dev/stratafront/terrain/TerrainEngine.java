@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -216,7 +217,6 @@ public final class TerrainEngine {
         this.regionalClimate = this.moistureStrength == 0.0 ? null : new RegionalClimate(seed, (x, z) -> this.cell(x, z, false).island.height(x, z));
         this.orographicMoisture = this.regionalClimate == null ? null : this::orographicMoistureRaw;
         this.reliefGrid = ThreadLocal.withInitial(() -> new ReliefGrid(this.scale, settings.mountains() > 0.0));
-        LIVE_ENGINES.put(this, Boolean.TRUE);
         int verticalBudget = Math.max(1792, bounds.height());
         this.duneHeight = Math.min(verticalBudget, settings.landscape().duneHeight());
         this.boundaryWarp = Math.min(4.0, settings.natural().boundaryWarp());
@@ -280,6 +280,7 @@ public final class TerrainEngine {
                 return TerrainEngine.this.fastTemperatureAt(blockX, blockZ, rawHeight);
             }
         };
+        LIVE_ENGINES.put(this, Boolean.TRUE);
     }
 
     public long seed() {
@@ -1626,11 +1627,21 @@ public final class TerrainEngine {
                     * (1.0 - Math.max(channelInfluence, lakeInfluence));
             }
 
+            Island.VolcanoSample preVs = island.volcano() != null ? island.sampleVolcano(sampleX, sampleZ) : Island.VolcanoSample.NONE;
             double landApron = TerrainNoise.smoother(54.0, 65.0, raw);
             double lakeCut = lakeInfluence == 0.0 ? 0.0 : raw - basin.bed();
             double riverCut = channel.carve() * (1.0 - basin.interiorBlend());
+            if (this.settings.isV4OrLater() && preVs.influence() > 0.35) {
+                // Protect the upper volcanic cone and caldera rim from external river/lake incision so
+                // a passing mountain-valley river can never slice the crater wall below caldera fluidY.
+                double coneShield = 1.0 - TerrainNoise.smoother(0.35, 0.72, preVs.influence());
+                riverCut *= coneShield;
+                lakeCut *= coneShield;
+                channelInfluence *= coneShield;
+            }
             surface -= landApron * Math.max(riverCut, lakeCut);
             if (this.settings.isV3OrLater()
+                && (!this.settings.isV4OrLater() || preVs.influence() <= 0.35)
                 && !basin.interior()
                 && (!channel.wet() || surface >= head)
                 && channel.waterfallDrop() <= 0
@@ -1752,7 +1763,7 @@ public final class TerrainEngine {
                 && !underground.present()
                 && lakeInfluence < 0.06) {
                 double shaped = drainage.estuaries(sampleX, sampleZ, raw, surface, inland, slope, coastalDrop, channel);
-                if (shaped != surface && island.sampleVolcano(sampleX, sampleZ).influence() < 0.3) {
+                if (shaped != surface && preVs.influence() < 0.3) {
                     emergedEstuarySpit = shaped >= 63.0 && shaped > surface;
                     surface = shaped;
                 }
@@ -1763,7 +1774,7 @@ public final class TerrainEngine {
                 waterLevel = 63;
                 biome = this.choose(this.water, BiomeKind.OCEAN, climateX, climateZ, temperature, humidity, raw, slope).biome();
             } else {
-                vs = island.sampleVolcano(sampleX, sampleZ);
+                vs = preVs;
                 if (vs.influence() > 0.3) {
                     if (this.settings.rule(BiomeKind.VOLCANIC_CALDERA).weight() > 0.0) {
                         biome = BiomeKind.VOLCANIC_CALDERA;
@@ -2649,7 +2660,15 @@ public final class TerrainEngine {
         if (existing != null) {
             return existing;
         }
-        Drainage built = owner.drainage(this.settings, this.lakes, this.orographicMoisture);
+        owner.inFlight.incrementAndGet();
+        Drainage built;
+        try {
+            built = owner.drainage(this.settings, this.lakes, this.orographicMoisture);
+            owner.lastUsed = this.cellClock.incrementAndGet();
+            owner.lastUsedNanos = System.nanoTime();
+        } finally {
+            owner.inFlight.decrementAndGet();
+        }
         int rx = this.groupedRelief ? rootTile(owner.island.cellX) : owner.island.cellX;
         int rz = this.groupedRelief ? rootTile(owner.island.cellZ) : owner.island.cellZ;
         long keepId = (long) rx << 32 | rz & 4294967295L;
@@ -2771,6 +2790,9 @@ public final class TerrainEngine {
         for (Entry<Long, TerrainEngine.Cell> entry : this.cells.entrySet()) {
             if (entry.getKey() != keepId) {
                 TerrainEngine.Cell candidate = entry.getValue();
+                if (candidate.inFlight.get() > 0) {
+                    continue;
+                }
                 boolean isHeavy = candidate.drainage != null;
                 if (isHeavy != heavyOnly) {
                     continue;
@@ -2786,6 +2808,9 @@ public final class TerrainEngine {
 
         if (victimKey == null || victimCell == null) {
             return -1;
+        }
+        if (victimCell.inFlight.get() > 0) {
+            return 0;
         }
         if (this.cells.remove(victimKey, victimCell)) {
             victimCell.evicted = true;
@@ -2888,6 +2913,9 @@ public final class TerrainEngine {
                     long oldestNanos = Long.MAX_VALUE;
                     for (Entry<Long, TerrainEngine.Cell> entry : this.cells.entrySet()) {
                         TerrainEngine.Cell candidate = entry.getValue();
+                        if (candidate.inFlight.get() > 0) {
+                            continue;
+                        }
                         long stamp = candidate.lastUsedNanos;
                         if (stamp < oldestNanos) {
                             oldestNanos = stamp;
@@ -2896,7 +2924,7 @@ public final class TerrainEngine {
                         }
                     }
                     if (victimKey != null && victimCell != null && now - oldestNanos >= CELL_IDLE_EVICT_NANOS) {
-                        if (this.cells.remove(victimKey, victimCell)) {
+                        if (victimCell.inFlight.get() == 0 && this.cells.remove(victimKey, victimCell)) {
                             victimCell.evicted = true;
                         } else {
                             idleRetries++;
@@ -2916,6 +2944,22 @@ public final class TerrainEngine {
         }
     }
 
+    private static void clearCellErosionTiles(TerrainEngine.Cell cell) {
+        if (cell == null) {
+            return;
+        }
+        if (cell.province != null) {
+            for (int i = 0; i < TerrainEngine.Province.COUNT; i++) {
+                TerrainEngine.Cell tile = cell.province.tiles.get(i);
+                if (tile != null) {
+                    tile.island.clearErosionTiles();
+                }
+            }
+        } else {
+            cell.island.clearErosionTiles();
+        }
+    }
+
     private void clearSecondaryCaches(boolean clearColumns) {
         if (clearColumns) {
             this.horizonEpoch.incrementAndGet();
@@ -2923,7 +2967,7 @@ public final class TerrainEngine {
                 this.columnCache.set(i, null);
             }
             for (TerrainEngine.Cell c : this.cells.values()) {
-                c.island.clearErosionTiles();
+                clearCellErosionTiles(c);
             }
         }
         for (int i = 0; i < this.habitatCache.length(); i++) {
@@ -2939,12 +2983,18 @@ public final class TerrainEngine {
                 this.regionRawCache.set(i, 0L);
             }
         }
-        this.microgeomorphology.clearCaches();
+        if (this.microgeomorphology != null) {
+            this.microgeomorphology.clearCaches();
+        }
         if (this.regionalClimate != null) {
             this.regionalClimate.clearCaches();
         }
-        this.entrances.clearCaches();
-        this.caves.clearCaches();
+        if (this.entrances != null) {
+            this.entrances.clearCaches();
+        }
+        if (this.caves != null) {
+            this.caves.clearCaches();
+        }
         YellowstoneGeothermal.clearCaches();
         SaltDesertLakes.clearCaches();
         MountainWaterfalls.clearCaches();
@@ -2957,6 +3007,7 @@ public final class TerrainEngine {
     public void clearCaches() {
         for (TerrainEngine.Cell c : this.cells.values()) {
             c.evicted = true;
+            clearCellErosionTiles(c);
         }
         this.cells.clear();
         this.clearSecondaryCaches(true);
@@ -2995,6 +3046,7 @@ public final class TerrainEngine {
         private volatile long lastUsed;
         private volatile long lastUsedNanos = System.nanoTime();
         private volatile boolean evicted;
+        private final AtomicInteger inFlight = new AtomicInteger();
         private final TerrainEngine.Province province;
 
         private Cell(Island island, TerrainEngine.Province province) {
@@ -3124,6 +3176,9 @@ public final class TerrainEngine {
         private double siblingHeight(double x, double z) {
             int tileX = (int)Math.floor(x / 15360.0);
             int tileZ = (int)Math.floor(z / 15360.0);
+            // Island shares this callback between macro height() (Drainage/Climate) and detailedHeight() (ReliefGrid);
+            // must keep macro height() here so Drainage never triggers AlpineErosionTiles on sibling quadrants
+            // (and profileCellBlend==0 within 120 units of tile edges, keeping ReliefGrid boundary stencils identical).
             return this.tile(tileX, tileZ).island.height(x, z);
         }
 

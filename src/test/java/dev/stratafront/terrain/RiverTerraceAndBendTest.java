@@ -178,6 +178,7 @@ final class RiverTerraceAndBendTest {
         // and explicitly toggle WATER_WIND_TRACES 0 vs 1.
         TerrainSettings base = overworldSettings()
             .withOption(WorldOption.ISLAND_PROFILE, 0)
+            .withOption(WorldOption.STRATA_THICKNESS, 38.0)
             .withOption(WorldOption.WATER_WIND_TRACES, 0);
         TerrainSettings enabled = base.withOption(WorldOption.WATER_WIND_TRACES, 1);
         double scale = enabled.effectiveScale();

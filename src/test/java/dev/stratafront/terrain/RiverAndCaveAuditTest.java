@@ -18,6 +18,9 @@ final class RiverAndCaveAuditTest {
         int forcedCaveCoreColumns = 0;
 
         // Probe several island cells around the origin to find rivers meeting tall mountains.
+        // Outside eroded v3/v4 alpine valleys (mountainValley <= 0.01), overburden >= 50 MUST force cave-river
+        // mode (carve == 0). Inside eroded v3/v4 mountain valleys, forcedTunnelEnd scales up to <= 112 blocks,
+        // so overburden >= 115 MUST force cave-river mode unconditionally everywhere.
         for (int cellOffset = 0; cellOffset < 3 && testedHighOverburdenColumns < 120; cellOffset++) {
             Island island = new Island(77712345L, cellOffset, 0, settings);
             Drainage drainage = new Drainage(island, settings);
@@ -30,10 +33,13 @@ final class RiverAndCaveAuditTest {
                     Drainage.Channel channel = drainage.channel(wx, wz, raw);
                     if (channel == Drainage.NO_CHANNEL) continue;
                     double overburden = raw - channel.water();
-                    if (overburden >= 50.0) {
+                    double mv = island.mountainValley(wx, wz);
+                    double strictThreshold = mv <= 0.01 ? 50.0 : 115.0;
+                    if (overburden >= strictThreshold) {
                         testedHighOverburdenColumns++;
                         assertEquals(0.0, channel.carve(), 1e-6,
-                            "River must NEVER carve open terrain when overburden >= 50 (overburden=" + overburden + ")");
+                            "River must NEVER carve open terrain when overburden >= " + strictThreshold
+                                + " (overburden=" + overburden + ", mountainValley=" + mv + ")");
                         if (channel.passageCore()) {
                             forcedCaveCoreColumns++;
                             assertTrue(channel.caveCeiling() >= 5.0,
@@ -45,8 +51,30 @@ final class RiverAndCaveAuditTest {
                 }
             }
         }
-        assertTrue(testedHighOverburdenColumns > 0, "Expected to encounter rivers under >50-block mountains");
-        assertTrue(forcedCaveCoreColumns > 0, "Expected forced cave-river core columns under >50-block mountains");
+        assertTrue(testedHighOverburdenColumns > 0, "Expected to encounter rivers under deep mountain overburden");
+        assertTrue(forcedCaveCoreColumns > 0, "Expected forced cave-river core columns under deep mountain overburden");
+        // Verify v2 legacy mode still enforces the unconditional 50-block overburden cutoff everywhere.
+        TerrainSettings v2Settings = settings.withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION);
+        Island v2Island = new Island(77712345L, 0, 0, v2Settings);
+        Drainage v2Drainage = new Drainage(v2Island, v2Settings);
+        int v2Tested = 0;
+        for (int z = 500; z < Island.SIZE - 500 && v2Tested < 40; z += 96) {
+            for (int x = 500; x < Island.SIZE - 500 && v2Tested < 40; x += 96) {
+                double wx = v2Island.originX + x;
+                double wz = v2Island.originZ + z;
+                double raw = v2Island.height(wx, wz);
+                if (raw < TerrainEngine.SEA_LEVEL + 55) continue;
+                Drainage.Channel channel = v2Drainage.channel(wx, wz, raw);
+                if (channel == Drainage.NO_CHANNEL) continue;
+                double overburden = raw - channel.water();
+                if (overburden >= 50.0) {
+                    v2Tested++;
+                    assertEquals(0.0, channel.carve(), 1e-6,
+                        "v2 river must NEVER carve open terrain when overburden >= 50 (overburden=" + overburden + ")");
+                }
+            }
+        }
+        assertTrue(v2Tested > 0, "Expected v2 high-overburden samples");
         // Verify TerrainEngine never exposes open surface carving under deep overburden either.
         assertNotNull(engine.sample(0, 0));
     }
@@ -142,8 +170,8 @@ final class RiverAndCaveAuditTest {
     @Test
     void buriedUndergroundHeadwatersReceiveSurfaceOrCavernExits() {
         TerrainEngine engine = new TerrainEngine(2026090L, TerrainSettings.defaults());
-        // Multi-ridge islands (0.11.0+) place ranges freely across the full island footprint rather than only at (0,0).
-        var sources = engine.undergroundSourcesIn(-10000, -10000, 10000, 10000);
+        // Multi-ridge islands (0.11.0+) span [-13000..+17720] x [-20800..+9920] at scale=2.0.
+        var sources = engine.undergroundSourcesIn(-16000, -16000, 16000, 16000);
         assertFalse(sources.isEmpty(), "Expected buried underground river headwaters in mountainous region");
 
         int withPassages = 0;
@@ -151,6 +179,8 @@ final class RiverAndCaveAuditTest {
             var passages = engine.entrances().aroundChunk(src.x() & -16, src.z() & -16);
             boolean connectsSource = false;
             var col = engine.sample(src.x(), src.z());
+            assertTrue(col.underground().present(),
+                "Reported underground headwater at (" + src.x() + "," + src.z() + ") must actually be buried underground");
             for (var passage : passages) {
                 if (passage.sample(src.x(), src.z(), col, engine.bounds()) != null) {
                     connectsSource = true;

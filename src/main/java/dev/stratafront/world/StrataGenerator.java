@@ -394,11 +394,11 @@ public final class StrataGenerator extends ChunkGenerator {
         dev.stratafront.trees.WindBrokenTreeDecorator.place(chunk, terrain, seed, structureBoxes);
         List<BoundingBox> wetBoxes = needWetBoxes ? withPortalHalos(boxSet.wetBoxes(), portalHalos) : plantBoxes;
         if (marine) {
-            MarineKarst.place(chunk, terrain, seed, wetBoxes);
+            MarineKarst.place(level, chunk, structures, terrain, seed, wetBoxes);
             MarineDecorator.place(chunk, terrain, seed, wetBoxes);
         }
 
-        HighlandTerraceDecorator.place(chunk, terrain, seed, structureBoxes);
+        HighlandTerraceDecorator.place(level, chunk, structures, terrain, seed, structureBoxes);
         AmbientClutterDecorator.place(chunk, terrain, seed, structureBoxes);
         NaturalWondersDecorator.place(chunk, terrain, seed, structureBoxes);
         MicrogeomorphologyDecorator.decorateSurface(chunk, terrain, seed, structureBoxes);
@@ -410,7 +410,7 @@ public final class StrataGenerator extends ChunkGenerator {
             RiverBankHabitat.place(chunk, terrain, seed, plantBoxes);
         }
 
-        RiverBridgeDecorator.place(chunk, terrain, seed, structureBoxes);
+        RiverBridgeDecorator.place(level, chunk, structures, terrain, seed, structureBoxes);
 
         if (terrain.settings().regionalIdentityEnabled()) {
             RegionalGroundCover.place(chunk, terrain, seed, plantBoxes);

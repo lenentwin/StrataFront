@@ -126,7 +126,10 @@ public final class StrataOreBlocks {
         return List.copyOf(ALL_BLOCKS);
     }
 
-    /** Matches an ore type to the exact surrounding host rock (Andesite, Diorite, Granite, Cobblestone, Deepslate, or Stone). */
+    /**
+     * Legacy 2-arg overload assuming deep ({@code y = -1}); kept for test/API compatibility.
+     * Production callers with altitude should use {@link #forHost(BlockState, Ore, int)}.
+     */
     public static BlockState forHost(BlockState hostState, Ore ore) {
         return forHost(hostState, ore, -1);
     }

@@ -200,11 +200,13 @@ public final class WindBrokenTreeDecorator {
      * @return number of loaded custom {@code .nbt} templates
      */
     public static int reloadCustomStructures() {
-        int nextVer = LIBRARY_VERSION.incrementAndGet();
-        Library fresh = loadLibrary(nextVer);
-        LIBRARY = fresh;
-        clearCaches();
-        return fresh.custom().size();
+        synchronized (WindBrokenTreeDecorator.class) {
+            int nextVer = LIBRARY_VERSION.incrementAndGet();
+            Library fresh = loadLibrary(nextVer);
+            LIBRARY = fresh;
+            clearCaches();
+            return fresh.custom().size();
+        }
     }
 
     public static int customTemplateCount() {
@@ -1158,9 +1160,12 @@ public final class WindBrokenTreeDecorator {
                             loaded.add(tpl);
                         }
                     }
+                } catch (IOException | RuntimeException e) {
+                    Stratafront.LOGGER.warn("[StrataFront] Failed to read bundled wind-broken structure {}: {}", res, e.getMessage());
                 }
             }
-        } catch (IOException ignored) {
+        } catch (IOException e) {
+            Stratafront.LOGGER.warn("[StrataFront] Failed to read bundled wind-broken structure index {}: {}", indexPath, e.getMessage());
         }
         return loaded;
     }

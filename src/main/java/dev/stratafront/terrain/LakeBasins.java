@@ -58,7 +58,7 @@ final class LakeBasins {
             double userScale = TerrainNoise.clamp(this.radius * this.scale / 1500.0, 0.25, 2.2);
             double minAspect = Math.max(0.28, Math.pow(0.46, this.elongation));
             double maxMajor = Math.min(this.span * 0.20, Math.max(this.radius * 1.53, (3000.0 * userScale / this.scale) / Math.sqrt(minAspect)));
-            this.searchReach = Math.min(this.span * 0.75, maxMajor * (1.56 + 0.47 * this.bays) + 96.0 / this.scale);
+            this.searchReach = Math.min(this.span * 0.75, maxMajor * (2.15 + 0.62 * this.bays) + 96.0 / this.scale);
         } else {
             this.searchReach = Math.max(12.0, this.radius * 1.53) * (1.83 + 0.47 * this.bays) + 96.0 / this.scale;
         }
@@ -573,8 +573,9 @@ final class LakeBasins {
         boolean endorheic
     ) {
         Balance withInflow(double inflow) {
-            double net = inflow + precipQ + snowmeltQ + groundwaterQ - evapLossQ - infiltrationLossQ;
-            return new Balance(catchmentAreaBlocks, precipQ, snowmeltQ, groundwaterQ, inflow, evapLossQ, infiltrationLossQ, Math.max(0.0, net), net <= 0.0);
+            double safeInflow = Double.isFinite(inflow) && inflow > 0.0 ? inflow : 0.0;
+            double net = safeInflow + precipQ + snowmeltQ + groundwaterQ - evapLossQ - infiltrationLossQ;
+            return new Balance(catchmentAreaBlocks, precipQ, snowmeltQ, groundwaterQ, safeInflow, evapLossQ, infiltrationLossQ, Math.max(0.0, net), net <= 0.0);
         }
     }
 

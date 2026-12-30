@@ -55,11 +55,15 @@ public record TerrainSettings(
                 }
             }
         );
-    private static final WorldOption[] TOGGLES = Arrays.stream(WorldOption.values()).filter(WorldOption::isToggle).toArray(WorldOption[]::new);
+    private static final Map<String, WorldOption> OPTIONS_BY_KEY = Arrays.stream(WorldOption.values())
+        .collect(Collectors.toUnmodifiableMap(WorldOption::key, Function.identity()));
     private static final Codec<Map<String, Double>> WORLD_OPTIONS = Codec.unboundedMap(Codec.STRING, TerrainSettings.NumberCodecs.FINITE).validate(options -> {
-        for (WorldOption toggle : TOGGLES) {
-            if (!toggle.accepts(options.getOrDefault(toggle.key(), toggle.defaultValue()))) {
-                return DataResult.error(() -> "Expected world_options." + toggle.key() + " to be 0 or 1");
+        for (Entry<String, Double> entry : options.entrySet()) {
+            WorldOption option = OPTIONS_BY_KEY.get(entry.getKey());
+            if (option != null && !option.accepts(entry.getValue())) {
+                return DataResult.error(() -> option.isToggle()
+                    ? "Expected world_options." + option.key() + " to be 0 or 1"
+                    : "Invalid value for world_options." + option.key() + ": " + entry.getValue());
             }
         }
 

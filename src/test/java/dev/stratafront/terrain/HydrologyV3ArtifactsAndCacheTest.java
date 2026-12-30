@@ -385,8 +385,7 @@ final class HydrologyV3ArtifactsAndCacheTest {
 
     @Test
     void clearAllCachesReleasesTerrainSubCachesAndForestTemplates() throws Exception {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
         TerrainSettings v3 = loadOverworldPreset();
         TerrainEngine engine = new TerrainEngine(SEED_NW4, v3);
         for (int z = 0; z < 160; z += 16) {
@@ -435,8 +434,7 @@ final class HydrologyV3ArtifactsAndCacheTest {
 
     @Test
     void liveTrimCachesShrinksProvincesAndCompactsDeferredRunoff() throws Exception {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
         TerrainSettings v3 = loadOverworldPreset();
         TerrainEngine engine = new TerrainEngine(SEED_NW4, v3);
         for (int p = 0; p < 5; p++) {

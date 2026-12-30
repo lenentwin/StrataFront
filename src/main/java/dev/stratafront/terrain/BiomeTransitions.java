@@ -109,7 +109,13 @@ public final class BiomeTransitions {
         TerrainEngine engine, long seed, int x, int z, TerrainEngine.Column exact
     ) {
         TerrainSettings settings = engine.settings();
-        if (TerrainEngine.isHorizonFastMode() || settings.isLegacyAlgorithmVersion() || !settings.regionalIdentityEnabled()) {
+        if (TerrainEngine.isHorizonFastMode()
+            || SURFACE_BLEND_SUPPRESSED.get()
+            || settings.isLegacyAlgorithmVersion()
+            || !settings.regionalIdentityEnabled()) {
+            return RegionalHabitat.classify(engine, seed, x, z, exact);
+        }
+        if (isSurfaceRegionPinned(engine, settings, x, z, exact)) {
             return RegionalHabitat.classify(engine, seed, x, z, exact);
         }
 
@@ -120,7 +126,7 @@ public final class BiomeTransitions {
         }
 
         TerrainEngine.Column candidate = engine.sample(sx, sz);
-        if (!canBlendSurface(exact, candidate)) {
+        if (!canBlendSurface(engine, settings, sx, sz, exact, candidate)) {
             return RegionalHabitat.classify(engine, seed, x, z, exact);
         }
 
@@ -163,7 +169,7 @@ public final class BiomeTransitions {
         if (exactBiome == BiomeKind.YELLOWSTONE_BASIN && engine.yellowstoneAt(x, z, exact).present()) {
             return exact;
         }
-        if (exactBiome == BiomeKind.SALT_DESERT && engine.saltDesertLakeAt(x, z, exact).present()) {
+        if (TerrainEngine.canHostSaltLagoonRim(exact) && engine.saltDesertLakeAt(x, z, exact).present()) {
             return exact;
         }
 
@@ -210,7 +216,7 @@ public final class BiomeTransitions {
         if (candidateBiome == BiomeKind.YELLOWSTONE_BASIN && engine.yellowstoneAt(candidateX, candidateZ, candidate).present()) {
             return false;
         }
-        if (candidateBiome == BiomeKind.SALT_DESERT && engine.saltDesertLakeAt(candidateX, candidateZ, candidate).present()) {
+        if (TerrainEngine.canHostSaltLagoonRim(candidate) && engine.saltDesertLakeAt(candidateX, candidateZ, candidate).present()) {
             return false;
         }
         if (Math.abs(exact.height() - candidate.height()) > MAX_SURFACE_HEIGHT_DIFF) {
@@ -280,20 +286,15 @@ public final class BiomeTransitions {
         return !isUnphysicalHotColdPair(exactBiome, candidateBiome);
     }
 
-    private static boolean canBlendSurface(TerrainEngine.Column exact, TerrainEngine.Column candidate) {
-        if (candidate.river()
-            || candidate.lake()
-            || candidate.waterfall()
-            || candidate.height() <= candidate.waterLevel()
-            || candidate.height() <= 68
-            || candidate.riverInfluence() > 0.19
-            || candidate.lakeInfluence() > 0.21
-            || candidate.lakeShoreline() > 0.24
-            || candidate.coastalDrop() > 0.0
-            || candidate.underground().present()) {
-            return false;
-        }
-        if (isProtectedLandBiome(candidate.biome()) || isMarineBiome(candidate.biome())) {
+    private static boolean canBlendSurface(
+        TerrainEngine engine,
+        TerrainSettings settings,
+        int candidateX,
+        int candidateZ,
+        TerrainEngine.Column exact,
+        TerrainEngine.Column candidate
+    ) {
+        if (isSurfaceRegionPinned(engine, settings, candidateX, candidateZ, candidate)) {
             return false;
         }
         if (Math.abs(exact.height() - candidate.height()) > MAX_SURFACE_HEIGHT_DIFF) {
@@ -303,6 +304,49 @@ public final class BiomeTransitions {
             return false;
         }
         return !isUnphysicalHotColdPair(exact.biome(), candidate.biome());
+    }
+
+    private static boolean isSurfaceRegionPinned(
+        TerrainEngine engine, TerrainSettings settings, int x, int z, TerrainEngine.Column col
+    ) {
+        if (col.river()
+            || col.lake()
+            || col.waterfall()
+            || col.height() <= col.waterLevel()
+            || col.height() <= 68
+            || col.riverInfluence() > 0.19
+            || col.lakeInfluence() > 0.21
+            || col.lakeShoreline() > 0.24
+            || col.coastalDrop() > 0.0
+            || col.underground().present()
+            || MarineHabitat.openSea(col)) {
+            return true;
+        }
+        BiomeKind biome = col.biome();
+        if (isProtectedLandBiome(biome) || isMarineBiome(biome) || isRegionallyPinnedBiome(biome, col)) {
+            return true;
+        }
+        if (settings.isV4OrLater()) {
+            if (engine.wonderAt(x, z).influence() >= 0.45) {
+                return true;
+            }
+            if (biome == BiomeKind.YELLOWSTONE_BASIN && engine.yellowstoneAt(x, z, col).present()) {
+                return true;
+            }
+            if (TerrainEngine.canHostSaltLagoonRim(col) && engine.saltDesertLakeAt(x, z, col).present()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isRegionallyPinnedBiome(BiomeKind b, TerrainEngine.Column col) {
+        return switch (b) {
+            case SHIELD, ALPINE_VALLEY, ALPINE_CRAGS, SWAMP, MANGROVE_SWAMP,
+                 DESERT_OASIS, SALT_DESERT -> true;
+            case YELLOWSTONE_BASIN -> col.ecotone() <= 0.45;
+            default -> false;
+        };
     }
 
     private static int quartOffsetX(long seed, int x, int z) {

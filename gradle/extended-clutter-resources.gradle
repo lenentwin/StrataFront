@@ -534,6 +534,10 @@ tasks.register('generateExtendedClutterResources') {
             ]],
             random_sequence: "${ns}:blocks/sand_drift"
         ])
+        write("data/minecraft/tags/block/mineable/shovel.json", [
+            replace: false,
+            values: ["${ns}:sand_drift"]
+        ])
     }
 }
 

@@ -25,8 +25,7 @@ final class MountainLithologyAndContouringTest {
 
     @BeforeAll
     static void bootMinecraftRegistries() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
     }
 
     private static TerrainSettings loadOverworldPreset() {

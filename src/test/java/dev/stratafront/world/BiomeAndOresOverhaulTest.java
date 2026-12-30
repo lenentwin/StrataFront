@@ -34,6 +34,7 @@ final class BiomeAndOresOverhaulTest {
     private static final String[] CUSTOM_BIOMES = {
         "white_cliffs", "sea_cliffs", "shield", "desert_oasis",
         "bryce_hoodoos", "yosemite_valley", "tsingy_spires", "volcanic_caldera",
+        "alpine_valley", "alpine_crags",
         "alder_carr", "larch_woodland",
         "steppe", "prairie", "mediterranean_scrubland", "tallgrass_savanna",
         "tundra", "coral_atoll", "barrier_reef", "abyssal_ocean", "volcanic_ocean",
@@ -419,7 +420,19 @@ final class BiomeAndOresOverhaulTest {
                 }
 
                 JsonObject model = loadJson("/assets/stratafront_wgo/models/block/" + id + ".json");
-                assertEquals("stratafront_wgo:block/" + id, model.getAsJsonObject("textures").get("all").getAsString());
+                JsonObject textures = model.getAsJsonObject("textures");
+                String primaryTex = "stratafront_wgo:block/" + id;
+                String altTex = primaryTex + "_alt";
+                if (textures.has("all")) {
+                    assertEquals(primaryTex, textures.get("all").getAsString());
+                } else {
+                    assertEquals(primaryTex, textures.get("particle").getAsString(), id + " particle texture mismatch");
+                    for (String face : new String[]{"up", "down", "north", "south", "east", "west"}) {
+                        String faceTex = textures.get(face).getAsString();
+                        assertTrue(faceTex.equals(primaryTex) || faceTex.equals(altTex),
+                            id + " face " + face + " unexpected texture: " + faceTex);
+                    }
+                }
 
                 JsonObject loot = loadJson("/data/stratafront_wgo/loot_table/blocks/" + id + ".json");
                 String silkDrop = loot.getAsJsonArray("pools").get(0).getAsJsonObject()

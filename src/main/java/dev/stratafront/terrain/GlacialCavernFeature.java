@@ -193,9 +193,9 @@ final class GlacialCavernFeature implements CaveFeature {
                     if (roof - floor < 6) continue;
                 }
             }
-            int encodedSalt = openSubglacialStream ? Integer.MIN_VALUE : pillarSalt;
             output.add(new TectonicCaveGenerator.Interval(
-                floor, roof, TectonicCaveGenerator.KIND_GLACIAL, waterLvl, TerrainEngine.NO_WATER, pillarCore, encodedSalt));
+                floor, roof, TectonicCaveGenerator.KIND_GLACIAL, waterLvl, TerrainEngine.NO_WATER,
+                pillarCore, pillarSalt, openSubglacialStream));
         }
     }
 

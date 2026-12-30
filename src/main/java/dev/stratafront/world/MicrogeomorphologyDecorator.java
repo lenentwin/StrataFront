@@ -11,6 +11,7 @@ import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.wetland.WetlandBlocks;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -33,7 +34,6 @@ import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
-import net.minecraft.world.level.material.Fluids;
 
 import static dev.stratafront.terrain.Microgeomorphology.*;
 
@@ -62,9 +62,7 @@ public final class MicrogeomorphologyDecorator {
     private static final class Palette {
         static final BlockState AIR = Blocks.AIR.defaultBlockState();
         static final BlockState STATIC_WATER = CaveLiquids.water();
-        static final BlockState SLOPED_RILL_WATER = Fluids.WATER.getFlowing(7, false)
-            .createLegacyBlock()
-            .setValue(CaveLiquids.STATIC, true);
+        static final BlockState SLOPED_RILL_WATER = CaveLiquids.flowingWater(7, false);
 
         static final BlockState DIRT = Blocks.DIRT.defaultBlockState();
         static final BlockState GRASS = Blocks.GRASS_BLOCK.defaultBlockState();
@@ -93,23 +91,29 @@ public final class MicrogeomorphologyDecorator {
     }
 
     private record WashGeometry(
-        int cellX, int cellZ, long salt, int minX, int minZ, int width, int height,
+        WeakReference<DryStreamSite> owner,
         boolean valid,
         double meanX, double meanZ, double axisX, double axisZ,
         double sMin, double sMax, double span,
         double mouthX, double mouthZ, double mouthDirX, double mouthDirZ,
         double sideSign
     ) {
-        static final WashGeometry EMPTY = new WashGeometry(
-            0, 0, 0L, 0, 0, 0, 0, false,
-            0, 0, 1, 0, 0, 0, 1,
-            0, 0, 1, 0, 1
-        );
+        static WashGeometry empty(DryStreamSite site) {
+            return new WashGeometry(
+                new WeakReference<>(site), false,
+                0, 0, 1, 0, 0, 0, 1,
+                0, 0, 1, 0, 1
+            );
+        }
 
         boolean matches(DryStreamSite site) {
-            return cellX == site.cellX() && cellZ == site.cellZ() && salt == site.salt()
-                && minX == site.minX() && minZ == site.minZ()
-                && width == site.width() && height == site.height();
+            return owner != null && owner.get() == site;
+        }
+    }
+
+    public static void clearCaches() {
+        for (int i = 0; i < WASH_GEOM_CACHE.length(); i++) {
+            WASH_GEOM_CACHE.set(i, null);
         }
     }
 
@@ -298,7 +302,7 @@ public final class MicrogeomorphologyDecorator {
                 count++;
             }
         }
-        if (count < 4) return WashGeometry.EMPTY;
+        if (count < 4) return WashGeometry.empty(site);
         double meanX = sumX / count;
         double meanZ = sumZ / count;
         double meanY = sumY / count;
@@ -395,7 +399,7 @@ public final class MicrogeomorphologyDecorator {
         }
         double sideSign = (site.salt() & 1L) == 0L ? 1.0 : -1.0;
         return new WashGeometry(
-            site.cellX(), site.cellZ(), site.salt(), minX, minZ, w, h,
+            new WeakReference<>(site),
             true, meanX, meanZ, axisX, axisZ, sMin, sMax, span,
             mouthX, mouthZ, mouthDirX, mouthDirZ, sideSign
         );

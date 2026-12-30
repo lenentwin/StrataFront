@@ -1065,7 +1065,13 @@ record RiverChute(
                     }
                 }
 
-                double pad = 9.0 / scale;
+                double treadHalfWidth = v3
+                    ? TerrainNoise.lerp(1.6, 3.8, TerrainNoise.unit(TerrainNoise.mix(chuteSeed + 59L)) * (0.6 + 0.4 * (1.0 - geologicalContact)))
+                    : 2.25;
+                double totalHalfWidth = v3
+                    ? TerrainNoise.lerp(6.2, 11.8, TerrainNoise.unit(TerrainNoise.mix(chuteSeed + 61L)))
+                    : 8.0;
+                double pad = Math.max(9.0, totalHalfWidth + 1.0) / scale;
                 double minX = Double.POSITIVE_INFINITY;
                 double maxX = Double.NEGATIVE_INFINITY;
                 double minZ = Double.POSITIVE_INFINITY;
@@ -1111,8 +1117,8 @@ record RiverChute(
                     minZ - pad,
                     maxZ + pad,
                     scale,
-                    v3 ? TerrainNoise.lerp(1.6, 3.8, TerrainNoise.unit(TerrainNoise.mix(chuteSeed + 59L)) * (0.6 + 0.4 * (1.0 - geologicalContact))) : 2.25,
-                    v3 ? TerrainNoise.lerp(6.2, 11.8, TerrainNoise.unit(TerrainNoise.mix(chuteSeed + 61L))) : 8.0,
+                    treadHalfWidth,
+                    totalHalfWidth,
                     segLen,
                     chuteSeed,
                     v3
@@ -1550,6 +1556,7 @@ record RiverChute(
                     && Double.compare(this.totalHalfWidth, other.totalHalfWidth) == 0
                     && Double.compare(this.riverLengthBlocks, other.riverLengthBlocks) == 0
                     && this.seed == other.seed
+                    && this.cutOnly == other.cutOnly
                     && Arrays.equals(this.arcX, other.arcX)
                     && Arrays.equals(this.arcZ, other.arcZ)
                     && Arrays.equals(this.arcS, other.arcS)
@@ -1580,7 +1587,8 @@ record RiverChute(
             this.treadHalfWidth,
             this.totalHalfWidth,
             this.riverLengthBlocks,
-            this.seed
+            this.seed,
+            this.cutOnly
         );
         result = 31 * result + Arrays.hashCode(this.arcX);
         result = 31 * result + Arrays.hashCode(this.arcZ);

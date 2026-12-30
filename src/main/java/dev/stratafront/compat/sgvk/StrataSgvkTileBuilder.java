@@ -1,10 +1,10 @@
 package dev.stratafront.compat.sgvk;
 
-import dev.stratafront.client.RegionalAtmospherePalette;
 import dev.stratafront.terrain.BiomeKind;
 import dev.stratafront.terrain.BiomeTransitions;
 import dev.stratafront.terrain.CaveEntrances.Passage;
 import dev.stratafront.terrain.RegionalHabitat;
+import dev.stratafront.terrain.RegionalTintMath;
 import dev.stratafront.terrain.TectonicCaveGenerator.ChunkCaves;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.trees.FieldShrubs;
@@ -306,9 +306,14 @@ public final class StrataSgvkTileBuilder {
                     ? cliffTop.block()
                     : cb.surfaceBlock();
 
+                boolean inStruct = structOverlay != null && structOverlay.structMask[colIdx];
+
+                // Collect overlay voxels for this column (sorted ascending by Y)
+                int ovCount = inStruct ? 0 : sc.sortColumnOverlay(colIdx);
+
                 // Sample ground/aquatic/riparian/meadow/regional/marine vegetation + snow
                 int plantCount = 0;
-                if (this.proxyFeaturesEnabled && (structOverlay == null || !structOverlay.structMask[colIdx])) {
+                if (this.proxyFeaturesEnabled && !inStruct) {
                     int[] pc = new int[1];
                     StrataSgvkVegetationSampler.sampleColumn(
                         this.terrain,
@@ -332,10 +337,16 @@ public final class StrataSgvkTileBuilder {
                         }
                     );
                     plantCount = pc[0];
+                    if (plantCount > 1) {
+                        sortPlants(sc, plantCount);
+                    }
+                    if (plantCount > 0 && ovCount > 0) {
+                        plantCount = suppressCollidingPlants(sc, plantCount, ovCount);
+                    }
                     vegCount += plantCount;
                 }
 
-                // Determine if surface grass/podzol needs SNOWY=true
+                // Determine if surface grass/podzol needs SNOWY=true (evaluated after overlay collision suppression)
                 boolean hasSnowAbove = false;
                 for (int i = 0; i < plantCount; i++) {
                     if (sc.plantY[i] == solidTopY + 1 && sc.plantState[i].is(Blocks.SNOW)) {
@@ -343,9 +354,6 @@ public final class StrataSgvkTileBuilder {
                         break;
                     }
                 }
-
-                // Collect overlay voxels for this column (sorted ascending by Y)
-                int ovCount = sc.sortColumnOverlay(colIdx);
 
                 // Emit column terrain spans from minY .. baseTopY (strictly ascending, merging contiguous runs)
                 int runStart = minY;
@@ -392,6 +400,17 @@ public final class StrataSgvkTileBuilder {
                     runStart = scanStart;
                 }
 
+                boolean hasStructUpper = inStruct && structOverlay.hasUpper(colIdx);
+                boolean hasStructLower = inStruct && structOverlay.hasLower(colIdx);
+                int structUBot = hasStructUpper ? structOverlay.upperBot[colIdx] : 0;
+                int structUTop = hasStructUpper ? structOverlay.upperTop[colIdx] : 0;
+                BlockState structUBlock = hasStructUpper ? structOverlay.upperBlock[colIdx] : null;
+                int structLBot = hasStructLower ? structOverlay.lowerBot[colIdx] : 0;
+                int structLTop = hasStructLower ? structOverlay.lowerTop[colIdx] : 0;
+                BlockState structLBlock = hasStructLower ? structOverlay.lowerBlock[colIdx] : null;
+                int subPlantIdx = 0;
+                int subOvIdx = 0;
+
                 for (int y = scanStart; y <= topClamp; y++) {
                     BlockState st;
                     if (cliffTop != null && y > tCol.height() && y <= cliffTop.y()) {
@@ -409,12 +428,14 @@ public final class StrataSgvkTileBuilder {
                     }
                     // Check if a submerged plant (seagrass, kelp, waterlogged reed, aquatic flora) replaces water at y
                     // (evaluated BEFORE ice floe & keel overrides so submerged flora never punches holes through ice keels)
+                    boolean replacedBySubmergedPlant = false;
                     if (plantCount > 0 && y > solidTopY && y <= tCol.waterLevel()) {
-                        for (int i = 0; i < plantCount; i++) {
-                            if (sc.plantY[i] == y) {
-                                st = sc.plantState[i];
-                                break;
-                            }
+                        while (subPlantIdx < plantCount && sc.plantY[subPlantIdx] < y) {
+                            subPlantIdx++;
+                        }
+                        if (subPlantIdx < plantCount && sc.plantY[subPlantIdx] == y) {
+                            st = sc.plantState[subPlantIdx];
+                            replacedBySubmergedPlant = true;
                         }
                     }
 
@@ -422,13 +443,37 @@ public final class StrataSgvkTileBuilder {
                         int wl = tCol.waterLevel();
                         if (floe.freeboard() > 0 && y == wl + 1) {
                             st = floe.surfaceBlock();
+                            replacedBySubmergedPlant = false;
                         } else if (y == wl) {
                             st = floe.freeboard() > 0 ? Blocks.PACKED_ICE.defaultBlockState() : floe.surfaceBlock();
+                            replacedBySubmergedPlant = false;
                         } else if (floe.keelDepth() > 0 && y < wl && y >= wl - floe.keelDepth() && y > solidTopY) {
                             st = (wl - y) >= 2 ? Blocks.BLUE_ICE.defaultBlockState() : Blocks.PACKED_ICE.defaultBlockState();
+                            replacedBySubmergedPlant = false;
                         }
                     } else if (frozenCap && y == tCol.waterLevel()) {
                         st = ICE;
+                        replacedBySubmergedPlant = false;
+                    }
+
+                    // Splice submerged exact tree/mangrove/pillar/root overlay voxels inside water (never overwriting ice/lava)
+                    if (!inStruct && !hasLava && ovCount > 0 && y > solidTopY && y <= tCol.waterLevel()) {
+                        while (subOvIdx < ovCount && sc.sortedY[subOvIdx] < y) {
+                            subOvIdx++;
+                        }
+                        if (subOvIdx < ovCount && sc.sortedY[subOvIdx] == y
+                            && (st.is(Blocks.WATER) || st.isAir() || replacedBySubmergedPlant)) {
+                            st = sc.sortedState[subOvIdx];
+                        }
+                    }
+
+                    // Splice submerged structure proxy spans (e.g. Ocean Monuments, swamp hut stilts) inside liquid
+                    if (inStruct && y > solidTopY) {
+                        if (hasStructUpper && y >= structUBot && y < structUTop) {
+                            st = structUBlock;
+                        } else if (hasStructLower && y >= structLBot && y < structLTop) {
+                            st = structLBlock;
+                        }
                     }
 
                     if (st.is(Blocks.WATER)) {
@@ -454,76 +499,73 @@ public final class StrataSgvkTileBuilder {
 
                 int cursorY = topClamp + 1;
 
-                // Emit above-surface plants (grass, tall grass, flowers, regional plants, emergent reeds, lotuses, snow)
-                // Only where not occupied by an exact tree trunk/root/structure
-                if (plantCount > 0) {
-                    // Sort small plant array (typically 1..3 elements)
-                    for (int i = 1; i < plantCount; i++) {
-                        int ky = sc.plantY[i];
-                        BlockState ks = sc.plantState[i];
-                        int j = i - 1;
-                        while (j >= 0 && sc.plantY[j] > ky) {
-                            sc.plantY[j + 1] = sc.plantY[j];
-                            sc.plantState[j + 1] = sc.plantState[j];
-                            j--;
-                        }
-                        sc.plantY[j + 1] = ky;
-                        sc.plantState[j + 1] = ks;
-                    }
-                    int plantLight = canopyShaded ? 12 : 15;
-                    for (int i = 0; i < plantCount; i++) {
-                        int py = sc.plantY[i];
-                        if (py < cursorY || py >= maxY) {
-                            continue;
-                        }
-                        if (ovCount > 0 && sc.hasSortedOverlayAt(ovCount, py)) {
-                            continue;
-                        }
-                        int pm = sink.idFor(sc.plantState[i]);
-                        if (pm != 0) {
-                            sink.appendSpan(colIdx, py, py + 1, pm, biomeIdx, plantLight);
-                            cursorY = py + 1;
-                        }
-                    }
-                }
-
-                // Emit structure proxy spans (when column is inside a structure)
-                if (structOverlay != null && structOverlay.structMask[colIdx]) {
-                    cursorY = emitOverlayPair(sink, colIdx, structOverlay, cursorY, maxY, biomeIdx, 15);
+                // Emit structure proxy spans above topClamp (submerged portion already spliced in the loop above)
+                if (inStruct) {
+                    emitOverlayPair(sink, colIdx, structOverlay, cursorY, maxY, biomeIdx, 15);
                     continue;
                 }
 
-                // Emit exact 3D tree & shrub voxels (merging contiguous identical vertical runs!)
-                if (ovCount > 0) {
-                    int ovRunStart = -1;
-                    int ovRunEnd = -1;
-                    int ovRunModel = 0;
-                    int ovRunLight = 15;
-                    for (int i = 0; i < ovCount; i++) {
-                        int vy = sc.sortedY[i];
-                        if (vy < cursorY || vy >= maxY) {
+                // Merge above-surface plants and exact 3D tree/shrub overlays in a single strictly ascending Y pass
+                // (coalescing contiguous identical vertical runs and never dropping lower overlay voxels)
+                if (plantCount > 0 || ovCount > 0) {
+                    int pIdx = subPlantIdx;
+                    while (pIdx < plantCount && sc.plantY[pIdx] < cursorY) {
+                        pIdx++;
+                    }
+                    int oIdx = subOvIdx;
+                    while (oIdx < ovCount && sc.sortedY[oIdx] < cursorY) {
+                        oIdx++;
+                    }
+                    int mRunStart = -1;
+                    int mRunEnd = -1;
+                    int mRunModel = 0;
+                    int mRunLight = 15;
+                    int plantLight = canopyShaded ? 12 : 15;
+                    while (true) {
+                        boolean hasP = pIdx < plantCount && sc.plantY[pIdx] < maxY;
+                        boolean hasO = oIdx < ovCount && sc.sortedY[oIdx] < maxY;
+                        if (!hasP && !hasO) {
+                            break;
+                        }
+                        int vy;
+                        BlockState vs;
+                        int vLight;
+                        if (hasO && (!hasP || sc.sortedY[oIdx] <= sc.plantY[pIdx])) {
+                            vy = sc.sortedY[oIdx];
+                            vs = sc.sortedState[oIdx];
+                            vLight = (vy <= solidTopY + 3 && canopyShaded) ? 12 : 15;
+                            oIdx++;
+                            while (pIdx < plantCount && sc.plantY[pIdx] == vy) {
+                                pIdx++;
+                            }
+                        } else {
+                            vy = sc.plantY[pIdx];
+                            vs = sc.plantState[pIdx];
+                            vLight = plantLight;
+                            pIdx++;
+                        }
+                        if (vy < cursorY) {
                             continue;
                         }
-                        BlockState vs = sc.sortedState[i];
                         int vm = sink.idFor(vs);
                         if (vm == 0) {
                             continue;
                         }
-                        int vLight = (vy <= solidTopY + 3 && canopyShaded) ? 12 : 15;
-                        if (ovRunModel == vm && ovRunLight == vLight && vy == ovRunEnd) {
-                            ovRunEnd = vy + 1;
+                        if (mRunModel == vm && mRunLight == vLight && vy == mRunEnd) {
+                            mRunEnd = vy + 1;
                         } else {
-                            if (ovRunModel != 0 && ovRunEnd > ovRunStart) {
-                                sink.appendSpan(colIdx, ovRunStart, ovRunEnd, ovRunModel, biomeIdx, ovRunLight);
+                            if (mRunModel != 0 && mRunEnd > mRunStart) {
+                                sink.appendSpan(colIdx, mRunStart, mRunEnd, mRunModel, biomeIdx, mRunLight);
                             }
-                            ovRunStart = vy;
-                            ovRunEnd = vy + 1;
-                            ovRunModel = vm;
-                            ovRunLight = vLight;
+                            mRunStart = vy;
+                            mRunEnd = vy + 1;
+                            mRunModel = vm;
+                            mRunLight = vLight;
                         }
+                        cursorY = vy + 1;
                     }
-                    if (ovRunModel != 0 && ovRunEnd > ovRunStart) {
-                        sink.appendSpan(colIdx, ovRunStart, ovRunEnd, ovRunModel, biomeIdx, ovRunLight);
+                    if (mRunModel != 0 && mRunEnd > mRunStart) {
+                        sink.appendSpan(colIdx, mRunStart, mRunEnd, mRunModel, biomeIdx, mRunLight);
                     }
                 }
             }
@@ -605,13 +647,14 @@ public final class StrataSgvkTileBuilder {
                 overlay = this.lodDecorator.decorateTile(x0, z0, TILE_SIDE, stride, detailLevel, samples);
             }
 
-        // 3. At stride == 2, also collect FieldShrubs (subsampled to tile columns, promoting 0.5x thin stems)
+        // 3. At stride == 2, also collect FieldShrubs (aligned with (+1,+1) terrain cell sample, promoting 0.5x thin stems)
         if (this.proxyFeaturesEnabled && stride == 2) {
             sc.resetFarShrubs();
             int maxX = x0 + TILE_SIDE * 2 - 1;
             int maxZ = z0 + TILE_SIDE * 2 - 1;
+            final StrataLodSurfaceDecorator.TileOverlay farStructOverlay = overlay;
             FieldShrubs.sampleExactTileShrubs(this.terrain, this.seed, x0, z0, maxX, maxZ, (bx, by, bz, state, thinStem) -> {
-                if (((bx - x0) & 1) != 0 || ((bz - z0) & 1) != 0 || by < minY || by >= maxY) {
+                if (((bx - x0) & 1) != 1 || ((bz - z0) & 1) != 1 || by < minY || by >= maxY) {
                     return;
                 }
                 int lx = (bx - x0) >> 1;
@@ -620,7 +663,7 @@ public final class StrataSgvkTileBuilder {
                     return;
                 }
                 int col = (lz << 5) | lx;
-                if (sc.locked[col]) {
+                if (sc.locked[col] || (farStructOverlay != null && farStructOverlay.structMask[col])) {
                     return;
                 }
                 // Promote thin stems to full oak log blocks so mid-LOD thinning at stride>1 keeps shrubs visible
@@ -740,9 +783,15 @@ public final class StrataSgvkTileBuilder {
                 }
 
                 // Emit surface block
+                boolean inStruct = overlay != null && overlay.structMask[colIdx];
+                int shCount = (this.proxyFeaturesEnabled && stride == 2 && !inStruct && (overlay == null || !overlay.hasLower(colIdx)))
+                    ? sc.sortColumnOverlay(colIdx)
+                    : 0;
+                boolean hasBushBase = shCount > 0 && sc.hasSortedOverlayAt(shCount, topSolidY + 1);
                 Holder<Biome> farBiomeHolder = this.biomeHolders.getOrDefault(sample.biome(), this.fallbackBiome);
-                boolean snowy = !sample.hasLiquid() && StrataSgvkVegetationSampler.shouldSnowOnColumn(
-                    this.terrain, bx, bz, tCol, topSolidY, sample.biome(), farBiomeHolder, sample.surfaceBlock());
+                boolean snowy = !sample.hasLiquid() && !inStruct && !hasBushBase
+                    && StrataSgvkVegetationSampler.shouldSnowOnColumn(
+                        this.terrain, bx, bz, tCol, topSolidY, sample.biome(), farBiomeHolder, sample.surfaceBlock());
                 BlockState surf = StrataSgvkVegetationSampler.withSnowyIfSupported(sample.surfaceBlock(), snowy);
                 int surfLight = sample.hasLiquid()
                     ? Math.max(2, 15 - Math.max(1, sample.liquidTopY() - topSolidY) * 2)
@@ -752,47 +801,84 @@ public final class StrataSgvkTileBuilder {
                     cursor = topSolidY + 1;
                 }
 
-                // Emit liquid / lava / frozen ice cap
+                // Emit liquid / lava / frozen ice cap, splicing submerged overlay spans (e.g. Ocean Monuments)
+                boolean overlayEmitted = false;
                 if (sample.hasLiquid() && sample.liquidTopY() > topSolidY) {
                     int liqTopExcl = Math.min(sample.liquidTopY() + 1, maxY);
                     boolean isLava = sample.liquidBlock().is(Blocks.LAVA);
                     int liqLight = isLava ? (15 << 4 | 15) : 15;
-                    if (sample.frozenLiquidCap() && !isLava && liqTopExcl > cursor) {
-                        RegionalIce.FloeSample farFloe = this.terrain.settings().isV4OrLater() && tCol.seaWater()
-                            ? RegionalIce.sampleFloe(this.terrain, this.seed, bx, bz, tCol)
-                            : RegionalIce.FloeSample.NONE;
-                        if (farFloe.frozen()) {
-                            int keelTop = Math.max(cursor, liqTopExcl - 1 - farFloe.keelDepth());
-                            if (keelTop > cursor) {
-                                sink.appendSpan(colIdx, cursor, keelTop, sink.idFor(sample.liquidBlock()), biomeIdx, 11);
-                            }
-                            if (farFloe.freeboard() > 0 && liqTopExcl < maxY) {
-                                sink.appendSpan(colIdx, keelTop, liqTopExcl, sink.idFor(Blocks.PACKED_ICE.defaultBlockState()), biomeIdx, 15);
-                                sink.appendSpan(colIdx, liqTopExcl, liqTopExcl + 1, sink.idFor(farFloe.surfaceBlock()), biomeIdx, 15);
-                                liqTopExcl++;
-                            } else {
-                                sink.appendSpan(colIdx, keelTop, liqTopExcl, sink.idFor(farFloe.surfaceBlock()), biomeIdx, 15);
-                            }
-                        } else if (!this.terrain.settings().isV4OrLater() || !tCol.seaWater()) {
-                            if (liqTopExcl - 1 > cursor) {
-                                sink.appendSpan(colIdx, cursor, liqTopExcl - 1, sink.idFor(sample.liquidBlock()), biomeIdx, 11);
-                            }
-                            sink.appendSpan(colIdx, liqTopExcl - 1, liqTopExcl, sink.idFor(ICE), biomeIdx, 15);
-                        } else {
-                            // In v4+, if sub-corner supersampling saw ice but center sea column is open water, keep open water cleanly
-                            sink.appendSpan(colIdx, cursor, liqTopExcl, sink.idFor(sample.liquidBlock()), biomeIdx, liqLight);
-                        }
-                    } else if (liqTopExcl > cursor) {
-                        sink.appendSpan(colIdx, cursor, liqTopExcl, sink.idFor(sample.liquidBlock()), biomeIdx, liqLight);
+
+                    boolean hasOvL = overlay != null && overlay.hasLower(colIdx);
+                    boolean hasOvU = overlay != null && overlay.hasUpper(colIdx);
+                    int ovLBot = hasOvL ? Math.clamp(overlay.lowerBot[colIdx], cursor, maxY) : 0;
+                    int ovLTop = hasOvL ? Math.clamp(overlay.lowerTop[colIdx], ovLBot, maxY) : 0;
+                    int ovUBot = hasOvU ? Math.clamp(overlay.upperBot[colIdx], cursor, maxY) : 0;
+                    int ovUTop = hasOvU ? Math.clamp(overlay.upperTop[colIdx], ovUBot, maxY) : 0;
+                    hasOvL = hasOvL && ovLTop > ovLBot;
+                    hasOvU = hasOvU && ovUTop > ovUBot;
+                    if (hasOvL && hasOvU && ovUBot < ovLTop) {
+                        ovLTop = Math.min(ovLTop, ovUBot);
+                        hasOvL = ovLTop > ovLBot;
                     }
-                    cursor = Math.max(cursor, liqTopExcl);
+                    boolean overlayTouchesLiquid = (hasOvL && ovLBot < liqTopExcl) || (hasOvU && ovUBot < liqTopExcl);
+
+                    if (!overlayTouchesLiquid) {
+                        if (liqTopExcl > cursor) {
+                            cursor = emitFarLiquidSegment(
+                                sink, colIdx, cursor, liqTopExcl, liqTopExcl, maxY, sample, tCol, bx, bz, biomeIdx, isLava, liqLight
+                            );
+                        }
+                    } else {
+                        if (hasOvL) {
+                            int liqEnd = Math.min(ovLBot, liqTopExcl);
+                            if (liqEnd > cursor) {
+                                cursor = emitFarLiquidSegment(
+                                    sink, colIdx, cursor, liqEnd, liqTopExcl, maxY, sample, tCol, bx, bz, biomeIdx, isLava, liqLight
+                                );
+                            }
+                            int b = Math.max(cursor, ovLBot);
+                            int t = Math.min(maxY, ovLTop);
+                            if (t > b) {
+                                int m = sink.idFor(overlay.lowerBlock[colIdx]);
+                                if (m != 0) {
+                                    int ovLight = t <= liqTopExcl ? Math.max(2, 15 - (liqTopExcl - t) * 2) : 15;
+                                    sink.appendSpan(colIdx, b, t, m, biomeIdx, ovLight);
+                                    cursor = t;
+                                }
+                            }
+                        }
+                        if (hasOvU) {
+                            int liqEnd = Math.min(ovUBot, liqTopExcl);
+                            if (liqEnd > cursor) {
+                                cursor = emitFarLiquidSegment(
+                                    sink, colIdx, cursor, liqEnd, liqTopExcl, maxY, sample, tCol, bx, bz, biomeIdx, isLava, liqLight
+                                );
+                            }
+                            int b = Math.max(cursor, ovUBot);
+                            int t = Math.min(maxY, ovUTop);
+                            if (t > b) {
+                                int m = sink.idFor(overlay.upperBlock[colIdx]);
+                                if (m != 0) {
+                                    int ovLight = t <= liqTopExcl ? Math.max(2, 15 - (liqTopExcl - t) * 2) : 15;
+                                    sink.appendSpan(colIdx, b, t, m, biomeIdx, ovLight);
+                                    cursor = t;
+                                }
+                            }
+                        }
+                        if (cursor < liqTopExcl) {
+                            cursor = emitFarLiquidSegment(
+                                sink, colIdx, cursor, liqTopExcl, liqTopExcl, maxY, sample, tCol, bx, bz, biomeIdx, isLava, liqLight
+                            );
+                        }
+                        overlayEmitted = true;
+                    }
                 }
 
                 // Mid-LOD (stride == 2) tall flora, reeds, snow layer & shrubs
-                if (this.proxyFeaturesEnabled && stride == 2 && (overlay == null || !overlay.structMask[colIdx])) {
-                    if (overlay == null || !overlay.hasLower(colIdx)) {
-                        int[] curRef = new int[]{cursor};
-                        int[] vc = new int[1];
+                if (this.proxyFeaturesEnabled && stride == 2 && !inStruct) {
+                    if (!overlayEmitted && (overlay == null || !overlay.hasLower(colIdx))) {
+                        int[] pc = new int[1];
+                        int plantMinY = cursor;
                         StrataSgvkVegetationSampler.sampleColumn(
                             this.terrain,
                             this.seed,
@@ -807,41 +893,70 @@ public final class StrataSgvkTileBuilder {
                             shaded,
                             2,
                             (py, pState) -> {
-                                if (py >= curRef[0] && py < maxY) {
-                                    int pm = sink.idFor(pState);
-                                    if (pm != 0) {
-                                        sink.appendSpan(colIdx, py, py + 1, pm, biomeIdx, shaded ? 12 : 15);
-                                        curRef[0] = py + 1;
-                                        vc[0]++;
-                                    }
+                                if (py >= plantMinY && py < maxY && pc[0] < sc.plantY.length) {
+                                    sc.plantY[pc[0]] = py;
+                                    sc.plantState[pc[0]] = pState;
+                                    pc[0]++;
                                 }
                             }
                         );
-                        cursor = curRef[0];
-                        vegCount += vc[0];
-                    }
-                    int shCount = sc.sortColumnOverlay(colIdx);
-                    if (shCount > 0 && (overlay == null || !overlay.hasLower(colIdx))) {
-                        for (int i = 0; i < shCount; i++) {
-                            int vy = sc.sortedY[i];
-                            if (vy >= cursor && vy < maxY) {
-                                int sm = sink.idFor(sc.sortedState[i]);
-                                if (sm != 0) {
-                                    sink.appendSpan(colIdx, vy, vy + 1, sm, biomeIdx, 15);
-                                    cursor = vy + 1;
+                        int plantCount = pc[0];
+                        if (plantCount > 1) {
+                            sortPlants(sc, plantCount);
+                        }
+                        if (plantCount > 0 && shCount > 0) {
+                            plantCount = suppressCollidingPlants(sc, plantCount, shCount);
+                        }
+                        int pIdx = 0;
+                        int sIdx = 0;
+                        while (sIdx < shCount && sc.sortedY[sIdx] < cursor) {
+                            sIdx++;
+                        }
+                        int plantLight = shaded ? 12 : 15;
+                        while (true) {
+                            boolean hasP = pIdx < plantCount && sc.plantY[pIdx] < maxY;
+                            boolean hasS = sIdx < shCount && sc.sortedY[sIdx] < maxY;
+                            if (!hasP && !hasS) {
+                                break;
+                            }
+                            if (hasS && (!hasP || sc.sortedY[sIdx] <= sc.plantY[pIdx])) {
+                                int vy = sc.sortedY[sIdx];
+                                BlockState vs = sc.sortedState[sIdx];
+                                sIdx++;
+                                while (pIdx < plantCount && sc.plantY[pIdx] == vy) {
+                                    pIdx++;
+                                }
+                                if (vy >= cursor) {
+                                    int sm = sink.idFor(vs);
+                                    if (sm != 0) {
+                                        sink.appendSpan(colIdx, vy, vy + 1, sm, biomeIdx, 15);
+                                        cursor = vy + 1;
+                                    }
+                                }
+                            } else {
+                                int py = sc.plantY[pIdx];
+                                BlockState ps = sc.plantState[pIdx];
+                                pIdx++;
+                                if (py >= cursor) {
+                                    int pm = sink.idFor(ps);
+                                    if (pm != 0) {
+                                        sink.appendSpan(colIdx, py, py + 1, pm, biomeIdx, plantLight);
+                                        cursor = py + 1;
+                                        vegCount++;
+                                    }
                                 }
                             }
                         }
                     }
-                } else if (snowy && cursor < maxY && (overlay == null || !overlay.hasLower(colIdx))) {
+                } else if (snowy && cursor < maxY && !overlayEmitted && !inStruct && (overlay == null || !overlay.hasLower(colIdx))) {
                     sink.appendSpan(colIdx, cursor, cursor + 1, sink.idFor(Blocks.SNOW.defaultBlockState()), biomeIdx, 15);
                     cursor++;
                 }
 
                 // Emit volumetric trees / structures from StrataLodSurfaceDecorator
-                if (overlay != null) {
+                if (overlay != null && !overlayEmitted) {
                     emitOverlayPair(sink, colIdx, overlay, cursor, maxY, biomeIdx, 15);
-                } else if (this.proxyFeaturesEnabled && stride >= 8) {
+                } else if (overlay == null && this.proxyFeaturesEnabled && stride >= 8) {
                     int[] curRef = new int[]{cursor};
                     this.lodDecorator.decorateCoarseColumn(cellX0, cellZ0, stride, sample, tCol, (lBot, lTop, lBlock, uBot, uTop, uBlock) -> {
                         if (lBot != StrataLodSurfaceDecorator.EMPTY_Y && lBlock != null) {
@@ -880,6 +995,102 @@ public final class StrataSgvkTileBuilder {
                 TerrainEngine.setHorizonFastMode(false);
             }
         }
+    }
+
+    private int emitFarLiquidSegment(
+        SgvkReflect.ColumnSink sink,
+        int colIdx,
+        int fromY,
+        int toY,
+        int liqTopExcl,
+        int maxY,
+        StrataSurfaceProvider.SurfaceSample sample,
+        TerrainEngine.Column tCol,
+        int bx,
+        int bz,
+        int biomeIdx,
+        boolean isLava,
+        int liqLight
+    ) {
+        if (toY <= fromY) {
+            return fromY;
+        }
+        if (toY == liqTopExcl && sample.frozenLiquidCap() && !isLava) {
+            RegionalIce.FloeSample farFloe = this.terrain.settings().isV4OrLater() && tCol.seaWater()
+                ? RegionalIce.sampleFloe(this.terrain, this.seed, bx, bz, tCol)
+                : RegionalIce.FloeSample.NONE;
+            if (farFloe.frozen()) {
+                int keelTop = Math.max(fromY, liqTopExcl - 1 - farFloe.keelDepth());
+                if (keelTop > fromY) {
+                    sink.appendSpan(colIdx, fromY, keelTop, sink.idFor(sample.liquidBlock()), biomeIdx, 11);
+                }
+                if (farFloe.freeboard() > 0 && liqTopExcl < maxY) {
+                    sink.appendSpan(colIdx, keelTop, liqTopExcl, sink.idFor(Blocks.PACKED_ICE.defaultBlockState()), biomeIdx, 15);
+                    sink.appendSpan(colIdx, liqTopExcl, liqTopExcl + 1, sink.idFor(farFloe.surfaceBlock()), biomeIdx, 15);
+                    return liqTopExcl + 1;
+                }
+                sink.appendSpan(colIdx, keelTop, liqTopExcl, sink.idFor(farFloe.surfaceBlock()), biomeIdx, 15);
+                return liqTopExcl;
+            }
+            if (!this.terrain.settings().isV4OrLater() || !tCol.seaWater()) {
+                if (liqTopExcl - 1 > fromY) {
+                    sink.appendSpan(colIdx, fromY, liqTopExcl - 1, sink.idFor(sample.liquidBlock()), biomeIdx, 11);
+                }
+                sink.appendSpan(colIdx, Math.max(fromY, liqTopExcl - 1), liqTopExcl, sink.idFor(ICE), biomeIdx, 15);
+                return liqTopExcl;
+            }
+        }
+        sink.appendSpan(colIdx, fromY, toY, sink.idFor(sample.liquidBlock()), biomeIdx, liqLight);
+        return toY;
+    }
+
+    private static void sortPlants(TileScratch sc, int plantCount) {
+        for (int i = 1; i < plantCount; i++) {
+            int ky = sc.plantY[i];
+            BlockState ks = sc.plantState[i];
+            int j = i - 1;
+            while (j >= 0 && sc.plantY[j] > ky) {
+                sc.plantY[j + 1] = sc.plantY[j];
+                sc.plantState[j + 1] = sc.plantState[j];
+                j--;
+            }
+            sc.plantY[j + 1] = ky;
+            sc.plantState[j + 1] = ks;
+        }
+    }
+
+    /**
+     * Suppresses any single- or multi-block contiguous plant stack whose occupied Y range collides
+     * with an exact tree/root/shrub overlay voxel, eliminating floating upper plant halves.
+     */
+    private static int suppressCollidingPlants(TileScratch sc, int plantCount, int ovCount) {
+        int write = 0;
+        int i = 0;
+        while (i < plantCount) {
+            int gStart = i;
+            int gEnd = i + 1;
+            while (gEnd < plantCount && sc.plantY[gEnd] <= sc.plantY[gEnd - 1] + 1) {
+                gEnd++;
+            }
+            boolean collides = false;
+            for (int k = gStart; k < gEnd; k++) {
+                if (sc.hasSortedOverlayAt(ovCount, sc.plantY[k])) {
+                    collides = true;
+                    break;
+                }
+            }
+            if (!collides) {
+                for (int k = gStart; k < gEnd; k++) {
+                    if (write != k) {
+                        sc.plantY[write] = sc.plantY[k];
+                        sc.plantState[write] = sc.plantState[k];
+                    }
+                    write++;
+                }
+            }
+            i = gEnd;
+        }
+        return write;
     }
 
     private static int emitOverlayPair(
@@ -942,9 +1153,16 @@ public final class StrataSgvkTileBuilder {
             : 0.0;
         if (steppeW > 0.05 || glacialW > 0.05) {
             Biome b = holder.value();
-            int grass = steppeW > 0.05 ? RegionalAtmospherePalette.tintSteppeGrass(b.getGrassColor(qx, qz), steppeW) : b.getGrassColor(qx, qz);
-            int foliage = steppeW > 0.05 ? RegionalAtmospherePalette.tintSteppeFoliage(b.getFoliageColor(), steppeW) : b.getFoliageColor();
-            int water = glacialW > 0.05 ? RegionalAtmospherePalette.tintGlacialWater(b.getWaterColor(), glacialW) : b.getWaterColor();
+            boolean prevSuppress = RegionalTintMath.beginRawBiomeColor();
+            int rawGrass;
+            try {
+                rawGrass = b.getGrassColor(qx, qz);
+            } finally {
+                RegionalTintMath.endRawBiomeColor(prevSuppress);
+            }
+            int grass = steppeW > 0.05 ? RegionalTintMath.tintSteppeGrass(rawGrass, steppeW) : rawGrass;
+            int foliage = steppeW > 0.05 ? RegionalTintMath.tintSteppeFoliage(b.getFoliageColor(), steppeW) : b.getFoliageColor();
+            int water = glacialW > 0.05 ? RegionalTintMath.tintGlacialWater(b.getWaterColor(), glacialW) : b.getWaterColor();
             return sink.biomeDirectSlot(holder, grass, foliage, water);
         }
         if (horizonFast) {

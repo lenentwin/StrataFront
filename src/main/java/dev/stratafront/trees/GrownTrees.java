@@ -217,13 +217,14 @@ public final class GrownTrees {
         // Rotation of a mega tree pivots within its original 2x2 sapling footprint.
         int shiftX = mega && (rotation == 1 || rotation == 2) ? 1 : 0;
         int shiftZ = mega && rotation >= 2 ? 1 : 0;
+        BlockPos rootOrigin = (shiftX != 0 || shiftZ != 0) ? origin.offset(shiftX, 0, shiftZ) : origin;
         int tallRootMask = 0;
         for (TreeShapes.Voxel voxel : shape) {
             int x = shiftX + ForestDecorator.rotateX(voxel.x(), voxel.z(), rotation);
             int z = shiftZ + ForestDecorator.rotateZ(voxel.x(), voxel.z(), rotation);
             BlockPos pos = origin.offset(x, voxel.y(), z);
             if (voxel.isRoot() && wood != TreeShapes.Wood.MANGROVE) {
-                tallRootMask = addGroundedRootPlacement(level, origin, wood, rotation, foliage, voxel, pos, placed, tallRootMask);
+                tallRootMask = addGroundedRootPlacement(level, rootOrigin, wood, rotation, foliage, voxel, pos, placed, tallRootMask);
                 continue;
             }
             if (level.isOutsideBuildHeight(pos.getY()) || !level.isLoaded(pos)) {
@@ -247,6 +248,10 @@ public final class GrownTrees {
         return placed;
     }
 
+    private static boolean canAccess(WorldGenLevel level, BlockPos pos) {
+        return level instanceof ServerLevel serverLevel ? serverLevel.isLoaded(pos) : level.ensureCanWrite(pos);
+    }
+
     private static int addGroundedRootPlacement(WorldGenLevel level, BlockPos origin, TreeShapes.Wood wood,
                                                 int rotation, int foliage, TreeShapes.Voxel voxel,
                                                 BlockPos origPos, List<Placement> placed, int tallRootMask) {
@@ -259,7 +264,7 @@ public final class GrownTrees {
             int probeY = trunkY + dy;
             if (level.isOutsideBuildHeight(probeY)) continue;
             BlockPos probe = new BlockPos(gx, probeY, gz);
-            if (!level.ensureCanWrite(probe)) continue;
+            if (!canAccess(level, probe)) continue;
             BlockState s = level.getBlockState(probe);
             if (!s.isAir() && s.getFluidState().isEmpty() && !s.is(BlockTags.LEAVES) && !s.canBeReplaced()) {
                 groundY = probeY;
@@ -271,7 +276,7 @@ public final class GrownTrees {
         int terrainDrop = trunkY - groundTop;
 
         if (voxel.y() > 0) {
-            if (origY < groundTop || terrainDrop > 2 || level.isOutsideBuildHeight(origY) || !level.ensureCanWrite(origPos)) {
+            if (origY < groundTop || terrainDrop > 2 || level.isOutsideBuildHeight(origY) || !canAccess(level, origPos)) {
                 return tallRootMask;
             }
             BlockState before = level.getBlockState(origPos);
@@ -293,7 +298,7 @@ public final class GrownTrees {
         }
 
         BlockPos footPos = new BlockPos(gx, groundTop, gz);
-        if (level.isOutsideBuildHeight(groundTop) || !level.ensureCanWrite(footPos)) return tallRootMask;
+        if (level.isOutsideBuildHeight(groundTop) || !canAccess(level, footPos)) return tallRootMask;
         BlockState before = level.getBlockState(footPos);
         if (!before.getFluidState().isEmpty()
             || (!TreeFeature.validTreePos(level, footPos) && !ForestDecorator.isReplaceableSurface(before))) {
@@ -320,7 +325,7 @@ public final class GrownTrees {
             for (int py = groundTop + 1; py <= bridgeMax; py++) {
                 if (level.isOutsideBuildHeight(py)) continue;
                 BlockPos bridgePos = new BlockPos(gx, py, gz);
-                if (!level.ensureCanWrite(bridgePos)) continue;
+                if (!canAccess(level, bridgePos)) continue;
                 BlockState bPrev = level.getBlockState(bridgePos);
                 if (!bPrev.getFluidState().isEmpty()
                     || (!TreeFeature.validTreePos(level, bridgePos) && !ForestDecorator.isReplaceableSurface(bPrev))) {

@@ -80,7 +80,10 @@ public final class SizedWoodParts {
             case "acacia" -> TreeShapes.Wood.ACACIA;
             case "cherry" -> TreeShapes.Wood.CHERRY;
             case "mangrove" -> TreeShapes.Wood.MANGROVE;
-            default -> TreeShapes.Wood.OAK;
+            case "pale_oak" -> TreeShapes.Wood.PALE_OAK;
+            case "poplar" -> TreeShapes.Wood.POPLAR;
+            case "azalea" -> TreeShapes.Wood.AZALEA;
+            case null, default -> TreeShapes.Wood.OAK;
         };
         Width w = switch (Math.clamp(tier, -1, 3)) {
             case -1 -> Width.THIN;

@@ -592,7 +592,7 @@ final class Drainage {
             this.checkWaterfallClearance();
             List<LakeBasins.Basin> solvedLakes = RiverNetwork.solve(island, settings, segments, downstream, lakeSurvey, this);
             if (this.v3Hydrology && !solvedLakes.isEmpty()) {
-                solvedLakes = this.applyLakeInflowsV3(solvedLakes);
+                solvedLakes = this.applyLakeInflowsV3(solvedLakes, segments, downstream);
             }
             this.lakes = lakeSurvey.index(island, solvedLakes);
 
@@ -1182,11 +1182,14 @@ final class Drainage {
         return TerrainNoise.clamp(d, Math.max(1.35, this.minimumDepth * 0.68), this.maximumDepth);
     }
 
-    private List<LakeBasins.Basin> applyLakeInflowsV3(List<LakeBasins.Basin> solvedLakes) {
-        if (solvedLakes.isEmpty() || this.indexedSegments.length == 0) {
+    private List<LakeBasins.Basin> applyLakeInflowsV3(
+        List<LakeBasins.Basin> solvedLakes, RiverReach[] segments, int[] downstream
+    ) {
+        if (solvedLakes.isEmpty() || segments.length == 0) {
             return solvedLakes;
         }
         double margin = 12.5 / this.scale;
+        boolean[] enters = new boolean[segments.length];
         List<LakeBasins.Basin> updated = new ArrayList<>(solvedLakes.size());
         for (int bIdx = 0; bIdx < solvedLakes.size(); bIdx++) {
             LakeBasins.Basin basin = solvedLakes.get(bIdx);
@@ -1199,10 +1202,11 @@ final class Drainage {
             double cx = shape.x() - this.island.originX;
             double cz = shape.z() - this.island.originZ;
             double reach = shape.reach();
-            double inflow = 0.0;
-            for (int rIdx = 0; rIdx < this.indexedSegments.length; rIdx++) {
-                RiverReach r = this.indexedSegments[rIdx];
-                if (r.flow <= 0.0) {
+            Arrays.fill(enters, false);
+            boolean anyEntered = false;
+            for (int cell = 0; cell < segments.length; cell++) {
+                RiverReach r = segments[cell];
+                if (r == null || !Double.isFinite(r.flow) || r.flow <= 0.0) {
                     continue;
                 }
                 double rad = reach + Math.max(r.startWidth, r.endWidth) + margin;
@@ -1217,7 +1221,6 @@ final class Drainage {
                 if (shape.radiusAt(sx, sz) <= 1.05) {
                     continue;
                 }
-                boolean enters = false;
                 for (int s = 1; s <= 4; s++) {
                     double t = TerrainNoise.lerp(tStart, 1.0, s * 0.25);
                     if (r.tunnel(t) > 0.45) {
@@ -1226,12 +1229,25 @@ final class Drainage {
                     double wx = this.island.originX + r.x(t);
                     double wz = this.island.originZ + r.z(t);
                     if (shape.radiusAt(wx, wz) <= 1.05 && r.water(t) >= basin.water() - 1.5) {
-                        enters = true;
+                        enters[cell] = true;
+                        anyEntered = true;
                         break;
                     }
                 }
-                if (enters) {
-                    inflow += r.flow;
+            }
+            double inflow = 0.0;
+            if (anyEntered) {
+                for (int cell = 0; cell < segments.length; cell++) {
+                    if (!enters[cell]) {
+                        continue;
+                    }
+                    // If a reach grazes an indented organic bay, exits, and its downstream continuation
+                    // re-enters the same basin, skip the upstream graze so the river isn't double-counted.
+                    int d = downstream[cell];
+                    if (d >= 0 && d < enters.length && enters[d]) {
+                        continue;
+                    }
+                    inflow += segments[cell].flow;
                 }
             }
             updated.add(inflow > 0.0 ? basin.withMetadata(basin.id(), basin.tier(), balance.withInflow(inflow)) : basin);

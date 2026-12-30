@@ -34,7 +34,8 @@ final class RiverAndCaveAuditTest {
                     if (channel == Drainage.NO_CHANNEL) continue;
                     double overburden = raw - channel.water();
                     double mv = island.mountainValley(wx, wz);
-                    double strictThreshold = mv <= 0.01 ? 50.0 : 115.0;
+                    // Upper bound across all overlapping reaches at (wx, wz): forcedTunnelEnd saturates at half-width 16b.
+                    double strictThreshold = mv <= 0.01 ? 50.0 : Drainage.forcedTunnelEnd(16.0, mv) + 2.0;
                     if (overburden >= strictThreshold) {
                         testedHighOverburdenColumns++;
                         assertEquals(0.0, channel.carve(), 1e-6,

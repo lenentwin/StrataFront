@@ -1,5 +1,6 @@
 package dev.stratafront.terrain;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -85,5 +86,70 @@ final class VolcanoCalderaFluidTest {
             }
         }
         assertTrue(verifiedVolcanoes >= 4, "Expected at least 4 valid volcanoes verified, got " + verifiedVolcanoes);
+    }
+
+    @Test
+    void volcanoConeShieldBlocksExternalRiversLakesTunnelsAndWaterWalls() {
+        TerrainSettings settings = TerrainSettings.defaults()
+            .withOption(WorldOption.VOLCANO_FREQUENCY, 1.0);
+        int checkedVolcanoes = 0;
+        int checkedUpperColumns = 0;
+        int checkedShieldRing = 0;
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+        for (long seed : new long[]{42L, 123456789L, -7282931717569368816L, 99999L, 2026090L}) {
+            TerrainEngine engine = new TerrainEngine(seed, settings);
+            Island island = new Island(seed, 0, 0, settings);
+            Island.VolcanoSpec v = island.volcano();
+            if (v == null) {
+                engine.clearCaches();
+                continue;
+            }
+            checkedVolcanoes++;
+            double blockScale = settings.effectiveScale();
+            int centerBx = (int) Math.round((v.worldX() - 6500.0) * blockScale);
+            int centerBz = (int) Math.round((v.worldZ() - 10400.0) * blockScale);
+            int scanR = (int) Math.ceil(v.radius() * 1.15 * blockScale);
+            int step = Math.max(8, scanR / 28);
+            for (int dz = -scanR; dz <= scanR; dz += step) {
+                for (int dx = -scanR; dx <= scanR; dx += step) {
+                    int bx = centerBx + dx;
+                    int bz = centerBz + dz;
+                    double sx = 6500.0 + bx / blockScale;
+                    double sz = 10400.0 + bz / blockScale;
+                    Island.VolcanoSample vs = island.sampleVolcano(sx, sz);
+                    if (vs.influence() >= 0.72 || vs.inCaldera()) {
+                        checkedUpperColumns++;
+                        TerrainEngine.Column col = engine.sample(bx, bz);
+                        assertFalse(col.river(),
+                            "External river must not intrude on upper volcano cone (seed=" + seed + ", inf=" + vs.influence() + ")");
+                        assertFalse(col.underground().present(),
+                            "Underground river must not carve upper volcano cone/caldera (seed=" + seed + ", inf=" + vs.influence() + ")");
+                        if (vs.inCaldera() && vs.active()) {
+                            assertFalse(col.lake(),
+                                "External lake must not flood active lava caldera (seed=" + seed + ")");
+                        }
+                    } else if (vs.influence() >= 0.34) {
+                        checkedShieldRing++;
+                        TerrainEngine.Column col = engine.sample(bx, bz);
+                        if ((col.river() || col.lake()) && col.waterfallDrop() <= 0 && col.waterLevel() > col.height()) {
+                            for (int[] d : dirs) {
+                                TerrainEngine.Column nb = engine.sample(bx + d[0], bz + d[1]);
+                                if (nb.waterLevel() == TerrainEngine.NO_WATER && !nb.underground().present()) {
+                                    assertTrue(nb.height() >= col.waterLevel() - 1,
+                                        "Hanging water wall on volcano shield ring at seed=" + seed
+                                            + " (" + bx + "," + bz + ") wl=" + col.waterLevel() + " adjDryH=" + nb.height()
+                                            + " inf=" + vs.influence());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            engine.clearCaches();
+        }
+        assertTrue(checkedVolcanoes >= 2, "Expected >=2 volcanoes checked, got " + checkedVolcanoes);
+        assertTrue(checkedUpperColumns >= 100, "Expected >=100 upper cone columns checked, got " + checkedUpperColumns);
+        assertTrue(checkedShieldRing >= 100, "Expected >=100 flank shield ring columns checked, got " + checkedShieldRing);
     }
 }

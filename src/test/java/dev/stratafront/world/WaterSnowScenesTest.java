@@ -334,6 +334,19 @@ final class WaterSnowScenesTest {
             MountainWaterfalls.Site s = MountainWaterfalls.siteAtCell(seed42Engine, 42L, cell[0], cell[1]);
             if (s != null) sites.add(s);
         }
+        TerrainEngine liveV4Engine = new TerrainEngine(42L,
+            TerrainSettings.defaults().withOption(WorldOption.WATER_WIND_TRACES, 1));
+        int v4Sites = 0;
+        for (int gz = -6; gz <= 6 && v4Sites < 2; gz++) {
+            for (int gx = -6; gx <= 6 && v4Sites < 2; gx++) {
+                MountainWaterfalls.Site s = MountainWaterfalls.siteAtCell(liveV4Engine, 42L, gx, gz);
+                if (s != null) {
+                    sites.add(s);
+                    v4Sites++;
+                }
+            }
+        }
+        assertTrue(v4Sites >= 1, "Expected at least 1 live v4 MountainWaterfalls site");
         assertTrue(sites.size() >= 6, "Expected at least 6 real waterfall sites, found " + sites.size());
 
         for (MountainWaterfalls.Site site : sites) {

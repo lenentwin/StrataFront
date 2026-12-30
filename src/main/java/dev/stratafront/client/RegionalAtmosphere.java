@@ -7,6 +7,7 @@ import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.world.StrataGenerator;
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -48,6 +49,7 @@ public final class RegionalAtmosphere {
     private static volatile boolean irisProbed;
     private static volatile boolean irisWarnedInvoke;
     private static volatile TerrainEngine activeRegionalTerrain;
+    private static volatile WeakReference<Object> activeRemoteSession;
     private static volatile boolean remoteRegional;
     private static volatile boolean remoteOcean;
     private static final ConcurrentHashMap<Long, byte[]> REMOTE_STEPPE_CHUNKS = new ConcurrentHashMap<>();
@@ -167,9 +169,27 @@ public final class RegionalAtmosphere {
 
     public static void clearState() {
         activeRegionalTerrain = null;
+        activeRemoteSession = null;
         remoteRegional = false;
         remoteOcean = false;
         clearRemoteSteppeCache();
+    }
+
+    /**
+     * Reconciles remote SMP atmosphere state when a new Overworld {@code ClientLevel} attaches.
+     * Preserves synced flags &amp; steppe cache across same-session Overworld death/respawn, while
+     * clearing stale state whenever the client switches to a new server/proxy session.
+     */
+    static void reconcileRemoteSession(Object sessionIdentity) {
+        Object prev = activeRemoteSession == null ? null : activeRemoteSession.get();
+        if (prev != sessionIdentity || sessionIdentity == null) {
+            clearState();
+            if (sessionIdentity != null) {
+                activeRemoteSession = new WeakReference<>(sessionIdentity);
+            }
+        } else {
+            activeRegionalTerrain = null;
+        }
     }
 
     public static void clearActiveTerrain() {
@@ -236,6 +256,7 @@ public final class RegionalAtmosphere {
         }
 
         if (listener.getConnection().isMemoryConnection()) {
+            activeRemoteSession = null;
             remoteRegional = false;
             remoteOcean = false;
             clearRemoteSteppeCache();
@@ -262,9 +283,9 @@ public final class RegionalAtmosphere {
             }
         }
 
-        // Seed-safe multiplayer path: reset any stale remote state from previous servers/proxies,
-        // then register dynamic layers gated by S2C AtmosphereConfigPayload.
-        clearState();
+        // Seed-safe multiplayer path: preserve synced config across same-listener Overworld respawns,
+        // reset stale remote state on new connections / proxy server switches, and register dynamic layers.
+        reconcileRemoteSession(listener);
         RegionalAtmosphere.Context ctx = new RegionalAtmosphere.Context(
             Collections.unmodifiableMap(climates), true, true, false, blockTints, true
         );

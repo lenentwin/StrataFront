@@ -8,6 +8,7 @@ import dev.stratafront.world.StrataGenerator;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -106,6 +107,16 @@ public final class RegionalAtmospherePayloads {
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             if (handler.player != null) {
                 LAST_SENT_DIMENSION.remove(handler.player.getUUID());
+            }
+        });
+
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            if (newPlayer == null || newPlayer.connection == null || isMemoryConnection(newPlayer.connection)) {
+                return;
+            }
+            LAST_SENT_DIMENSION.remove(newPlayer.getUUID());
+            if (newPlayer.level() instanceof ServerLevel serverLevel) {
+                sendConfig(newPlayer, serverLevel);
             }
         });
     }

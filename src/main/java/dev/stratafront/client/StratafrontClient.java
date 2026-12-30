@@ -89,16 +89,13 @@ public final class StratafrontClient implements ClientModInitializer {
                 RegionalAtmosphere.putRemoteSteppeChunk(payload.chunkX(), payload.chunkZ(), payload.grid());
                 Minecraft mc = context.client();
                 if (mc.level != null && RegionalAtmosphere.isRemoteRegional()) {
-                    pendingRemoteTintRefresh = true;
-                    int minSec = Math.floorDiv(mc.level.getMinY(), 16);
-                    int maxSec = Math.floorDiv(mc.level.getMaxY() - 1, 16);
-                    mc.level.setSectionRangeDirty(payload.chunkX(), minSec, payload.chunkZ(), payload.chunkX(), maxSec, payload.chunkZ());
+                    pendingRemoteTintChunks.add(net.minecraft.world.level.ChunkPos.pack(payload.chunkX(), payload.chunkZ()));
                 }
             })
         );
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             activeSession = null;
-            pendingRemoteTintRefresh = false;
+            pendingRemoteTintChunks.clear();
             RegionalAtmosphere.clearState();
             clearGeothermalVentCache();
             if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {
@@ -128,7 +125,7 @@ public final class StratafrontClient implements ClientModInitializer {
         return 1;
     }
 
-    private static boolean pendingRemoteTintRefresh = false;
+    private static final java.util.Set<Long> pendingRemoteTintChunks = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static int steamTickCounter = 0;
     private static final int MAX_DRY_VENTS = 16;
     private static final int MAX_WET_VENTS = 16;
@@ -153,10 +150,21 @@ public final class StratafrontClient implements ClientModInitializer {
     }
 
     private static void onClientTick(Minecraft mc) {
-        if (pendingRemoteTintRefresh) {
-            pendingRemoteTintRefresh = false;
+        if (!pendingRemoteTintChunks.isEmpty()) {
             if (mc.level != null && RegionalAtmosphere.isRemoteRegional()) {
                 mc.level.clearTintCaches();
+                int minSec = Math.floorDiv(mc.level.getMinY(), 16);
+                int maxSec = Math.floorDiv(mc.level.getMaxY() - 1, 16);
+                var it = pendingRemoteTintChunks.iterator();
+                while (it.hasNext()) {
+                    long packed = it.next();
+                    it.remove();
+                    int cx = net.minecraft.world.level.ChunkPos.getX(packed);
+                    int cz = net.minecraft.world.level.ChunkPos.getZ(packed);
+                    mc.level.setSectionRangeDirty(cx, minSec, cz, cx, maxSec, cz);
+                }
+            } else {
+                pendingRemoteTintChunks.clear();
             }
         }
         if (dev.stratafront.compat.CompatDiagnostics.isModLoaded("sgvulkanite")) {

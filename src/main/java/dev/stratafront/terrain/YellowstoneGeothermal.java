@@ -110,7 +110,7 @@ public final class YellowstoneGeothermal {
                 double ldx = x - centerX;
                 double ldz = z - centerZ;
                 boolean springCandidate = roll < 0.48;
-                double maxReach = springCandidate ? 25.0 : 15.0;
+                double maxReach = springCandidate ? 26.0 : 16.0;
                 if (Math.abs(ldx) > maxReach || Math.abs(ldz) > maxReach) {
                     continue;
                 }
@@ -191,43 +191,38 @@ public final class YellowstoneGeothermal {
         // Verify the cell center is far from Natural Wonders, carved river valleys, lakes, biome borders, and coastal drops
         double csx = centerX / scale + 6500.0;
         double csz = centerZ / scale + 10400.0;
-        if (island.inlandAt(csx, csz) < 0.14 || island.hasWonderNear(csx, csz, 28.0)) {
+        if (island.inlandAt(csx, csz) < 0.102 || island.hasWonderNear(csx, csz, 28.0)) {
             return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
         }
         if (zoneCheck != null && !zoneCheck.inside(centerX, centerZ)) {
             return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
         }
         double cRaw = island.height(csx, csz);
-        if (cRaw < 84.0 || cRaw > 228.0) {
+        if (cRaw < 74.0 || cRaw > 224.0) {
             return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
         }
-        if (drainage != null && (drainage.scenicClearance(csx, csz) < 0.99 || drainage.isNearLake(csx, csz, cRaw))) {
+        if (drainage != null && (drainage.scenicClearance(csx, csz) < 0.35 || drainage.isNearLake(csx, csz, cRaw))) {
             return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
         }
 
         if (springCandidate) {
             double step = 21.0 / scale;
             double diag = step * 0.7071067811865476;
-            int diagBlocks = 15;
             if (zoneCheck != null
-                && (!zoneCheck.inside(centerX + 21, centerZ)
-                    || !zoneCheck.inside(centerX - 21, centerZ)
-                    || !zoneCheck.inside(centerX, centerZ + 21)
-                    || !zoneCheck.inside(centerX, centerZ - 21)
-                    || !zoneCheck.inside(centerX + diagBlocks, centerZ + diagBlocks)
-                    || !zoneCheck.inside(centerX + diagBlocks, centerZ - diagBlocks)
-                    || !zoneCheck.inside(centerX - diagBlocks, centerZ + diagBlocks)
-                    || !zoneCheck.inside(centerX - diagBlocks, centerZ - diagBlocks))) {
+                && (!zoneCheck.inside(centerX + 14, centerZ)
+                    || !zoneCheck.inside(centerX - 14, centerZ)
+                    || !zoneCheck.inside(centerX, centerZ + 14)
+                    || !zoneCheck.inside(centerX, centerZ - 14))) {
                 return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
             }
-            if (island.inlandAt(csx + step, csz) < 0.12
-                || island.inlandAt(csx - step, csz) < 0.12
-                || island.inlandAt(csx, csz + step) < 0.12
-                || island.inlandAt(csx, csz - step) < 0.12
-                || island.inlandAt(csx + diag, csz + diag) < 0.12
-                || island.inlandAt(csx + diag, csz - diag) < 0.12
-                || island.inlandAt(csx - diag, csz + diag) < 0.12
-                || island.inlandAt(csx - diag, csz - diag) < 0.12) {
+            if (island.inlandAt(csx + step, csz) < 0.092
+                || island.inlandAt(csx - step, csz) < 0.092
+                || island.inlandAt(csx, csz + step) < 0.092
+                || island.inlandAt(csx, csz - step) < 0.092
+                || island.inlandAt(csx + diag, csz + diag) < 0.092
+                || island.inlandAt(csx + diag, csz - diag) < 0.092
+                || island.inlandAt(csx - diag, csz + diag) < 0.092
+                || island.inlandAt(csx - diag, csz - diag) < 0.092) {
                 return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
             }
             double hE = island.height(csx + step, csz);
@@ -253,28 +248,24 @@ public final class YellowstoneGeothermal {
                 Math.min(Math.min(hNE, hNW), Math.min(hSE, hSW))));
             double maxRim = Math.max(cRaw, Math.max(Math.max(Math.max(hE, hW), Math.max(hS, hN)),
                 Math.max(Math.max(hNE, hNW), Math.max(hSE, hSW))));
-            if (minRim < 83.0 || maxRim > 230.0 || maxRim - minRim > 7.5) {
+            if (minRim < 72.0 || maxRim > 226.0 || maxRim - minRim > 9.5) {
                 return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
             }
             return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_SPRING, minRim);
         } else {
             if (zoneCheck != null
-                && (!zoneCheck.inside(centerX + 11, centerZ)
-                    || !zoneCheck.inside(centerX - 11, centerZ)
-                    || !zoneCheck.inside(centerX, centerZ + 11)
-                    || !zoneCheck.inside(centerX, centerZ - 11)
-                    || !zoneCheck.inside(centerX + 8, centerZ + 8)
-                    || !zoneCheck.inside(centerX + 8, centerZ - 8)
-                    || !zoneCheck.inside(centerX - 8, centerZ + 8)
-                    || !zoneCheck.inside(centerX - 8, centerZ - 8))) {
+                && (!zoneCheck.inside(centerX + 8, centerZ)
+                    || !zoneCheck.inside(centerX - 8, centerZ)
+                    || !zoneCheck.inside(centerX, centerZ + 8)
+                    || !zoneCheck.inside(centerX, centerZ - 8))) {
                 return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
             }
             double step = 10.0 / scale;
             double diag = step * 0.7071067811865476;
-            if (island.inlandAt(csx + step, csz) < 0.12
-                || island.inlandAt(csx - step, csz) < 0.12
-                || island.inlandAt(csx, csz + step) < 0.12
-                || island.inlandAt(csx, csz - step) < 0.12) {
+            if (island.inlandAt(csx + step, csz) < 0.092
+                || island.inlandAt(csx - step, csz) < 0.092
+                || island.inlandAt(csx, csz + step) < 0.092
+                || island.inlandAt(csx, csz - step) < 0.092) {
                 return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
             }
             double hE = island.height(csx + step, csz);
@@ -300,7 +291,7 @@ public final class YellowstoneGeothermal {
                 Math.max(Math.abs(hE - cRaw), Math.abs(hW - cRaw)),
                 Math.max(Math.abs(hS - cRaw), Math.abs(hN - cRaw))
             );
-            if (maxDiff > 5.0) {
+            if (maxDiff > 6.5) {
                 return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_EMPTY, Double.NaN);
             }
             return new CachedCell(ref, seed, hasDrainage, hasZoneCheck, scaleBits, cxCell, czCell, KIND_GEYSER, cRaw);

@@ -26,6 +26,16 @@ public record CaveZones(TerrainEngine.Column surface, WorldBounds bounds, CaveZo
             wetness);
     }
 
+    public double effectiveWetWeight() {
+        double base = settings.weights().wet();
+        return wetness == 1.0 ? base : clamp(base * wetness, 0.0, 1.0);
+    }
+
+    public double effectiveDryWeight() {
+        double base = settings.weights().dry();
+        return wetness > 1.0 ? base / wetness : base;
+    }
+
     public Zone at(int y, boolean megacavern) {
         if (megacavern) return Zone.MEGA;
         double depth = (surface.height() - (double) y) / (surface.height() - (double) bounds.minY());
@@ -43,8 +53,8 @@ public record CaveZones(TerrainEngine.Column surface, WorldBounds bounds, CaveZo
         } else {
             double shift = wetness < 1.0 ? (wetness - 1.0) * 0.55 : Math.min(1.1, (wetness - 1.0) * 0.45);
             double adjHumidity = humidity + shift;
-            double wetWeight = clamp(weights.wet() * wetness, 0.0, 1.0);
-            double dryWeight = wetness > 1.0 ? weights.dry() / wetness : weights.dry();
+            double wetWeight = effectiveWetWeight();
+            double dryWeight = effectiveDryWeight();
             if (wetWeight > 0.0 && patch < wetWeight
                 && (adjHumidity >= settings.wetThreshold() || (wetness > 0.0 && surface.underground().present()))) {
                 return Zone.WET;
@@ -65,7 +75,7 @@ public record CaveZones(TerrainEngine.Column surface, WorldBounds bounds, CaveZo
         if (style == SurfaceCaveStyle.LUSH && y >= -8 && base != Zone.GLACIAL) {
             if (wetness <= 0.01) return base;
             if (wetness < 1.0) {
-                return patch < settings.weights().wet() * wetness ? Zone.WET : base;
+                return patch < wetness ? Zone.WET : base;
             }
             return Zone.WET;
         }

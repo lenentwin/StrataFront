@@ -291,15 +291,17 @@ public final class StrataSgvkVegetationSampler {
         // 1. Submerged columns: lake/wetland reeds, cattails, lotuses, seagrass & marine flora
         if (col.waterLevel() > groundY) {
             boolean[] placedAny = new boolean[1];
-            LakePlantDecorator.LakePlantSink trackSink = (y, state) -> {
-                if (stride == 1 || isMidLodVisiblePlant(state, y > col.waterLevel())) {
-                    sink.accept(y, state);
-                    placedAny[0] = true;
+            if (groundY == col.height()) {
+                LakePlantDecorator.LakePlantSink trackSink = (y, state) -> {
+                    if (stride == 1 || isMidLodVisiblePlant(state, y > col.waterLevel())) {
+                        sink.accept(y, state);
+                        placedAny[0] = true;
+                    }
+                };
+                LakePlantDecorator.sampleColumn(terrain, seed, x, z, col, surfaceBlock, fullWaterCap, trackSink);
+                if (!placedAny[0] && col.river()) {
+                    RiverBankHabitat.sampleRiparianColumn(terrain, seed, x, z, col, surfaceBlock, fullWaterCap, trackSink);
                 }
-            };
-            LakePlantDecorator.sampleColumn(terrain, seed, x, z, col, surfaceBlock, fullWaterCap, trackSink);
-            if (!placedAny[0] && col.river()) {
-                RiverBankHabitat.sampleRiparianColumn(terrain, seed, x, z, col, surfaceBlock, fullWaterCap, trackSink);
             }
             if (!placedAny[0] && stride == 1 && col.seaWater()) {
                 sampleMarineFlora(terrain, seed, x, z, col, groundY, surfaceBlock, sink);
@@ -314,7 +316,7 @@ public final class StrataSgvkVegetationSampler {
         }
 
         // 3. Dry riparian bank flora (reeds, sedge, tall grass, ferns, sugar cane, regional bank plants)
-        if (col.riverInfluence() >= 0.28 && col.slope() <= 0.55) {
+        if (groundY == col.height() && col.riverInfluence() >= 0.28 && col.slope() <= 0.55) {
             boolean[] placedRiparian = new boolean[1];
             RiverBankHabitat.sampleRiparianColumn(terrain, seed, x, z, col, surfaceBlock, fullWaterCap, (y, state) -> {
                 if (stride == 1 || isMidLodVisiblePlant(state, true)) {

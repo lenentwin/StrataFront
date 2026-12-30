@@ -426,14 +426,16 @@ public final class StrataSgvkTileBuilder {
                     if (y == solidTopY && hasSnowAbove) {
                         st = StrataSgvkVegetationSampler.withSnowyIfSupported(st, true);
                     }
-                    // Check if a submerged plant (seagrass, kelp, waterlogged reed, aquatic flora) replaces water at y
+                    // Check if a submerged or under-overhang plant (seagrass, kelp, waterlogged/emergent reed, aquatic flora)
+                    // replaces water or air inside [solidTopY + 1, topClamp] without overwriting solid overhang rock/lava
                     // (evaluated BEFORE ice floe & keel overrides so submerged flora never punches holes through ice keels)
                     boolean replacedBySubmergedPlant = false;
-                    if (plantCount > 0 && y > solidTopY && y <= tCol.waterLevel()) {
+                    if (plantCount > 0 && y > solidTopY) {
                         while (subPlantIdx < plantCount && sc.plantY[subPlantIdx] < y) {
                             subPlantIdx++;
                         }
-                        if (subPlantIdx < plantCount && sc.plantY[subPlantIdx] == y) {
+                        if (subPlantIdx < plantCount && sc.plantY[subPlantIdx] == y
+                            && (st.is(Blocks.WATER) || st.isAir())) {
                             st = sc.plantState[subPlantIdx];
                             replacedBySubmergedPlant = true;
                         }
@@ -456,8 +458,9 @@ public final class StrataSgvkTileBuilder {
                         replacedBySubmergedPlant = false;
                     }
 
-                    // Splice submerged exact tree/mangrove/pillar/root overlay voxels inside water (never overwriting ice/lava)
-                    if (!inStruct && !hasLava && ovCount > 0 && y > solidTopY && y <= tCol.waterLevel()) {
+                    // Splice exact tree/mangrove/pillar/root overlay voxels inside water or air pockets beneath overhangs
+                    // (never overwriting solid overhang rock, ice floes/keels, or lava)
+                    if (!inStruct && !hasLava && ovCount > 0 && y > solidTopY) {
                         while (subOvIdx < ovCount && sc.sortedY[subOvIdx] < y) {
                             subOvIdx++;
                         }
@@ -788,8 +791,9 @@ public final class StrataSgvkTileBuilder {
                     ? sc.sortColumnOverlay(colIdx)
                     : 0;
                 boolean hasBushBase = shCount > 0 && sc.hasSortedOverlayAt(shCount, topSolidY + 1);
+                boolean hasOverlayBase = overlay != null && overlay.hasLower(colIdx) && overlay.lowerBot[colIdx] <= topSolidY + 1;
                 Holder<Biome> farBiomeHolder = this.biomeHolders.getOrDefault(sample.biome(), this.fallbackBiome);
-                boolean snowy = !sample.hasLiquid() && !inStruct && !hasBushBase
+                boolean snowy = !sample.hasLiquid() && !inStruct && !hasBushBase && !hasOverlayBase
                     && StrataSgvkVegetationSampler.shouldSnowOnColumn(
                         this.terrain, bx, bz, tCol, topSolidY, sample.biome(), farBiomeHolder, sample.surfaceBlock());
                 BlockState surf = StrataSgvkVegetationSampler.withSnowyIfSupported(sample.surfaceBlock(), snowy);
@@ -893,7 +897,7 @@ public final class StrataSgvkTileBuilder {
                             shaded,
                             2,
                             (py, pState) -> {
-                                if (py >= plantMinY && py < maxY && pc[0] < sc.plantY.length) {
+                                if (pc[0] < sc.plantY.length) {
                                     sc.plantY[pc[0]] = py;
                                     sc.plantState[pc[0]] = pState;
                                     pc[0]++;
@@ -903,6 +907,9 @@ public final class StrataSgvkTileBuilder {
                         int plantCount = pc[0];
                         if (plantCount > 1) {
                             sortPlants(sc, plantCount);
+                        }
+                        if (plantCount > 0) {
+                            plantCount = pruneOutOfBoundsPlantGroups(sc, plantCount, plantMinY, maxY);
                         }
                         if (plantCount > 0 && shCount > 0) {
                             plantCount = suppressCollidingPlants(sc, plantCount, shCount);
@@ -1057,6 +1064,33 @@ public final class StrataSgvkTileBuilder {
             sc.plantY[j + 1] = ky;
             sc.plantState[j + 1] = ks;
         }
+    }
+
+    /**
+     * Drops any contiguous multi-block plant stack if any of its voxels falls outside {@code [minY, maxY)},
+     * preventing clipped lower halves from leaving orphaned floating upper halves at mid-LOD.
+     */
+    private static int pruneOutOfBoundsPlantGroups(TileScratch sc, int plantCount, int minY, int maxY) {
+        int write = 0;
+        int i = 0;
+        while (i < plantCount) {
+            int gStart = i;
+            int gEnd = i + 1;
+            while (gEnd < plantCount && sc.plantY[gEnd] <= sc.plantY[gEnd - 1] + 1) {
+                gEnd++;
+            }
+            if (sc.plantY[gStart] >= minY && sc.plantY[gEnd - 1] < maxY) {
+                for (int k = gStart; k < gEnd; k++) {
+                    if (write != k) {
+                        sc.plantY[write] = sc.plantY[k];
+                        sc.plantState[write] = sc.plantState[k];
+                    }
+                    write++;
+                }
+            }
+            i = gEnd;
+        }
+        return write;
     }
 
     /**

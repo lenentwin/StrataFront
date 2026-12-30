@@ -528,15 +528,21 @@ public final class TectonicCaveGenerator {
             if (fluidIv == null) continue;
             int fluidTop = fluidIv.lava != TerrainEngine.NO_WATER ? fluidIv.lava : fluidIv.water;
             if (fluidTop == TerrainEngine.NO_WATER) continue;
+            boolean fluidIsLava = fluidIv.lava != TerrainEngine.NO_WATER;
             int effectiveBottom = fluidIv.bottom;
             for (int j = 0; j < voids.size(); j++) {
                 if (i == j) continue;
                 Interval other = voids.get(j);
                 if (other == null) continue;
                 boolean otherFluid = other.water != TerrainEngine.NO_WATER || other.lava != TerrainEngine.NO_WATER;
-                if (!otherFluid && other.bottom == fluidIv.bottom - 1 && other.top >= fluidIv.bottom - 1) {
-                    effectiveBottom = other.bottom;
-                    break;
+                boolean sameFluid = otherFluid && ((other.lava != TerrainEngine.NO_WATER) == fluidIsLava);
+                // Preserve touching/overlapping intervals whose floor is 1 block lower (dry or fluid),
+                // or 2 blocks lower when sharing the same fluid type, and anchor the protective stone bowl
+                // cleanly beneath that merged floor so neither cavern is deleted nor breaches its bowl.
+                if (other.top >= fluidIv.bottom - 1
+                    && (other.bottom == fluidIv.bottom - 1
+                        || (sameFluid && other.bottom == fluidIv.bottom - 2))) {
+                    effectiveBottom = Math.min(effectiveBottom, other.bottom);
                 }
             }
             int bowlBottom = effectiveBottom - belly;

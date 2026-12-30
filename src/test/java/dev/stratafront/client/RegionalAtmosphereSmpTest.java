@@ -108,6 +108,29 @@ final class RegionalAtmosphereSmpTest {
     }
 
     @Test
+    void sameSessionOverworldRespawnPreservesRemoteConfigWhileNewSessionClearsIt() {
+        Object sessionA = new Object();
+        Object sessionB = new Object();
+        RegionalAtmosphere.reconcileRemoteSession(sessionA);
+        RegionalAtmosphere.applyRemoteConfig(true, true);
+        byte[] grid = new byte[16];
+        grid[0] = (byte) 180;
+        RegionalAtmosphere.putRemoteSteppeChunk(3, -4, grid);
+
+        // Same ClientPacketListener re-attaching a new ClientLevel (Overworld death/respawn):
+        RegionalAtmosphere.reconcileRemoteSession(sessionA);
+        assertTrue(RegionalAtmosphere.isRemoteRegional(), "Overworld respawn on same session must keep remoteRegional");
+        assertTrue(RegionalAtmosphere.isRemoteOcean(), "Overworld respawn on same session must keep remoteOcean");
+        assertEquals(1, RegionalAtmosphere.remoteSteppeCacheSize(), "Same-session respawn should retain cached steppe chunks");
+
+        // Switching to a new server / proxy listener must wipe all previous remote state:
+        RegionalAtmosphere.reconcileRemoteSession(sessionB);
+        assertFalse(RegionalAtmosphere.isRemoteRegional(), "New server session must clear stale remoteRegional");
+        assertFalse(RegionalAtmosphere.isRemoteOcean(), "New server session must clear stale remoteOcean");
+        assertEquals(0, RegionalAtmosphere.remoteSteppeCacheSize(), "New server session must clear stale steppe chunks");
+    }
+
+    @Test
     void steppeFoliageTintLeavesNonSteppeUntouchedAndWarmsSteppe() {
         int base = 0x59AE30;
         assertEquals(base, RegionalAtmospherePalette.tintSteppeFoliage(base, 0.0));

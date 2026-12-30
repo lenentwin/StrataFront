@@ -404,15 +404,15 @@ tasks.register('generateCustomBiomeResources') {
             'spawns_gold_rabbits': ["${ns}:salt_desert", "${ns}:desert_oasis"],
             'spawns_warm_variant_farm_animals': [
                 "${ns}:coral_atoll", "${ns}:barrier_reef", "${ns}:volcanic_ocean",
-                "${ns}:salt_desert", "${ns}:desert_oasis", "${ns}:bryce_hoodoos",
-                "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"
+                "${ns}:volcanic_caldera", "${ns}:salt_desert", "${ns}:desert_oasis",
+                "${ns}:bryce_hoodoos", "${ns}:tallgrass_savanna", "${ns}:mediterranean_scrubland"
             ],
             'spawns_warm_variant_frogs': ["${ns}:coral_atoll", "${ns}:salt_desert", "${ns}:desert_oasis"],
             'spawns_cold_variant_farm_animals': [
                 "${ns}:tundra", "${ns}:abyssal_ocean", "${ns}:alpine_crags",
-                "${ns}:shield", "${ns}:yellowstone_basin", "${ns}:volcanic_caldera"
+                "${ns}:shield", "${ns}:yellowstone_basin"
             ],
-            'spawns_cold_variant_frogs': ["${ns}:tundra", "${ns}:alpine_crags", "${ns}:shield", "${ns}:yellowstone_basin"],
+            'spawns_cold_variant_frogs': ["${ns}:tundra", "${ns}:alpine_crags"],
             'spawns_snow_foxes': ["${ns}:tundra"],
             'spawns_white_rabbits': ["${ns}:tundra", "${ns}:alpine_crags"]
         ]

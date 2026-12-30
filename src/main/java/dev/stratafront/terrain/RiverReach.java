@@ -171,16 +171,17 @@ final class RiverReach {
         double boundWidth = this.v3Hydrology ? this.maxPossibleWidth : baseMaxWidth;
         double wideMinBound = 192.0 / scale;
         double narrowMinBound = 108.0 / scale;
+        double valleyScanPad = Math.max(wideMinBound, boundWidth * 1.35 + 184.0 / scale);
         boolean needsWideValleyBound = this.v3Hydrology
             && Math.max(island.height(island.originX + x, island.originZ + z), outlet) > 66.0
             && island.hasMountainValleyInBox(
-                island.originX + this.minX - wideMinBound,
-                island.originX + this.maxX + wideMinBound,
-                island.originZ + this.minZ - wideMinBound,
-                island.originZ + this.maxZ + wideMinBound,
+                island.originX + this.minX - valleyScanPad,
+                island.originX + this.maxX + valleyScanPad,
+                island.originZ + this.minZ - valleyScanPad,
+                island.originZ + this.maxZ + valleyScanPad,
                 0.05
             );
-        double minBound = needsWideValleyBound ? wideMinBound : narrowMinBound;
+        double minBound = needsWideValleyBound ? valleyScanPad : narrowMinBound;
         this.pruningBound = Math.max(boundWidth * 1.32, minBound);
         this.inverseWidthSquared = 1.0 / (this.pruningBound * this.pruningBound);
     }

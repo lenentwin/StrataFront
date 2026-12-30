@@ -913,7 +913,7 @@ public final class TerrainEngine {
             || sz < island.originZ + margin || sz > island.originZ + Island.SIZE - margin) {
             return false;
         }
-        if (island.inlandAt(sx, sz) <= 0.12) {
+        if (island.inlandAt(sx, sz) <= 0.10) {
             return false;
         }
         Island.VolcanoSample vs = island.sampleVolcano(sx, sz);
@@ -921,14 +921,14 @@ public final class TerrainEngine {
             return false;
         }
         double rawY = island.height(sx, sz);
-        if (rawY < 76.0 || rawY > 210.0) {
+        if (rawY < 74.0 || rawY > 214.0) {
             return false;
         }
         double ds = 4.0 / this.scale;
         double dhx = island.height(sx + ds, sz) - island.height(sx - ds, sz);
         double dhz = island.height(sx, sz + ds) - island.height(sx, sz - ds);
         double estSlope = Math.hypot(dhx, dhz) / 8.0;
-        if (estSlope > 0.28) {
+        if (estSlope > 0.36) {
             return false;
         }
         double regionX = this.climateInWorldBlocks ? bx * 0.5 + 6500.0 : sx;
@@ -950,10 +950,13 @@ public final class TerrainEngine {
                 * (1.0 - TerrainNoise.smoother(0.22, 0.31, vs.influence()))
                 * (1.0 - TerrainNoise.smoother(182.0, 206.0, rawY))
             : 0.0;
-        if (haloWeight <= 0.28) {
+        if (haloWeight <= 0.25) {
+            double edgeWarp = TerrainNoise.simplex(this.seed + 13007L, bx, bz, 220.0) * 0.65
+                + TerrainNoise.simplex(this.seed + 13009L, bx, bz, 68.0) * 0.35;
             double basinField = TerrainNoise.simplex(this.seed + 13001L, climateX, climateZ, 2300.0)
-                + 0.24 * TerrainNoise.simplex(this.seed + 13003L, climateX, climateZ, 760.0);
-            if (basinField <= 0.54) {
+                + 0.24 * TerrainNoise.simplex(this.seed + 13003L, climateX, climateZ, 760.0)
+                + 0.07 * edgeWarp;
+            if (basinField <= 0.51) {
                 return false;
             }
         }
@@ -975,7 +978,7 @@ public final class TerrainEngine {
             double moisture = this.regionalClimate.moisture(sx, sz);
             humidity = TerrainNoise.clamp(humidity + moisture * this.moistureStrength * TerrainNoise.smoother(63.0, 88.0, rawY), -1.5, 1.5);
         }
-        if (humidity <= -0.32) {
+        if (humidity <= -0.44) {
             return false;
         }
         double tNoise = 0.9 * TerrainNoise.noise(this.seed + 500L, climateX, climateZ, 7800.0 * this.temperatureScale)
@@ -1012,7 +1015,7 @@ public final class TerrainEngine {
         if (this.settings.isV4OrLater() && this.fastLandBiomeAt(bx, bz, rawY, Math.max(0.08, estSlope + 0.05)) == BiomeKind.SALT_DESERT) {
             return false;
         }
-        return temperature > -0.42 && temperature < 0.55;
+        return temperature > -0.48 && temperature < 0.62;
     }
 
     public YellowstoneGeothermal.Sample yellowstoneAt(int x, int z) {
@@ -1628,20 +1631,40 @@ public final class TerrainEngine {
             }
 
             Island.VolcanoSample preVs = island.volcano() != null ? island.sampleVolcano(sampleX, sampleZ) : Island.VolcanoSample.NONE;
+            double coneShield = this.settings.isV4OrLater() && preVs.influence() > 0.35
+                ? 1.0 - TerrainNoise.smoother(0.35, 0.72, preVs.influence())
+                : 1.0;
             double landApron = TerrainNoise.smoother(54.0, 65.0, raw);
             double lakeCut = lakeInfluence == 0.0 ? 0.0 : raw - basin.bed();
             double riverCut = channel.carve() * (1.0 - basin.interiorBlend());
-            if (this.settings.isV4OrLater() && preVs.influence() > 0.35) {
+            if (coneShield < 1.0) {
                 // Protect the upper volcanic cone and caldera rim from external river/lake incision so
                 // a passing mountain-valley river can never slice the crater wall below caldera fluidY.
-                double coneShield = 1.0 - TerrainNoise.smoother(0.35, 0.72, preVs.influence());
                 riverCut *= coneShield;
                 lakeCut *= coneShield;
                 channelInfluence *= coneShield;
+                lakeInfluence *= coneShield;
+                lakeShoreline *= coneShield;
+                lakeFlora *= coneShield;
             }
             surface -= landApron * Math.max(riverCut, lakeCut);
+            if (coneShield < 1.0 && !preVs.inCaldera() && preVs.calderaMask() < 1.0 && raw > 63.0) {
+                // If an external river/lake head exceeds a natural flank dip (raw < water), gently lift the
+                // channel floor across the shield transition so water shoals cleanly to depth 0 before
+                // coneShield reaches 0, preventing hanging vertical water walls.
+                double dryLift = 0.0;
+                if (channel.wet() && channel.influence() > 0.0 && surface < head + 1.2) {
+                    dryLift = Math.max(dryLift, ((head + 1.2) - surface) * TerrainNoise.smoother(0.0, 0.35, channel.influence()));
+                }
+                if (basin.interior() && surface < basin.waterLevel() + 1.2) {
+                    dryLift = Math.max(dryLift, ((basin.waterLevel() + 1.2) - surface) * TerrainNoise.smoother(0.0, 0.35, basin.influence()));
+                }
+                if (dryLift > 0.0) {
+                    surface += landApron * (1.0 - coneShield) * (1.0 - preVs.calderaMask()) * dryLift;
+                }
+            }
             if (this.settings.isV3OrLater()
-                && (!this.settings.isV4OrLater() || preVs.influence() <= 0.35)
+                && coneShield > 0.0
                 && !basin.interior()
                 && (!channel.wet() || surface >= head)
                 && channel.waterfallDrop() <= 0
@@ -1649,9 +1672,11 @@ public final class TerrainEngine {
                 && raw > 63.0
                 && Double.isFinite(channel.bankFloor())
                 && surface < channel.bankFloor()) {
-                surface = TerrainNoise.lerp(surface, channel.bankFloor(), landApron);
+                surface = TerrainNoise.lerp(surface, channel.bankFloor(), landApron * coneShield);
             }
-            if (channel.caveCeiling() >= 1.5 && (channel.caveDepth() > 0.0 || this.settings.isV3OrLater())) {
+            if (channel.caveCeiling() >= 1.5
+                && (channel.caveDepth() > 0.0 || this.settings.isV3OrLater())
+                && (!this.settings.isV4OrLater() || coneShield > 0.0)) {
                 double roofThreshold = basin.interior() ? 5.5 : 3.5;
                 if (this.settings.isV3OrLater()) {
                     // Use continuous hydraulic head (resolved) and gentle low-frequency lip jitter so a sloping
@@ -1668,10 +1693,12 @@ public final class TerrainEngine {
                             ? TerrainNoise.simplex(this.seed + 733L, x, z, 22.0) * 0.35
                             : 0.0;
                         if (hasCaveDepth && maxSafeVault >= minTunnelVault && carvedOverburden + lipJitter >= 5.5) {
-                            int clampedVault = Math.min(maxSafeVault, vault);
-                            int bed = Math.min(head - 1, (int)Math.floor(resolved - channel.caveDepth()));
-                            underground = new TerrainEngine.UndergroundRiver(bed, head, clampedVault, channel.waterfallDrop());
-                            channelInfluence = 0.0;
+                            if (!this.settings.isV4OrLater() || (coneShield > 0.25 && preVs.calderaMask() <= 0.0)) {
+                                int clampedVault = Math.min(maxSafeVault, vault);
+                                int bed = Math.min(head - 1, (int)Math.floor(resolved - channel.caveDepth()));
+                                underground = new TerrainEngine.UndergroundRiver(bed, head, clampedVault, channel.waterfallDrop());
+                                channelInfluence = 0.0;
+                            }
                         } else if (!basin.interior()) {
                             // Once the cave roof thins below the minimum arched vault (< 5.5 blocks above water),
                             // open the channel cleanly to the invert across the wetted core and gently grade its
@@ -1679,9 +1706,9 @@ public final class TerrainEngine {
                             double ceilingFade = TerrainNoise.smoother(1.5, 11.0, channel.caveCeiling());
                             double bankMask = (1.0 - TerrainNoise.smoother(0.72, 1.14, channel.distance())) * ceilingFade;
                             boolean wetCore = channel.wet() && hasCaveDepth;
-                            double portalOpen = wetCore
+                            double portalOpen = (wetCore
                                 ? bankMask
-                                : TerrainNoise.smoother(6.2, 2.2, carvedOverburden + lipJitter) * bankMask;
+                                : TerrainNoise.smoother(6.2, 2.2, carvedOverburden + lipJitter) * bankMask) * coneShield;
                             double bankRise = TerrainNoise.smoother(0.68, 1.12, channel.distance()) * 2.4;
                             double invert = resolved - channel.caveDepth() + bankRise;
                             surface = TerrainNoise.lerp(surface, Math.min(surface, invert), landApron * portalOpen);
@@ -1711,13 +1738,14 @@ public final class TerrainEngine {
                 }
             }
 
-            if (basin.interior() && surface < basin.waterLevel() && raw > 63.0) {
+            boolean allowExternalWater = !this.settings.isV4OrLater() || (coneShield > 0.0 && !preVs.inCaldera() && preVs.calderaMask() <= 0.05);
+            if (allowExternalWater && basin.interior() && surface < basin.waterLevel() && raw > 63.0) {
                 lake = true;
                 waterLevel = basin.waterLevel();
                 if (!(this.settings.isV4OrLater() && biome == BiomeKind.SALT_DESERT)) {
                     biome = this.choose(this.stream, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
                 }
-            } else if (channelInfluence > 0.0 && channel.wet() && surface < head && raw > 63.0) {
+            } else if (allowExternalWater && channelInfluence > 0.0 && channel.wet() && surface < head && raw > 63.0) {
                 waterLevel = head;
                 hydraulicHead = resolved;
                 river = true;
@@ -1736,7 +1764,12 @@ public final class TerrainEngine {
             }
 
             RiverOxbow oxbow = drainage != null ? drainage.oxbowAt(sampleX, sampleZ) : null;
-            if (oxbow != null && waterLevel == Integer.MIN_VALUE && !underground.present() && !basin.interior()) {
+            if (oxbow != null
+                && waterLevel == Integer.MIN_VALUE
+                && !underground.present()
+                && !basin.interior()
+                && (!this.settings.isV4OrLater()
+                    || (!preVs.inCaldera() && island.sampleVolcano(oxbow.x(), oxbow.z()).influence() <= 0.25))) {
                 double distance = oxbow.distance(sampleX, sampleZ);
                 if (distance < 3.75) {
                     surface = oxbow.bed(distance, surface);

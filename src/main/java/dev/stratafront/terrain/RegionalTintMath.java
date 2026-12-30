@@ -38,11 +38,6 @@ public final class RegionalTintMath {
         }
     }
 
-    /** Clears the current thread's biome tint suppression flag. */
-    public static void endRawBiomeColor() {
-        SUPPRESS_BIOME_TINT.remove();
-    }
-
     /** Returns {@code true} while raw untinted biome color sampling is active on this thread. */
     public static boolean isBiomeTintSuppressed() {
         return Boolean.TRUE.equals(SUPPRESS_BIOME_TINT.get());
@@ -66,7 +61,7 @@ public final class RegionalTintMath {
     }
 
     public static int tintSteppeGrass(int rgb, double weight) {
-        if (weight <= 0.001) {
+        if (!(weight > 0.001)) {
             return rgb;
         }
         double w = Math.clamp(weight, 0.0, 1.0);
@@ -81,7 +76,7 @@ public final class RegionalTintMath {
     }
 
     public static int tintSteppeFoliage(int rgb, double weight) {
-        if (weight <= 0.001) {
+        if (!(weight > 0.001)) {
             return rgb;
         }
         // Subtle sunlit olive-gold shift matching steppe grass without washing out green canopies.
@@ -97,7 +92,7 @@ public final class RegionalTintMath {
 
     /** Blends base water color toward luminous glacial rock-flour turquoise (#44CBD2). */
     public static int tintGlacialWater(int rgb, double weight) {
-        if (weight <= 0.001) {
+        if (!(weight > 0.001)) {
             return rgb;
         }
         double w = Math.clamp(weight, 0.0, 1.0);

@@ -268,30 +268,24 @@ final class OceanStructureGeology {
                 break;
             }
             int available = 0;
-            int unavailable = 0;
             for (int dx = -dist; dx <= dist; dx++) {
                 if (readOwner(region, cx, cz, cx + dx, cz - dist, registry, result)) {
                     available++;
-                } else if (++unavailable >= 2 && available == 0) {
-                    return;
                 }
                 if (readOwner(region, cx, cz, cx + dx, cz + dist, registry, result)) {
                     available++;
-                } else if (++unavailable >= 2 && available == 0) {
-                    return;
                 }
             }
             for (int dz = -dist + 1; dz <= dist - 1; dz++) {
                 if (readOwner(region, cx, cz, cx - dist, cz + dz, registry, result)) {
                     available++;
-                } else if (++unavailable >= 2 && available == 0) {
-                    return;
                 }
                 if (readOwner(region, cx, cz, cx + dist, cz + dz, registry, result)) {
                     available++;
-                } else if (++unavailable >= 2 && available == 0) {
-                    return;
                 }
+            }
+            if (available == 0) {
+                break;
             }
         }
     }

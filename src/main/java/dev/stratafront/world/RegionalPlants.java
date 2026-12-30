@@ -5,6 +5,7 @@ import dev.stratafront.terrain.TerrainSettings;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.Locale;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTabOutput;
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents.ModifyOutput;
@@ -90,7 +91,7 @@ public final class RegionalPlants {
     }
 
     public static boolean isRegionalTerrestrial(BlockState state) {
-        return state != null && state.getBlock() instanceof RegionalPlants.Rooted;
+        return state != null && state.getBlock() instanceof RegionalPlants.Rooted r && !r.kind.marine;
     }
 
     public static boolean substrate(RegionalPlants.Kind kind, BlockState s) {
@@ -98,14 +99,20 @@ public final class RegionalPlants {
             return !s.isAir() && s.getFluidState().isEmpty() && !s.is(Blocks.MAGMA_BLOCK) && !s.is(Blocks.ICE) && !s.is(Blocks.FROSTED_ICE);
         }
 
-        boolean soil = s.is(BlockTags.DIRT)
-            || s.is(Blocks.GRASS_BLOCK)
+        boolean soil = s.is(Blocks.GRASS_BLOCK)
             || s.is(Blocks.DIRT)
             || s.is(Blocks.COARSE_DIRT)
             || s.is(Blocks.PODZOL)
             || s.is(Blocks.ROOTED_DIRT)
             || s.is(Blocks.MOSS_BLOCK)
             || s.is(Blocks.PALE_MOSS_BLOCK);
+        if (!soil) {
+            try {
+                soil = s.is(BlockTags.DIRT);
+            } catch (IllegalStateException ignored) {
+                // Headless / pre-tag-binding SGVK or JUnit context
+            }
+        }
 
         return switch (kind) {
             case THORN_SCRUB -> soil
@@ -115,14 +122,16 @@ public final class RegionalPlants {
                 || s.is(Blocks.SANDSTONE)
                 || s.is(Blocks.RED_SANDSTONE)
                 || s.is(Blocks.TERRACOTTA);
+            case FEATHER_GRASS -> soil || s.is(Blocks.SAND) || s.is(Blocks.RED_SAND);
+            case WORMWOOD -> soil || rock(s) || s.is(Blocks.SAND) || s.is(Blocks.RED_SAND) || StrataSpecialBlocks.isSaltCrust(s);
             default -> soil;
-            case SEDGE -> soil || s.is(Blocks.CLAY) || s.is(Blocks.PACKED_MUD);
+            case SEDGE -> soil || s.is(Blocks.CLAY) || s.is(Blocks.PACKED_MUD) || s.is(Blocks.SAND) || s.is(Blocks.GRAVEL);
             case JUNIPER, TUNDRA_SHRUB, ALPINE_TUFT -> soil || rock(s) || s.is(Blocks.SNOW_BLOCK);
             case STONE_LICHEN -> rock(s);
         };
     }
 
-    private static boolean rock(BlockState s) {
+    static boolean rock(BlockState s) {
         return s.is(Blocks.GRAVEL)
             || s.is(Blocks.STONE)
             || s.is(Blocks.ANDESITE)
@@ -146,38 +155,53 @@ public final class RegionalPlants {
                 LevelChunkSection[] sections = chunk.getSections();
                 int ox = chunk.getPos().getMinBlockX();
                 int oz = chunk.getPos().getMinBlockZ();
+                Predicate<BlockState> sectionFilter = (land && marine)
+                    ? RegionalPlants::checkable
+                    : (marine ? RegionalPlants::isMarineCheckable : RegionalPlants::isLandCheckable);
                 MutableBlockPos pos = null;
 
                 for (int i = 0; i < sections.length; i++) {
                     LevelChunkSection section = sections[i];
-                    if (section != null && !section.hasOnlyAir() && section.maybeHas(RegionalPlants::checkable)) {
+                    if (section != null && !section.hasOnlyAir() && section.maybeHas(sectionFilter)) {
                         int oy = chunk.getMinY() + i * 16;
                         if (pos == null) {
                             pos = new MutableBlockPos();
                         }
 
                         for (int y = 0; y < 16; y++) {
+                            int wy = oy + y;
                             for (int z = 0; z < 16; z++) {
+                                int wz = oz + z;
                                 for (int x = 0; x < 16; x++) {
                                     BlockState state = section.getBlockState(x, y, z);
-                                    if (checkable(state)) {
-                                        pos.set(ox + x, oy + y, oz + z);
+                                    if (sectionFilter.test(state)) {
+                                        int wx = ox + x;
                                         if (state.getBlock() instanceof RegionalPlants.Rooted plant) {
-                                            if ((plant.kind.marine ? !marine : !land) || plant.supported(state, chunk, pos.below())) {
+                                            if ((plant.kind.marine ? !marine : !land)
+                                                || plant.supported(state, chunk, pos.set(wx, wy - 1, wz))) {
+                                                continue;
+                                            }
+                                        } else if (state.is(Blocks.SEAGRASS)) {
+                                            if (!marine) {
+                                                continue;
+                                            }
+                                            pos.set(wx, wy - 1, wz);
+                                            if (seagrassSupported(state, chunk.getBlockState(pos), chunk, pos)) {
                                                 continue;
                                             }
                                         } else {
-                                            if (state.is(Blocks.TALL_SEAGRASS) ? !marine : !land) {
+                                            boolean tallSeagrass = state.is(Blocks.TALL_SEAGRASS);
+                                            if (tallSeagrass ? !marine : !land) {
                                                 continue;
                                             }
 
                                             boolean lower = state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.LOWER;
-                                            BlockState mate = chunk.getBlockState(lower ? pos.above() : pos.below());
+                                            BlockState mate = chunk.getBlockState(pos.set(wx, lower ? wy + 1 : wy - 1, wz));
                                             if (paired(state, mate)) {
-                                                BlockPos basePos = lower ? pos.below() : pos.below(2);
-                                                BlockState baseGround = chunk.getBlockState(basePos);
-                                                boolean supported = state.is(Blocks.TALL_SEAGRASS)
-                                                    ? (!baseGround.isAir() && baseGround.getFluidState().isEmpty() && state.getFluidState().is(Fluids.WATER))
+                                                pos.set(wx, lower ? wy - 1 : wy - 2, wz);
+                                                BlockState baseGround = chunk.getBlockState(pos);
+                                                boolean supported = tallSeagrass
+                                                    ? seagrassSupported(state, baseGround, chunk, pos)
                                                     : (baseGround.is(BlockTags.DIRT) || baseGround.is(Blocks.GRASS_BLOCK) || baseGround.is(Blocks.MOSS_BLOCK) || baseGround.is(Blocks.PALE_MOSS_BLOCK));
                                                 if (supported) {
                                                     continue;
@@ -185,7 +209,7 @@ public final class RegionalPlants {
                                             }
                                         }
 
-                                        chunk.setBlockState(pos.immutable(), state.getFluidState().createLegacyBlock(), 816);
+                                        chunk.setBlockState(pos.set(wx, wy, wz), state.getFluidState().createLegacyBlock(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
                                     }
                                 }
                             }
@@ -196,10 +220,33 @@ public final class RegionalPlants {
         }
     }
 
+    private static boolean seagrassSupported(BlockState state, BlockState baseGround, LevelChunk chunk, BlockPos basePos) {
+        return state.getFluidState().is(Fluids.WATER)
+            && !baseGround.isAir()
+            && baseGround.getFluidState().isEmpty()
+            && !baseGround.is(Blocks.MAGMA_BLOCK)
+            && !baseGround.is(Blocks.BUBBLE_COLUMN)
+            && !baseGround.is(BlockTags.CANNOT_SUPPORT_SEAGRASS)
+            && baseGround.isFaceSturdy(chunk, basePos, Direction.UP);
+    }
+
+    private static boolean isMarineCheckable(BlockState state) {
+        return (state.getBlock() instanceof RegionalPlants.Rooted r && r.kind.marine)
+            || state.is(Blocks.SEAGRASS)
+            || state.is(Blocks.TALL_SEAGRASS);
+    }
+
+    private static boolean isLandCheckable(BlockState state) {
+        return (state.getBlock() instanceof RegionalPlants.Rooted r && !r.kind.marine)
+            || state.is(Blocks.TALL_GRASS)
+            || state.is(Blocks.LARGE_FERN);
+    }
+
     private static boolean checkable(BlockState state) {
         return state.getBlock() instanceof RegionalPlants.Rooted
             || state.is(Blocks.TALL_GRASS)
             || state.is(Blocks.LARGE_FERN)
+            || state.is(Blocks.SEAGRASS)
             || state.is(Blocks.TALL_SEAGRASS);
     }
 

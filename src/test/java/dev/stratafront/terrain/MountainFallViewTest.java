@@ -8,8 +8,23 @@ import static dev.stratafront.terrain.MountainFallView.Cell.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class MountainFallViewTest {
-    private static final MountainWaterfalls.Site SITE = MountainWaterfalls.siteAtCell(
-        new TerrainEngine(42L, TerrainSettings.defaults()), 42L, 3, -1);
+    private static final MountainWaterfalls.Site SITE = findDefaultSite();
+
+    private static MountainWaterfalls.Site findDefaultSite() {
+        TerrainEngine engine = new TerrainEngine(42L, TerrainSettings.defaults());
+        for (int r = 0; r <= 6; r++) {
+            for (int gz = -r; gz <= r; gz++) {
+                for (int gx = -r; gx <= r; gx++) {
+                    if (Math.max(Math.abs(gx), Math.abs(gz)) != r) continue;
+                    MountainWaterfalls.Site site = MountainWaterfalls.siteAtCell(engine, 42L, gx, gz);
+                    if (site != null) {
+                        return site;
+                    }
+                }
+            }
+        }
+        throw new IllegalStateException("No MountainWaterfalls site found near origin on seed 42L");
+    }
 
     @Test
     void boundedDistinctCandidatesFollowTheWarpedShore() {

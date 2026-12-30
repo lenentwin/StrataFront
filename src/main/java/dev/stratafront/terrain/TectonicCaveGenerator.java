@@ -26,6 +26,7 @@ public final class TectonicCaveGenerator {
     public static final byte KIND_GLACIAL = 5;
 
     private static final Column EMPTY = new Column(new Interval[0], null, 0, 0f, 0, false, 0, 0);
+    public static final Column EMPTY_COLUMN = EMPTY;
 
     private final CaveContext ctx;
     private final SeaCaveFeature seaCaves;
@@ -411,7 +412,9 @@ public final class TectonicCaveGenerator {
                 if (bot < vMin - 2 && top > vMax + 2) {
                     int lowTop = vMin - 1;
                     int lowWater = iv.water != TerrainEngine.NO_WATER && iv.water <= lowTop - 2 ? iv.water : TerrainEngine.NO_WATER;
-                    result.add(new Interval(bot, lowTop, iv.kind, lowWater, TerrainEngine.NO_WATER, iv.pillarCore, iv.pillarSalt));
+                    boolean lowStream = iv.glacialStream && lowWater != TerrainEngine.NO_WATER;
+                    result.add(new Interval(bot, lowTop, iv.kind, lowWater, TerrainEngine.NO_WATER,
+                        iv.pillarCore, iv.pillarSalt, lowStream));
                     bot = vMax + 1;
                 } else if (bot < vMin - 2) {
                     top = vMin - 1;
@@ -424,7 +427,9 @@ public final class TectonicCaveGenerator {
             }
             if (!blocked && top - bot >= 3) {
                 int water = iv.water != TerrainEngine.NO_WATER && iv.water >= bot && iv.water <= top - 2 ? iv.water : TerrainEngine.NO_WATER;
-                result.add(new Interval(bot, top, iv.kind, water, TerrainEngine.NO_WATER, iv.pillarCore, iv.pillarSalt));
+                boolean stream = iv.glacialStream && water != TerrainEngine.NO_WATER;
+                result.add(new Interval(bot, top, iv.kind, water, TerrainEngine.NO_WATER,
+                    iv.pillarCore, iv.pillarSalt, stream));
             }
         }
         return result;
@@ -452,12 +457,16 @@ public final class TectonicCaveGenerator {
             if (iv.bottom <= bandMin - 3) {
                 int top = bandMin - 1;
                 int water = iv.water != TerrainEngine.NO_WATER && iv.water <= top - 2 ? iv.water : TerrainEngine.NO_WATER;
-                filtered.add(new Interval(iv.bottom, top, iv.kind, water, TerrainEngine.NO_WATER, iv.pillarCore, iv.pillarSalt));
+                boolean stream = iv.glacialStream && water != TerrainEngine.NO_WATER;
+                filtered.add(new Interval(iv.bottom, top, iv.kind, water, TerrainEngine.NO_WATER,
+                    iv.pillarCore, iv.pillarSalt, stream));
             }
             if (iv.top >= bandMax + 3) {
                 int bot = bandMax + 1;
                 int water = iv.water != TerrainEngine.NO_WATER && iv.water >= bot && iv.water <= iv.top - 2 ? iv.water : TerrainEngine.NO_WATER;
-                filtered.add(new Interval(bot, iv.top, iv.kind, water, TerrainEngine.NO_WATER, iv.pillarCore, iv.pillarSalt));
+                boolean stream = iv.glacialStream && water != TerrainEngine.NO_WATER;
+                filtered.add(new Interval(bot, iv.top, iv.kind, water, TerrainEngine.NO_WATER,
+                    iv.pillarCore, iv.pillarSalt, stream));
             }
         }
         return filtered == null ? voids : filtered;
@@ -480,13 +489,17 @@ public final class TectonicCaveGenerator {
                 int top = bandMin - 1;
                 int water = iv.water != TerrainEngine.NO_WATER && iv.water <= top - 2 ? iv.water : TerrainEngine.NO_WATER;
                 int lava = iv.lava != TerrainEngine.NO_WATER && iv.lava <= top - 2 ? iv.lava : TerrainEngine.NO_WATER;
-                filtered.add(new Interval(iv.bottom, top, iv.kind, water, lava, iv.pillarCore, iv.pillarSalt));
+                boolean stream = iv.glacialStream && water != TerrainEngine.NO_WATER && lava == TerrainEngine.NO_WATER;
+                filtered.add(new Interval(iv.bottom, top, iv.kind, water, lava,
+                    iv.pillarCore, iv.pillarSalt, stream));
             }
             if (iv.top >= bandMax + 3) {
                 int bot = bandMax + 1;
                 int water = iv.water != TerrainEngine.NO_WATER && iv.water >= bot && iv.water <= iv.top - 2 ? iv.water : TerrainEngine.NO_WATER;
                 int lava = iv.lava != TerrainEngine.NO_WATER && iv.lava >= bot && iv.lava <= iv.top - 2 ? iv.lava : TerrainEngine.NO_WATER;
-                filtered.add(new Interval(bot, iv.top, iv.kind, water, lava, iv.pillarCore, iv.pillarSalt));
+                boolean stream = iv.glacialStream && water != TerrainEngine.NO_WATER && lava == TerrainEngine.NO_WATER;
+                filtered.add(new Interval(bot, iv.top, iv.kind, water, lava,
+                    iv.pillarCore, iv.pillarSalt, stream));
             }
         }
         return filtered == null ? voids : filtered;
@@ -512,28 +525,48 @@ public final class TectonicCaveGenerator {
         int belly = 3 + (int) Math.round(1.6 * clamp(0.5 + 0.5 * wallRough, 0.0, 1.0));
         for (int i = 0; i < voids.size(); i++) {
             Interval fluidIv = voids.get(i);
+            if (fluidIv == null) continue;
             int fluidTop = fluidIv.lava != TerrainEngine.NO_WATER ? fluidIv.lava : fluidIv.water;
             if (fluidTop == TerrainEngine.NO_WATER) continue;
-            int bowlBottom = fluidIv.bottom - belly;
+            boolean fluidIsLava = fluidIv.lava != TerrainEngine.NO_WATER;
+            int effectiveBottom = fluidIv.bottom;
+            for (int j = 0; j < voids.size(); j++) {
+                if (i == j) continue;
+                Interval other = voids.get(j);
+                if (other == null) continue;
+                boolean otherFluid = other.water != TerrainEngine.NO_WATER || other.lava != TerrainEngine.NO_WATER;
+                boolean sameFluid = otherFluid && ((other.lava != TerrainEngine.NO_WATER) == fluidIsLava);
+                // Preserve touching/overlapping intervals whose floor is 1 block lower (dry or fluid),
+                // or 2 blocks lower when sharing the same fluid type, and anchor the protective stone bowl
+                // cleanly beneath that merged floor so neither cavern is deleted nor breaches its bowl.
+                if (other.top >= fluidIv.bottom - 1
+                    && (other.bottom == fluidIv.bottom - 1
+                        || (sameFluid && other.bottom == fluidIv.bottom - 2))) {
+                    effectiveBottom = Math.min(effectiveBottom, other.bottom);
+                }
+            }
+            int bowlBottom = effectiveBottom - belly;
             // Trim any deeper void interval so it stays cleanly underneath the stone bowl belly
             for (int j = 0; j < voids.size(); j++) {
                 if (i == j) continue;
                 Interval other = voids.get(j);
                 if (other == null) continue;
-                if (other.bottom < fluidIv.bottom - 1 && other.top >= bowlBottom) {
+                if (other.bottom < effectiveBottom && other.top >= bowlBottom) {
                     int trimmedTop = bowlBottom - 1;
                     if (trimmedTop - other.bottom >= 3) {
                         int ow = other.water != TerrainEngine.NO_WATER && other.water <= trimmedTop - 2
                             ? other.water : TerrainEngine.NO_WATER;
                         int ol = other.lava != TerrainEngine.NO_WATER && other.lava <= trimmedTop - 2
                             ? other.lava : TerrainEngine.NO_WATER;
-                        voids.set(j, new Interval(other.bottom, trimmedTop, other.kind, ow, ol, other.pillarCore, other.pillarSalt));
+                        boolean otherStream = other.glacialStream && ow != TerrainEngine.NO_WATER && ol == TerrainEngine.NO_WATER;
+                        voids.set(j, new Interval(other.bottom, trimmedTop, other.kind, ow, ol,
+                            other.pillarCore, other.pillarSalt, otherStream));
                     } else {
                         voids.set(j, null);
                     }
                 }
             }
-            if (chamber != null && chamber.bottom < fluidIv.bottom - 1 && chamber.top >= bowlBottom) {
+            if (chamber != null && chamber.bottom < effectiveBottom && chamber.top >= bowlBottom) {
                 int trimmedTop = bowlBottom - 1;
                 chamber = trimmedTop - chamber.bottom >= 3 ? new Interval(chamber.bottom, trimmedTop) : null;
             }
@@ -563,9 +596,27 @@ public final class TectonicCaveGenerator {
                 }
                 float mergedCore = Math.max(prev.pillarCore, current.pillarCore);
                 int mergedSalt = prev.pillarCore >= current.pillarCore ? prev.pillarSalt : current.pillarSalt;
+                boolean mergedGlacialStream = false;
+                if (kind == KIND_GLACIAL && water != TerrainEngine.NO_WATER) {
+                    boolean prevWet = prev.water != TerrainEngine.NO_WATER;
+                    boolean curWet = current.water != TerrainEngine.NO_WATER;
+                    if (prevWet && curWet) {
+                        if (prev.water > current.water) {
+                            mergedGlacialStream = prev.glacialStream;
+                        } else if (current.water > prev.water) {
+                            mergedGlacialStream = current.glacialStream;
+                        } else {
+                            mergedGlacialStream = prev.glacialStream && current.glacialStream;
+                        }
+                    } else if (prevWet) {
+                        mergedGlacialStream = prev.glacialStream;
+                    } else if (curWet) {
+                        mergedGlacialStream = current.glacialStream;
+                    }
+                }
                 sorted.set(count - 1, new Interval(
                     prev.bottom, Math.max(current.top, prev.top),
-                    kind, water, lava, mergedCore, mergedSalt));
+                    kind, water, lava, mergedCore, mergedSalt, mergedGlacialStream));
             } else {
                 sorted.set(count++, current);
             }
@@ -605,13 +656,18 @@ public final class TectonicCaveGenerator {
 
     record Field(double a, double b, double dipA, double dipB) {}
 
-    public record Interval(int bottom, int top, byte kind, int water, int lava, float pillarCore, int pillarSalt) {
+    public record Interval(int bottom, int top, byte kind, int water, int lava, float pillarCore, int pillarSalt,
+                           boolean glacialStream) {
         public Interval(int bottom, int top) {
-            this(bottom, top, KIND_KARST, TerrainEngine.NO_WATER, TerrainEngine.NO_WATER, 0f, 0);
+            this(bottom, top, KIND_KARST, TerrainEngine.NO_WATER, TerrainEngine.NO_WATER, 0f, 0, false);
         }
 
         public Interval(int bottom, int top, byte kind, int water, int lava, boolean pillar) {
-            this(bottom, top, kind, water, lava, pillar ? 0.65f : 0f, 0);
+            this(bottom, top, kind, water, lava, pillar ? 0.65f : 0f, 0, false);
+        }
+
+        public Interval(int bottom, int top, byte kind, int water, int lava, float pillarCore, int pillarSalt) {
+            this(bottom, top, kind, water, lava, pillarCore, pillarSalt, false);
         }
 
         public boolean pillar() {
@@ -676,6 +732,24 @@ public final class TectonicCaveGenerator {
         public boolean hasKind(byte kind) {
             for (Interval fault : faults) {
                 if (fault.kind == kind) return true;
+            }
+            return false;
+        }
+
+        public boolean hasKindAt(int y, byte kind) {
+            for (Interval fault : faults) {
+                if (fault.kind == kind && fault.contains(y)) return true;
+            }
+            return false;
+        }
+
+        /** True only for v4+ open meandering subglacial river channels (never frozen cavern lakes or stacked caves). */
+        public boolean isGlacialStreamAt(int y) {
+            for (Interval fault : faults) {
+                if (fault.glacialStream && fault.kind == KIND_GLACIAL && fault.contains(y)
+                    && fault.water != TerrainEngine.NO_WATER && y <= fault.water) {
+                    return true;
+                }
             }
             return false;
         }

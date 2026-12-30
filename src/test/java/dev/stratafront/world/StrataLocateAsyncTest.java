@@ -210,8 +210,7 @@ class StrataLocateAsyncTest {
 
     @Test
     void locateCommandTreeHasAllNineSubcommandsAndNonDefaultRequirement() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
         StrataLocateCommand.registerCommands(dispatcher);
 

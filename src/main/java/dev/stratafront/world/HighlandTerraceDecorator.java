@@ -11,7 +11,9 @@ import net.minecraft.world.level.block.SweetBerryBushBlock;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.ReportedException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -24,6 +26,7 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.RandomizableContainer;
+import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -34,7 +37,13 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 
 /**
  * Adds two complementary realism & exploration features on rocky hill/mountain slopes:
@@ -66,13 +75,322 @@ public final class HighlandTerraceDecorator {
     }
 
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed, List<BoundingBox> structureBoxes) {
+        place(null, chunk, null, terrain, seed, structureBoxes);
+    }
+
+    public static void place(
+        WorldGenLevel level,
+        ChunkAccess chunk,
+        StructureManager structures,
+        TerrainEngine terrain,
+        long seed,
+        List<BoundingBox> structureBoxes
+    ) {
         int x0 = chunk.getPos().getMinBlockX();
         int z0 = chunk.getPos().getMinBlockZ();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         placeSlopeSlabs(chunk, terrain, seed, x0, z0, structureBoxes, pos);
-        placeAlpinePocketMeadows(chunk, terrain, seed, x0, z0, structureBoxes, pos);
-        placeHighAltitudeCamps(chunk, terrain, seed, x0, z0, structureBoxes, pos);
+        placeAlpinePocketMeadows(level, chunk, terrain, seed, x0, z0, structureBoxes, pos);
+        if (terrain.settings().isV4OrLater()) {
+            placeRiverBaseTerraces(chunk, terrain, seed, x0, z0, structureBoxes, pos);
+            placeCastleCliffLedges(chunk, terrain, seed, x0, z0, structureBoxes, pos);
+        }
+        placeHighAltitudeCamps(level, chunk, terrain, seed, x0, z0, structureBoxes, pos);
+    }
+
+    private static final int RIVER_TERRACE_GRID = 160;
+    private static final int RIVER_TERRACE_REACH = 22;
+    private static final int CLIFF_LEDGE_GRID = 224;
+    private static final int CLIFF_LEDGE_REACH = 20;
+
+    /**
+     * Suppresses tree placement on flat v4+ river base terraces AND mid-cliff castle ledges
+     * (including outer warp/blend ring) so trees never float above cuts or get buried in stone shelves.
+     */
+    public static boolean blocksTreeAt(TerrainEngine terrain, long seed, int x, int z) {
+        if (terrain == null || !terrain.settings().isV4OrLater()) {
+            return false;
+        }
+        int sea = terrain.bounds().seaLevel();
+        // 1. River base terraces
+        int rReach = RIVER_TERRACE_REACH + 4;
+        int gx0 = Math.floorDiv(x - rReach, RIVER_TERRACE_GRID);
+        int gx1 = Math.floorDiv(x + rReach, RIVER_TERRACE_GRID);
+        int gz0 = Math.floorDiv(z - rReach, RIVER_TERRACE_GRID);
+        int gz1 = Math.floorDiv(z + rReach, RIVER_TERRACE_GRID);
+        for (int gz = gz0; gz <= gz1; gz++) {
+            for (int gx = gx0; gx <= gx1; gx++) {
+                long bits = TerrainNoise.hash(seed ^ 0x52544552L, gx, gz);
+                if (TerrainNoise.unit(bits) > 0.42) continue;
+                int ax = gx * RIVER_TERRACE_GRID + 20 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * (RIVER_TERRACE_GRID - 40));
+                int az = gz * RIVER_TERRACE_GRID + 20 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * (RIVER_TERRACE_GRID - 40));
+                double dx = x - ax;
+                double dz = z - az;
+                double outerR = 10.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0 + 6.5;
+                if (dx * dx + dz * dz > outerR * outerR) continue;
+                TerrainEngine.Column center = terrain.sample(ax, az);
+                if (isRiverTerraceCenter(terrain, center, sea)
+                    && !terrain.hasWonderNear(ax, az)
+                    && !terrain.yellowstoneAt(ax, az, center).present()) {
+                    return true;
+                }
+            }
+        }
+        // 2. Mid-cliff castle ledges
+        int cReach = CLIFF_LEDGE_REACH + 4;
+        int cgx0 = Math.floorDiv(x - cReach, CLIFF_LEDGE_GRID);
+        int cgx1 = Math.floorDiv(x + cReach, CLIFF_LEDGE_GRID);
+        int cgz0 = Math.floorDiv(z - cReach, CLIFF_LEDGE_GRID);
+        int cgz1 = Math.floorDiv(z + cReach, CLIFF_LEDGE_GRID);
+        for (int gz = cgz0; gz <= cgz1; gz++) {
+            for (int gx = cgx0; gx <= cgx1; gx++) {
+                long bits = TerrainNoise.hash(seed ^ 0x434C494646L, gx, gz);
+                if (TerrainNoise.unit(bits) > 0.34) continue;
+                int ax = gx * CLIFF_LEDGE_GRID + 24 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * (CLIFF_LEDGE_GRID - 48));
+                int az = gz * CLIFF_LEDGE_GRID + 24 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * (CLIFF_LEDGE_GRID - 48));
+                double dx = x - ax;
+                double dz = z - az;
+                double outerR = 9.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0 + 5.8;
+                if (dx * dx + dz * dz > outerR * outerR) continue;
+                TerrainEngine.Column center = terrain.sample(ax, az);
+                if (isCastleCliffCenter(terrain, seed, center, ax, az, sea)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isCastleCliffCenter(
+        TerrainEngine terrain, long seed, TerrainEngine.Column center, int ax, int az, int sea
+    ) {
+        int padY = center.height();
+        return center.waterLevel() <= padY
+            && !center.river()
+            && !center.lake()
+            && !center.underground().present()
+            && padY >= sea + 50
+            && padY <= sea + 180
+            && center.slope() >= 0.34
+            && center.slope() <= 0.85
+            && !terrain.hasWonderNear(ax, az)
+            && !terrain.yellowstoneAt(ax, az, center).present()
+            && !MountainWaterfalls.carvesColumn(terrain, seed, ax, az);
+    }
+
+    private static void clearSoftVegetationAbove(ChunkAccess chunk, int wx, int baseY, int wz, int maxY, BlockPos.MutableBlockPos pos) {
+        for (int y = baseY + 1; y <= Math.min(maxY, baseY + 3); y++) {
+            pos.set(wx, y, wz);
+            BlockState st = chunk.getBlockState(pos);
+            if (st.isAir()) {
+                break;
+            }
+            if (!st.isSolid() && st.getFluidState().isEmpty()) {
+                chunk.setBlockState(pos, Blocks.AIR.defaultBlockState());
+            } else {
+                break;
+            }
+        }
+    }
+
+    private static boolean isRiverTerraceCenter(TerrainEngine terrain, TerrainEngine.Column c, int sea) {
+        int h = c.height();
+        return c.waterLevel() <= h
+            && !c.river()
+            && !c.lake()
+            && !c.waterfall()
+            && !c.underground().present()
+            && h >= sea + 4
+            && h <= sea + 45
+            && c.riverInfluence() >= 0.14
+            && c.riverInfluence() <= 0.62
+            && c.slope() >= 0.06
+            && c.slope() <= 0.36
+            && c.biome() != BiomeKind.VOLCANIC_CALDERA
+            && c.biome() != BiomeKind.TSINGY_SPIRES;
+    }
+
+    private static void placeRiverBaseTerraces(
+        ChunkAccess chunk, TerrainEngine terrain, long seed, int x0, int z0, List<BoundingBox> structureBoxes, BlockPos.MutableBlockPos pos
+    ) {
+        int sea = terrain.bounds().seaLevel();
+        int gx0 = Math.floorDiv(x0 - RIVER_TERRACE_REACH, RIVER_TERRACE_GRID);
+        int gx1 = Math.floorDiv(x0 + 15 + RIVER_TERRACE_REACH, RIVER_TERRACE_GRID);
+        int gz0 = Math.floorDiv(z0 - RIVER_TERRACE_REACH, RIVER_TERRACE_GRID);
+        int gz1 = Math.floorDiv(z0 + 15 + RIVER_TERRACE_REACH, RIVER_TERRACE_GRID);
+        int minY = chunk.getMinY() + 2;
+        int maxY = chunk.getMaxY() - 3;
+
+        for (int gz = gz0; gz <= gz1; gz++) {
+            for (int gx = gx0; gx <= gx1; gx++) {
+                long bits = TerrainNoise.hash(seed ^ 0x52544552L, gx, gz);
+                if (TerrainNoise.unit(bits) > 0.42) continue;
+                int ax = gx * RIVER_TERRACE_GRID + 20 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * (RIVER_TERRACE_GRID - 40));
+                int az = gz * RIVER_TERRACE_GRID + 20 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * (RIVER_TERRACE_GRID - 40));
+                if (ax + RIVER_TERRACE_REACH < x0 || ax - RIVER_TERRACE_REACH > x0 + 15
+                    || az + RIVER_TERRACE_REACH < z0 || az - RIVER_TERRACE_REACH > z0 + 15) {
+                    continue;
+                }
+                TerrainEngine.Column center = terrain.sample(ax, az);
+                if (!isRiverTerraceCenter(terrain, center, sea)) continue;
+                int padY = center.height();
+                if (terrain.hasWonderNear(ax, az) || terrain.yellowstoneAt(ax, az).present()) continue;
+
+                double rad = 10.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0;
+                double outerRad = rad + 4.5;
+                int bound = (int) Math.ceil(outerRad + 1.6);
+                int minX = Math.max(x0, ax - bound);
+                int maxX = Math.min(x0 + 15, ax + bound);
+                int minZ = Math.max(z0, az - bound);
+                int maxZ = Math.min(z0 + 15, az + bound);
+
+                for (int wz = minZ; wz <= maxZ; wz++) {
+                    for (int wx = minX; wx <= maxX; wx++) {
+                        double dx = wx - ax;
+                        double dz = wz - az;
+                        double warp = 1.6 * TerrainNoise.simplex(bits ^ 0x71L, wx, wz, 14.0);
+                        double dist = Math.hypot(dx, dz) + warp;
+                        if (dist >= outerRad) continue;
+                        TerrainEngine.Column col = terrain.sample(wx, wz);
+                        if (col.waterLevel() > col.height()
+                            || col.river()
+                            || col.lake()
+                            || inStructure(structureBoxes, wx, padY, wz)
+                            || terrain.wonderAt(wx, wz).present()
+                            || terrain.yellowstoneAt(wx, wz).present()
+                            || terrain.microgeomorphology().blocksTreeAt(wx, wz)
+                            || RiverBridgeDecorator.blocksTreeAt(terrain, col, seed, wx, wz)) {
+                            continue;
+                        }
+                        int origY = col.height();
+                        double blend = dist <= rad ? 1.0 : 1.0 - smoothstep((dist - rad) / (outerRad - rad));
+                        int targetY = (int) Math.round(origY + (padY - origY) * blend);
+                        targetY = Math.clamp(targetY, Math.max(minY, origY - 6), Math.min(maxY, origY + 6));
+                        if (targetY == origY) continue;
+
+                        BlockState top = col.biome() == BiomeKind.DESERT ? Blocks.SANDSTONE.defaultBlockState() : Blocks.GRASS_BLOCK.defaultBlockState();
+                        BlockState sub = col.biome() == BiomeKind.DESERT ? Blocks.SANDSTONE.defaultBlockState() : Blocks.DIRT.defaultBlockState();
+                        if (targetY > origY) {
+                            clearSoftVegetationAbove(chunk, wx, origY, wz, maxY, pos);
+                            for (int y = origY; y < targetY; y++) {
+                                pos.set(wx, y, wz);
+                                BlockState fill = (targetY - y <= 2) ? sub : Blocks.COBBLESTONE.defaultBlockState();
+                                chunk.setBlockState(pos, fill);
+                            }
+                            pos.set(wx, targetY, wz);
+                            chunk.setBlockState(pos, top);
+                            clearSoftVegetationAbove(chunk, wx, targetY, wz, maxY, pos);
+                        } else {
+                            clearSoftVegetationAbove(chunk, wx, origY, wz, maxY, pos);
+                            for (int y = origY; y > targetY; y--) {
+                                pos.set(wx, y, wz);
+                                if (!chunk.getBlockState(pos).getFluidState().isEmpty()) break;
+                                chunk.setBlockState(pos, Blocks.AIR.defaultBlockState());
+                            }
+                            pos.set(wx, targetY, wz);
+                            chunk.setBlockState(pos, top);
+                            if (targetY - 1 >= minY) {
+                                pos.set(wx, targetY - 1, wz);
+                                chunk.setBlockState(pos, sub);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Mid-cliff flat stone castle ledges (Y = sea+50 .. sea+180) with natural rocky rim & slab trim,
+     * completely clean of tents or artificial clutter so players can build clifftop fortresses.
+     */
+    private static void placeCastleCliffLedges(
+        ChunkAccess chunk, TerrainEngine terrain, long seed, int x0, int z0, List<BoundingBox> structureBoxes, BlockPos.MutableBlockPos pos
+    ) {
+        int sea = terrain.bounds().seaLevel();
+        int gx0 = Math.floorDiv(x0 - CLIFF_LEDGE_REACH, CLIFF_LEDGE_GRID);
+        int gx1 = Math.floorDiv(x0 + 15 + CLIFF_LEDGE_REACH, CLIFF_LEDGE_GRID);
+        int gz0 = Math.floorDiv(z0 - CLIFF_LEDGE_REACH, CLIFF_LEDGE_GRID);
+        int gz1 = Math.floorDiv(z0 + 15 + CLIFF_LEDGE_REACH, CLIFF_LEDGE_GRID);
+        int minY = chunk.getMinY() + 2;
+        int maxY = chunk.getMaxY() - 3;
+
+        for (int gz = gz0; gz <= gz1; gz++) {
+            for (int gx = gx0; gx <= gx1; gx++) {
+                long bits = TerrainNoise.hash(seed ^ 0x434C494646L, gx, gz);
+                if (TerrainNoise.unit(bits) > 0.34) continue;
+                int ax = gx * CLIFF_LEDGE_GRID + 24 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * (CLIFF_LEDGE_GRID - 48));
+                int az = gz * CLIFF_LEDGE_GRID + 24 + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * (CLIFF_LEDGE_GRID - 48));
+                if (ax + CLIFF_LEDGE_REACH < x0 || ax - CLIFF_LEDGE_REACH > x0 + 15
+                    || az + CLIFF_LEDGE_REACH < z0 || az - CLIFF_LEDGE_REACH > z0 + 15) {
+                    continue;
+                }
+                TerrainEngine.Column center = terrain.sample(ax, az);
+                if (!isCastleCliffCenter(terrain, seed, center, ax, az, sea)) {
+                    continue;
+                }
+                int padY = center.height();
+
+                double rad = 9.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 3)) * 5.0;
+                double outerRad = rad + 4.0;
+                int bound = (int) Math.ceil(outerRad + 1.4);
+                int minX = Math.max(x0, ax - bound);
+                int maxX = Math.min(x0 + 15, ax + bound);
+                int minZ = Math.max(z0, az - bound);
+                int maxZ = Math.min(z0 + 15, az + bound);
+
+                for (int wz = minZ; wz <= maxZ; wz++) {
+                    for (int wx = minX; wx <= maxX; wx++) {
+                        double dx = wx - ax;
+                        double dz = wz - az;
+                        double warp = 1.4 * TerrainNoise.simplex(bits ^ 0x83L, wx, wz, 12.0);
+                        double dist = Math.hypot(dx, dz) + warp;
+                        if (dist >= outerRad) continue;
+                        TerrainEngine.Column col = terrain.sample(wx, wz);
+                        if (col.waterLevel() > col.height()
+                            || col.river()
+                            || col.lake()
+                            || inStructure(structureBoxes, wx, padY, wz)
+                            || terrain.wonderAt(wx, wz).present()
+                            || terrain.yellowstoneAt(wx, wz).present()
+                            || terrain.microgeomorphology().blocksTreeAt(wx, wz)
+                            || RiverBridgeDecorator.blocksTreeAt(terrain, col, seed, wx, wz)) {
+                            continue;
+                        }
+                        int origY = col.height();
+                        double blend = dist <= rad ? 1.0 : 1.0 - smoothstep((dist - rad) / (outerRad - rad));
+                        int targetY = (int) Math.round(origY + (padY - origY) * blend);
+                        targetY = Math.clamp(targetY, Math.max(minY, origY - 8), Math.min(maxY, origY + 9));
+                        if (targetY == origY) continue;
+
+                        long ch = TerrainNoise.hash(bits ^ 0x99L, wx, wz);
+                        BlockState rockTop = dist > rad - 1.4
+                            ? ((ch & 3L) == 0L ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.ANDESITE.defaultBlockState())
+                            : ((ch & 3L) == 0L ? Blocks.ANDESITE.defaultBlockState() : Blocks.STONE.defaultBlockState());
+                        if (targetY > origY) {
+                            clearSoftVegetationAbove(chunk, wx, origY, wz, maxY, pos);
+                            for (int y = origY; y < targetY; y++) {
+                                pos.set(wx, y, wz);
+                                chunk.setBlockState(pos, (y & 1) == 0 ? Blocks.STONE.defaultBlockState() : Blocks.ANDESITE.defaultBlockState());
+                            }
+                            pos.set(wx, targetY, wz);
+                            chunk.setBlockState(pos, rockTop);
+                            clearSoftVegetationAbove(chunk, wx, targetY, wz, maxY, pos);
+                        } else {
+                            clearSoftVegetationAbove(chunk, wx, origY, wz, maxY, pos);
+                            for (int y = origY; y > targetY; y--) {
+                                pos.set(wx, y, wz);
+                                if (!chunk.getBlockState(pos).getFluidState().isEmpty()) break;
+                                chunk.setBlockState(pos, Blocks.AIR.defaultBlockState());
+                            }
+                            pos.set(wx, targetY, wz);
+                            chunk.setBlockState(pos, rockTop);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private static void placeSlopeSlabs(ChunkAccess chunk, TerrainEngine terrain, long seed,
@@ -94,6 +412,12 @@ public final class HighlandTerraceDecorator {
                 int y = col.height();
                 if (y < minY || y > maxY) continue;
                 if (inStructure(structureBoxes, wx, y + 1, wz)) continue;
+                if (terrain.settings().isV4OrLater()
+                    && (terrain.wonderAt(wx, wz).present()
+                        || (col.biome() == BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(wx, wz).present())
+                        || (col.biome() == BiomeKind.SALT_DESERT && terrain.saltDesertLakeAt(wx, wz).present()))) {
+                    continue;
+                }
 
                 // Subtle organic cluster mask so slabs read as natural rock ledges instead of synthetic tiling
                 double cluster = 0.5 + 0.5 * TerrainNoise.simplex(seed ^ 0x51ab42L, wx, wz, 13.0);
@@ -159,7 +483,7 @@ public final class HighlandTerraceDecorator {
     // Alpine Grassy Pocket Meadows on regular rocky mountains
     // -------------------------------------------------------------------------
 
-    private static void placeAlpinePocketMeadows(ChunkAccess chunk, TerrainEngine terrain, long seed,
+    private static void placeAlpinePocketMeadows(WorldGenLevel level, ChunkAccess chunk, TerrainEngine terrain, long seed,
                                                  int x0, int z0, List<BoundingBox> structureBoxes,
                                                  BlockPos.MutableBlockPos pos) {
         int gx0 = Math.floorDiv(x0 - MEADOW_REACH, MEADOW_GRID);
@@ -198,7 +522,7 @@ public final class HighlandTerraceDecorator {
                     default -> false;
                 };
                 if (!rockyMountainBiome) continue;
-                if (inStructure(structureBoxes, ax, terraceY, az)) continue;
+                if (terrain.settings().isV4OrLater() && (terrain.hasWonderNear(ax, az) || terrain.yellowstoneAt(ax, az).present())) continue;
                 if (MountainWaterfalls.carvesColumn(terrain, seed, ax, az)) continue;
 
                 // Check 8 perimeter heights AND verify surrounding mountain face is genuinely rocky (not a green pasture!)
@@ -225,6 +549,12 @@ public final class HighlandTerraceDecorator {
                 if (badPerim || rockyPerim < 5 || (maxPerim - minPerim) > 13) continue;
                 // Slightly recess terraceY toward the lower-middle of the bench so it seats naturally into the slope
                 int seatedY = (minPerim + terraceY * 2) / 3;
+                // Chunk-invariant exclusion centered on (ax, az): MEADOW_REACH=30 => max chunk dist 2, scanRadius 6 => 6+2=8 <= WorldGenRegion STRUCTURE_STARTS radius.
+                if (featureOverlapsStructure(level, chunk, structureBoxes, ax, az, 6,
+                    ax - MEADOW_REACH, seatedY - 14, az - MEADOW_REACH,
+                    ax + MEADOW_REACH, seatedY + 24, az + MEADOW_REACH)) {
+                    continue;
+                }
 
                 buildMeadowSlice(chunk, terrain, ax, seatedY, az, biome, bits, x0, z0, pos);
             }
@@ -235,14 +565,15 @@ public final class HighlandTerraceDecorator {
     // High-Altitude Mountain Rest Camps (Y >= 700, 2x larger basecamp terrace)
     // -------------------------------------------------------------------------
 
-    private static void placeHighAltitudeCamps(ChunkAccess chunk, TerrainEngine terrain, long seed,
+    private static void placeHighAltitudeCamps(WorldGenLevel level, ChunkAccess chunk, TerrainEngine terrain, long seed,
                                                int x0, int z0, List<BoundingBox> structureBoxes,
                                                BlockPos.MutableBlockPos pos) {
+        int maxCampY = chunk.getMaxY() - 28;
+        if (maxCampY < CAMP_MIN_Y) return;
         int gx0 = Math.floorDiv(x0 - CAMP_REACH, CAMP_GRID);
         int gx1 = Math.floorDiv(x0 + 15 + CAMP_REACH, CAMP_GRID);
         int gz0 = Math.floorDiv(z0 - CAMP_REACH, CAMP_GRID);
         int gz1 = Math.floorDiv(z0 + 15 + CAMP_REACH, CAMP_GRID);
-        int maxCampY = chunk.getMaxY() - 28;
 
         for (int gz = gz0; gz <= gz1; gz++) {
             for (int gx = gx0; gx <= gx1; gx++) {
@@ -278,7 +609,6 @@ public final class HighlandTerraceDecorator {
                     || bestZ + CAMP_REACH < z0 || bestZ - CAMP_REACH > z0 + 15) {
                     continue;
                 }
-                if (inStructure(structureBoxes, bestX, bestY, bestZ)) continue;
                 if (MountainWaterfalls.carvesColumn(terrain, seed, bestX, bestZ)) continue;
 
                 // Validate perimeter terrain so camps sit naturally on alpine benches/saddles (no flying-saucer cliffs!)
@@ -300,6 +630,12 @@ public final class HighlandTerraceDecorator {
                 }
                 if (badPerim || (maxPerim - minPerim) > 22) continue;
                 int seatedY = (minPerim + bestY * 2) / 3;
+                // Chunk-invariant exclusion centered on (bestX, bestZ): CAMP_REACH=46 => max chunk dist 3, scanRadius 5 => 5+3=8 <= WorldGenRegion STRUCTURE_STARTS radius.
+                if (featureOverlapsStructure(level, chunk, structureBoxes, bestX, bestZ, 5,
+                    bestX - 42, seatedY - 17, bestZ - 42,
+                    bestX + 42, seatedY + 24, bestZ + 42)) {
+                    continue;
+                }
                 boolean snowySite = ColumnBlocks.isSnowSurface(terrain, seed, bestCol, bestX, bestZ);
 
                 buildCampSlice(chunk, terrain, bestX, seatedY, bestZ, bestCol.biome(), snowySite, bits, x0, z0, pos);
@@ -747,7 +1083,7 @@ public final class HighlandTerraceDecorator {
         }
         if (stream == null) return EMPTY_TENT;
         try (InputStream in = stream) {
-            CompoundTag root = NbtIo.readCompressed(in, NbtAccounter.unlimitedHeap());
+            CompoundTag root = NbtIo.readCompressed(in, NbtAccounter.create(2L * 1024L * 1024L));
             ListTag paletteTag = root.getListOrEmpty("palette");
             BlockState[] palette = new BlockState[paletteTag.size()];
             for (int i = 0; i < paletteTag.size(); i++) {
@@ -844,8 +1180,103 @@ public final class HighlandTerraceDecorator {
         }
     }
 
+    private static double smoothstep(double t) {
+        t = Math.clamp(t, 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    }
+
+    private static boolean featureOverlapsStructure(
+        WorldGenLevel level,
+        ChunkAccess localChunk,
+        List<BoundingBox> fallbackBoxes,
+        int centerX,
+        int centerZ,
+        int scanRadius,
+        int minX,
+        int minY,
+        int minZ,
+        int maxX,
+        int maxY,
+        int maxZ
+    ) {
+        if (level == null) {
+            return boxesOverlap(fallbackBoxes, minX, minY, minZ, maxX, maxY, maxZ);
+        }
+        int centerCx = Math.floorDiv(centerX, 16);
+        int centerCz = Math.floorDiv(centerZ, 16);
+        int localCx = localChunk != null ? localChunk.getPos().x() : Integer.MIN_VALUE;
+        int localCz = localChunk != null ? localChunk.getPos().z() : Integer.MIN_VALUE;
+        for (int dz = -scanRadius; dz <= scanRadius; dz++) {
+            int cz = centerCz + dz;
+            for (int dx = -scanRadius; dx <= scanRadius; dx++) {
+                int cx = centerCx + dx;
+                ChunkAccess staged;
+                if (localChunk != null && cx == localCx && cz == localCz) {
+                    staged = localChunk;
+                } else {
+                    if (!level.hasChunk(cx, cz)) {
+                        continue;
+                    }
+                    try {
+                        staged = level.getChunk(cx, cz, ChunkStatus.STRUCTURE_STARTS, false);
+                    } catch (ReportedException | IllegalStateException e) {
+                        if (!StrataGenerator.isUnavailableChunkError(e)) {
+                            throw e;
+                        }
+                        continue;
+                    }
+                }
+                if (staged == null) {
+                    continue;
+                }
+                Map<Structure, StructureStart> starts = staged.getAllStarts();
+                if (starts.isEmpty()) {
+                    continue;
+                }
+                for (StructureStart start : starts.values()) {
+                    if (start == null || !start.isValid()) {
+                        continue;
+                    }
+                    Structure structure = start.getStructure();
+                    if (structure.step() != GenerationStep.Decoration.SURFACE_STRUCTURES
+                        || structure.terrainAdaptation() == TerrainAdjustment.BURY) {
+                        continue;
+                    }
+                    BoundingBox startBox = start.getBoundingBox();
+                    if (startBox.maxX() < minX || startBox.minX() > maxX
+                        || startBox.maxZ() < minZ || startBox.minZ() > maxZ
+                        || startBox.maxY() < minY || startBox.minY() > maxY) {
+                        continue;
+                    }
+                    for (StructurePiece piece : start.getPieces()) {
+                        BoundingBox b = piece.getBoundingBox();
+                        if (b.maxX() >= minX && b.minX() <= maxX
+                            && b.maxZ() >= minZ && b.minZ() <= maxZ
+                            && b.maxY() >= minY && b.minY() <= maxY) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean boxesOverlap(List<BoundingBox> boxes, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        if (boxes == null || boxes.isEmpty()) return false;
+        for (int i = 0; i < boxes.size(); i++) {
+            BoundingBox b = boxes.get(i);
+            if (b.maxX() >= minX && b.minX() <= maxX
+                && b.maxZ() >= minZ && b.minZ() <= maxZ
+                && b.maxY() >= minY && b.minY() <= maxY) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean inStructure(List<BoundingBox> boxes, int x, int y, int z) {
-        if (boxes.isEmpty()) return false;
+        if (boxes == null || boxes.isEmpty()) return false;
         for (int i = 0; i < boxes.size(); i++) {
             BoundingBox b = boxes.get(i);
             if (x >= b.minX() - 6 && x <= b.maxX() + 6

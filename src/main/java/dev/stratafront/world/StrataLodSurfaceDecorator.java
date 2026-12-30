@@ -6,10 +6,14 @@ import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.trees.ForestDecorator;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
@@ -23,6 +27,8 @@ import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
+import net.minecraft.world.level.levelgen.structure.placement.AbstractSpreadingStructurePlacement;
+import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 
 /**
@@ -85,6 +91,7 @@ public final class StrataLodSurfaceDecorator {
     private static final BlockState MANGROVE_ROOTS = Blocks.MANGROVE_ROOTS.defaultBlockState();
 
     private static final ThreadLocal<TileOverlay> OVERLAY_POOL = ThreadLocal.withInitial(() -> new TileOverlay(64 * 64));
+    private static final AtomicBoolean WARNED_EXCLUSION_ZONE_REFLECT = new AtomicBoolean(false);
 
     private final TerrainEngine terrain;
     private final long seed;
@@ -107,7 +114,7 @@ public final class StrataLodSurfaceDecorator {
         this.fallbackBiome = fallbackBiome;
         this.structureState = serverLevel != null ? serverLevel.getChunkSource().getGeneratorState() : null;
         this.structureSets = (serverLevel != null && this.structureState != null)
-            ? collectSurfaceStructureSets(serverLevel, this.structureState)
+            ? collectSurfaceStructureSets(serverLevel, this.structureState, this.biomeHolders, this.fallbackBiome)
             : List.of();
     }
 
@@ -119,13 +126,20 @@ public final class StrataLodSurfaceDecorator {
     }
 
     private static List<SurfaceSetEntry> collectSurfaceStructureSets(
-        ServerLevel serverLevel, ChunkGeneratorStructureState state
+        ServerLevel serverLevel,
+        ChunkGeneratorStructureState state,
+        Map<BiomeKind, Holder<Biome>> biomeHolders,
+        Holder<Biome> fallbackBiome
     ) {
         List<SurfaceSetEntry> out = new ArrayList<>();
         try {
             Registry<Structure> reg = serverLevel.registryAccess().lookupOrThrow(Registries.STRUCTURE);
             for (Holder<StructureSet> setHolder : state.possibleStructureSets()) {
                 StructureSet set = setHolder.value();
+                if (touchesConcentricRings(set.placement())) {
+                    // ConcentricRingsStructurePlacement triggers unsynchronized ChunkGeneratorStructureState.ensureStructuresGenerated()
+                    continue;
+                }
                 List<StructureCandidate> candidates = new ArrayList<>();
                 int maxDetail = -1;
                 for (StructureSet.StructureSelectionEntry entry : set.structures()) {
@@ -136,8 +150,11 @@ public final class StrataLodSurfaceDecorator {
                     }
                     StructureKind kind = classifyStructure(id, structure);
                     if (kind != null) {
-                        candidates.add(new StructureCandidate(id, structure, entry.weight(), kind));
-                        maxDetail = Math.max(maxDetail, kind.maxDetail);
+                        EnumSet<BiomeKind> allowedBiomes = resolveAllowedBiomes(structure.biomes(), biomeHolders, fallbackBiome);
+                        if (!allowedBiomes.isEmpty()) {
+                            candidates.add(new StructureCandidate(id, structure, entry.weight(), kind, allowedBiomes));
+                            maxDetail = Math.max(maxDetail, kind.maxDetail);
+                        }
                     }
                 }
                 if (!candidates.isEmpty()) {
@@ -149,6 +166,51 @@ public final class StrataLodSurfaceDecorator {
             return List.of();
         }
         return List.copyOf(out);
+    }
+
+    private static boolean touchesConcentricRings(StructurePlacement placement) {
+        if (placement instanceof ConcentricRingsStructurePlacement) {
+            return true;
+        }
+        if (placement instanceof AbstractSpreadingStructurePlacement) {
+            try {
+                var m = AbstractSpreadingStructurePlacement.class.getDeclaredMethod("exclusionZone");
+                m.setAccessible(true);
+                @SuppressWarnings("unchecked")
+                Optional<AbstractSpreadingStructurePlacement.ExclusionZone> ez =
+                    (Optional<AbstractSpreadingStructurePlacement.ExclusionZone>) m.invoke(placement);
+                if (ez != null && ez.isPresent()) {
+                    StructureSet other = ez.get().otherSet().value();
+                    if (other != null && other.placement() instanceof ConcentricRingsStructurePlacement) {
+                        return true;
+                    }
+                }
+            } catch (Throwable t) {
+                if (WARNED_EXCLUSION_ZONE_REFLECT.compareAndSet(false, true)) {
+                    Stratafront.LOGGER.warn(
+                        "[StrataFront LOD] Failed to inspect StructurePlacement exclusionZone via reflection; skipping concentric-ring exclusion-zone check (logged once).",
+                        t
+                    );
+                }
+            }
+        }
+        return false;
+    }
+
+    private static EnumSet<BiomeKind> resolveAllowedBiomes(
+        HolderSet<Biome> biomes, Map<BiomeKind, Holder<Biome>> biomeHolders, Holder<Biome> fallbackBiome
+    ) {
+        EnumSet<BiomeKind> allowed = EnumSet.noneOf(BiomeKind.class);
+        if (biomes == null) {
+            return allowed;
+        }
+        for (BiomeKind kind : BiomeKind.values()) {
+            Holder<Biome> holder = biomeHolders.getOrDefault(kind, fallbackBiome);
+            if (holder != null && biomes.contains(holder)) {
+                allowed.add(kind);
+            }
+        }
+        return allowed;
     }
 
     private static StructureKind classifyStructure(Identifier id, Structure structure) {
@@ -275,11 +337,22 @@ public final class StrataLodSurfaceDecorator {
         StrataSurfaceProvider.SurfaceSample sample,
         CoarseColumnSink sink
     ) {
+        return decorateCoarseColumn(cellX0, cellZ0, stepBlocks, sample, null, sink);
+    }
+
+    public boolean decorateCoarseColumn(
+        int cellX0,
+        int cellZ0,
+        int stepBlocks,
+        StrataSurfaceProvider.SurfaceSample sample,
+        TerrainEngine.Column col,
+        CoarseColumnSink sink
+    ) {
         if (!this.forestSampler.hasTrees() || sample == null || sample.hasLiquid()) {
             return false;
         }
         int half = stepBlocks >> 1;
-        return computeCoarseColumn(cellX0 + half, cellZ0 + half, stepBlocks, sample, sink);
+        return computeCoarseColumn(cellX0 + half, cellZ0 + half, stepBlocks, sample, col, sink);
     }
 
     private void decorateStructures(
@@ -307,9 +380,8 @@ public final class StrataLodSurfaceDecorator {
                     int bz = (cz << 4) + 8;
                     TerrainEngine.Column col = this.terrain.sample(bx, bz);
                     BiomeKind surfaceBiome = this.terrain.surfaceBiome(bx, bz, col);
-                    Holder<Biome> biomeHolder = this.biomeHolders.getOrDefault(surfaceBiome, this.fallbackBiome);
 
-                    StructureCandidate picked = pickCandidate(entry.candidates, biomeHolder, rng, structureSeed, cx, cz);
+                    StructureCandidate picked = pickCandidate(entry.candidates, surfaceBiome, rng, structureSeed, cx, cz);
                     if (picked == null || detailLevel > picked.kind.maxDetail) {
                         continue;
                     }
@@ -327,16 +399,19 @@ public final class StrataLodSurfaceDecorator {
     }
 
     private static StructureCandidate pickCandidate(
-        List<StructureCandidate> candidates, Holder<Biome> biomeHolder, WorldgenRandom rng, long seed, int cx, int cz
+        List<StructureCandidate> candidates, BiomeKind surfaceBiome, WorldgenRandom rng, long seed, int cx, int cz
     ) {
+        if (surfaceBiome == null) {
+            return null;
+        }
         if (candidates.size() == 1) {
             StructureCandidate only = candidates.get(0);
-            return only.structure.biomes().contains(biomeHolder) ? only : null;
+            return only.allowedBiomes.contains(surfaceBiome) ? only : null;
         }
         int totalWeight = 0;
         for (int i = 0; i < candidates.size(); i++) {
             StructureCandidate c = candidates.get(i);
-            if (c.structure.biomes().contains(biomeHolder)) {
+            if (c.allowedBiomes.contains(surfaceBiome)) {
                 totalWeight += Math.max(1, c.weight);
             }
         }
@@ -347,7 +422,7 @@ public final class StrataLodSurfaceDecorator {
         int roll = rng.nextInt(totalWeight);
         for (int i = 0; i < candidates.size(); i++) {
             StructureCandidate c = candidates.get(i);
-            if (c.structure.biomes().contains(biomeHolder)) {
+            if (c.allowedBiomes.contains(surfaceBiome)) {
                 roll -= Math.max(1, c.weight);
                 if (roll < 0) {
                     return c;
@@ -357,9 +432,19 @@ public final class StrataLodSurfaceDecorator {
         return null;
     }
 
+    private boolean overlapsV4SpecialFeature(int x, int z, TerrainEngine.Column col) {
+        return this.terrain.wonderAt(x, z).present()
+            || this.terrain.yellowstoneAt(x, z, col).present()
+            || this.terrain.saltDesertLakeAt(x, z, col).present();
+    }
+
     private boolean fitsProxySite(StructureCandidate candidate, int bx, int bz, TerrainEngine.Column center) {
         if (candidate.kind == StructureKind.MONUMENT) {
             return center.seaWater() && center.waterLevel() > center.height() && center.waterLevel() - center.height() >= 18;
+        }
+        boolean v4 = this.terrain.settings().isV4OrLater();
+        if (v4 && overlapsV4SpecialFeature(bx, bz, center)) {
+            return false;
         }
         if (candidate.kind == StructureKind.SWAMP_HUT) {
             if (center.seaWater() || center.river() || center.lake()) {
@@ -373,8 +458,10 @@ public final class StrataLodSurfaceDecorator {
             int maxH = center.height();
             int[][] probes = {{6, 0}, {-6, 0}, {0, 6}, {0, -6}};
             for (int[] off : probes) {
-                TerrainEngine.Column n = this.terrain.sample(bx + off[0], bz + off[1]);
-                if (n.seaWater() || n.river()) {
+                int px = bx + off[0];
+                int pz = bz + off[1];
+                TerrainEngine.Column n = this.terrain.sample(px, pz);
+                if (n.seaWater() || n.river() || (v4 && overlapsV4SpecialFeature(px, pz, n))) {
                     return false;
                 }
                 int nd = n.waterLevel() > n.height() ? n.waterLevel() - n.height() : 0;
@@ -412,7 +499,12 @@ public final class StrataLodSurfaceDecorator {
         int wetHits = 0;
         int[][] probes = {{r, 0}, {-r, 0}, {0, r}, {0, -r}, {r, r}, {-r, r}, {r, -r}, {-r, -r}};
         for (int[] off : probes) {
-            TerrainEngine.Column n = this.terrain.sample(bx + off[0], bz + off[1]);
+            int px = bx + off[0];
+            int pz = bz + off[1];
+            TerrainEngine.Column n = this.terrain.sample(px, pz);
+            if (v4 && overlapsV4SpecialFeature(px, pz, n)) {
+                return false;
+            }
             if (n.waterLevel() > n.height()) {
                 wetHits++;
             }
@@ -505,7 +597,8 @@ public final class StrataLodSurfaceDecorator {
             int hx = cx + (int) Math.round(Math.cos(angle) * dist);
             int hz = cz + (int) Math.round(Math.sin(angle) * dist);
             TerrainEngine.Column hc = this.terrain.sample(hx, hz);
-            if (hc.waterLevel() > hc.height() || hc.slope() > 0.58 || Math.abs(hc.height() - centerY) > 12) {
+            if (hc.waterLevel() > hc.height() || hc.slope() > 0.58 || Math.abs(hc.height() - centerY) > 12
+                || (this.terrain.settings().isV4OrLater() && overlapsV4SpecialFeature(hx, hz, hc))) {
                 continue;
             }
             int rx = 2 + (int) ((h >>> 16) & 1L);
@@ -978,7 +1071,7 @@ public final class StrataLodSurfaceDecorator {
                     continue;
                 }
                 int wx = ox + lx * step + half;
-                if (computeCoarseColumn(wx, wz, step, s, (lBot, lTop, lBlock, uBot, uTop, uBlock) -> {
+                if (computeCoarseColumn(wx, wz, step, s, null, (lBot, lTop, lBlock, uBot, uTop, uBlock) -> {
                     if (lBlock != null) {
                         ov.putLower(idx, lBot, lTop, lBlock);
                     }
@@ -993,11 +1086,11 @@ public final class StrataLodSurfaceDecorator {
     }
 
     private boolean computeCoarseColumn(
-        int wx, int wz, int step, StrataSurfaceProvider.SurfaceSample sample, CoarseColumnSink sink
+        int wx, int wz, int step, StrataSurfaceProvider.SurfaceSample sample, TerrainEngine.Column col, CoarseColumnSink sink
     ) {
         int baseY = sample.topSolidY() + 1;
         boolean[] emitted = {false};
-        this.forestSampler.sampleCoarseCanopy(wx, wz, step, sample.biome(), sample.topSolidY(), false, sample.slope(),
+        this.forestSampler.sampleCoarseCanopy(wx, wz, step, sample.biome(), sample.topSolidY(), false, sample.slope(), col,
             (log, leaves, woodOrdinal, crownShape, variantHash, crownBot, totalH) -> {
                 int macroScale = Math.max(24, step * 4);
                 int detailScale = Math.max(12, step * 2);
@@ -1191,7 +1284,9 @@ public final class StrataLodSurfaceDecorator {
     private record SurfaceSetEntry(StructurePlacement placement, List<StructureCandidate> candidates, int maxDetail) {
     }
 
-    private record StructureCandidate(Identifier id, Structure structure, int weight, StructureKind kind) {
+    private record StructureCandidate(
+        Identifier id, Structure structure, int weight, StructureKind kind, EnumSet<BiomeKind> allowedBiomes
+    ) {
     }
 
     private enum StructureKind {

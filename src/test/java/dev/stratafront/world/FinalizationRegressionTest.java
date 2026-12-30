@@ -35,8 +35,7 @@ final class FinalizationRegressionTest {
 
     @BeforeAll
     static void bootstrapMinecraft() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
     }
 
     private static TerrainSettings allOnSettings() {

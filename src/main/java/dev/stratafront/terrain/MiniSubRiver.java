@@ -178,7 +178,7 @@ final class MiniSubRiver {
                     double az = cz + nz * (parentHW * 0.88);
                     if (ax < edgeMargin || ax > catchment - edgeMargin || az < edgeMargin || az > catchment - edgeMargin) continue;
                     double startRaw = island.height(island.originX + ax, island.originZ + az);
-                    if (startRaw > parentWater + 3.4 || startRaw < parentWater - 2.3) continue;
+                    if (startRaw > parentWater + 3.4 || startRaw < parentWater - 0.85) continue;
                     if (drainage.nearAnyChute(island.originX + ax, island.originZ + az, 90.0 / scale) || tooClose(spawnPoints, ax, az, minSpacingSq)) {
                         continue;
                     }
@@ -270,13 +270,15 @@ final class MiniSubRiver {
                     double lz = (sh.z() - island.originZ) + ux * sh.major() * lobe * sh.sin() + uz * sh.minor() * lobe * sh.cos();
                     if (lx < edgeMargin || lx > catchment - edgeMargin || lz < edgeMargin || lz > catchment - edgeMargin) continue;
                     double rimRaw = island.height(island.originX + lx, island.originZ + lz);
-                    if (rimRaw > b.water() + 3.2 || rimRaw < b.water() - 3.5) continue;
+                    if (rimRaw > b.water() + 3.2 || rimRaw < b.water() - 0.95) continue;
                     if (tooClose(spawnPoints, lx, lz, minSpacingSq)) continue;
                     double fullW = b.tier() == LakeBasins.Tier.MAJOR ? 7.4 : (b.tier() == LakeBasins.Tier.REGIONAL ? 5.6 : 3.6);
                     double q = Math.max(0.8, fullW * fullW * 0.35);
+                    double wx = ux * sh.cos() - uz * sh.sin();
+                    double wz = ux * sh.sin() + uz * sh.cos();
                     List<MiniSubRiver> traced = traceV3(
                         island, drainage, lakes, scale, catchment, edgeMargin,
-                        lx, lz, ux, uz, b.water(), fullW, fullW, q, bSeed + dirIdx * 31L, Kind.MINI_CHANNEL, true,
+                        lx, lz, wx, wz, b.water(), fullW, fullW, q, bSeed + dirIdx * 31L, Kind.MINI_CHANNEL, true,
                         Double.NaN, Double.NaN, 0.0
                     );
                     if (traced != null) {
@@ -452,7 +454,18 @@ final class MiniSubRiver {
                 double raw = island.height(island.originX + nx, island.originZ + nz);
                 boolean seaEntry = curWater <= 65.5 && raw <= SEA_STOP_Y;
                 double climbLimit = leftOrigin ? 3.3 : 4.5;
-                if (!seaEntry && (raw > curWater + climbLimit || raw < curWater - 2.4)) continue;
+                if (!seaEntry && (raw > curWater + climbLimit || raw < curWater - 0.75)) continue;
+
+                // Lateral bank containment probe: prevent tracing streams along side-slopes where the downhill bank sits below water!
+                boolean hitsWater = leftOrigin && (drainage.isNearMainChannelWet(nx, nz, raw) || isInsideLake(lakes, island, catchment, nx, nz, raw));
+                if (!seaEntry && leftOrigin && !hitsWater) {
+                    double bankOff = (baseFullWidth * 0.5 + 1.8) / scale;
+                    double rawL = island.height(island.originX + nx - ndz * bankOff, island.originZ + nz + ndx * bankOff);
+                    double rawR = island.height(island.originX + nx + ndz * bankOff, island.originZ + nz - ndx * bankOff);
+                    if (rawL < curWater - 0.90 || rawR < curWater - 0.90) {
+                        continue;
+                    }
+                }
 
                 if (!seaEntry) {
                     int checks = Math.max(2, (int)Math.ceil(stepBlocks / 4.5));
@@ -462,7 +475,7 @@ final class MiniSubRiver {
                         double mx = curX + (nx - curX) * f;
                         double mz = curZ + (nz - curZ) * f;
                         double mRaw = island.height(island.originX + mx, island.originZ + mz);
-                        if (mRaw > curWater + climbLimit || mRaw < curWater - 2.35) {
+                        if (mRaw > curWater + climbLimit || mRaw < curWater - 0.75) {
                             badMid = true;
                             break;
                         }
@@ -568,14 +581,29 @@ final class MiniSubRiver {
                 pw[i] = Math.min(pw[i], pw[i - 1]);
             }
         }
-        // Final mid-segment safety check after water adjustment.
+        // Final mid-segment safety check after water adjustment (including lateral bank containment).
         for (int i = 0; i < steps; i++) {
             double mx = 0.5 * (px[i] + px[i + 1]);
             double mz = 0.5 * (pz[i] + pz[i + 1]);
             double mw = 0.5 * (pw[i] + pw[i + 1]);
             double mRaw = island.height(island.originX + mx, island.originZ + mz);
-            if (mRaw - mw > 3.5 || mw - mRaw > 2.5) {
+            if (mRaw - mw > 3.5 || mw - mRaw > 0.90) {
                 return null;
+            }
+            if (i > 0 && i < steps - 1 && mw > 63.5) {
+                double sdx = px[i + 1] - px[i];
+                double sdz = pz[i + 1] - pz[i];
+                double slen = Math.hypot(sdx, sdz);
+                if (slen > 1.0E-5) {
+                    double bankOff = (0.5 * (pFullW[i] + pFullW[i + 1]) * 0.5 + 1.8) / scale;
+                    double nx = -sdz / slen;
+                    double nz = sdx / slen;
+                    double bL = island.height(island.originX + mx + nx * bankOff, island.originZ + mz + nz * bankOff);
+                    double bR = island.height(island.originX + mx - nx * bankOff, island.originZ + mz - nz * bankOff);
+                    if (bL < mw - 1.15 || bR < mw - 1.15) {
+                        return null;
+                    }
+                }
             }
         }
 
@@ -985,6 +1013,7 @@ final class MiniSubRiver {
         double bestDirZ = 0.0;
         double bestSpan = 0.0;
         double bestCarve = 0.0;
+        double bestBankFloor = Double.NEGATIVE_INFINITY;
 
         for (int i = 0; i < list.length; i++) {
             MiniSubRiver seg = list[i];
@@ -1019,6 +1048,19 @@ final class MiniSubRiver {
                 double splice = TerrainNoise.smoother(halfW, apron, sep);
                 double bankTarget = TerrainNoise.lerp(water + bedOffset, surface, splice);
                 carve = Math.max(0.0, surface - bankTarget);
+                // Protective low-bank containment floor in v3+: raise dry banks dipping below water so small streams
+                // never expose hanging 1-block water walls on side slopes (zero effect on normal banks already above water).
+                if (v3Smooth && (!wet || bedOffset >= -0.95) && water > 63.0) {
+                    double rimTarget = water + 1.05;
+                    if (surface < rimTarget && rimTarget - surface <= 6.5) {
+                        double rimOuter = Math.min(apron * 0.92, halfW * 1.12 + 2.4 / scale);
+                        double rimWeight = 1.0 - TerrainNoise.smoother(rimOuter, apron, sep);
+                        double floorY = TerrainNoise.lerp(surface, rimTarget, rimWeight);
+                        if (floorY > bestBankFloor) {
+                            bestBankFloor = floorY;
+                        }
+                    }
+                }
             }
             bestCarve = Math.max(bestCarve, carve);
             double score = wet ? 2.0 + 1.0 / (1.0 + sep) : influence;
@@ -1037,7 +1079,7 @@ final class MiniSubRiver {
 
         return bestScore < 0.0
             ? null
-            : new Sample(bestInfluence, bestDist, bestWater, bestBedOffset, bestDirX, bestDirZ, bestCarve, bestWet, bestSpan);
+            : new Sample(bestInfluence, bestDist, bestWater, bestBedOffset, bestDirX, bestDirZ, bestCarve, bestWet, bestSpan, bestBankFloor);
     }
 
     record Sample(
@@ -1049,7 +1091,8 @@ final class MiniSubRiver {
         double directionZ,
         double carve,
         boolean wet,
-        double span
+        double span,
+        double bankFloor
     ) {
     }
 }

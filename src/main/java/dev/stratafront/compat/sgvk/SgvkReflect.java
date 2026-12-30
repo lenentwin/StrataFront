@@ -298,9 +298,17 @@ public final class SgvkReflect {
         private final IdentityHashMap<BlockState, Integer> modelIdCache = new IdentityHashMap<>(512);
         private Object cachedPaletteRef;
         private final IdentityHashMap<Holder<Biome>, Integer> biomeSlotCache = new IdentityHashMap<>(64);
+        private static final int DIRECT_CACHE_SIZE = 64;
+        private static final int DIRECT_CACHE_MASK = DIRECT_CACHE_SIZE - 1;
+        private final Holder<?>[] directBiome = new Holder<?>[DIRECT_CACHE_SIZE];
+        private final int[] directGrass = new int[DIRECT_CACHE_SIZE];
+        private final int[] directFoliage = new int[DIRECT_CACHE_SIZE];
+        private final int[] directWater = new int[DIRECT_CACHE_SIZE];
+        private final int[] directSlot = new int[DIRECT_CACHE_SIZE];
 
         public LiveColumnSink(SgvkReflect reflect) {
             this.reflect = reflect;
+            java.util.Arrays.fill(this.directSlot, -1);
         }
 
         public void bind(Object columnBuffer, Object blockIds, Object biomeTintPalette) {
@@ -314,11 +322,27 @@ public final class SgvkReflect {
             if (this.cachedPaletteRef != biomeTintPalette) {
                 this.cachedPaletteRef = biomeTintPalette;
                 this.biomeSlotCache.clear();
+                java.util.Arrays.fill(this.directSlot, -1);
+                java.util.Arrays.fill(this.directBiome, null);
             }
         }
 
         public void unbind() {
             this.buffer = null;
+            this.blockIds = null;
+            this.tintPalette = null;
+        }
+
+        public void clearAllCaches() {
+            this.buffer = null;
+            this.blockIds = null;
+            this.tintPalette = null;
+            this.cachedBlockIdsRef = null;
+            this.cachedPaletteRef = null;
+            this.modelIdCache.clear();
+            this.biomeSlotCache.clear();
+            java.util.Arrays.fill(this.directSlot, -1);
+            java.util.Arrays.fill(this.directBiome, null);
         }
 
         @Override
@@ -387,8 +411,24 @@ public final class SgvkReflect {
             if (biome == null || this.reflect.biomeDirectSlot == null) {
                 return biomeBaseSlot(biome);
             }
+            int idx = (((System.identityHashCode(biome) * 31 ^ grassRgb) * 31 ^ foliageRgb) * 31 ^ waterRgb);
+            idx = (idx ^ (idx >>> 16)) & DIRECT_CACHE_MASK;
+            int cached = this.directSlot[idx];
+            if (cached >= 0
+                && this.directBiome[idx] == biome
+                && this.directGrass[idx] == grassRgb
+                && this.directFoliage[idx] == foliageRgb
+                && this.directWater[idx] == waterRgb) {
+                return cached;
+            }
             try {
-                return (int) this.reflect.biomeDirectSlot.invoke(this.tintPalette, biome, grassRgb, foliageRgb, waterRgb);
+                int slot = (int) this.reflect.biomeDirectSlot.invoke(this.tintPalette, biome, grassRgb, foliageRgb, waterRgb);
+                this.directBiome[idx] = biome;
+                this.directGrass[idx] = grassRgb;
+                this.directFoliage[idx] = foliageRgb;
+                this.directWater[idx] = waterRgb;
+                this.directSlot[idx] = slot;
+                return slot;
             } catch (Throwable t) {
                 return biomeBaseSlot(biome);
             }

@@ -155,7 +155,7 @@ public final class AtlasScreen extends Screen {
     private boolean mapPanning;
     private double dragX;
     private double dragY;
-    private volatile long revision;
+    private final java.util.concurrent.atomic.AtomicLong revision = new java.util.concurrent.atomic.AtomicLong();
     private long scheduledRevision = -1L;
     private long renderAt;
     private CompletableFuture<AtlasScreen.RenderResult> pending;
@@ -526,7 +526,7 @@ public final class AtlasScreen extends Screen {
                             < this.compareDiffPages;
                     }
 
-                    if (this.mapWidth != previousWidth || this.mapHeight != previousHeight || this.revision == 0L) {
+                    if (this.mapWidth != previousWidth || this.mapHeight != previousHeight || this.revision.get() == 0L) {
                         this.requestMap();
                     }
                 } else {
@@ -646,7 +646,7 @@ public final class AtlasScreen extends Screen {
                         this.focusFieldOnInit = null;
                     }
 
-                    if (this.mapWidth != previousWidth || this.mapHeight != previousHeight || this.revision == 0L) {
+                    if (this.mapWidth != previousWidth || this.mapHeight != previousHeight || this.revision.get() == 0L) {
                         this.requestMap();
                     }
                 }
@@ -1153,42 +1153,11 @@ public final class AtlasScreen extends Screen {
             this.layer = next;
             this.hover = null;
             this.hoveringSky = false;
-            if (this.layer.workerRecolor()) {
-                this.requestMap(false);
-                this.rebuildWidgets();
-            } else {
-                WorldBounds bounds = this.heightTier.toWorldBounds();
-                boolean leftFresh = this.rendered != null
-                    && this.previewTerrain != null
-                    && this.previewTerrain.settings().equals(this.settings)
-                    && this.previewTerrain.bounds().equals(bounds)
-                    && this.pending == null
-                    && this.revision == this.scheduledRevision
-                    && Math.abs(this.rendered.view().x() - this.centerX) < 1.0E-6
-                    && Math.abs(this.rendered.view().z() - this.centerZ) < 1.0E-6
-                    && Math.abs(this.rendered.view().span() - this.span) < 1.0E-6;
-                if (this.compareMode) {
-                    TerrainSettings rightSettings = this.activeCompareOption().settings();
-                    boolean rightFresh = this.compareRendered != null
-                        && this.compareTerrain != null
-                        && this.compareTerrain.settings().equals(rightSettings)
-                        && this.compareTerrain.bounds().equals(bounds);
-                    if (leftFresh && rightFresh) {
-                        AtlasCompare.Pair recolored = AtlasCompare.recolorPair(
-                            new AtlasCompare.Pair(this.rendered, this.compareRendered), this.previewTerrain, this.compareTerrain, this.layer
-                        );
-                        this.install(new AtlasScreen.RenderResult(recolored.left(), recolored.right(), true));
-                    } else {
-                        this.requestMap();
-                    }
-                } else if (leftFresh) {
-                    this.install(new AtlasScreen.RenderResult(AtlasRaster.recolor(this.rendered, this.previewTerrain, this.layer), null, false));
-                } else {
-                    this.requestMap();
-                }
-
-                this.rebuildWidgets();
-            }
+            // Always schedule layer recolor / RELIEF_3D asynchronously on the atlas worker pool
+            // (reusableRaster preserves already-sampled data so 2D layer switches stay near-instant
+            // without blocking the client render thread).
+            this.requestMap(false);
+            this.rebuildWidgets();
         }
     }
 
@@ -1210,7 +1179,7 @@ public final class AtlasScreen extends Screen {
     }
 
     private boolean mapReady() {
-        return this.rendered != null && this.pending == null && !this.renderError && this.revision == this.scheduledRevision;
+        return this.rendered != null && this.pending == null && !this.renderError && this.revision.get() == this.scheduledRevision;
     }
 
     private AtlasCompare.Hit pickMap(double mouseX, double mouseY) {
@@ -1467,13 +1436,7 @@ public final class AtlasScreen extends Screen {
             this.refreshValidationGuide();
             if (!this.customPresetTab) {
                 AtlasPreset[] presets = AtlasPreset.values();
-                int reservedBottom = this.height >= 265 ? 104 : 44;
-                int perPage = Math.max(2, (this.height - 75 - reservedBottom) / 23 * 2);
-                if (presets.length > perPage) {
-                    reservedBottom = this.height >= 290 ? 128 : 66;
-                    perPage = Math.max(2, (this.height - 75 - reservedBottom) / 23 * 2);
-                }
-
+                int perPage = this.builtinPresetPerPage();
                 int lastPage = (presets.length - 1) / perPage;
                 this.presetPage = Math.min(this.presetPage, lastPage);
 
@@ -1498,6 +1461,13 @@ public final class AtlasScreen extends Screen {
                 }
 
                 this.presetNavigation(x0, gridWidth, lastPage);
+                // Dedicated Share/Paste SF13 short-code row (never colliding with page arrows or description card)
+                int shareY = lastPage > 0 ? this.height - 78 : this.height - 54;
+                if (gridWidth >= 120) {
+                    int half = (gridWidth - 6) / 2;
+                    this.button(x0, shareY, half, label("preset_copy_code"), this::copyShareCode).active = this.invalid.isEmpty();
+                    this.button(x0 + half + 6, shareY, gridWidth - half - 6, label("preset_paste_code"), this::pasteShareCode).active = this.invalid.isEmpty();
+                }
             } else {
                 int saveWidth = Math.min(115, columnWidth);
                 boolean renaming = this.renamingPreset != null;
@@ -1584,16 +1554,19 @@ public final class AtlasScreen extends Screen {
         }
     }
 
-    private int builtinPresetLastPage() {
+    private int builtinPresetPerPage() {
         AtlasPreset[] presets = AtlasPreset.values();
-        int reservedBottom = this.height >= 265 ? 104 : 44;
+        int reservedBottom = this.height >= 288 ? 128 : 68;
         int perPage = Math.max(2, (this.height - 75 - reservedBottom) / 23 * 2);
         if (presets.length > perPage) {
-            reservedBottom = this.height >= 290 ? 128 : 66;
+            reservedBottom = this.height >= 312 ? 152 : 92;
             perPage = Math.max(2, (this.height - 75 - reservedBottom) / 23 * 2);
         }
+        return perPage;
+    }
 
-        return (presets.length - 1) / perPage;
+    private int builtinPresetLastPage() {
+        return (AtlasPreset.values().length - 1) / this.builtinPresetPerPage();
     }
 
     private void selectPresetTab(boolean custom) {
@@ -1710,7 +1683,7 @@ public final class AtlasScreen extends Screen {
 
     private void copyShareCode() {
         try {
-            String code = AtlasPresetLibrary.encodeShareCode(this.effects, this.heightTier);
+            String code = AtlasPresetLibrary.encodeShortShareCode(this.effects, this.heightTier);
             this.minecraft.keyboardHandler.setClipboard(code);
             this.presetStatus = label("preset_code_copied");
         } catch (IOException error) {
@@ -1722,7 +1695,8 @@ public final class AtlasScreen extends Screen {
         try {
             String raw = this.minecraft.keyboardHandler.getClipboard();
             Preset decoded = AtlasPresetLibrary.decodeShareCode(raw);
-            String format = raw != null && raw.strip().startsWith("SF1:") ? "SF1" : "SF2";
+            String stripped = raw != null ? raw.strip() : "";
+            String format = stripped.startsWith("SF13-") ? "SF13" : (stripped.startsWith("SF1:") ? "SF1" : "SF2");
             List<AtlasCompare.Difference> diffs = AtlasCompare.diff(this.settings, decoded.settings());
             this.pendingImportPreset = new AtlasScreen.PendingImport(decoded, format, diffs, 0);
             this.renamingPreset = null;
@@ -2330,7 +2304,7 @@ public final class AtlasScreen extends Screen {
         this.centerZ = AtlasRaster.clampCenter(this.centerZ, this.span * this.mapHeight / Math.max(1, this.mapWidth));
         this.hover = null;
         this.hoveringSky = false;
-        this.revision++;
+        this.revision.incrementAndGet();
         this.renderError = false;
         this.renderAt = System.nanoTime() + (debounce ? 140000000L : 0L);
     }
@@ -2342,11 +2316,11 @@ public final class AtlasScreen extends Screen {
             if (this.pending != null && this.pending.isDone()) {
                 try {
                     AtlasScreen.RenderResult result = this.pending.join();
-                    if (result != null && this.scheduledRevision == this.revision) {
+                    if (result != null && this.scheduledRevision == this.revision.get()) {
                         this.install(result);
                     }
                 } catch (RuntimeException error) {
-                    if (this.scheduledRevision == this.revision) {
+                    if (this.scheduledRevision == this.revision.get()) {
                         this.renderError = true;
                     }
 
@@ -2361,9 +2335,11 @@ public final class AtlasScreen extends Screen {
             }
 
             if (!this.presetChooser && this.mapWidth > 0 && this.mapHeight > 0) {
-                if (this.pending == null && this.scheduledRevision != this.revision && System.nanoTime() >= this.renderAt) {
-                    this.scheduledRevision = this.revision;
-                    long requested = this.revision;
+                long currentRev = this.revision.get();
+                if (this.pending == null && this.scheduledRevision != currentRev && System.nanoTime() >= this.renderAt) {
+                    this.scheduledRevision = currentRev;
+                    long requested = currentRev;
+                    java.util.concurrent.atomic.AtomicLong revRef = this.revision;
                     double pixelScale = Math.min(1.0, 360.0 / Math.max(this.mapWidth, this.mapHeight));
                     AtlasRaster.View view = new AtlasRaster.View(
                         this.centerX,
@@ -2395,10 +2371,10 @@ public final class AtlasScreen extends Screen {
                         TerrainEngine rightMapTerrain = this.mapPreviewTerrain(this.compareTerrain, rightSettings, bounds, view, preserveWaterWind, true);
                         AtlasRaster.Raster oldRight = reusableRaster(this.compareRendered, this.compareRenderedContext, rightSettings, bounds, view);
                         CompletableFuture<AtlasRaster.Raster> leftFuture = CompletableFuture.supplyAsync(
-                            () -> this.renderMap(leftMapTerrain, view, oldLeft, requested), ATLAS_WORKER
+                            () -> renderMapStatic(leftMapTerrain, view, oldLeft, revRef, requested), ATLAS_WORKER
                         );
                         CompletableFuture<AtlasRaster.Raster> rightFuture = CompletableFuture.supplyAsync(
-                            () -> this.renderMap(rightMapTerrain, view, oldRight, requested), ATLAS_COMPARE_WORKER
+                            () -> renderMapStatic(rightMapTerrain, view, oldRight, revRef, requested), ATLAS_COMPARE_WORKER
                         );
                         this.pending = leftFuture.thenCombine(
                             rightFuture, (left, right) -> left != null && right != null ? new AtlasScreen.RenderResult(left, right, true) : null
@@ -2406,7 +2382,7 @@ public final class AtlasScreen extends Screen {
                     } else {
                         TerrainEngine leftMapTerrain = this.mapPreviewTerrain(terrain, this.settings, bounds, view, false, false);
                         this.pending = CompletableFuture.supplyAsync(() -> {
-                            AtlasRaster.Raster left = this.renderMap(leftMapTerrain, view, oldLeft, requested);
+                            AtlasRaster.Raster left = renderMapStatic(leftMapTerrain, view, oldLeft, revRef, requested);
                             return left == null ? null : new AtlasScreen.RenderResult(left, null, false);
                         }, ATLAS_WORKER);
                     }
@@ -2444,10 +2420,13 @@ public final class AtlasScreen extends Screen {
         return settings.withOption(WorldOption.WATER_WIND_TRACES, 0.0);
     }
 
-    private AtlasRaster.Raster renderMap(TerrainEngine terrain, AtlasRaster.View view, AtlasRaster.Raster old, long requested) {
+    private static AtlasRaster.Raster renderMapStatic(
+        TerrainEngine terrain, AtlasRaster.View view, AtlasRaster.Raster old,
+        java.util.concurrent.atomic.AtomicLong revision, long requested
+    ) {
         return old == null
-            ? AtlasRaster.render(terrain, view, () -> this.revision != requested)
-            : AtlasRaster.recolor(old, terrain, view.layer(), () -> this.revision != requested);
+            ? AtlasRaster.render(terrain, view, () -> revision.get() != requested)
+            : AtlasRaster.recolor(old, terrain, view.layer(), () -> revision.get() != requested);
     }
 
     private static AtlasRaster.Raster reusableRaster(
@@ -2491,14 +2470,18 @@ public final class AtlasScreen extends Screen {
     private void uploadTexture(Identifier id, String debugName, AtlasRaster.Raster raster) {
         AtlasRaster.View view = raster.view();
         NativeImage pixels = new NativeImage(view.width(), view.height(), false);
-
-        for (int y = 0; y < view.height(); y++) {
-            for (int x = 0; x < view.width(); x++) {
-                pixels.setPixel(x, y, raster.pixels()[y * view.width() + x]);
+        try {
+            for (int y = 0; y < view.height(); y++) {
+                for (int x = 0; x < view.width(); x++) {
+                    pixels.setPixel(x, y, raster.pixels()[y * view.width() + x]);
+                }
             }
-        }
 
-        this.minecraft.getTextureManager().register(id, new DynamicTexture(() -> debugName, pixels));
+            this.minecraft.getTextureManager().register(id, new DynamicTexture(() -> debugName, pixels));
+        } catch (Throwable t) {
+            pixels.close();
+            throw t;
+        }
     }
 
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
@@ -2685,13 +2668,15 @@ public final class AtlasScreen extends Screen {
                     int lastBuiltinPage = this.builtinPresetLastPage();
                     if (lastBuiltinPage > 0) {
                         String page = this.presetPage + 1 + " / " + (lastBuiltinPage + 1);
-                        graphics.text(this.font, page, this.width / 2 - this.font.width(page) / 2, this.height - 49, -5194574, false);
+                        graphics.text(this.font, page, this.width / 2 - this.font.width(page) / 2, this.height - 48, -5194574, false);
                     }
 
-                    boolean showCard = lastBuiltinPage > 0 ? this.height >= 290 : this.height >= 265;
+                    this.drawClipped(graphics, this.presetStatus, x + 12, lastBuiltinPage > 0 ? this.height - 90 : this.height - 66, w - 24, -5321832);
+
+                    boolean showCard = lastBuiltinPage > 0 ? this.height >= 312 : this.height >= 288;
                     if (showCard) {
-                        int cardBot = lastBuiltinPage > 0 ? this.height - 62 : this.height - 39;
-                        int cardTop = cardBot - 57;
+                        int cardBot = lastBuiltinPage > 0 ? this.height - 92 : this.height - 68;
+                        int cardTop = cardBot - 54;
                         boolean heavy = this.selectedPreset != null && this.selectedPreset.hasHeavyWarning();
                         graphics.fill(x + 12, cardTop, x + w - 12, cardBot, heavy ? -13951972 : -15195097);
                         graphics.fill(x + 12, cardTop, x + w - 12, cardTop + 1, heavy ? -18611 : -11309976);
@@ -2807,9 +2792,9 @@ public final class AtlasScreen extends Screen {
 
             boolean busyOrToast = this.renderError
                 || this.pending != null
-                || this.revision != this.scheduledRevision
+                || this.revision.get() != this.scheduledRevision
                 || !this.mapToast.getString().isEmpty() && System.nanoTime() < this.mapToastUntilNanos;
-            if (this.renderError || this.pending != null || this.revision != this.scheduledRevision) {
+            if (this.renderError || this.pending != null || this.revision.get() != this.scheduledRevision) {
                 Component status = label(this.renderError ? "error" : "loading");
                 int y = 111;
                 int w = Math.min(this.mapWidth - 34, this.font.width(status));
@@ -3364,7 +3349,7 @@ public final class AtlasScreen extends Screen {
             this.mapDrag = false;
             AtlasCompare.Hit hit = this.mapPanning ? null : this.pickMap(event.x(), event.y());
             if (hit != null) {
-                this.selected = hit.biome();
+                this.selected = editableBiome(hit.biome());
                 this.selectTab(AtlasParameter.Tab.BIOMES);
             }
 
@@ -3583,8 +3568,28 @@ public final class AtlasScreen extends Screen {
         return result;
     }
 
+    private static BiomeKind editableBiome(BiomeKind biome) {
+        if (biome == null) {
+            return BiomeKind.PLAINS;
+        }
+        return switch (biome) {
+            case STEPPE, PRAIRIE -> BiomeKind.PLAINS;
+            case MEDITERRANEAN_SCRUBLAND, TALLGRASS_SAVANNA -> BiomeKind.SAVANNA;
+            case TUNDRA -> BiomeKind.SNOWY_PLAINS;
+            case CORAL_ATOLL, BARRIER_REEF -> BiomeKind.OCEAN;
+            case ABYSSAL_OCEAN, VOLCANIC_OCEAN -> BiomeKind.DEEP_OCEAN;
+            case DAPPLED_FOREST -> BiomeKind.FOREST;
+            default -> biome;
+        };
+    }
+
     public void removed() {
-        this.revision++;
+        this.revision.incrementAndGet();
+        CompletableFuture<AtlasScreen.RenderResult> inFlight = this.pending;
+        if (inFlight != null) {
+            inFlight.cancel(false);
+            this.pending = null;
+        }
         this.releasePreview();
     }
 

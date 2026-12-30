@@ -42,7 +42,8 @@ final class RiverLakeContact {
                             return withProtectedBed(basin, safeFloor);
                         }
                     }
-                } else if (basin.bed() < basin.waterLevel()) {
+                } else if (basin.bed() < basin.waterLevel()
+                    && (!v3Contact || head <= basin.waterLevel() - 8.0)) {
                     double required = smoothTransitions ? roofTop + 4.5 : roofTop + 5.0;
                     if (required > basin.bed()) {
                         // Protect submerged lake floor from breaching into an underlying river tunnel vault

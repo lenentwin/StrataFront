@@ -27,21 +27,9 @@ final class WaterSnowScenesTest {
     private static final int A07_X = 1640;
     private static final int A07_Z = 2960;
 
-    private static TerrainSettings overworldSettings() throws Exception {
-        try (var stream = WaterSnowScenesTest.class.getResourceAsStream(
-                "/data/stratafront_wgo/worldgen/world_preset/overworld.json")) {
-            assertNotNull(stream, "Packaged overworld.json preset must exist");
-            JsonObject preset = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
-                .getAsJsonObject();
-            JsonObject raw = preset.getAsJsonObject("dimensions")
-                .getAsJsonObject("minecraft:overworld")
-                .getAsJsonObject("generator")
-                .getAsJsonObject("biome_source")
-                .getAsJsonObject("settings");
-            // Pin RC1 landmass profile (0) so legacy anchor coordinates A04/A06/A07/R5 stay on their verified landforms.
-            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow()
-                .withOption(WorldOption.ISLAND_PROFILE, 0);
-        }
+    private static TerrainSettings overworldSettings() {
+        // Use immutable RC1 v2 profile-0 snapshot (audit B-H6) so legacy anchor coordinates A04/A06/A07/R5 stay on their verified landforms.
+        return dev.stratafront.testing.TestPresets.legacyRc1Profile0Settings();
     }
 
     private static TerrainEngine.Column syntheticColumn(BiomeKind biome, int height, int waterLevel,
@@ -337,13 +325,28 @@ final class WaterSnowScenesTest {
             }
         }
 
-        // Known reference sites on seed 42L
+        // Known reference sites on seed 42L (v2 defaults) + live v4 defaults
         TerrainEngine seed42Engine = new TerrainEngine(42L,
-            TerrainSettings.defaults().withOption(WorldOption.WATER_WIND_TRACES, 1));
+            TerrainSettings.defaults()
+                .withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION)
+                .withOption(WorldOption.WATER_WIND_TRACES, 1));
         for (int[] cell : new int[][] { { 4, 1 }, { 3, -1 }, { 6, -8 }, { 2, 8 } }) {
             MountainWaterfalls.Site s = MountainWaterfalls.siteAtCell(seed42Engine, 42L, cell[0], cell[1]);
             if (s != null) sites.add(s);
         }
+        TerrainEngine liveV4Engine = new TerrainEngine(42L,
+            TerrainSettings.defaults().withOption(WorldOption.WATER_WIND_TRACES, 1));
+        int v4Sites = 0;
+        for (int gz = -6; gz <= 6 && v4Sites < 2; gz++) {
+            for (int gx = -6; gx <= 6 && v4Sites < 2; gx++) {
+                MountainWaterfalls.Site s = MountainWaterfalls.siteAtCell(liveV4Engine, 42L, gx, gz);
+                if (s != null) {
+                    sites.add(s);
+                    v4Sites++;
+                }
+            }
+        }
+        assertTrue(v4Sites >= 1, "Expected at least 1 live v4 MountainWaterfalls site");
         assertTrue(sites.size() >= 6, "Expected at least 6 real waterfall sites, found " + sites.size());
 
         for (MountainWaterfalls.Site site : sites) {

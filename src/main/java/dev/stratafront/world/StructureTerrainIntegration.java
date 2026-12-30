@@ -70,8 +70,11 @@ final class StructureTerrainIntegration {
                     List<StructureTerrainIntegration.RigidPiece> buryPieces = null;
                     List<JigsawJunction> junctions = null;
 
+                    var structReg = region != null ? region.registryAccess().lookup(net.minecraft.core.registries.Registries.STRUCTURE).orElse(null) : null;
                     for (StructureStart start : starts) {
                         TerrainAdjustment adj = start.getStructure().terrainAdaptation();
+                        var structId = structReg != null ? structReg.getKey(start.getStructure()) : null;
+                        boolean isVillage = structId != null && structId.getPath().startsWith("village");
                         if (adj != TerrainAdjustment.NONE) {
                             for (StructurePiece piece : start.getPieces()) {
                                 if (piece.isCloseToChunk(chunkPos, 12)) {
@@ -83,13 +86,13 @@ final class StructureTerrainIntegration {
                                                     buryPieces = new ArrayList<>(4);
                                                 }
 
-                                                buryPieces.add(new StructureTerrainIntegration.RigidPiece(pool.getBoundingBox(), groundY, adj));
+                                                buryPieces.add(new StructureTerrainIntegration.RigidPiece(pool.getBoundingBox(), groundY, adj, isVillage));
                                             } else {
                                                 if (beardPieces == null) {
                                                     beardPieces = new ArrayList<>(8);
                                                 }
 
-                                                beardPieces.add(new StructureTerrainIntegration.RigidPiece(pool.getBoundingBox(), groundY, adj));
+                                                beardPieces.add(new StructureTerrainIntegration.RigidPiece(pool.getBoundingBox(), groundY, adj, isVillage));
                                             }
                                         }
 
@@ -111,13 +114,13 @@ final class StructureTerrainIntegration {
                                                 buryPieces = new ArrayList<>(4);
                                             }
 
-                                            buryPieces.add(new StructureTerrainIntegration.RigidPiece(piece.getBoundingBox(), groundY, adj));
+                                            buryPieces.add(new StructureTerrainIntegration.RigidPiece(piece.getBoundingBox(), groundY, adj, isVillage));
                                         } else {
                                             if (beardPieces == null) {
                                                 beardPieces = new ArrayList<>(4);
                                             }
 
-                                            beardPieces.add(new StructureTerrainIntegration.RigidPiece(piece.getBoundingBox(), groundY, adj));
+                                            beardPieces.add(new StructureTerrainIntegration.RigidPiece(piece.getBoundingBox(), groundY, adj, isVillage));
                                         }
                                     }
                                 }
@@ -129,7 +132,7 @@ final class StructureTerrainIntegration {
                     int minY = chunk.getMinY() + 6;
                     int maxY = chunk.getMaxY() - 6;
                     if (beardPieces != null || junctions != null) {
-                        applySurfaceGrading(chunk, columns, beardPieces, junctions, seed, x0, z0, minY, maxY, pos);
+                        applySurfaceGrading(chunk, columns, beardPieces, junctions, seed, x0, z0, minY, maxY, terrain.settings().isV4OrLater(), pos);
                     }
 
                     if (buryPieces != null) {
@@ -150,6 +153,7 @@ final class StructureTerrainIntegration {
         int z0,
         int minY,
         int maxY,
+        boolean v4,
         MutableBlockPos pos
     ) {
         BlockState air = Blocks.AIR.defaultBlockState();
@@ -169,6 +173,9 @@ final class StructureTerrainIntegration {
                 double weightSum = 0.0;
                 boolean insideFootprint = false;
                 boolean allowCut = false;
+                boolean villageRim = false;
+                boolean villageCorner = false;
+                boolean nearJunctionRoad = false;
                 if (pieces != null) {
                     for (int i = 0; i < pieces.size(); i++) {
                         StructureTerrainIntegration.RigidPiece p = pieces.get(i);
@@ -182,6 +189,12 @@ final class StructureTerrainIntegration {
                                 if (dist == 0.0) {
                                     insideFootprint = true;
                                     allowCut = true;
+                                }
+                                if (p.village() && dist > 0.0 && dist <= 2.3) {
+                                    villageRim = true;
+                                    if (dx >= 1.0 && dz >= 1.0) {
+                                        villageCorner = true;
+                                    }
                                 }
 
                                 if (!deepWater || !(dist > 1.0)) {
@@ -213,6 +226,9 @@ final class StructureTerrainIntegration {
                     for (int i = 0; i < junctions.size(); i++) {
                         JigsawJunction j = junctions.get(i);
                         double dist = Math.hypot(bx - j.getSourceX(), bz - j.getSourceZ());
+                        if (dist < 3.6) {
+                            nearJunctionRoad = true;
+                        }
                         double effDist = Math.max(0.0, dist + jitter * 0.6);
                         if (!(effDist >= 5.5)) {
                             double w = smoothstep(1.0 - effDist / 5.5) * 0.85;
@@ -242,16 +258,26 @@ final class StructureTerrainIntegration {
                             BlockState sub = col.subsoilBlock();
                             int soilDepth = Math.max(2, col.soilDepthBlocks());
                             if (newH > origH) {
-                                if (origH >= minY && chunk.getBlockState(pos.set(bx, origH, bz)).is(Blocks.GRASS_BLOCK)) {
-                                    chunk.setBlockState(pos, sub, 0);
-                                }
+                                boolean buildRetainingWall = v4
+                                    && villageRim
+                                    && !insideFootprint
+                                    && !deepWater
+                                    && !nearJunctionRoad
+                                    && (newH - origH >= 3);
+                                if (buildRetainingWall) {
+                                    buildVillageRetainingColumn(chunk, tc.biome(), bx, bz, origH, newH, villageCorner, seed, pos);
+                                } else {
+                                    if (origH >= minY && chunk.getBlockState(pos.set(bx, origH, bz)).is(Blocks.GRASS_BLOCK)) {
+                                        chunk.setBlockState(pos, sub, 0);
+                                    }
 
-                                for (int y = origH + 1; y < newH; y++) {
-                                    BlockState fill = newH - y <= soilDepth ? sub : col.rockAt(y);
-                                    chunk.setBlockState(pos.set(bx, y, bz), fill, 0);
-                                }
+                                    for (int y = origH + 1; y < newH; y++) {
+                                        BlockState fill = newH - y <= soilDepth ? sub : col.rockAt(y);
+                                        chunk.setBlockState(pos.set(bx, y, bz), fill, 0);
+                                    }
 
-                                chunk.setBlockState(pos.set(bx, newH, bz), surf, 0);
+                                    chunk.setBlockState(pos.set(bx, newH, bz), surf, 0);
+                                }
                             } else {
                                 for (int y = origH; y > newH; y--) {
                                     BlockState existing = chunk.getBlockState(pos.set(bx, y, bz));
@@ -322,6 +348,56 @@ final class StructureTerrainIntegration {
         return z ^ z >>> 31;
     }
 
-    private record RigidPiece(BoundingBox box, int groundY, TerrainAdjustment adjustment) {
+    private static void buildVillageRetainingColumn(
+        ChunkAccess chunk,
+        dev.stratafront.terrain.BiomeKind biome,
+        int bx,
+        int bz,
+        int origH,
+        int newH,
+        boolean cornerButtress,
+        long seed,
+        MutableBlockPos pos
+    ) {
+        BlockState wallPrimary;
+        BlockState wallAccent;
+        BlockState buttressLog;
+        switch (biome) {
+            case DESERT, DESERT_OASIS, SALT_DESERT, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> {
+                wallPrimary = Blocks.SMOOTH_SANDSTONE.defaultBlockState();
+                wallAccent = Blocks.CUT_SANDSTONE.defaultBlockState();
+                buttressLog = Blocks.CHISELED_SANDSTONE.defaultBlockState();
+            }
+            case SAVANNA, TALLGRASS_SAVANNA, MEDITERRANEAN_SCRUBLAND -> {
+                wallPrimary = Blocks.COBBLESTONE.defaultBlockState();
+                wallAccent = Blocks.TERRACOTTA.defaultBlockState();
+                buttressLog = Blocks.ACACIA_LOG.defaultBlockState();
+            }
+            case TAIGA, OLD_GROWTH_PINE_TAIGA, SNOWY_TAIGA, SNOWY_PLAINS, GROVE, TUNDRA, ALPINE_VALLEY, SHIELD, YELLOWSTONE_BASIN -> {
+                wallPrimary = Blocks.COBBLESTONE.defaultBlockState();
+                wallAccent = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
+                buttressLog = Blocks.SPRUCE_LOG.defaultBlockState();
+            }
+            default -> {
+                wallPrimary = Blocks.STONE_BRICKS.defaultBlockState();
+                wallAccent = Blocks.MOSSY_STONE_BRICKS.defaultBlockState();
+                buttressLog = Blocks.OAK_LOG.defaultBlockState();
+            }
+        }
+        boolean buttress = cornerButtress || ((Math.floorMod(bx, 4) == 0) && (Math.floorMod(bz, 4) == 0));
+        for (int y = origH; y <= newH; y++) {
+            pos.set(bx, y, bz);
+            if (buttress) {
+                chunk.setBlockState(pos, buttressLog, 0);
+            } else {
+                long h = mix(seed ^ bx * 73856093L ^ y * 19349663L ^ bz * 83492791L);
+                // Flush masonry capstone at y == newH (never protruding above newH where it could clash with doorways or village paths)
+                BlockState masonry = (y == origH || y == newH || (h & 7L) < 2L) ? wallAccent : wallPrimary;
+                chunk.setBlockState(pos, masonry, 0);
+            }
+        }
+    }
+
+    private record RigidPiece(BoundingBox box, int groundY, TerrainAdjustment adjustment, boolean village) {
     }
 }

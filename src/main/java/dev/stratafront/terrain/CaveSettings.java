@@ -9,13 +9,13 @@ public record CaveSettings(boolean enabled, double faultSpacing, double faultWid
     public static final CaveSettings DEFAULTS = new CaveSettings(true, 336, 13, 0.60, 40, 12, 6,
         Megacaverns.DEFAULTS, Entrances.DEFAULTS, CaveZoneSettings.DEFAULTS, 44, Waves.DEFAULTS);
     public static final Codec<CaveSettings> CODEC = RecordCodecBuilder.create(i -> i.group(
-        Codec.BOOL.optionalFieldOf("enabled", true).forGetter(CaveSettings::enabled),
+        Codec.BOOL.optionalFieldOf("enabled", DEFAULTS.enabled()).forGetter(CaveSettings::enabled),
         Codec.doubleRange(72, 768).optionalFieldOf("fault_spacing", DEFAULTS.faultSpacing()).forGetter(CaveSettings::faultSpacing),
         Codec.doubleRange(2, 22).optionalFieldOf("fault_width", DEFAULTS.faultWidth()).forGetter(CaveSettings::faultWidth),
-        Codec.doubleRange(0.25, 2).optionalFieldOf("dip", 0.60).forGetter(CaveSettings::dip),
+        Codec.doubleRange(0.25, 2).optionalFieldOf("dip", DEFAULTS.dip()).forGetter(CaveSettings::dip),
         Codec.doubleRange(0, 64).optionalFieldOf("hall_size", DEFAULTS.hallSize()).forGetter(CaveSettings::hallSize),
-        Codec.intRange(6, 96).optionalFieldOf("roof_cover", 11).forGetter(CaveSettings::cover),
-        Codec.intRange(4, 48).optionalFieldOf("water_buffer", 5).forGetter(CaveSettings::waterBuffer),
+        Codec.intRange(6, 96).optionalFieldOf("roof_cover", DEFAULTS.cover()).forGetter(CaveSettings::cover),
+        Codec.intRange(4, 48).optionalFieldOf("water_buffer", DEFAULTS.waterBuffer()).forGetter(CaveSettings::waterBuffer),
         Megacaverns.CODEC.optionalFieldOf("megacaverns", Megacaverns.DEFAULTS).forGetter(CaveSettings::megacaverns),
         Entrances.CODEC.optionalFieldOf("entrances", Entrances.DEFAULTS).forGetter(CaveSettings::entrances),
         CaveZoneSettings.CODEC.optionalFieldOf("zones", CaveZoneSettings.DEFAULTS).forGetter(CaveSettings::zones),

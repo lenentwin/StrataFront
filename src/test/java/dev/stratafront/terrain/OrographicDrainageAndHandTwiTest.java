@@ -349,7 +349,9 @@ final class OrographicDrainageAndHandTwiTest {
 
     @Test
     void realTerrainWindwardRidgesAreSystematicallyWetterWithoutAlteringRiversOrDeadlocking() throws Exception {
-        TerrainSettings base = overworldSettings();
+        // Pin strata_thickness to LEGACY_THICKNESS (38) when toggling water_wind_traces 0 vs 1 because
+        // Island.resistanceThickness intentionally falls back to 38 when water_wind_traces=0 (same as RiverTerraceAndBendTest).
+        TerrainSettings base = overworldSettings().withOption(WorldOption.STRATA_THICKNESS, RockStrata.LEGACY_THICKNESS);
         TerrainSettings off = base.withOption(WorldOption.WATER_WIND_TRACES, 0)
             .withOption(WorldOption.OROGRAPHIC_MOISTURE, 0.75);
         TerrainSettings onZeroOrog = base.withOption(WorldOption.WATER_WIND_TRACES, 1)

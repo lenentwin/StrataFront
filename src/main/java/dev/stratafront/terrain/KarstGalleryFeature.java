@@ -48,9 +48,10 @@ final class KarstGalleryFeature implements CaveFeature {
             spacing * 1.10, halfWidth * 1.08, Math.max(effMin, ctx.bounds.minY() + 34), effMax, wallRough);
 
         if (effMax > sea + 85) {
+            double upMaxReach = maxTierReach(halfWidth * 0.98);
             for (int upTier = 1; upTier <= 6; upTier++) {
                 double tierY = sea + 55 + upTier * 105 + 0.12 * strata + 30 * simplex(ctx.seed + 230 + upTier, x, z, 290);
-                if (tierY - 24 > effMax) break;
+                if (tierY - upMaxReach > effMax) break;
                 carveTier(output, 10 + upTier, x, z, wx, wz, tierY,
                     spacing * 1.15, halfWidth * 0.98, effMin, effMax, wallRough);
             }
@@ -58,19 +59,26 @@ final class KarstGalleryFeature implements CaveFeature {
 
         if (ctx.deep || effMin < sea - 100) {
             double depthStep = effMin < -512 ? 175.0 : 105.0;
+            double depthMaxReach = maxTierReach(halfWidth * 1.18);
             for (int depthTier = 1; depthTier <= 10; depthTier++) {
                 double tierY = sea - 115 - depthTier * depthStep + 0.10 * strata + 34 * simplex(ctx.seed + 250 + depthTier, x, z, 310);
-                if (tierY + 28 < Math.max(effMin, bottom + 36)) break;
-                carveTier(output, 4 + depthTier, x, z, wx, wz, tierY,
+                if (tierY + depthMaxReach < Math.max(effMin, bottom + 36)) break;
+                int depthId = depthTier <= 6 ? 4 + depthTier : 14 + depthTier;
+                carveTier(output, depthId, x, z, wx, wz, tierY,
                     spacing * 1.24, halfWidth * 1.18, Math.max(effMin, bottom + 36), effMax, wallRough);
             }
         }
     }
 
+    private double maxTierReach(double baseHalfWidth) {
+        return (3.4 + 0.42 * baseHalfWidth * 1.20) * 1.65 + ctx.settings.hallSize() * 0.14 + 2.0;
+    }
+
     private void carveTier(List<TectonicCaveGenerator.Interval> output, int tier, int x, int z, double wx, double wz,
                            double centerY, double spacing, double baseHalfWidth,
                            int bottom, int ceiling, double wallRough) {
-        if (centerY - 16 > ceiling || centerY + 16 < bottom) return;
+        double maxReach = maxTierReach(baseHalfWidth);
+        if (centerY - maxReach > ceiling || centerY + maxReach < bottom) return;
         long tierSeed = ctx.seed + 300L + tier * 37L;
         double ox = (tier * 97) - 130;
         double oz = (tier * 61) + 85;

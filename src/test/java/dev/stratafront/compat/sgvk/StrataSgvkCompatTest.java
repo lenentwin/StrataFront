@@ -44,37 +44,8 @@ class StrataSgvkCompatTest {
     private static final AtomicBoolean BOOTSTRAPPED = new AtomicBoolean(false);
 
     @BeforeAll
-    static void bootstrapRegistry() throws Exception {
-        if (BOOTSTRAPPED.compareAndSet(false, true)) {
-            SharedConstants.tryDetectVersion();
-            Bootstrap.bootStrap();
-            unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.BLOCK, true);
-            unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.ITEM, true);
-            unfreezeForTest(net.minecraft.core.registries.BuiltInRegistries.CREATIVE_MODE_TAB, false);
-            WetlandBlocks.initialize();
-            ClutterBlocks.initialize();
-            StrataOreBlocks.initialize();
-            WoodParts.initialize();
-            RegionalPlants.initialize();
-        }
-    }
-
-    private static void unfreezeForTest(Object registry, boolean intrusive) throws Exception {
-        Class<?> cls = registry.getClass();
-        while (cls != null && cls != Object.class) {
-            for (java.lang.reflect.Field f : cls.getDeclaredFields()) {
-                if (f.getType() == boolean.class && f.getName().toLowerCase(java.util.Locale.ROOT).contains("frozen")) {
-                    f.setAccessible(true);
-                    f.setBoolean(registry, false);
-                } else if (intrusive && Map.class.isAssignableFrom(f.getType()) && f.getName().toLowerCase(java.util.Locale.ROOT).contains("intrusive")) {
-                    f.setAccessible(true);
-                    if (f.get(registry) == null) {
-                        f.set(registry, new java.util.IdentityHashMap<>());
-                    }
-                }
-            }
-            cls = cls.getSuperclass();
-        }
+    static void bootstrapRegistry() {
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
     }
 
     @Test

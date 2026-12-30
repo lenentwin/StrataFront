@@ -20,6 +20,9 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 final class CaveArchitecturePass {
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final int SUPPORT_CELL = 20;
+    private static final int ANCHOR_REACH = 32;
+    // Covers ANCHOR_REACH (32) + anchor probe (5) + wall buttress search (28) + 1 block safety margin.
+    private static final int SUPPORT_SLICE_MARGIN = 66;
     private static final int[][] COMPASS_8 = {
         {1, 0}, {-1, 0}, {0, 1}, {0, -1},
         {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
@@ -46,6 +49,7 @@ final class CaveArchitecturePass {
         boolean anyPillar = false;
         for (int i = 0; i < 256; i++) {
             TectonicCaveGenerator.Column tec = columns[i].tectonic();
+            if (tec == null) continue;
             if (tec.pillar()) {
                 anyPillar = true;
                 break;
@@ -77,6 +81,7 @@ final class CaveArchitecturePass {
                 for (int lx = 0; lx < 16; lx++) {
                     ColumnBlocks cb = columns[lz * 16 + lx];
                     TectonicCaveGenerator.Column tec = cb.tectonic();
+                    if (tec == null) continue;
                     if (tec.pillar() && tec.chamber() != null) {
                         if (pruneIntervalColumn(chunk, terrain, chunkCaves, x0, z0, lx, lz,
                             tec.chamber().bottom(), tec.chamber().top(), tec, minY, maxY,
@@ -102,6 +107,7 @@ final class CaveArchitecturePass {
             for (int lx = 1; lx < 15; lx++) {
                 ColumnBlocks cb = columns[lz * 16 + lx];
                 TectonicCaveGenerator.Column tec = cb.tectonic();
+                if (tec == null) continue;
                 if (tec.pillar() && tec.chamber() != null) {
                     removeDetachedCrumbs(chunk, x0, z0, lx, lz, tec.chamber().bottom(), tec.chamber().top(), tec, minY, maxY, pos);
                 }
@@ -282,6 +288,7 @@ final class CaveArchitecturePass {
         boolean hasTallVoidInChunk = false;
         for (int i = 0; i < 256; i++) {
             TectonicCaveGenerator.Column tec = columns[i].tectonic();
+            if (tec == null) continue;
             if (tec.chamber() != null && tec.chamber().top() - tec.chamber().bottom() >= 10) {
                 hasTallVoidInChunk = true;
             }
@@ -305,18 +312,29 @@ final class CaveArchitecturePass {
         boolean fluidNearEdge = hasFluidInChunk;
         if (!fluidNearEdge && hasTallVoidInChunk) {
             TectonicCaveGenerator.ChunkCaves edgeProbe = terrain.caves().prepareChunk(x0 - 2, z0 - 2, x0 + 17, z0 + 17);
-            int[][] pts = {{x0 - 2, z0 + 8}, {x0 + 17, z0 + 8}, {x0 + 8, z0 - 2}, {x0 + 8, z0 + 17},
-                           {x0 - 2, z0 - 2}, {x0 + 17, z0 + 17}};
-            for (int[] pt : pts) {
-                TerrainEngine.Column sc = terrain.sample(pt[0], pt[1]);
-                if (sc.underground().present()) { fluidNearEdge = true; break; }
-                for (var f : terrain.caves().sample(pt[0], pt[1], sc, edgeProbe).faults()) {
-                    if (f.water() != TerrainEngine.NO_WATER || f.lava() != TerrainEngine.NO_WATER) {
-                        fluidNearEdge = true;
-                        break;
+            int[] outerRing = {-2, 2, 6, 10, 14, 17};
+            int[] innerRing = {-1, 4, 8, 12, 16};
+            outerProbe:
+            for (int pass = 0; pass < 2; pass++) {
+                int[] steps = pass == 0 ? outerRing : innerRing;
+                int lo = pass == 0 ? -2 : -1;
+                int hi = pass == 0 ? 17 : 16;
+                for (int s : steps) {
+                    int[][] ringPts = {{x0 + s, z0 + lo}, {x0 + s, z0 + hi}, {x0 + lo, z0 + s}, {x0 + hi, z0 + s}};
+                    for (int[] pt : ringPts) {
+                        TerrainEngine.Column sc = terrain.sample(pt[0], pt[1]);
+                        if (sc.underground().present()) {
+                            fluidNearEdge = true;
+                            break outerProbe;
+                        }
+                        for (var f : terrain.caves().sample(pt[0], pt[1], sc, edgeProbe).faults()) {
+                            if (f.water() != TerrainEngine.NO_WATER || f.lava() != TerrainEngine.NO_WATER) {
+                                fluidNearEdge = true;
+                                break outerProbe;
+                            }
+                        }
                     }
                 }
-                if (fluidNearEdge) break;
             }
         }
         if (fluidNearEdge) {
@@ -327,25 +345,36 @@ final class CaveArchitecturePass {
         if (!fluidNearEdge && !hasTallVoidInChunk) return;
 
         // 2B. Deterministic world-space basin anchors -> wall buttresses OR bottom columns OR hanging ceiling cradle
-        int gxMin = Math.floorDiv(x0 - 20, SUPPORT_CELL);
-        int gxMax = Math.floorDiv(x0 + 35, SUPPORT_CELL);
-        int gzMin = Math.floorDiv(z0 - 20, SUPPORT_CELL);
-        int gzMax = Math.floorDiv(z0 + 35, SUPPORT_CELL);
+        int gxMin = Math.floorDiv(x0 - ANCHOR_REACH, SUPPORT_CELL);
+        int gxMax = Math.floorDiv(x0 + 15 + ANCHOR_REACH, SUPPORT_CELL);
+        int gzMin = Math.floorDiv(z0 - ANCHOR_REACH, SUPPORT_CELL);
+        int gzMax = Math.floorDiv(z0 + 15 + ANCHOR_REACH, SUPPORT_CELL);
 
+        int sliceMinX = x0 - SUPPORT_SLICE_MARGIN;
+        int sliceMinZ = z0 - SUPPORT_SLICE_MARGIN;
+        int sliceMaxX = x0 + 15 + SUPPORT_SLICE_MARGIN;
+        int sliceMaxZ = z0 + 15 + SUPPORT_SLICE_MARGIN;
         TectonicCaveGenerator.ChunkCaves supportSlice = null;
         for (int gz = gzMin; gz <= gzMax; gz++) {
             for (int gx = gxMin; gx <= gxMax; gx++) {
                 long cellBits = TerrainNoise.hash(seed ^ 0x5b4a71c3L, gx, gz);
                 int cx = gx * SUPPORT_CELL + 4 + (int) (TerrainNoise.unit(cellBits) * (SUPPORT_CELL - 8));
                 int cz = gz * SUPPORT_CELL + 4 + (int) (TerrainNoise.unit(TerrainNoise.mix(cellBits + 1)) * (SUPPORT_CELL - 8));
+                if (cx + ANCHOR_REACH < x0 || cx - ANCHOR_REACH > x0 + 15
+                    || cz + ANCHOR_REACH < z0 || cz - ANCHOR_REACH > z0 + 15) {
+                    continue;
+                }
 
                 if (supportSlice == null) {
-                    supportSlice = terrain.caves().prepareChunk(x0 - 36, z0 - 36, x0 + 51, z0 + 51);
+                    supportSlice = terrain.caves().prepareChunk(sliceMinX, sliceMinZ, sliceMaxX, sliceMaxZ);
                 }
-                FluidAnchor anchor = findSuspendedFluidAnchor(terrain, supportSlice, cx, cz, seed);
+                FluidAnchor anchor = findSuspendedFluidAnchor(
+                    terrain, supportSlice, sliceMinX, sliceMinZ, sliceMaxX, sliceMaxZ, cx, cz, seed);
                 if (anchor == null) continue;
 
-                placeBasinSupportsInChunk(chunk, terrain, supportSlice, anchor, cellBits, seed, x0, z0, minY, maxY, pos);
+                placeBasinSupportsInChunk(
+                    chunk, terrain, supportSlice, sliceMinX, sliceMinZ, sliceMaxX, sliceMaxZ,
+                    anchor, cellBits, seed, x0, z0, minY, maxY, pos);
             }
         }
     }
@@ -372,12 +401,14 @@ final class CaveArchitecturePass {
                 int idx = dz * size + dx;
                 if (dx >= pad && dx < pad + 16 && dz >= pad && dz < pad + 16) {
                     ColumnBlocks cb = columns[(dz - pad) * 16 + (dx - pad)];
-                    grid[idx] = cb.tectonic();
+                    grid[idx] = cb.tectonic() != null ? cb.tectonic() : TectonicCaveGenerator.EMPTY_COLUMN;
                     surfGrid[idx] = cb.terrainColumn();
                 } else {
                     TerrainEngine.Column sc = terrain.sample(wx, wz);
                     surfGrid[idx] = sc;
-                    grid[idx] = terrain.caves().sample(wx, wz, sc, rimSlice);
+                    grid[idx] = terrain.settings().isV4OrLater() && terrain.wonderAt(wx, wz).suppressCaves()
+                        ? TectonicCaveGenerator.EMPTY_COLUMN
+                        : terrain.caves().sample(wx, wz, sc, rimSlice);
                 }
                 if (!anyFluidNear) {
                     if (surfGrid[idx].underground().present()) {
@@ -489,15 +520,25 @@ final class CaveArchitecturePass {
     private record FluidAnchor(int x, int z, int floorY, int fluidTop, int bowlBottomY,
                                byte kind, boolean isLava, double basinRadius) {}
 
+    private static TectonicCaveGenerator.Column sampleCaveInSlice(
+        TerrainEngine terrain, TectonicCaveGenerator.ChunkCaves slice,
+        int sMinX, int sMinZ, int sMaxX, int sMaxZ, int wx, int wz, TerrainEngine.Column surf
+    ) {
+        TectonicCaveGenerator.ChunkCaves prepared =
+            (slice != null && wx >= sMinX && wx <= sMaxX && wz >= sMinZ && wz <= sMaxZ) ? slice : null;
+        return terrain.caves().sample(wx, wz, surf, prepared);
+    }
+
     private static FluidAnchor findSuspendedFluidAnchor(TerrainEngine terrain,
                                                         TectonicCaveGenerator.ChunkCaves slice,
+                                                        int sMinX, int sMinZ, int sMaxX, int sMaxZ,
                                                         int cx, int cz, long seed) {
         int[][] probes = { {0, 0}, {5, 0}, {-5, 0}, {0, 5}, {0, -5} };
         for (int[] pr : probes) {
             int ax = cx + pr[0];
             int az = cz + pr[1];
             TerrainEngine.Column surf = terrain.sample(ax, az);
-            TectonicCaveGenerator.Column tec = terrain.caves().sample(ax, az, surf, slice);
+            TectonicCaveGenerator.Column tec = sampleCaveInSlice(terrain, slice, sMinX, sMinZ, sMaxX, sMaxZ, ax, az, surf);
             for (var f : tec.faults()) {
                 int fTop = f.lava() != TerrainEngine.NO_WATER ? f.lava() : f.water();
                 if (fTop == TerrainEngine.NO_WATER) continue;
@@ -510,10 +551,10 @@ final class CaveArchitecturePass {
                 if (!suspended) continue;
 
                 // Measure horizontal extent of this perched fluid basin (controls column count 1..4)
-                int spanX = measureFluidExtent(terrain, slice, ax, az, 1, 0, fTop)
-                    + measureFluidExtent(terrain, slice, ax, az, -1, 0, fTop);
-                int spanZ = measureFluidExtent(terrain, slice, ax, az, 0, 1, fTop)
-                    + measureFluidExtent(terrain, slice, ax, az, 0, -1, fTop);
+                int spanX = measureFluidExtent(terrain, slice, sMinX, sMinZ, sMaxX, sMaxZ, ax, az, 1, 0, fTop)
+                    + measureFluidExtent(terrain, slice, sMinX, sMinZ, sMaxX, sMaxZ, ax, az, -1, 0, fTop);
+                int spanZ = measureFluidExtent(terrain, slice, sMinX, sMinZ, sMaxX, sMaxZ, ax, az, 0, 1, fTop)
+                    + measureFluidExtent(terrain, slice, sMinX, sMinZ, sMaxX, sMaxZ, ax, az, 0, -1, fTop);
                 double radius = Math.max(3.0, (spanX + spanZ) * 0.25);
                 return new FluidAnchor(ax, az, f.bottom(), fTop, bowlBottom, f.kind(),
                     f.lava() != TerrainEngine.NO_WATER, radius);
@@ -523,12 +564,14 @@ final class CaveArchitecturePass {
     }
 
     private static int measureFluidExtent(TerrainEngine terrain, TectonicCaveGenerator.ChunkCaves slice,
+                                          int sMinX, int sMinZ, int sMaxX, int sMaxZ,
                                           int ax, int az, int dx, int dz, int fluidTop) {
         int dist = 0;
         for (int step = 3; step <= 24; step += 3) {
             int px = ax + dx * step;
             int pz = az + dz * step;
-            TectonicCaveGenerator.Column tec = terrain.caves().sample(px, pz, terrain.sample(px, pz), slice);
+            TectonicCaveGenerator.Column tec = sampleCaveInSlice(
+                terrain, slice, sMinX, sMinZ, sMaxX, sMaxZ, px, pz, terrain.sample(px, pz));
             boolean hasSameFluid = false;
             for (var f : tec.faults()) {
                 int ft = f.lava() != TerrainEngine.NO_WATER ? f.lava() : f.water();
@@ -545,6 +588,7 @@ final class CaveArchitecturePass {
 
     private static void placeBasinSupportsInChunk(ChunkAccess chunk, TerrainEngine terrain,
                                                   TectonicCaveGenerator.ChunkCaves slice,
+                                                  int sMinX, int sMinZ, int sMaxX, int sMaxZ,
                                                   FluidAnchor anchor, long cellBits, long seed,
                                                   int x0, int z0, int minY, int maxY,
                                                   BlockPos.MutableBlockPos pos) {
@@ -567,7 +611,7 @@ final class CaveArchitecturePass {
                 int wz = az + dir[1] * step;
                 TerrainEngine.Column sc = terrain.sample(wx, wz);
                 if (bowlY >= sc.height() - 3) break;
-                TectonicCaveGenerator.Column tc = terrain.caves().sample(wx, wz, sc, slice);
+                TectonicCaveGenerator.Column tc = sampleCaveInSlice(terrain, slice, sMinX, sMinZ, sMaxX, sMaxZ, wx, wz, sc);
                 if (tc.at(bowlY) == TectonicCaveGenerator.SOLID && tc.at(bowlY - 2) == TectonicCaveGenerator.SOLID) {
                     int edgeDist = Math.max(1, step - startStep);
                     if (edgeDist < nearestWallDist) nearestWallDist = edgeDist;
@@ -593,7 +637,7 @@ final class CaveArchitecturePass {
 
         // Case 2: Walls are far -> measure floor drop below and ceiling height above
         TerrainEngine.Column centerSurf = terrain.sample(ax, az);
-        TectonicCaveGenerator.Column centerTec = terrain.caves().sample(ax, az, centerSurf, slice);
+        TectonicCaveGenerator.Column centerTec = sampleCaveInSlice(terrain, slice, sMinX, sMinZ, sMaxX, sMaxZ, ax, az, centerSurf);
         int floorY = findVerticalRock(centerTec, bowlY - 2, -1, 76, minY + 2, centerSurf.height() - 3);
         int ceilY = findVerticalRock(centerTec, anchor.fluidTop() + 2, +1, 48, minY + 2, centerSurf.height() - 3);
         int dropDown = floorY != Integer.MIN_VALUE ? (bowlY - floorY) : 999;
@@ -614,7 +658,7 @@ final class CaveArchitecturePass {
                 int rx = (int) Math.round(ax + Math.cos(ang) * rimR);
                 int rz = (int) Math.round(az + Math.sin(ang) * rimR);
                 TerrainEngine.Column rSurf = terrain.sample(rx, rz);
-                TectonicCaveGenerator.Column rTec = terrain.caves().sample(rx, rz, rSurf, slice);
+                TectonicCaveGenerator.Column rTec = sampleCaveInSlice(terrain, slice, sMinX, sMinZ, sMaxX, sMaxZ, rx, rz, rSurf);
                 int ribCeil = findVerticalRock(rTec, anchor.fluidTop() + 2, +1, 52, minY + 2, rSurf.height() - 3);
                 if (ribCeil == Integer.MIN_VALUE) ribCeil = ceilY;
                 rasterizeHangingCradleRib(chunk, terrain, anchor, ax, bowlY, az, rx, rz, ribCeil, ang,
@@ -628,7 +672,7 @@ final class CaveArchitecturePass {
                 int px = (int) Math.round(ax + Math.cos(ang) * spreadR);
                 int pz = (int) Math.round(az + Math.sin(ang) * spreadR);
                 TerrainEngine.Column pSurf = terrain.sample(px, pz);
-                TectonicCaveGenerator.Column pTec = terrain.caves().sample(px, pz, pSurf, slice);
+                TectonicCaveGenerator.Column pTec = sampleCaveInSlice(terrain, slice, sMinX, sMinZ, sMaxX, sMaxZ, px, pz, pSurf);
                 int colFloor = findVerticalRock(pTec, bowlY - 2, -1, 80, minY + 2, pSurf.height() - 3);
                 if (colFloor == Integer.MIN_VALUE) colFloor = floorY;
                 double radius = supportCount == 1 ? 2.6 : (2.0 + 0.7 * TerrainNoise.unit(TerrainNoise.mix(cellBits + 71 + i)));

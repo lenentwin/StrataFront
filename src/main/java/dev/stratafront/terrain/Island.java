@@ -1,6 +1,7 @@
 package dev.stratafront.terrain;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.DoubleBinaryOperator;
 
 final class Island {
@@ -64,12 +65,14 @@ final class Island {
     private final MountainErosionField mountainField;
     private final AlpineErosionTiles erosionTiles;
     private final boolean v3Mountains;
+    private final boolean v4Glaciers;
     private final double dipCos;
     private final double dipSin;
     private final double oceanRelief;
     private final MarineRelief.Config marineRelief;
     private final double resistanceThickness;
     private final Island.VolcanoSpec volcano;
+    private volatile List<NaturalWonders.Spec> wonders;
     private static final ThreadLocal<double[]> SAMPLE_SCRATCH = ThreadLocal.withInitial(() -> new double[8]);
     private static final ThreadLocal<Boolean> COARSE_PREVIEW = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
@@ -288,18 +291,95 @@ final class Island {
             this.volcano = null;
         }
 
-        this.glacialValley = this.landProfile == null
+        this.v4Glaciers = settings.isV4OrLater();
+        this.glacialValley = (this.landProfile == null || this.v4Glaciers)
                 && this.landFill == 0.0
                 && this.scale >= 0.25
                 && this.mountainField != null
                 && !this.mountainField.isEmpty()
-            ? GlacialValley.survey(this, settings.option(WorldOption.FJORD_FREQUENCY))
+            ? GlacialValley.survey(this, settings.option(WorldOption.FJORD_FREQUENCY), this.v4Glaciers)
             : null;
+        this.wonders = settings.isV4OrLater() ? null : List.of();
         this.siblingHeight = siblingHeight;
+    }
+
+    List<NaturalWonders.Spec> ensureWonders(TerrainSettings settings, NaturalWonders.SurveyContext ctx) {
+        List<NaturalWonders.Spec> list = this.wonders;
+        if (list != null) {
+            return list;
+        }
+        synchronized (this) {
+            list = this.wonders;
+            if (list == null) {
+                list = NaturalWonders.survey(this, settings, ctx);
+                this.wonders = list;
+            }
+            return list;
+        }
+    }
+
+    List<NaturalWonders.Spec> wonders() {
+        List<NaturalWonders.Spec> list = this.wonders;
+        return list != null ? list : List.of();
+    }
+
+    double centerX() {
+        return this.centerX;
+    }
+
+    double centerZ() {
+        return this.centerZ;
+    }
+
+    double radiusX() {
+        return this.radiusX;
+    }
+
+    double radiusZ() {
+        return this.radiusZ;
+    }
+
+    NaturalWonders.Sample sampleWonder(double x, double z, double raw) {
+        return NaturalWonders.sample(this.wonders, x, z, this.scale, raw);
+    }
+
+    boolean hasWonderNear(double x, double z) {
+        return this.hasWonderNear(x, z, 16.0);
+    }
+
+    boolean hasWonderNear(double x, double z, double extraBlocks) {
+        if (this.wonders == null || this.wonders.isEmpty()) {
+            return false;
+        }
+        double pad = extraBlocks / Math.max(1.0E-4, this.scale);
+        for (int i = 0; i < this.wonders.size(); i++) {
+            NaturalWonders.Spec s = this.wonders.get(i);
+            double maxSample = s.maxExtentSample(this.scale) + pad;
+            if (Math.abs(x - s.sampleX()) <= maxSample && Math.abs(z - s.sampleZ()) <= maxSample) {
+                return true;
+            }
+        }
+        return false;
     }
 
     GlacialValley glacialValley() {
         return this.glacialValley;
+    }
+
+    double glacialMoraine(double x, double z) {
+        return this.v4Glaciers && this.glacialValley != null ? this.glacialValley.moraineStrength(x, z) : 0.0;
+    }
+
+    double glacialCrevasse(double x, double z) {
+        return this.v4Glaciers && this.glacialValley != null ? this.glacialValley.crevasseStrength(x, z) : 0.0;
+    }
+
+    double glacialTongue(double x, double z) {
+        return this.v4Glaciers && this.glacialValley != null ? this.glacialValley.glacierTongueStrength(x, z) : 0.0;
+    }
+
+    double glacialFjordBrash(double x, double z) {
+        return this.v4Glaciers && this.glacialValley != null ? this.glacialValley.fjordBrashStrength(x, z) : 0.0;
     }
 
     AlpineErosionTiles erosionTiles() {
@@ -345,6 +425,14 @@ final class Island {
         }
     }
 
+    /** Fast macro-only incision from MountainField (never triggers per-chunk AlpineErosionTiles droplet builds). */
+    double macroMountainIncision(double x, double z) {
+        if (this.mountains <= 0.001 || this.mountainField == null || this.mountainField.isEmpty()) {
+            return 0.0;
+        }
+        return this.mountainField.sampleIncisionFast(x, z);
+    }
+
     double mountainIncision(double x, double z) {
         if (this.mountains <= 0.001 || this.mountainField == null || this.mountainField.isEmpty()) {
             return 0.0;
@@ -368,6 +456,13 @@ final class Island {
 
     double mountainValley(double x, double z) {
         return !(this.mountains <= 0.001) && this.mountainField != null && !this.mountainField.isEmpty() ? this.mountainField.sampleValleyFast(x, z) : 0.0;
+    }
+
+    boolean hasMountainValleyInBox(double minX, double maxX, double minZ, double maxZ, double threshold) {
+        return !(this.mountains <= 0.001)
+            && this.mountainField != null
+            && !this.mountainField.isEmpty()
+            && this.mountainField.hasValleyAboveInBox(minX, maxX, minZ, maxZ, threshold);
     }
 
     Island.VolcanoSpec volcano() {
@@ -650,14 +745,16 @@ final class Island {
     Island.CoastalSample sampleCoastal(double x, double z) {
         if (this.landProfile != null) {
             double inland = this.landProfile.inland(x, z);
-            if (!(inland < -0.045) && !(inland > 0.085)) {
-                double local = this.profileCellBlend(x, z);
-                double province = this.plateauProvince(x, z) * local * this.profileRelief();
-                double drop = province <= 0.15 ? 0.0 : this.coastalPlateauLift(x, z, province) * this.verticalScale;
-                return new Island.CoastalSample(drop, inland);
-            } else {
+            if (inland < -0.045) {
+                return Island.CoastalSample.SEA;
+            }
+            if (inland > 0.085) {
                 return Island.CoastalSample.NONE;
             }
+            double local = this.profileCellBlend(x, z);
+            double province = this.plateauProvince(x, z) * local * this.profileRelief();
+            double drop = province <= 0.15 ? 0.0 : this.coastalPlateauLift(x, z, province) * this.verticalScale;
+            return new Island.CoastalSample(drop, inland);
         } else {
             if (this.landFill >= 0.99) {
                 return Island.CoastalSample.NONE;
@@ -670,37 +767,41 @@ final class Island {
             double nx = localX / this.radiusX;
             double nz = localZ / this.radiusZ;
             double r2 = nx * nx + nz * nz;
-            if (!(r2 > 1.95) && !(r2 < 0.32)) {
-                double coastX = localX
-                    + this.boundaryWarp
-                        * (
-                            270.0 * TerrainNoise.simplex(this.seed + 104L, localX, localZ, 3250.0)
-                                + 82.0 * TerrainNoise.simplex(this.seed + 105L, localX, localZ, 930.0)
-                        );
-                double coastZ = localZ + this.boundaryWarp * 170.0 * TerrainNoise.simplex(this.seed + 106L, localX, localZ, 2460.0);
-                double coastline = 1.0
-                    + this.coastRoughness
-                        * (
-                            TerrainNoise.simplex(this.seed + 101L, coastX, coastZ, 2710.0) * 0.19
-                                + TerrainNoise.simplex(this.seed + 102L, coastX, coastZ, 870.0) * 0.075
-                                + TerrainNoise.simplex(this.seed + 103L, coastX, coastZ, 262.0) * 0.017
-                                + TerrainNoise.simplex(this.seed + 109L, coastX, coastZ, 135.0) * 0.0028
-                        );
-                double inland = this.coastOffset(coastline, Math.sqrt(r2));
-                if (!(inland < -0.045) && !(inland > 0.085)) {
-                    double province = this.plateauProvince(coastX, coastZ);
-                    if (!(this.coastalPlateauMax < 1.0) && !(province <= 0.15)) {
-                        double lift = this.coastalPlateauLift(coastX, coastZ, province);
-                        double drop = (lift + Math.max(0.0, this.plainsFloor - 63.0) * 0.55) * this.verticalScale;
-                        return new Island.CoastalSample(drop, inland);
-                    } else {
-                        return new Island.CoastalSample(0.0, inland);
-                    }
-                } else {
-                    return Island.CoastalSample.NONE;
-                }
-            } else {
+            if (r2 > 1.95) {
+                return Island.CoastalSample.SEA;
+            }
+            if (r2 < 0.32) {
                 return Island.CoastalSample.NONE;
+            }
+            double coastX = localX
+                + this.boundaryWarp
+                    * (
+                        270.0 * TerrainNoise.simplex(this.seed + 104L, localX, localZ, 3250.0)
+                            + 82.0 * TerrainNoise.simplex(this.seed + 105L, localX, localZ, 930.0)
+                    );
+            double coastZ = localZ + this.boundaryWarp * 170.0 * TerrainNoise.simplex(this.seed + 106L, localX, localZ, 2460.0);
+            double coastline = 1.0
+                + this.coastRoughness
+                    * (
+                        TerrainNoise.simplex(this.seed + 101L, coastX, coastZ, 2710.0) * 0.19
+                            + TerrainNoise.simplex(this.seed + 102L, coastX, coastZ, 870.0) * 0.075
+                            + TerrainNoise.simplex(this.seed + 103L, coastX, coastZ, 262.0) * 0.017
+                            + TerrainNoise.simplex(this.seed + 109L, coastX, coastZ, 135.0) * 0.0028
+                    );
+            double inland = this.coastOffset(coastline, Math.sqrt(r2));
+            if (inland < -0.045) {
+                return Island.CoastalSample.SEA;
+            }
+            if (inland > 0.085) {
+                return Island.CoastalSample.NONE;
+            }
+            double province = this.plateauProvince(coastX, coastZ);
+            if (!(this.coastalPlateauMax < 1.0) && !(province <= 0.15)) {
+                double lift = this.coastalPlateauLift(coastX, coastZ, province);
+                double drop = (lift + Math.max(0.0, this.plainsFloor - 63.0) * 0.55) * this.verticalScale;
+                return new Island.CoastalSample(drop, inland);
+            } else {
+                return new Island.CoastalSample(0.0, inland);
             }
         }
     }
@@ -775,7 +876,7 @@ final class Island {
         }
 
         double ground = this.uncutHeight(x, z, false);
-        return this.glacialValley == null ? ground : this.glacialValley.shape(x, z, ground);
+        return this.glacialValley == null ? ground : this.glacialValley.shape(x, z, ground, this.v4Glaciers);
     }
 
     /** Full-detail height including local hydraulic droplet erosion tiles (used by chunk ReliefGrid, never macro Drainage/Climate). */
@@ -791,7 +892,7 @@ final class Island {
 
         boolean useTiles = this.erosionTiles != null && !COARSE_PREVIEW.get();
         double ground = this.uncutHeight(x, z, useTiles);
-        return this.glacialValley == null ? ground : this.glacialValley.shape(x, z, ground);
+        return this.glacialValley == null ? ground : this.glacialValley.shape(x, z, ground, this.v4Glaciers);
     }
 
     double uncutHeight(double x, double z) {
@@ -986,6 +1087,8 @@ final class Island {
         double width = TerrainNoise.lerp(0.082 * this.coastApron, 0.016, province);
         double t = TerrainNoise.clamp(inland / width, 0.0, 1.0);
         double rise = TerrainNoise.lerp(t * (1.85 - 0.85 * t), TerrainNoise.smoother(0.0, 1.0, t), province);
+        double wx = x * this.scale;
+        double wz = z * this.scale;
         double cliff = TerrainNoise.smoother(0.16, 0.7, province)
             * TerrainNoise.smoother(0.0, 22.0, this.coastalPlateauMax)
             * (1.0 - TerrainNoise.smoother(0.65, 1.0, this.landFill));
@@ -1005,8 +1108,6 @@ final class Island {
 
                 if (seaward < 0.0) {
                     double distance = 48.0 * inland / (inland - seaward);
-                    double wx = x * this.scale;
-                    double wz = z * this.scale;
                     double weathering = TerrainNoise.simplex(this.seed + 341L, wx, wz, 126.0) * 0.65
                         + TerrainNoise.simplex(this.seed + 343L, wx, wz, 42.0) * 0.25
                         + TerrainNoise.simplex(this.seed + 344L, wx, wz, 15.0) * 0.1;
@@ -1020,7 +1121,40 @@ final class Island {
             rise = TerrainNoise.lerp(rise, face, cliff);
         }
 
-        return TerrainNoise.lerp(sea, Math.max(sea, piedmont), rise);
+        double out = TerrainNoise.lerp(sea, Math.max(sea, piedmont), rise);
+
+        // Coastal beach microrelief (v4+): gentle sandy shelf + storm berm + backshore dune hummocks,
+        // strictly bounded to low immediate shorelines (out < 76.5 & t < 0.58) so dry inland hills
+        // and plateaus keep exact smooth v3 relief with ZERO sinkholes or cliff-step discontinuities.
+        if (this.v4Glaciers && inland > 0.0 && out < 76.5 && t < 0.58 && cliff < 0.25) {
+            double nonCliff = 1.0 - TerrainNoise.smoother(0.05, 0.25, cliff);
+            double lowCoast = 1.0 - TerrainNoise.smoother(67.5, 76.5, out);
+            double nearWater = TerrainNoise.smoother(0.001, 0.006, inland) * (1.0 - TerrainNoise.smoother(0.28, 0.58, t));
+            double env = nonCliff * lowCoast * nearWater;
+            if (env > 0.001) {
+                double macroCoast = 0.5 + 0.36 * TerrainNoise.simplex(this.worldSeed + 8811L, wx, wz, 560.0)
+                    + 0.14 * TerrainNoise.simplex(this.worldSeed + 8813L, wx, wz, 220.0);
+                double beachStyle = TerrainNoise.clamp(macroCoast, 0.0, 1.0);
+                double coveRaw = TerrainNoise.simplex(this.worldSeed + 8817L, wx, wz, 280.0);
+                double covePocket = TerrainNoise.smoother(0.24, 0.88, coveRaw);
+
+                // Gently lowered sandy cove shelf right by the surf (bounded <= 2.0b, strictly above sea)
+                double shelfDrop = (beachStyle * 0.85 + covePocket * 1.05) * TerrainNoise.smoother(63.4, 67.5, out) * env;
+                // Gentle foreshore storm berm ridge (+0.3..0.85 blocks)
+                double bermEnv = TerrainNoise.smoother(63.3, 64.8, out) * (1.0 - TerrainNoise.smoother(65.5, 69.0, out));
+                double bermWave = 0.65 + 0.35 * TerrainNoise.simplex(this.worldSeed + 8821L, wx, wz, 76.0);
+                double berm = bermEnv * (0.28 + 0.48 * beachStyle + 0.24 * covePocket) * bermWave * nonCliff * nearWater;
+                // Broad, gently rolling backshore dune undulations on sandy beaches
+                double hummockEnv = TerrainNoise.smoother(64.5, 67.0, out) * (1.0 - TerrainNoise.smoother(70.5, 76.0, out));
+                double hummock = TerrainNoise.simplex(this.worldSeed + 8823L, wx * 0.85, wz * 1.15, 54.0) * 0.68
+                    + TerrainNoise.simplex(this.worldSeed + 8827L, wx, wz, 26.0) * 0.32;
+                double duneLift = hummockEnv * (0.22 + 0.85 * beachStyle + 0.35 * covePocket) * hummock * nonCliff * nearWater;
+                // Subtle rocky shore micro-bench on narrow headlands
+                double rockStep = (1.0 - beachStyle) * env * 0.45 * TerrainNoise.simplex(this.worldSeed + 8831L, wx, wz, 26.0);
+                out = Math.max(sea + 0.05, out - shelfDrop + berm + duneLift + rockStep);
+            }
+        }
+        return out;
     }
 
     private double coastOffset(double coastline, double distance) {
@@ -1456,6 +1590,7 @@ final class Island {
 
     record CoastalSample(double drop, double inland) {
         static final Island.CoastalSample NONE = new Island.CoastalSample(0.0, 1.0);
+        static final Island.CoastalSample SEA = new Island.CoastalSample(0.0, -1.0);
     }
 
     record MountainRift(double cx, double cz, double cos, double sin, double halfLength, double halfWidth, double depth, long salt) {

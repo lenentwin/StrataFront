@@ -5,6 +5,8 @@ import dev.stratafront.terrain.RockStrata;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.WorldOption;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -25,20 +27,172 @@ public final class CoastalCliffDecorator {
     private static final int REACH = SNAP_MAX + 64;
     private static final int SEA = TerrainEngine.SEA_LEVEL;
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+    private static final int CELL_CACHE_SIZE = 2048;
+    private static final int CELL_CACHE_MASK = CELL_CACHE_SIZE - 1;
+    private static final AtomicReferenceArray<CachedCell> CELL_CACHE = new AtomicReferenceArray<>(CELL_CACHE_SIZE);
 
     public record Top(int y, BlockState block) {}
 
     private enum RockPalette { CHALK, SANDSTONE, COASTAL_STONE }
 
+    private record FormationSpec(
+        int rx,
+        int rz,
+        int ax,
+        int az,
+        double seaX,
+        double seaZ,
+        double tanX,
+        double tanZ,
+        int cliffH,
+        RockPalette palette,
+        int formation,
+        double archLength,
+        long bits
+    ) {}
+
+    private record CachedCell(
+        WeakReference<TerrainEngine> terrainRef,
+        long seed,
+        int grid,
+        long spawnBits,
+        long heightMulBits,
+        int gx,
+        int gz,
+        boolean horizonFast,
+        FormationSpec spec
+    ) {}
+
     private CoastalCliffDecorator() {}
+
+    public static void clearCaches() {
+        for (int i = 0; i < CELL_CACHE_SIZE; i++) {
+            CELL_CACHE.set(i, null);
+        }
+    }
+
+    private static FormationSpec resolveFormationCell(
+        TerrainEngine terrain, long seed, int gx, int gz, int grid, double spawnChance, double heightMul
+    ) {
+        long spawnBits = Double.doubleToLongBits(spawnChance);
+        long heightMulBits = Double.doubleToLongBits(heightMul);
+        boolean horizonFast = TerrainEngine.isHorizonFastMode();
+        int slot = ((gx * 73856093) ^ (gz * 19349663) ^ (int) (seed ^ (seed >>> 32)) ^ (horizonFast ? 0x517CC1B7 : 0)) & CELL_CACHE_MASK;
+        CachedCell cached = CELL_CACHE.get(slot);
+        if (cached != null
+            && cached.gx() == gx
+            && cached.gz() == gz
+            && cached.seed() == seed
+            && cached.grid() == grid
+            && cached.spawnBits() == spawnBits
+            && cached.heightMulBits() == heightMulBits
+            && cached.horizonFast() == horizonFast
+            && cached.terrainRef().refersTo(terrain)) {
+            return cached.spec();
+        }
+        FormationSpec computed = computeFormationCell(terrain, seed, gx, gz, grid, spawnChance, heightMul);
+        CELL_CACHE.set(slot, new CachedCell(
+            new WeakReference<>(terrain), seed, grid, spawnBits, heightMulBits, gx, gz, horizonFast, computed
+        ));
+        return computed;
+    }
+
+    private static FormationSpec computeFormationCell(
+        TerrainEngine terrain, long seed, int gx, int gz, int grid, double spawnChance, double heightMul
+    ) {
+        long bits = TerrainNoise.hash(seed ^ 0x3e7a41c9L, gx, gz);
+        if (TerrainNoise.unit(bits) > spawnChance) {
+            return null;
+        }
+        int margin = Math.min(12, Math.max(6, grid / 7));
+        int rx = gx * grid + margin + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * Math.max(1, grid - margin * 2));
+        int rz = gz * grid + margin + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * Math.max(1, grid - margin * 2));
+
+        double drop = terrain.coastalCliffDropAt(rx, rz);
+        if (drop < 26.0) {
+            return null;
+        }
+
+        // Outward sea normal from inland gradient
+        double dInX = terrain.inlandAt(rx + 12, rz) - terrain.inlandAt(rx - 12, rz);
+        double dInZ = terrain.inlandAt(rx, rz + 12) - terrain.inlandAt(rx, rz - 12);
+        double grad = Math.hypot(dInX, dInZ);
+        if (grad < 1e-6) {
+            return null;
+        }
+        double seaX = -dInX / grad;
+        double seaZ = -dInZ / grad;
+        double tanX = -seaZ;
+        double tanZ = seaX;
+
+        // Snap to a transition between dry land and the actual sea surface.
+        // A riverbed or a low patch of dry sand is not a marine anchor.
+        TerrainEngine.Column start = terrain.sample(rx, rz);
+        boolean offshore = start.seaWater();
+        int dir = offshore ? -1 : 1;
+        int ax = rx, az = rz;
+        TerrainEngine.Column anchorCol = null;
+        for (int s = 1; s <= SNAP_MAX; s++) {
+            int px = (int) Math.round(rx + seaX * dir * s);
+            int pz = (int) Math.round(rz + seaZ * dir * s);
+            TerrainEngine.Column probe = terrain.sample(px, pz);
+            if (probe.seaWater() != offshore) {
+                ax = px;
+                az = pz;
+                anchorCol = probe;
+                break;
+            }
+        }
+        if (anchorCol == null) {
+            return null;
+        }
+        if (!terrain.sample((int) Math.round(ax + seaX * 8), (int) Math.round(az + seaZ * 8)).seaWater()
+            || !terrain.sample((int) Math.round(ax + seaX * 24), (int) Math.round(az + seaZ * 24)).seaWater()) {
+            return null;
+        }
+
+        TerrainEngine.Column wall = terrain.sample(
+            (int) Math.round(ax - seaX * 32), (int) Math.round(az - seaZ * 32));
+        if (wall.height() < SEA + 16 || wall.waterLevel() > wall.height()
+            || (wall.biome() != BiomeKind.SEA_CLIFFS && wall.biome() != BiomeKind.WHITE_CLIFFS)) {
+            return null;
+        }
+
+        RockPalette palette = pickPalette(wall);
+        int cliffH = (int) Math.clamp(Math.round(drop * (0.90 + 0.30 * TerrainNoise.unit(TerrainNoise.mix(bits + 3))) * heightMul), 26, 88);
+
+        int formation;
+        if (palette == RockPalette.CHALK) {
+            // White Cliffs heavily favor iconic Etretat sea arches + chalk stacks
+            formation = TerrainNoise.unit(TerrainNoise.mix(bits + 4)) < 0.58 ? 0 : 2;
+        } else {
+            formation = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 4), 3L);
+        }
+
+        // Leave the landward footing in place. Only the outer pier moves.
+        double archLength = 32.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 10)) * 12.0;
+        if (formation == 0 && (Math.abs(anchorCol.height() - SEA) > 8 || !rockFooting(terrain,
+                ax + seaX * archLength, az + seaZ * archLength))) {
+            formation = 2;
+        }
+        if (formation == 1 && !rockFooting(terrain, ax + seaX * SAIL_DISTANCE, az + seaZ * SAIL_DISTANCE)) {
+            formation = 2;
+        }
+
+        return new FormationSpec(rx, rz, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, formation, archLength, bits);
+    }
 
     /**
      * Read-only predictor matching {@link #place} for a single column {@code (wx, wz)}.
-     * Fast-exits when coastal formations are disabled or the column is away from high coastal drops.
+     * Fast-exits when coastal formations are disabled or in far-horizon LOD mode; uses the cached
+     * formation grid without a local coastalDrop gate so offshore Twelve Apostles sea stacks remain visible in LODs.
      */
     public static Top sampleTop(TerrainEngine terrain, long seed, int wx, int wz, TerrainEngine.Column col) {
+        if (TerrainEngine.isHorizonFastMode()) {
+            return null;
+        }
         double freq = Math.clamp(terrain.settings().option(WorldOption.COASTAL_FORMATION_FREQUENCY), 0.0, 3.0);
-        if (freq <= 0.001 || col.coastalDrop() < 18.0) return null;
+        if (freq <= 0.001) return null;
         double heightMul = Math.clamp(terrain.settings().option(WorldOption.COASTAL_FORMATION_HEIGHT), 0.35, 3.0);
         int grid = (int) Math.clamp(Math.round(124.0 / Math.sqrt(Math.max(0.25, freq))), 68, 196);
         double spawnChance = Math.min(0.88, 0.58 * Math.sqrt(freq));
@@ -48,7 +202,8 @@ public final class CoastalCliffDecorator {
         int gz0 = Math.floorDiv(wz - REACH, grid);
         int gz1 = Math.floorDiv(wz + REACH, grid);
         int minY = terrain.bounds().minY() + 2;
-        int maxY = terrain.bounds().maxY() - 4;
+        // WorldBounds.maxY() is exclusive (chunk.getMaxY() + 1), so maxY - 5 matches chunk.getMaxY() - 4 in place().
+        int maxY = terrain.bounds().maxY() - 5;
         boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
 
         int bestY = Integer.MIN_VALUE;
@@ -58,80 +213,28 @@ public final class CoastalCliffDecorator {
             for (int gx = gx0; gx <= gx1; gx++) {
                 long bits = TerrainNoise.hash(seed ^ 0x3e7a41c9L, gx, gz);
                 if (TerrainNoise.unit(bits) > spawnChance) continue;
-
                 int margin = Math.min(12, Math.max(6, grid / 7));
                 int rx = gx * grid + margin + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * Math.max(1, grid - margin * 2));
                 int rz = gz * grid + margin + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * Math.max(1, grid - margin * 2));
                 if (Math.abs(wx - rx) > REACH || Math.abs(wz - rz) > REACH) continue;
 
-                double drop = (rx == wx && rz == wz) ? col.coastalDrop() : terrain.coastalCliffDropAt(rx, rz);
-                if (drop < 26.0) continue;
-
-                double dInX = terrain.inlandAt(rx + 12, rz) - terrain.inlandAt(rx - 12, rz);
-                double dInZ = terrain.inlandAt(rx, rz + 12) - terrain.inlandAt(rx, rz - 12);
-                double grad = Math.hypot(dInX, dInZ);
-                if (grad < 1e-6) continue;
-                double seaX = -dInX / grad;
-                double seaZ = -dInZ / grad;
-                double tanX = -seaZ;
-                double tanZ = seaX;
-
-                TerrainEngine.Column start = terrain.sample(rx, rz);
-                boolean offshore = start.seaWater();
-                int dir = offshore ? -1 : 1;
-                int ax = rx, az = rz;
-                TerrainEngine.Column anchorCol = null;
-                for (int s = 1; s <= SNAP_MAX; s++) {
-                    int px = (int) Math.round(rx + seaX * dir * s);
-                    int pz = (int) Math.round(rz + seaZ * dir * s);
-                    TerrainEngine.Column probe = terrain.sample(px, pz);
-                    if (probe.seaWater() != offshore) {
-                        ax = px;
-                        az = pz;
-                        anchorCol = probe;
-                        break;
-                    }
-                }
-                if (anchorCol == null) continue;
-                if (!terrain.sample((int) Math.round(ax + seaX * 8), (int) Math.round(az + seaZ * 8)).seaWater()
-                    || !terrain.sample((int) Math.round(ax + seaX * 24), (int) Math.round(az + seaZ * 24)).seaWater()) continue;
-
-                TerrainEngine.Column wall = terrain.sample(
-                    (int) Math.round(ax - seaX * 32), (int) Math.round(az - seaZ * 32));
-                if (wall.height() < SEA + 16 || wall.waterLevel() > wall.height()
-                    || (wall.biome() != BiomeKind.SEA_CLIFFS && wall.biome() != BiomeKind.WHITE_CLIFFS)) continue;
-
-                RockPalette palette = pickPalette(wall);
-                int cliffH = (int) Math.clamp(Math.round(drop * (0.90 + 0.30 * TerrainNoise.unit(TerrainNoise.mix(bits + 3))) * heightMul), 26, 88);
-
-                int formation;
-                if (palette == RockPalette.CHALK) {
-                    formation = TerrainNoise.unit(TerrainNoise.mix(bits + 4)) < 0.58 ? 0 : 2;
-                } else {
-                    formation = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 4), 3L);
+                FormationSpec spec = resolveFormationCell(terrain, seed, gx, gz, grid, spawnChance, heightMul);
+                if (spec == null) {
+                    continue;
                 }
 
-                double archLength = 32.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 10)) * 12.0;
-                if (formation == 0 && (Math.abs(anchorCol.height() - SEA) > 8 || !rockFooting(terrain,
-                        ax + seaX * archLength, az + seaZ * archLength))) {
-                    formation = 2;
-                }
-                if (formation == 1 && !rockFooting(terrain, ax + seaX * SAIL_DISTANCE, az + seaZ * SAIL_DISTANCE)) {
-                    formation = 2;
-                }
-
-                Top hit = switch (formation) {
-                    case 0 -> sampleEtretatArchTop(terrain, col, wx, wz, ax, az, archLength, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, minY, maxY, waterWindTraces);
-                    case 1 -> sampleSailRockTop(terrain, col, wx, wz, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, minY, maxY, waterWindTraces);
-                    default -> sampleTwelveApostlesTop(terrain, col, wx, wz, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, minY, maxY, waterWindTraces);
+                Top hit = switch (spec.formation()) {
+                    case 0 -> sampleEtretatArchTop(terrain, col, wx, wz, spec.ax(), spec.az(), spec.archLength(), spec.seaX(), spec.seaZ(), spec.tanX(), spec.tanZ(), spec.cliffH(), spec.palette(), spec.bits(), minY, maxY, waterWindTraces);
+                    case 1 -> sampleSailRockTop(terrain, col, wx, wz, spec.ax(), spec.az(), spec.seaX(), spec.seaZ(), spec.tanX(), spec.tanZ(), spec.cliffH(), spec.palette(), spec.bits(), minY, maxY, waterWindTraces);
+                    default -> sampleTwelveApostlesTop(terrain, col, wx, wz, spec.ax(), spec.az(), spec.seaX(), spec.seaZ(), spec.tanX(), spec.tanZ(), spec.cliffH(), spec.palette(), spec.bits(), minY, maxY, waterWindTraces);
                 };
                 if (hit != null && hit.y() > bestY) {
                     bestY = hit.y();
                     bestBlock = hit.block();
                 }
-                if (TerrainNoise.unit(TerrainNoise.mix(bits + 57)) < 0.85) {
-                    Top talus = sampleCliffFootTalusTop(terrain, col, wx, wz, ax, az, seaX, seaZ, tanX, tanZ, palette, bits, minY, maxY, waterWindTraces);
-                    if (talus != null && talus.y() > bestY) {
+                if (TerrainNoise.unit(TerrainNoise.mix(spec.bits() + 57)) < 0.85) {
+                    Top talus = sampleCliffFootTalusTop(terrain, col, wx, wz, spec.ax(), spec.az(), spec.seaX(), spec.seaZ(), spec.tanX(), spec.tanZ(), spec.palette(), spec.bits(), minY, maxY, waterWindTraces);
+                    if (talus != null && talus.y() >= bestY) {
                         bestY = talus.y();
                         bestBlock = talus.block();
                     }
@@ -363,84 +466,25 @@ public final class CoastalCliffDecorator {
             for (int gx = gx0; gx <= gx1; gx++) {
                 long bits = TerrainNoise.hash(seed ^ 0x3e7a41c9L, gx, gz);
                 if (TerrainNoise.unit(bits) > spawnChance) continue;
-
                 int margin = Math.min(12, Math.max(6, grid / 7));
                 int rx = gx * grid + margin + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 1)) * Math.max(1, grid - margin * 2));
                 int rz = gz * grid + margin + (int) (TerrainNoise.unit(TerrainNoise.mix(bits + 2)) * Math.max(1, grid - margin * 2));
-
                 if (rx < x0 - REACH || rx > x0 + 15 + REACH || rz < z0 - REACH || rz > z0 + 15 + REACH) continue;
-                double drop = rx >= x0 && rx < x0 + 16 && rz >= z0 && rz < z0 + 16
-                    ? columns[(rz - z0) * 16 + rx - x0].terrainColumn().coastalDrop()
-                    : terrain.coastalCliffDropAt(rx, rz);
-                if (drop < 26.0) continue;
 
-                // Outward sea normal from inland gradient
-                double dInX = terrain.inlandAt(rx + 12, rz) - terrain.inlandAt(rx - 12, rz);
-                double dInZ = terrain.inlandAt(rx, rz + 12) - terrain.inlandAt(rx, rz - 12);
-                double grad = Math.hypot(dInX, dInZ);
-                if (grad < 1e-6) continue;
-                double seaX = -dInX / grad;
-                double seaZ = -dInZ / grad;
-                double tanX = -seaZ;
-                double tanZ = seaX;
-
-                // Snap to a transition between dry land and the actual sea surface.
-                // A riverbed or a low patch of dry sand is not a marine anchor.
-                TerrainEngine.Column start = terrain.sample(rx, rz);
-                boolean offshore = start.seaWater();
-                int dir = offshore ? -1 : 1;
-                int ax = rx, az = rz;
-                TerrainEngine.Column anchorCol = null;
-                for (int s = 1; s <= SNAP_MAX; s++) {
-                    int px = (int) Math.round(rx + seaX * dir * s);
-                    int pz = (int) Math.round(rz + seaZ * dir * s);
-                    TerrainEngine.Column probe = terrain.sample(px, pz);
-                    if (probe.seaWater() != offshore) {
-                        ax = px;
-                        az = pz;
-                        anchorCol = probe;
-                        break;
-                    }
-                }
-                if (anchorCol == null) continue;
-                if (!terrain.sample((int) Math.round(ax + seaX * 8), (int) Math.round(az + seaZ * 8)).seaWater()
-                    || !terrain.sample((int) Math.round(ax + seaX * 24), (int) Math.round(az + seaZ * 24)).seaWater()) continue;
-
-                TerrainEngine.Column wall = terrain.sample(
-                    (int) Math.round(ax - seaX * 32), (int) Math.round(az - seaZ * 32));
-                if (wall.height() < SEA + 16 || wall.waterLevel() > wall.height()
-                    || (wall.biome() != BiomeKind.SEA_CLIFFS && wall.biome() != BiomeKind.WHITE_CLIFFS)) continue;
-
-                RockPalette palette = pickPalette(wall);
-                int cliffH = (int) Math.clamp(Math.round(drop * (0.90 + 0.30 * TerrainNoise.unit(TerrainNoise.mix(bits + 3))) * heightMul), 26, 88);
-
-                int formation;
-                if (palette == RockPalette.CHALK) {
-                    // White Cliffs heavily favor iconic Etretat sea arches + chalk stacks
-                    formation = TerrainNoise.unit(TerrainNoise.mix(bits + 4)) < 0.58 ? 0 : 2;
-                } else {
-                    formation = (int) Long.remainderUnsigned(TerrainNoise.mix(bits + 4), 3L);
-                }
-
-                // Leave the landward footing in place. Only the outer pier moves.
-                double archLength = 32.0 + TerrainNoise.unit(TerrainNoise.mix(bits + 10)) * 12.0;
-                if (formation == 0 && (Math.abs(anchorCol.height() - SEA) > 8 || !rockFooting(terrain,
-                        ax + seaX * archLength, az + seaZ * archLength))) {
-                    formation = 2;
-                }
-                if (formation == 1 && !rockFooting(terrain, ax + seaX * SAIL_DISTANCE, az + seaZ * SAIL_DISTANCE)) {
-                    formation = 2;
+                FormationSpec spec = resolveFormationCell(terrain, seed, gx, gz, grid, spawnChance, heightMul);
+                if (spec == null) {
+                    continue;
                 }
 
                 boolean waterWindTraces = terrain.settings().waterWindTracesEnabled();
-                switch (formation) {
-                    case 0 -> buildEtretatArch(chunk, terrain, columns, ax, az, archLength, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, x0, z0, minY, maxY, pos, waterWindTraces);
-                    case 1 -> buildSailRock(chunk, terrain, columns, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, x0, z0, minY, maxY, pos, waterWindTraces);
-                    default -> buildTwelveApostles(chunk, terrain, columns, ax, az, seaX, seaZ, tanX, tanZ, cliffH, palette, bits, x0, z0, minY, maxY, pos, waterWindTraces);
+                switch (spec.formation()) {
+                    case 0 -> buildEtretatArch(chunk, terrain, columns, spec.ax(), spec.az(), spec.archLength(), spec.seaX(), spec.seaZ(), spec.tanX(), spec.tanZ(), spec.cliffH(), spec.palette(), spec.bits(), x0, z0, minY, maxY, pos, waterWindTraces);
+                    case 1 -> buildSailRock(chunk, terrain, columns, spec.ax(), spec.az(), spec.seaX(), spec.seaZ(), spec.tanX(), spec.tanZ(), spec.cliffH(), spec.palette(), spec.bits(), x0, z0, minY, maxY, pos, waterWindTraces);
+                    default -> buildTwelveApostles(chunk, terrain, columns, spec.ax(), spec.az(), spec.seaX(), spec.seaZ(), spec.tanX(), spec.tanZ(), spec.cliffH(), spec.palette(), spec.bits(), x0, z0, minY, maxY, pos, waterWindTraces);
                 }
                 // Localized rockfall boulder & scree collapses resting at the base of the cliff face
-                if (TerrainNoise.unit(TerrainNoise.mix(bits + 57)) < 0.85) {
-                    buildCliffFootTalus(chunk, terrain, columns, ax, az, seaX, seaZ, tanX, tanZ, palette, bits, x0, z0, minY, maxY, pos, waterWindTraces);
+                if (TerrainNoise.unit(TerrainNoise.mix(spec.bits() + 57)) < 0.85) {
+                    buildCliffFootTalus(chunk, terrain, columns, spec.ax(), spec.az(), spec.seaX(), spec.seaZ(), spec.tanX(), spec.tanZ(), spec.palette(), spec.bits(), x0, z0, minY, maxY, pos, waterWindTraces);
                 }
             }
         }

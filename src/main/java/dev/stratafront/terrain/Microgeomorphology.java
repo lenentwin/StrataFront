@@ -795,7 +795,15 @@ public final class Microgeomorphology {
                                     }
                                 } else {
                                     this.ensureNat(bMinX + nlx, bMinZ + nlz, nIdx, natH, existW);
-                                    if (existW[nIdx] != 2 && wy - natH[nIdx] > 2) {
+                                    if (existW[nIdx] == 2) {
+                                        // Only allow draining into existing water if its level is within 1 block of wy
+                                        // (prevents spring rills from hanging above much lower adjacent rivers/lakes!)
+                                        TerrainEngine.Column nCol = this.terrain.sample(bMinX + nlx, bMinZ + nlz);
+                                        if (wy - nCol.waterLevel() > 1) {
+                                            prune = true;
+                                            break;
+                                        }
+                                    } else if (wy - natH[nIdx] > 2) {
                                         prune = true;
                                         break;
                                     }
@@ -1324,6 +1332,26 @@ public final class Microgeomorphology {
             byte[] cutBlocks = new byte[w * h];
             byte[] kind = new byte[w * h];
             double[] projScratch = new double[3];
+            int branchCount = branches.size();
+            double[] brMinX = new double[branchCount];
+            double[] brMaxX = new double[branchCount];
+            double[] brMinZ = new double[branchCount];
+            double[] brMaxZ = new double[branchCount];
+            double gullyMaxReach = baseHalfW + 1.65;
+            for (int b = 0; b < branchCount; b++) {
+                double mnX = Double.POSITIVE_INFINITY, mxX = Double.NEGATIVE_INFINITY;
+                double mnZ = Double.POSITIVE_INFINITY, mxZ = Double.NEGATIVE_INFINITY;
+                for (Microgeomorphology.PathNode n : branches.get(b)) {
+                    if (n.x < mnX) mnX = n.x;
+                    if (n.x > mxX) mxX = n.x;
+                    if (n.z < mnZ) mnZ = n.z;
+                    if (n.z > mxZ) mxZ = n.z;
+                }
+                brMinX[b] = mnX - gullyMaxReach;
+                brMaxX[b] = mxX + gullyMaxReach;
+                brMinZ[b] = mnZ - gullyMaxReach;
+                brMaxZ[b] = mxZ + gullyMaxReach;
+            }
 
             for (int lz = 0; lz < h; lz++) {
                 int wz = bMinZ + lz;
@@ -1334,16 +1362,22 @@ public final class Microgeomorphology {
                     double bestCut = 0.0;
                     double bestRim = 0.0;
 
-                    for (int b = 0; b < branches.size(); b++) {
+                    for (int b = 0; b < branchCount; b++) {
+                        if (wx < brMinX[b] || wx > brMaxX[b] || wz < brMinZ[b] || wz > brMaxZ[b]) {
+                            continue;
+                        }
                         List<Microgeomorphology.PathNode> br = branches.get(b);
-                        double[] hit = projectOntoPolyline(br, wx, wz, projScratch);
+                        double[] hit = projectOntoPolyline(br, wx, wz, gullyMaxReach, projScratch);
                         if (hit != null) {
                             double dist = hit[0];
                             double hw = hit[1];
                             double depth = hit[2];
+                            double outerW = hw + 0.95;
+                            if (dist >= outerW + 0.65) {
+                                continue;
+                            }
                             double edgeJitter = TerrainNoise.simplex(bits + 307L, wx, wz, 3.8) * 0.42 + TerrainNoise.simplex(bits + 311L, wx, wz, 9.5) * 0.22;
                             double effDist = Math.max(0.0, dist + edgeJitter);
-                            double outerW = hw + 0.95;
                             if (!(effDist >= outerW)) {
                                 if (effDist < hw) {
                                     double u = effDist / Math.max(0.25, hw);
@@ -1378,6 +1412,17 @@ public final class Microgeomorphology {
                                 intCut = 3;
                             }
 
+                            if (intCut >= 1 && (col.riverInfluence() > 0.001 || col.lakeInfluence() > 0.001 || col.lakeShoreline() > 0.001)) {
+                                // Never carve a dry bank below an adjacent river/lake water surface (prevents exposed water walls!)
+                                int maxSafeCut = intCut;
+                                for (int[] d : DIR4) {
+                                    TerrainEngine.Column nb = this.terrain.sample(wx + d[0], wz + d[1]);
+                                    if (nb.waterLevel() > nb.height()) {
+                                        maxSafeCut = Math.min(maxSafeCut, Math.max(0, col.height() - nb.waterLevel()));
+                                    }
+                                }
+                                intCut = maxSafeCut;
+                            }
                             if (intCut >= 1) {
                                 cutBlocks[row + lx] = (byte)intCut;
                                 kind[row + lx] = (byte)(effCut >= 1.45 ? 1 : 2);
@@ -1618,6 +1663,30 @@ public final class Microgeomorphology {
             Arrays.fill(surfY, (short)-32768);
             int carvedCells = 0;
             double[] projScratch = new double[3];
+            int branchCount = branches.size();
+            double[] brMinX = new double[branchCount];
+            double[] brMaxX = new double[branchCount];
+            double[] brMinZ = new double[branchCount];
+            double[] brMaxZ = new double[branchCount];
+            double dryMaxReach = 0.0;
+            for (int b = 0; b < branchCount; b++) {
+                double mnX = Double.POSITIVE_INFINITY, mxX = Double.NEGATIVE_INFINITY;
+                double mnZ = Double.POSITIVE_INFINITY, mxZ = Double.NEGATIVE_INFINITY;
+                double maxHw = 0.0;
+                for (Microgeomorphology.PathNode n : branches.get(b)) {
+                    if (n.x < mnX) mnX = n.x;
+                    if (n.x > mxX) mxX = n.x;
+                    if (n.z < mnZ) mnZ = n.z;
+                    if (n.z > mxZ) mxZ = n.z;
+                    if (n.halfWidth > maxHw) maxHw = n.halfWidth;
+                }
+                double padR = maxHw + 2.45;
+                if (padR > dryMaxReach) dryMaxReach = padR;
+                brMinX[b] = mnX - padR;
+                brMaxX[b] = mxX + padR;
+                brMinZ[b] = mnZ - padR;
+                brMaxZ[b] = mxZ + padR;
+            }
 
             for (int lz = 0; lz < h; lz++) {
                 int wz = bMinZ + lz;
@@ -1629,15 +1698,21 @@ public final class Microgeomorphology {
                     double bestNorm = 99.0;
                     boolean hitBank = false;
 
-                    for (int b = 0; b < branches.size(); b++) {
-                        double[] hit = projectOntoPolyline(branches.get(b), wx, wz, projScratch);
+                    for (int b = 0; b < branchCount; b++) {
+                        if (wx < brMinX[b] || wx > brMaxX[b] || wz < brMinZ[b] || wz > brMaxZ[b]) {
+                            continue;
+                        }
+                        double[] hit = projectOntoPolyline(branches.get(b), wx, wz, dryMaxReach, projScratch);
                         if (hit != null) {
                             double dist = hit[0];
                             double hw = hit[1];
                             double depth = hit[2];
+                            double bankOuter = hw + 1.65;
+                            if (dist >= bankOuter + 0.75) {
+                                continue;
+                            }
                             double edgeJitter = TerrainNoise.simplex(bits + 331L, wx, wz, 5.2) * 0.48 + TerrainNoise.simplex(bits + 337L, wx, wz, 13.0) * 0.25;
                             double effDist = Math.max(0.0, dist + edgeJitter);
-                            double bankOuter = hw + 1.65;
                             if (!(effDist >= bankOuter)) {
                                 if (effDist < hw) {
                                     double u = effDist / Math.max(0.35, hw);
@@ -1669,6 +1744,17 @@ public final class Microgeomorphology {
                                 * (1.0 - TerrainNoise.smoother(0.14, 0.35, col.lakeInfluence()));
                             double effCut = bestCut * waterFade;
                             int intCut = Math.min(4, (int)Math.round(effCut));
+                            if (intCut >= 1 && (col.riverInfluence() > 0.001 || col.lakeInfluence() > 0.001 || col.lakeShoreline() > 0.001)) {
+                                // Never breach a neighbor river/lake bank below its water level
+                                int maxSafeCut = intCut;
+                                for (int[] d : DIR4) {
+                                    TerrainEngine.Column nb = this.terrain.sample(wx + d[0], wz + d[1]);
+                                    if (nb.waterLevel() > nb.height()) {
+                                        maxSafeCut = Math.min(maxSafeCut, Math.max(0, col.height() - nb.waterLevel()));
+                                    }
+                                }
+                                intCut = maxSafeCut;
+                            }
                             if (intCut >= 1) {
                                 cutBlocks[idx] = (byte)intCut;
                                 surfY[idx] = (short)(col.height() - intCut);
@@ -2028,14 +2114,19 @@ public final class Microgeomorphology {
         return pts;
     }
 
-    private static double[] projectOntoPolyline(List<Microgeomorphology.PathNode> branch, double x, double z, double[] out) {
-        double bestDist2 = Double.POSITIVE_INFINITY;
+    private static double[] projectOntoPolyline(List<Microgeomorphology.PathNode> branch, double x, double z, double maxReach, double[] out) {
+        double maxDist2 = maxReach * maxReach;
+        double bestDist2 = maxDist2 + 1.0E-6;
         double bestHw = 0.0;
         double bestDepth = 0.0;
 
         for (int i = 0; i < branch.size() - 1; i++) {
             Microgeomorphology.PathNode a = branch.get(i);
             Microgeomorphology.PathNode b = branch.get(i + 1);
+            if (x < (a.x < b.x ? a.x : b.x) - maxReach || x > (a.x > b.x ? a.x : b.x) + maxReach
+                || z < (a.z < b.z ? a.z : b.z) - maxReach || z > (a.z > b.z ? a.z : b.z) + maxReach) {
+                continue;
+            }
             double abx = b.x - a.x;
             double abz = b.z - a.z;
             double ab2 = abx * abx + abz * abz;
@@ -2050,7 +2141,7 @@ public final class Microgeomorphology {
             }
         }
 
-        if (bestDist2 > 64.0) {
+        if (bestDist2 > maxDist2) {
             return null;
         }
         out[0] = Math.sqrt(bestDist2);

@@ -1,0 +1,66 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "stratafront_wgo:block/layered_travertine"
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine",
+        "y": 90
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine",
+        "y": 180
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine",
+        "y": 270
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_1"
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_1",
+        "y": 90
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_1",
+        "y": 180
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_1",
+        "y": 270
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_2"
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_2",
+        "y": 90
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_2",
+        "y": 180
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_2",
+        "y": 270
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_3"
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_3",
+        "y": 90
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_3",
+        "y": 180
+      },
+      {
+        "model": "stratafront_wgo:block/layered_travertine_3",
+        "y": 270
+      }
+    ]
+  }
+}

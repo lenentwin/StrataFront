@@ -34,8 +34,7 @@ final class HydrologyP0RegressionTest {
 
     @BeforeAll
     static void bootstrap() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
     }
 
     @Test

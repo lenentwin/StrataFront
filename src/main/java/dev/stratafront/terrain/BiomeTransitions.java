@@ -33,8 +33,17 @@ public final class BiomeTransitions {
     private static final int MAX_LAND_HEIGHT_DIFF = 28;
     private static final int MAX_SURFACE_HEIGHT_DIFF = 24;
     private static final double MAX_OCEAN_TEMP_DIFF = 0.45;
+    private static final ThreadLocal<Boolean> SURFACE_BLEND_SUPPRESSED = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private BiomeTransitions() {
+    }
+
+    public static void setSurfaceBlendSuppressed(boolean suppressed) {
+        SURFACE_BLEND_SUPPRESSED.set(suppressed ? Boolean.TRUE : Boolean.FALSE);
+    }
+
+    public static boolean isSurfaceBlendSuppressed() {
+        return SURFACE_BLEND_SUPPRESSED.get();
     }
 
     /**
@@ -43,6 +52,9 @@ public final class BiomeTransitions {
      */
     public static BiomeKind resolveSurfaceBiome(TerrainEngine engine, long seed, int x, int z, TerrainEngine.Column exact) {
         BiomeKind exactBiome = engine.surfaceBiome(x, z, exact);
+        if (TerrainEngine.isHorizonFastMode()) {
+            return exactBiome;
+        }
         TerrainSettings settings = engine.settings();
         if (settings.isLegacyAlgorithmVersion()
             || (!settings.regionalBiomesEnabled() && !settings.regionalIdentityEnabled() && !settings.oceanReworkEnabled())) {
@@ -50,6 +62,19 @@ public final class BiomeTransitions {
         }
         if (exact.river() || exact.lake() || exact.waterfall() || exact.coastalDrop() > 0.0 || exact.underground().present()) {
             return exactBiome;
+        }
+        if (settings.isV4OrLater()) {
+            // Keep active wonders, geothermal springs/geysers, and pink brine lagoon rims pinned, while allowing
+            // the surrounding Yellowstone plateau & Salt Desert borders to blend organically like all other biomes!
+            if (engine.wonderAt(x, z).influence() >= 0.45) {
+                return exactBiome;
+            }
+            if (exactBiome == BiomeKind.YELLOWSTONE_BASIN && engine.yellowstoneAt(x, z, exact).present()) {
+                return exactBiome;
+            }
+            if (TerrainEngine.canHostSaltLagoonRim(exact) && engine.saltDesertLakeAt(x, z, exact).present()) {
+                return exactBiome;
+            }
         }
 
         boolean exactSea = MarineHabitat.openSea(exact);
@@ -72,7 +97,7 @@ public final class BiomeTransitions {
             return exactBiome;
         }
 
-        return canBlend(exact, exactBiome, exactSea, candidate, candidateBiome) ? candidateBiome : exactBiome;
+        return canBlend(engine, sx, sz, exact, exactBiome, exactSea, candidate, candidateBiome) ? candidateBiome : exactBiome;
     }
 
     /**
@@ -84,7 +109,13 @@ public final class BiomeTransitions {
         TerrainEngine engine, long seed, int x, int z, TerrainEngine.Column exact
     ) {
         TerrainSettings settings = engine.settings();
-        if (settings.isLegacyAlgorithmVersion() || !settings.regionalIdentityEnabled()) {
+        if (TerrainEngine.isHorizonFastMode()
+            || SURFACE_BLEND_SUPPRESSED.get()
+            || settings.isLegacyAlgorithmVersion()
+            || !settings.regionalIdentityEnabled()) {
+            return RegionalHabitat.classify(engine, seed, x, z, exact);
+        }
+        if (isSurfaceRegionPinned(engine, settings, x, z, exact)) {
             return RegionalHabitat.classify(engine, seed, x, z, exact);
         }
 
@@ -95,7 +126,7 @@ public final class BiomeTransitions {
         }
 
         TerrainEngine.Column candidate = engine.sample(sx, sz);
-        if (!canBlendSurface(exact, candidate)) {
+        if (!canBlendSurface(engine, settings, sx, sz, exact, candidate)) {
             return RegionalHabitat.classify(engine, seed, x, z, exact);
         }
 
@@ -103,7 +134,114 @@ public final class BiomeTransitions {
         return candidateRegion;
     }
 
+    /**
+     * Universal 1x1 surface-column blending for ALL non-water, non-cliff, non-wonder land biomes (v4+).
+     * Shares the exact macro/mid domain warp of {@link #resolveSurfaceBiome} and {@link #resolveSurfaceRegion}
+     * so biome tints, surface blocks (salt, sand, terracotta, podzol, grass, mud, snow, ash), and regional
+     * ground cover interpenetrate seamlessly along organic peninsulas instead of cutting on a 1-block contour.
+     *
+     * <p>Returns {@code exact} unchanged (zero allocations) for legacy/v1-v3, horizon-fast LODs, water/rivers/lakes,
+     * active geothermal springs/salt lagoons/natural wonders, and uniform biome interiors.</p>
+     */
+    public static TerrainEngine.Column resolveSurfaceColumn(
+        TerrainEngine engine, long seed, int x, int z, TerrainEngine.Column exact
+    ) {
+        TerrainSettings settings = engine.settings();
+        if (!settings.isV4OrLater() || TerrainEngine.isHorizonFastMode() || SURFACE_BLEND_SUPPRESSED.get()) {
+            return exact;
+        }
+        if (exact.river()
+            || exact.lake()
+            || exact.waterfall()
+            || exact.height() <= exact.waterLevel()
+            || exact.coastalDrop() > 0.0
+            || exact.underground().present()) {
+            return exact;
+        }
+        BiomeKind exactBiome = exact.biome();
+        if (isMarineBiome(exactBiome) || isHardSurfacePinnedBiome(engine, x, z, exactBiome)) {
+            return exact;
+        }
+        // Keep active wonders, geothermal pools/geysers, and pink salt lagoons physically anchored
+        if (engine.wonderAt(x, z).influence() >= 0.45) {
+            return exact;
+        }
+        if (exactBiome == BiomeKind.YELLOWSTONE_BASIN && engine.yellowstoneAt(x, z, exact).present()) {
+            return exact;
+        }
+        if (TerrainEngine.canHostSaltLagoonRim(exact) && engine.saltDesertLakeAt(x, z, exact).present()) {
+            return exact;
+        }
+
+        int sx = x + blockOffsetX(seed, x, z);
+        int sz = z + blockOffsetZ(seed, x, z);
+        if (sx == x && sz == z) {
+            return exact;
+        }
+
+        TerrainEngine.Column candidate = engine.sample(sx, sz);
+        BiomeKind candidateBiome = candidate.biome();
+        if (candidateBiome == exactBiome) {
+            return exact;
+        }
+        if (!canBlendSurfaceColumn(engine, sx, sz, exact, exactBiome, candidate, candidateBiome)) {
+            return exact;
+        }
+        return exact.withSurfaceDonor(candidate);
+    }
+
+    private static boolean canBlendSurfaceColumn(
+        TerrainEngine engine,
+        int candidateX,
+        int candidateZ,
+        TerrainEngine.Column exact,
+        BiomeKind exactBiome,
+        TerrainEngine.Column candidate,
+        BiomeKind candidateBiome
+    ) {
+        if (candidate.river()
+            || candidate.lake()
+            || candidate.waterfall()
+            || candidate.height() <= candidate.waterLevel()
+            || candidate.coastalDrop() > 0.0
+            || candidate.underground().present()
+            || MarineHabitat.openSea(candidate)
+            || isMarineBiome(candidateBiome)
+            || isHardSurfacePinnedBiome(engine, candidateX, candidateZ, candidateBiome)) {
+            return false;
+        }
+        if (engine.wonderAt(candidateX, candidateZ).influence() >= 0.45) {
+            return false;
+        }
+        if (candidateBiome == BiomeKind.YELLOWSTONE_BASIN && engine.yellowstoneAt(candidateX, candidateZ, candidate).present()) {
+            return false;
+        }
+        if (TerrainEngine.canHostSaltLagoonRim(candidate) && engine.saltDesertLakeAt(candidateX, candidateZ, candidate).present()) {
+            return false;
+        }
+        if (Math.abs(exact.height() - candidate.height()) > MAX_SURFACE_HEIGHT_DIFF) {
+            return false;
+        }
+        if ((exact.slope() > 0.65 && candidate.slope() < 0.28) || (candidate.slope() > 0.65 && exact.slope() < 0.28)) {
+            return false;
+        }
+        return !isUnphysicalHotColdPair(exactBiome, candidateBiome);
+    }
+
+    private static boolean isHardSurfacePinnedBiome(TerrainEngine engine, int x, int z, BiomeKind b) {
+        return switch (b) {
+            case BEACH, STONY_SHORE, RIVER, FROZEN_RIVER,
+                 TSINGY_SPIRES, WHITE_CLIFFS, SEA_CLIFFS, BRYCE_HOODOOS -> true;
+            // Allow the outer volcanic ash fringe (influence 0.30..0.48) to dissolve naturally into neighboring biomes
+            case VOLCANIC_CALDERA -> engine.volcanoInfluenceAt(x, z) > 0.48;
+            default -> false;
+        };
+    }
+
     static boolean canBlend(
+        TerrainEngine engine,
+        int candidateX,
+        int candidateZ,
         TerrainEngine.Column exact,
         BiomeKind exactBiome,
         boolean exactSea,
@@ -112,6 +250,17 @@ public final class BiomeTransitions {
     ) {
         if (candidate.river() || candidate.lake() || candidate.waterfall() || candidate.underground().present()) {
             return false;
+        }
+        if (engine != null && engine.settings().isV4OrLater()) {
+            if (engine.wonderAt(candidateX, candidateZ).influence() >= 0.45) {
+                return false;
+            }
+            if (candidateBiome == BiomeKind.YELLOWSTONE_BASIN && engine.yellowstoneAt(candidateX, candidateZ, candidate).present()) {
+                return false;
+            }
+            if (TerrainEngine.canHostSaltLagoonRim(candidate) && engine.saltDesertLakeAt(candidateX, candidateZ, candidate).present()) {
+                return false;
+            }
         }
 
         if (exactSea) {
@@ -137,20 +286,15 @@ public final class BiomeTransitions {
         return !isUnphysicalHotColdPair(exactBiome, candidateBiome);
     }
 
-    private static boolean canBlendSurface(TerrainEngine.Column exact, TerrainEngine.Column candidate) {
-        if (candidate.river()
-            || candidate.lake()
-            || candidate.waterfall()
-            || candidate.height() <= candidate.waterLevel()
-            || candidate.height() <= 68
-            || candidate.riverInfluence() > 0.19
-            || candidate.lakeInfluence() > 0.21
-            || candidate.lakeShoreline() > 0.24
-            || candidate.coastalDrop() > 0.0
-            || candidate.underground().present()) {
-            return false;
-        }
-        if (isProtectedLandBiome(candidate.biome()) || isMarineBiome(candidate.biome())) {
+    private static boolean canBlendSurface(
+        TerrainEngine engine,
+        TerrainSettings settings,
+        int candidateX,
+        int candidateZ,
+        TerrainEngine.Column exact,
+        TerrainEngine.Column candidate
+    ) {
+        if (isSurfaceRegionPinned(engine, settings, candidateX, candidateZ, candidate)) {
             return false;
         }
         if (Math.abs(exact.height() - candidate.height()) > MAX_SURFACE_HEIGHT_DIFF) {
@@ -160,6 +304,49 @@ public final class BiomeTransitions {
             return false;
         }
         return !isUnphysicalHotColdPair(exact.biome(), candidate.biome());
+    }
+
+    private static boolean isSurfaceRegionPinned(
+        TerrainEngine engine, TerrainSettings settings, int x, int z, TerrainEngine.Column col
+    ) {
+        if (col.river()
+            || col.lake()
+            || col.waterfall()
+            || col.height() <= col.waterLevel()
+            || col.height() <= 68
+            || col.riverInfluence() > 0.19
+            || col.lakeInfluence() > 0.21
+            || col.lakeShoreline() > 0.24
+            || col.coastalDrop() > 0.0
+            || col.underground().present()
+            || MarineHabitat.openSea(col)) {
+            return true;
+        }
+        BiomeKind biome = col.biome();
+        if (isProtectedLandBiome(biome) || isMarineBiome(biome) || isRegionallyPinnedBiome(biome, col)) {
+            return true;
+        }
+        if (settings.isV4OrLater()) {
+            if (engine.wonderAt(x, z).influence() >= 0.45) {
+                return true;
+            }
+            if (biome == BiomeKind.YELLOWSTONE_BASIN && engine.yellowstoneAt(x, z, col).present()) {
+                return true;
+            }
+            if (TerrainEngine.canHostSaltLagoonRim(col) && engine.saltDesertLakeAt(x, z, col).present()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isRegionallyPinnedBiome(BiomeKind b, TerrainEngine.Column col) {
+        return switch (b) {
+            case SHIELD, ALPINE_VALLEY, ALPINE_CRAGS, SWAMP, MANGROVE_SWAMP,
+                 DESERT_OASIS, SALT_DESERT -> true;
+            case YELLOWSTONE_BASIN -> col.ecotone() <= 0.45;
+            default -> false;
+        };
     }
 
     private static int quartOffsetX(long seed, int x, int z) {
@@ -197,23 +384,23 @@ public final class BiomeTransitions {
     private static boolean isProtectedLandBiome(BiomeKind b) {
         return switch (b) {
             case BEACH, STONY_SHORE, RIVER, FROZEN_RIVER,
-                 VOLCANIC_CALDERA, TSINGY_SPIRES, DESERT_OASIS,
-                 WHITE_CLIFFS, SEA_CLIFFS, BRYCE_HOODOOS, SHIELD -> true;
+                 VOLCANIC_CALDERA, TSINGY_SPIRES,
+                 WHITE_CLIFFS, SEA_CLIFFS, BRYCE_HOODOOS -> true;
             default -> false;
         };
     }
 
     private static boolean isMarineBiome(BiomeKind b) {
         return switch (b) {
-            case OCEAN, DEEP_OCEAN, FROZEN_OCEAN,
+            case OCEAN, DEEP_OCEAN, FROZEN_OCEAN, COLD_OCEAN, DEEP_COLD_OCEAN,
                  CORAL_ATOLL, BARRIER_REEF, ABYSSAL_OCEAN, VOLCANIC_OCEAN -> true;
             default -> false;
         };
     }
 
     private static boolean isUnphysicalHotColdPair(BiomeKind a, BiomeKind b) {
-        boolean aHot = a == BiomeKind.DESERT || a == BiomeKind.BADLANDS || a == BiomeKind.WOODED_BADLANDS;
-        boolean bHot = b == BiomeKind.DESERT || b == BiomeKind.BADLANDS || b == BiomeKind.WOODED_BADLANDS;
+        boolean aHot = a == BiomeKind.DESERT || a == BiomeKind.SALT_DESERT || a == BiomeKind.BADLANDS || a == BiomeKind.WOODED_BADLANDS;
+        boolean bHot = b == BiomeKind.DESERT || b == BiomeKind.SALT_DESERT || b == BiomeKind.BADLANDS || b == BiomeKind.WOODED_BADLANDS;
         boolean aSnow = a == BiomeKind.SNOWY_PLAINS || a == BiomeKind.SNOWY_TAIGA || a == BiomeKind.FROZEN_PEAKS || a == BiomeKind.TUNDRA || a == BiomeKind.ALPINE_CRAGS;
         boolean bSnow = b == BiomeKind.SNOWY_PLAINS || b == BiomeKind.SNOWY_TAIGA || b == BiomeKind.FROZEN_PEAKS || b == BiomeKind.TUNDRA || b == BiomeKind.ALPINE_CRAGS;
         return (aHot && bSnow) || (bHot && aSnow);

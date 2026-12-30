@@ -41,21 +41,9 @@ final class ExplorationSpawnAndMeadowTest {
         -8675309L
     };
 
-    private static TerrainSettings overworldSettings() throws Exception {
-        try (var stream = ExplorationSpawnAndMeadowTest.class.getResourceAsStream(
-                "/data/stratafront_wgo/worldgen/world_preset/overworld.json")) {
-            assertNotNull(stream, "Packaged overworld.json preset must exist");
-            JsonObject preset = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
-                .getAsJsonObject();
-            JsonObject raw = preset.getAsJsonObject("dimensions")
-                .getAsJsonObject("minecraft:overworld")
-                .getAsJsonObject("generator")
-                .getAsJsonObject("biome_source")
-                .getAsJsonObject("settings");
-            // Pin RC1 landmass profile (0) so legacy anchor coordinate A05 stays on its verified meadow control patch.
-            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow()
-                .withOption(WorldOption.ISLAND_PROFILE, 0);
-        }
+    private static TerrainSettings overworldSettings() {
+        // Use immutable RC1 v2 profile-0 snapshot (audit B-H6) so legacy anchor A05 and the 80-seed RC1 contract stay pinned.
+        return dev.stratafront.testing.TestPresets.legacyRc1Profile0Settings();
     }
 
     /** Exact bit-for-bit replica of the legacy StrataGenerator.getOrigin ring scan. */
@@ -234,6 +222,20 @@ final class ExplorationSpawnAndMeadowTest {
                 "Arid starts must not be artificially forced onto lakes: dryInland="
                     + aridDryInlandCount + "/" + aridRankedCount);
         }
+
+        // Live shipping v4 overworld preset check (island_profile=5): verify spawn ranker stays >= 80% buildable on v4.
+        TerrainSettings liveV4 = dev.stratafront.testing.TestPresets.packagedOverworld();
+        int v4Pads = 0;
+        int v4Landmarks = 0;
+        for (int i = 0; i < 6; i++) {
+            TerrainEngine v4Engine = new TerrainEngine(CONTROL_SEEDS[i], liveV4);
+            ExplorationSpawnRanker.Result r = ExplorationSpawnRanker.rank(v4Engine, TerrainEngine.SEA_LEVEL);
+            assertTrue(r.opsUsed() > 0 && r.opsUsed() <= ExplorationSpawnRanker.MAX_OPS);
+            if (r.buildablePad()) v4Pads++;
+            if (r.hasReachableLandmark()) v4Landmarks++;
+        }
+        assertTrue(v4Pads >= 5, "Live v4 overworld preset must produce >= 80% buildable 9x9 pads across 6 seeds, got " + v4Pads + "/6");
+        assertTrue(v4Landmarks >= 5, "Live v4 overworld preset must produce >= 80% reachable landmarks across 6 seeds, got " + v4Landmarks + "/6");
 
         // Dedicated arid climate check: natural deserts/badlands/savannas earn pads & landmarks without needing lakes.
         TerrainSettings aridSettings = new TerrainSettings(

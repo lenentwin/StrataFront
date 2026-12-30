@@ -139,6 +139,12 @@ public final class LakePlantDecorator {
         if (!column.lake() && !column.river() && !LakePlants.wetland(column.biome())) {
             return;
         }
+        if (settings.isV4OrLater()
+            && (terrain.wonderAt(x, z).present()
+                || column.biome() == dev.stratafront.terrain.BiomeKind.SALT_DESERT
+                || (column.biome() == dev.stratafront.terrain.BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(x, z).present()))) {
+            return;
+        }
         int depth = column.waterLevel() - column.height();
         if (depth < 1 || depth > 4 || !WetlandBlocks.suitableSediment(bedBlock)) {
             return;
@@ -200,6 +206,12 @@ public final class LakePlantDecorator {
                         if (depth >= 1 && depth <= 4) {
                             int bx = x0 + x;
                             int bz = z0 + z;
+                            if (settings.isV4OrLater()
+                                && (terrain.wonderAt(bx, bz).present()
+                                    || column.biome() == dev.stratafront.terrain.BiomeKind.SALT_DESERT
+                                    || (column.biome() == dev.stratafront.terrain.BiomeKind.YELLOWSTONE_BASIN && terrain.yellowstoneAt(bx, bz).present()))) {
+                                continue;
+                            }
                             if (WetlandBlocks.suitableSediment(chunk.getBlockState(pos.set(bx, column.height(), bz)))) {
                                 LakePlants.Patch patch = settings.riverReworkEnabled() && depth == 1 && column.river()
                                     ? LakePlants.sample(

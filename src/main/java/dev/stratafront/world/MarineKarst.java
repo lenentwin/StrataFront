@@ -5,14 +5,24 @@ import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.WorldOption;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import net.minecraft.ReportedException;
 import net.minecraft.core.BlockPos.MutableBlockPos;
+import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.structures.RuinedPortalPiece;
 
 public final class MarineKarst {
     public static final int GRID = 1536;
@@ -21,9 +31,22 @@ public final class MarineKarst {
     private static final int[] OFFSETS = new int[]{-28, -14, 0, 14, 28};
     private static final int WIDTH = 89;
     private static final int GROUND = Integer.MIN_VALUE;
-    private static final ThreadLocal<java.lang.ref.WeakReference<MarineKarst.Footprint>> LAST = new ThreadLocal<>();
+    private static final int FOOTPRINT_CACHE_SIZE = 16;
+    private static final int FOOTPRINT_CACHE_MASK = FOOTPRINT_CACHE_SIZE - 1;
+    private static final AtomicReferenceArray<MarineKarst.Footprint> FOOTPRINT_CACHE = new AtomicReferenceArray<>(FOOTPRINT_CACHE_SIZE);
 
     private MarineKarst() {
+    }
+
+    public static void clearCaches() {
+        for (int i = 0; i < FOOTPRINT_CACHE_SIZE; i++) {
+            FOOTPRINT_CACHE.set(i, null);
+        }
+    }
+
+    private static int footprintSlot(MarineKarst.Site s) {
+        long h = s.key ^ (s.x * 73856093L) ^ (s.z * 19349663L);
+        return (int) (h ^ (h >>> 32)) & FOOTPRINT_CACHE_MASK;
     }
 
     public static MarineKarst.Site site(TerrainEngine terrain, long seed, int gx, int gz) {
@@ -115,11 +138,11 @@ public final class MarineKarst {
             long dx = (long)x - s.x;
             long dz = (long)z - s.z;
             if (Math.abs(dx) <= 44L && Math.abs(dz) <= 44L && dx * dx + dz * dz <= 1936L) {
-                java.lang.ref.WeakReference<MarineKarst.Footprint> ref = LAST.get();
-                MarineKarst.Footprint fp = ref == null ? null : ref.get();
+                int slot = footprintSlot(s);
+                MarineKarst.Footprint fp = FOOTPRINT_CACHE.get(slot);
                 if (fp == null || !s.equals(fp.owner)) {
                     fp = footprint(s);
-                    LAST.set(new java.lang.ref.WeakReference<>(fp));
+                    FOOTPRINT_CACHE.set(slot, fp);
                 }
 
                 MarineKarst.Span band = fp.stone[(int)((dz + 44L) * 89L + dx + 44L)];
@@ -284,21 +307,27 @@ public final class MarineKarst {
     }
 
     public static void place(ChunkAccess chunk, TerrainEngine terrain, long seed, List<BoundingBox> boxes) {
+        place(null, chunk, null, terrain, seed, boxes);
+    }
+
+    public static void place(
+        WorldGenLevel level,
+        ChunkAccess chunk,
+        StructureManager structures,
+        TerrainEngine terrain,
+        long seed,
+        List<BoundingBox> boxes
+    ) {
         if (boxes != null && terrain.settings().oceanReworkEnabled()) {
             int x0 = chunk.getPos().getMinBlockX();
             int z0 = chunk.getPos().getMinBlockZ();
             MarineKarst.Site s = site(terrain, seed, Math.floorDiv(x0, 1536), Math.floorDiv(z0, 1536), x0 + 8, z0 + 8, 52);
             if (s != null) {
-                // If any structure overlaps this site's vertical span inside this chunk, skip overhanging
-                // roof spans whose pillar support could be masked out, preventing floating arch segments.
-                boolean siteProtected = false;
-                for (BoundingBox b : boxes) {
-                    if (b.maxX() >= s.x - 46 && b.minX() <= s.x + 46 && b.maxZ() >= s.z - 46 && b.minZ() <= s.z + 46
-                        && b.maxY() >= s.bed - 2 && b.minY() <= s.bed + s.rise + 2) {
-                        siteProtected = true;
-                        break;
-                    }
-                }
+                // Chunk-invariant site protection: if any structure overlaps this site's footprint across any chunk,
+                // every chunk intersecting the karst skips overhanging roof spans so pillars and arches never split.
+                boolean siteProtected = level != null
+                    ? siteOverlapsStructure(level, chunk, terrain, s)
+                    : siteOverlapsBoxes(boxes, s);
                 MutableBlockPos pos = new MutableBlockPos();
 
                 for (int z = z0; z < z0 + 16; z++) {
@@ -383,6 +412,93 @@ public final class MarineKarst {
         }
 
         return Integer.MIN_VALUE;
+    }
+
+    private static boolean siteOverlapsBoxes(List<BoundingBox> boxes, MarineKarst.Site s) {
+        for (int i = 0; i < boxes.size(); i++) {
+            BoundingBox b = boxes.get(i);
+            if (boxOverlapsSite(b, s)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean boxOverlapsSite(BoundingBox b, MarineKarst.Site s) {
+        return b.maxX() >= s.x - 46 && b.minX() <= s.x + 46
+            && b.maxZ() >= s.z - 46 && b.minZ() <= s.z + 46
+            && b.maxY() >= s.bed - 2 && b.minY() <= s.bed + s.rise + 2;
+    }
+
+    private static boolean siteOverlapsStructure(WorldGenLevel level, ChunkAccess localChunk, TerrainEngine terrain, MarineKarst.Site s) {
+        // Every chunk with |(x0+8) - s.x| <= 52 is within Chebyshev chunk distance 3 of (s.x >> 4, s.z >> 4),
+        // so scanRadius = 5 keeps every queried chunk within 5 + 3 = 8 of WorldGenRegion's STRUCTURE_STARTS window.
+        int scanRadius = 5;
+        int centerCx = Math.floorDiv(s.x, 16);
+        int centerCz = Math.floorDiv(s.z, 16);
+        int localCx = localChunk != null ? localChunk.getPos().x() : Integer.MIN_VALUE;
+        int localCz = localChunk != null ? localChunk.getPos().z() : Integer.MIN_VALUE;
+        for (int dz = -scanRadius; dz <= scanRadius; dz++) {
+            int cz = centerCz + dz;
+            for (int dx = -scanRadius; dx <= scanRadius; dx++) {
+                int cx = centerCx + dx;
+                ChunkAccess staged;
+                if (localChunk != null && cx == localCx && cz == localCz) {
+                    staged = localChunk;
+                } else {
+                    if (!level.hasChunk(cx, cz)) {
+                        continue;
+                    }
+                    try {
+                        staged = level.getChunk(cx, cz, ChunkStatus.STRUCTURE_STARTS, false);
+                    } catch (ReportedException | IllegalStateException e) {
+                        if (!StrataGenerator.isUnavailableChunkError(e)) {
+                            throw e;
+                        }
+                        continue;
+                    }
+                }
+                if (staged == null) {
+                    continue;
+                }
+                Map<Structure, StructureStart> starts = staged.getAllStarts();
+                if (starts.isEmpty()) {
+                    continue;
+                }
+                for (StructureStart start : starts.values()) {
+                    if (start == null || !start.isValid()) {
+                        continue;
+                    }
+                    BoundingBox startBox = start.getBoundingBox();
+                    if (startBox.maxX() < s.x - 62 || startBox.minX() > s.x + 62
+                        || startBox.maxZ() < s.z - 62 || startBox.minZ() > s.z + 62) {
+                        continue;
+                    }
+                    for (StructurePiece piece : start.getPieces()) {
+                        BoundingBox b = piece.getBoundingBox();
+                        if (piece instanceof RuinedPortalPiece && boxOverlapsSite(StrataGenerator.portalPlantHalo(b), s)) {
+                            return true;
+                        }
+                        int minY = b.minY();
+                        int maxY = b.maxY();
+                        // Match StrataGenerator's deterministic seafloor expansion for un-snapped Shipwrecks & Ocean Ruins.
+                        if (minY >= 85 && maxY <= 115) {
+                            TerrainEngine.Column c = terrain.sample((b.minX() + b.maxX()) >> 1, (b.minZ() + b.maxZ()) >> 1);
+                            if (c.seaWater() && c.height() < 60) {
+                                minY = Math.min(minY, c.height() - 2);
+                                maxY = Math.max(maxY, c.height() + 24);
+                            }
+                        }
+                        if (b.maxX() >= s.x - 46 && b.minX() <= s.x + 46
+                            && b.maxZ() >= s.z - 46 && b.minZ() <= s.z + 46
+                            && maxY >= s.bed - 2 && minY <= s.bed + s.rise + 2) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private record Footprint(MarineKarst.Site owner, MarineKarst.Span[] stone) {

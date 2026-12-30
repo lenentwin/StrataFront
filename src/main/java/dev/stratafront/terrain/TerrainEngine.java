@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -96,6 +97,15 @@ public final class TerrainEngine {
         new TerrainEngine.Climate(BiomeKind.DEEP_OCEAN, 0.25, -0.1, 4100.0, 0.0),
         new TerrainEngine.Climate(BiomeKind.FROZEN_OCEAN, -0.88, 0.18, 2800.0, 0.0)
     };
+    private static final TerrainEngine.Climate[] WATER_V4 = new TerrainEngine.Climate[]{
+        new TerrainEngine.Climate(BiomeKind.OCEAN, 0.34, 0.18, 3500.0, 0.0),
+        new TerrainEngine.Climate(BiomeKind.DEEP_OCEAN, 0.30, 0.18, 4100.0, 0.0),
+        new TerrainEngine.Climate(BiomeKind.COLD_OCEAN, -0.22, 0.18, 3200.0, 0.04),
+        new TerrainEngine.Climate(BiomeKind.DEEP_COLD_OCEAN, -0.24, 0.18, 3800.0, 0.04),
+        new TerrainEngine.Climate(BiomeKind.FROZEN_OCEAN, -0.84, 0.18, 2800.0, -0.02)
+    };
+    private static final TerrainEngine.Climate SALT_DESERT_CLIMATE =
+        new TerrainEngine.Climate(BiomeKind.SALT_DESERT, 0.65, -0.47, 1850.0, 0.036);
     private static final TerrainEngine.Climate[] STREAM = new TerrainEngine.Climate[]{
         new TerrainEngine.Climate(BiomeKind.RIVER, 0.3, 0.2, 2900.0, 0.1), new TerrainEngine.Climate(BiomeKind.FROZEN_RIVER, -0.88, 0.2, 2100.0, 0.0)
     };
@@ -148,6 +158,7 @@ public final class TerrainEngine {
     private final List<TerrainEngine.Candidate> coast;
     private final List<TerrainEngine.Candidate> water;
     private final List<TerrainEngine.Candidate> stream;
+    private final NaturalWonders.SurveyContext wonderSurveyContext;
     private static final java.util.Map<TerrainEngine, Boolean> LIVE_ENGINES =
         java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final long TRIM_INTERVAL_NANOS = 30_000_000_000L;
@@ -203,10 +214,9 @@ public final class TerrainEngine {
         this.spireSupport = settings.regionalIdentityEnabled() ? new TsingySupport(seed, settings) : null;
         this.naturalColumn = this.spireSupport == null ? null : (x, z) -> this.computeColumn(x, z, true, false);
         this.moistureStrength = TerrainNoise.clamp(settings.option(WorldOption.OROGRAPHIC_MOISTURE), 0.0, 1.0);
-        this.regionalClimate = this.moistureStrength == 0.0 ? null : new RegionalClimate(seed, (x, z) -> this.cell(x, z).island.height(x, z));
+        this.regionalClimate = this.moistureStrength == 0.0 ? null : new RegionalClimate(seed, (x, z) -> this.cell(x, z, false).island.height(x, z));
         this.orographicMoisture = this.regionalClimate == null ? null : this::orographicMoistureRaw;
         this.reliefGrid = ThreadLocal.withInitial(() -> new ReliefGrid(this.scale, settings.mountains() > 0.0));
-        LIVE_ENGINES.put(this, Boolean.TRUE);
         int verticalBudget = Math.max(1792, bounds.height());
         this.duneHeight = Math.min(verticalBudget, settings.landscape().duneHeight());
         this.boundaryWarp = Math.min(4.0, settings.natural().boundaryWarp());
@@ -229,11 +239,48 @@ public final class TerrainEngine {
         this.resistanceThickness = settings.isV2OrLater() && this.waterWindTraces ? this.strataThickness : 38.0;
         this.lakes = new LakeBasins(seed, settings);
         this.microgeomorphology = new Microgeomorphology(this, seed, settings);
-        this.land = this.candidates(regOn ? LAND_REGIONAL : LAND);
+        TerrainEngine.Climate[] baseLand = regOn ? LAND_REGIONAL : LAND;
+        if (settings.isV4OrLater()) {
+            TerrainEngine.Climate[] v4Land = new TerrainEngine.Climate[baseLand.length + 1];
+            System.arraycopy(baseLand, 0, v4Land, 0, baseLand.length);
+            v4Land[baseLand.length] = SALT_DESERT_CLIMATE;
+            this.land = this.candidates(v4Land);
+        } else {
+            this.land = this.candidates(baseLand);
+        }
         this.peaks = this.candidates(PEAKS);
         this.coast = this.candidates(COAST);
-        this.water = this.candidates(WATER);
+        this.water = this.candidates(settings.isV4OrLater() ? WATER_V4 : WATER);
         this.stream = this.candidates(STREAM);
+        this.wonderSurveyContext = new NaturalWonders.SurveyContext() {
+            @Override
+            public boolean isSaltDesert(int blockX, int blockZ, double rawHeight, double slope) {
+                return TerrainEngine.this.fastLandBiomeAt(blockX, blockZ, rawHeight, slope) == BiomeKind.SALT_DESERT;
+            }
+
+            @Override
+            public boolean isNearSaltDesert(int blockX, int blockZ, double rawHeight, double slope) {
+                if (this.isSaltDesert(blockX, blockZ, rawHeight, slope)) {
+                    return true;
+                }
+                int r = 180;
+                return TerrainEngine.this.fastLandBiomeAt(blockX + r, blockZ, rawHeight, 0.08) == BiomeKind.SALT_DESERT
+                    || TerrainEngine.this.fastLandBiomeAt(blockX - r, blockZ, rawHeight, 0.08) == BiomeKind.SALT_DESERT
+                    || TerrainEngine.this.fastLandBiomeAt(blockX, blockZ + r, rawHeight, 0.08) == BiomeKind.SALT_DESERT
+                    || TerrainEngine.this.fastLandBiomeAt(blockX, blockZ - r, rawHeight, 0.08) == BiomeKind.SALT_DESERT;
+            }
+
+            @Override
+            public boolean isVolcanicCoast(int blockX, int blockZ) {
+                return TerrainEngine.this.geologicalProvinceAt(blockX, blockZ) == TerrainEngine.GeologicalProvince.BASALT_SHIELD;
+            }
+
+            @Override
+            public double temperatureAt(int blockX, int blockZ, double rawHeight) {
+                return TerrainEngine.this.fastTemperatureAt(blockX, blockZ, rawHeight);
+            }
+        };
+        LIVE_ENGINES.put(this, Boolean.TRUE);
     }
 
     public long seed() {
@@ -450,7 +497,8 @@ public final class TerrainEngine {
     }
 
     private static final ThreadLocal<Boolean> HORIZON_FAST = ThreadLocal.withInitial(() -> Boolean.FALSE);
-    private static final ThreadLocal<TerrainEngine.CachedColumn> HORIZON_LAST = new ThreadLocal<>();
+    private static final ThreadLocal<TerrainEngine.HorizonCachedColumn> HORIZON_LAST = new ThreadLocal<>();
+    private final java.util.concurrent.atomic.AtomicInteger horizonEpoch = new java.util.concurrent.atomic.AtomicInteger();
 
     public static void setCoarsePreview(boolean coarse) {
         Island.setCoarsePreview(coarse);
@@ -462,6 +510,10 @@ public final class TerrainEngine {
      * (still using already-cached {@code Drainage} whenever available) and skips droplet erosion tiles,
      * without polluting {@link #columnCache}.
      */
+    public static boolean isHorizonFastMode() {
+        return HORIZON_FAST.get();
+    }
+
     public static void setHorizonFastMode(boolean fast) {
         if (fast) {
             HORIZON_FAST.set(Boolean.TRUE);
@@ -545,6 +597,573 @@ public final class TerrainEngine {
 
     public int[] nearestVolcano(int originBlockX, int originBlockZ, int maxCellRadius) {
         return this.nearestVolcano(originBlockX, originBlockZ, maxCellRadius, () -> false);
+    }
+
+    public NaturalWonders.Sample wonderAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return NaturalWonders.Sample.NONE;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        Island isl = this.cell(sx, sz).island;
+        if (isl.wonders().isEmpty() || !isl.hasWonderNear(sx, sz)) {
+            return NaturalWonders.Sample.NONE;
+        }
+        ReliefGrid grid = this.reliefGrid.get();
+        grid.sample(isl, sx, sz, this.scale);
+        return isl.sampleWonder(sx, sz, grid.height());
+    }
+
+    public boolean hasWonderNear(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return false;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        return this.cell(sx, sz).island.hasWonderNear(sx, sz);
+    }
+
+    /**
+     * Fast O(1) coastal shoreline character in {@code [0..1]} matching {@link Island#coastalApron}:
+     * {@code out[0] = beachStyle} (0 = narrow rocky shore, 1 = wide sandy dune beach),
+     * {@code out[1] = covePocket} (0 = exposed headland, 1 = sheltered sandy cove).
+     */
+    public void coastalStyleAt(int x, int z, double[] out) {
+        double wx = x + 6500.0 * this.scale;
+        double wz = z + 10400.0 * this.scale;
+        double macroCoast = 0.5 + 0.36 * TerrainNoise.simplex(this.seed + 8811L, wx, wz, 560.0)
+            + 0.14 * TerrainNoise.simplex(this.seed + 8813L, wx, wz, 220.0);
+        double coveRaw = TerrainNoise.simplex(this.seed + 8817L, wx, wz, 280.0);
+        out[0] = TerrainNoise.clamp(macroCoast, 0.0, 1.0);
+        out[1] = TerrainNoise.smoother(0.24, 0.88, coveRaw);
+    }
+
+    private double fastTemperatureAt(int x, int z, double raw) {
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        double regionX = this.climateInWorldBlocks ? x * 0.5 + 6500.0 : sx;
+        double regionZ = this.climateInWorldBlocks ? z * 0.5 + 10400.0 : sz;
+        double climateX = regionX
+            + this.boundaryWarp
+                * (
+                    230.0 * TerrainNoise.simplex(this.seed + 513L, regionX, regionZ, 2600.0)
+                        + 62.0 * TerrainNoise.simplex(this.seed + 514L, regionX, regionZ, 1090.0)
+                );
+        double climateZ = regionZ
+            + this.boundaryWarp
+                * (
+                    196.0 * TerrainNoise.simplex(this.seed + 515L, regionX, regionZ, 2260.0)
+                        + 56.0 * TerrainNoise.simplex(this.seed + 516L, regionX, regionZ, 970.0)
+                );
+        double tNoise = 0.9 * TerrainNoise.noise(this.seed + 500L, climateX, climateZ, 7800.0 * this.temperatureScale)
+            + (this.regionalIdentity ? 0.24 : 0.19) * this.regionalVariation
+                * TerrainNoise.noise(this.seed + 501L, climateX, climateZ, 2960.0 * this.temperatureScale);
+        if (this.regionalIdentity) {
+            tNoise = expandClimate(tNoise);
+        }
+        if (this.temperatureMode != 0) {
+            double latWarp = 1800.0 * TerrainNoise.simplex(this.seed + 521L, x, z, 6400.0)
+                + 520.0 * TerrainNoise.simplex(this.seed + 522L, x, z, 2100.0);
+            double latTemp = switch (this.temperatureMode) {
+                case 1 -> Math.sin(Math.PI * (z + latWarp) / this.temperatureBandLength);
+                case 2 -> Math.tanh((z + latWarp) / (this.temperatureBandLength * 0.55));
+                case 3 -> {
+                    double radial = Math.hypot(x, z) + 1200.0 * TerrainNoise.simplex(this.seed + 521L, x, z, 5200.0);
+                    yield TerrainNoise.lerp(
+                        0.62,
+                        -1.08,
+                        TerrainNoise.smoother(this.temperatureBandLength * 0.18, this.temperatureBandLength * 1.40, radial)
+                    );
+                }
+                default -> 0.0;
+            };
+            tNoise = latTemp * 0.88 + tNoise * 0.24;
+        }
+        return TerrainNoise.clamp(
+            this.settings.temperature()
+                + tNoise
+                - 0.66 * this.cooling * TerrainNoise.smoother(95.0, 1550.0, raw),
+            -1.5,
+            1.5
+        );
+    }
+
+    /** Drainage-free fast land biome check used by NaturalWonders & SaltDesertLakes cell validation. */
+    private BiomeKind fastLandBiomeAt(int x, int z, double raw, double slope) {
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        double regionX = this.climateInWorldBlocks ? x * 0.5 + 6500.0 : sx;
+        double regionZ = this.climateInWorldBlocks ? z * 0.5 + 10400.0 : sz;
+        double climateX = regionX
+            + this.boundaryWarp
+                * (
+                    230.0 * TerrainNoise.simplex(this.seed + 513L, regionX, regionZ, 2600.0)
+                        + 62.0 * TerrainNoise.simplex(this.seed + 514L, regionX, regionZ, 1090.0)
+                );
+        double climateZ = regionZ
+            + this.boundaryWarp
+                * (
+                    196.0 * TerrainNoise.simplex(this.seed + 515L, regionX, regionZ, 2260.0)
+                        + 56.0 * TerrainNoise.simplex(this.seed + 516L, regionX, regionZ, 970.0)
+                );
+        double temperature = this.fastTemperatureAt(x, z, raw);
+        double hNoise = 0.91 * TerrainNoise.noise(this.seed + 505L, climateX, climateZ, 5600.0 * this.humidityScale)
+            + (this.regionalIdentity ? 0.26 : 0.21) * this.regionalVariation
+                * TerrainNoise.noise(this.seed + 506L, climateX, climateZ, 1920.0 * this.humidityScale);
+        if (this.regionalIdentity) {
+            hNoise = expandClimate(hNoise);
+        }
+        double humidity = TerrainNoise.clamp(
+            this.settings.humidity()
+                + hNoise
+                + 0.14 * this.continentality * (1.0 - TerrainNoise.smoother(63.0, 154.0, raw))
+                - 0.095 * this.altitudeRain * TerrainNoise.smoother(310.0, 950.0, raw),
+            -1.5,
+            1.5
+        );
+        if (this.regionalClimate != null && raw > 63.0) {
+            double moisture = this.regionalClimate.moisture(sx, sz);
+            humidity = TerrainNoise.clamp(humidity + moisture * this.moistureStrength * TerrainNoise.smoother(63.0, 88.0, raw), -1.5, 1.5);
+        }
+        return this.choose(this.land, BiomeKind.PLAINS, climateX, climateZ, temperature, humidity, raw, slope, 0.0).biome();
+    }
+
+    private boolean isSaltDesertFieldAt(Island island, int bx, int bz) {
+        double sx = bx / this.scale + 6500.0;
+        double sz = bz / this.scale + 10400.0;
+        double margin = 44.0 / this.scale;
+        if (sx < island.originX + margin || sx > island.originX + Island.SIZE - margin
+            || sz < island.originZ + margin || sz > island.originZ + Island.SIZE - margin) {
+            return false;
+        }
+        if (island.inlandAt(sx, sz) < 0.08 || island.sampleVolcano(sx, sz).influence() > 0.14) {
+            return false;
+        }
+        double rawH = island.height(sx, sz);
+        if (rawH < 66.0 || rawH > 168.0) {
+            return false;
+        }
+        // Check real finite-difference slope so lagoons stay strictly on flat evaporite floors and never lose rim columns to slope-induced biome flips.
+        double ds = 4.0 / this.scale;
+        double dhx = island.height(sx + ds, sz) - island.height(sx - ds, sz);
+        double dhz = island.height(sx, sz + ds) - island.height(sx, sz - ds);
+        double estSlope = Math.hypot(dhx, dhz) / 8.0;
+        if (estSlope > 0.16) {
+            return false;
+        }
+        return this.fastLandBiomeAt(bx, bz, rawH, Math.max(0.08, estSlope + 0.05)) == BiomeKind.SALT_DESERT;
+    }
+
+    public static boolean canHostSaltLagoonRim(TerrainEngine.Column c) {
+        return c != null && canHostSaltLagoonRim(c.biome(), c.temperature(), c.humidity());
+    }
+
+    private static boolean canHostSaltLagoonRim(BiomeKind b, double temperature, double humidity) {
+        return b == BiomeKind.SALT_DESERT
+            || (temperature > 0.25 && humidity < -0.15
+                && (b == BiomeKind.DESERT || b == BiomeKind.SAVANNA || b == BiomeKind.TALLGRASS_SAVANNA
+                    || b == BiomeKind.PLAINS || b == BiomeKind.STEPPE || b == BiomeKind.BADLANDS
+                    || b == BiomeKind.WOODED_BADLANDS || b == BiomeKind.DESERT_OASIS));
+    }
+
+    public SaltDesertLakes.Sample saltDesertLakeAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return SaltDesertLakes.Sample.NONE;
+        }
+        return this.saltDesertLakeAt(x, z, this.sample(x, z));
+    }
+
+    public SaltDesertLakes.Sample saltDesertLakeAt(int x, int z, TerrainEngine.Column c) {
+        if (!this.settings.isV4OrLater() || c == null) {
+            return SaltDesertLakes.Sample.NONE;
+        }
+        if (!canHostSaltLagoonRim(c.biome(), c.temperature(), c.humidity())
+            || c.river()
+            || c.underground().present()
+            || c.riverInfluence() >= 0.18
+            || c.lakeInfluence() >= 0.22
+            || c.lakeShoreline() >= 0.18
+            || this.wonderAt(x, z).present()) {
+            return SaltDesertLakes.Sample.NONE;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        TerrainEngine.Cell cell = this.cell(sx, sz);
+        ReliefGrid grid = this.reliefGrid.get();
+        grid.sample(cell.island, sx, sz, this.scale);
+        Drainage dr = this.runoffOrCached(cell);
+        return SaltDesertLakes.sample(
+            this.seed,
+            cell.island,
+            dr,
+            (bx, bz) -> this.isSaltDesertFieldAt(cell.island, bx, bz),
+            this.scale,
+            x,
+            z,
+            grid.height()
+        );
+    }
+
+    /**
+     * Smooth continuous core weight in {@code [0..1]} for {@link BiomeKind#YELLOWSTONE_BASIN} so surface
+     * soils, podzol/travertine veins, bedrock, and trees fade seamlessly into neighboring plains/meadows/taiga.
+     */
+    public double yellowstoneStrengthAt(int x, int z, TerrainEngine.Column c) {
+        if (!this.settings.isV4OrLater() || c == null || c.biome() != BiomeKind.YELLOWSTONE_BASIN) {
+            return 0.0;
+        }
+        return TerrainNoise.clamp(1.0 - c.ecotone(), 0.0, 1.0);
+    }
+
+    public double glacialMoraineAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return 0.0;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        return this.cell(sx, sz).island.glacialMoraine(sx, sz);
+    }
+
+    public double glacialCrevasseAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return 0.0;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        double vCrev = this.cell(sx, sz).island.glacialCrevasse(sx, sz);
+        if (vCrev > 0.0) {
+            return vCrev;
+        }
+        // Also evaluate alpine glacier-tongue transverse crevasse field
+        double inc = this.cell(sx, sz).island.mountainIncision(sx, sz);
+        if (inc <= 0.42) {
+            return 0.0;
+        }
+        double ridge = 1.0 - Math.abs(TerrainNoise.simplex(this.seed ^ 0x43524556L, x * 0.72, z * 0.24, 13.0));
+        return TerrainNoise.smoother(0.81, 0.96, ridge) * TerrainNoise.smoother(0.42, 0.58, inc);
+    }
+
+    public double glacialTongueAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return 0.0;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        return this.cell(sx, sz).island.glacialTongue(sx, sz);
+    }
+
+    public double glacialFjordBrashAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return 0.0;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        return this.cell(sx, sz).island.glacialFjordBrash(sx, sz);
+    }
+
+    /** Turquoise glacial rock-flour water tint weight in [0..1] for glacial valleys, cirques, fjords, and meltwater. */
+    public double glacialWaterTintWeight(int x, int z, TerrainEngine.Column c) {
+        if (!this.settings.isV4OrLater() || c == null) {
+            return 0.0;
+        }
+        double fjord = this.glacialFjordBrashAt(x, z);
+        if (fjord > 0.05) {
+            return TerrainNoise.clamp(fjord * 0.92, 0.0, 0.92);
+        }
+        if (c.temperature() < -0.22 && (c.lake() || c.river() || c.waterLevel() > c.height())) {
+            double sx = x / this.scale + 6500.0;
+            double sz = z / this.scale + 10400.0;
+            double inc = this.cell(sx, sz).island.macroMountainIncision(sx, sz);
+            double alt = TerrainNoise.smoother(125.0, 240.0, Math.max(c.height(), c.waterLevel()));
+            double cold = TerrainNoise.smoother(-0.22, -0.58, c.temperature());
+            double w = cold * Math.max(alt * 0.85, TerrainNoise.smoother(0.24, 0.52, inc));
+            return TerrainNoise.clamp(w, 0.0, 0.92);
+        }
+        return 0.0;
+    }
+
+    public boolean wonderSuppressesTrees(int x, int z) {
+        return this.wonderSuppressesTrees(x, z, null);
+    }
+
+    public boolean wonderSuppressesTrees(int x, int z, TerrainEngine.Column preSampled) {
+        if (!this.settings.isV4OrLater()) {
+            return false;
+        }
+        if (this.wonderAt(x, z).suppressTrees()) {
+            return true;
+        }
+        if (preSampled != null) {
+            if (preSampled.biome() == BiomeKind.YELLOWSTONE_BASIN) {
+                return this.yellowstoneAt(x, z, preSampled).suppressTrees();
+            }
+            if (canHostSaltLagoonRim(preSampled)) {
+                return this.saltDesertLakeAt(x, z, preSampled).suppressTrees();
+            }
+            return false;
+        }
+        return this.yellowstoneAt(x, z).suppressTrees() || this.saltDesertLakeAt(x, z).suppressTrees();
+    }
+
+    private boolean isYellowstoneFieldAt(Island island, int bx, int bz) {
+        double sx = bx / this.scale + 6500.0;
+        double sz = bz / this.scale + 10400.0;
+        double margin = 26.0 / this.scale;
+        if (sx < island.originX + margin || sx > island.originX + Island.SIZE - margin
+            || sz < island.originZ + margin || sz > island.originZ + Island.SIZE - margin) {
+            return false;
+        }
+        if (island.inlandAt(sx, sz) <= 0.10) {
+            return false;
+        }
+        Island.VolcanoSample vs = island.sampleVolcano(sx, sz);
+        if (vs.influence() >= 0.30) {
+            return false;
+        }
+        double rawY = island.height(sx, sz);
+        if (rawY < 74.0 || rawY > 214.0) {
+            return false;
+        }
+        double ds = 4.0 / this.scale;
+        double dhx = island.height(sx + ds, sz) - island.height(sx - ds, sz);
+        double dhz = island.height(sx, sz + ds) - island.height(sx, sz - ds);
+        double estSlope = Math.hypot(dhx, dhz) / 8.0;
+        if (estSlope > 0.36) {
+            return false;
+        }
+        double regionX = this.climateInWorldBlocks ? bx * 0.5 + 6500.0 : sx;
+        double regionZ = this.climateInWorldBlocks ? bz * 0.5 + 10400.0 : sz;
+        double climateX = regionX
+            + this.boundaryWarp
+                * (
+                    230.0 * TerrainNoise.simplex(this.seed + 513L, regionX, regionZ, 2600.0)
+                        + 62.0 * TerrainNoise.simplex(this.seed + 514L, regionX, regionZ, 1090.0)
+                );
+        double climateZ = regionZ
+            + this.boundaryWarp
+                * (
+                    196.0 * TerrainNoise.simplex(this.seed + 515L, regionX, regionZ, 2260.0)
+                        + 56.0 * TerrainNoise.simplex(this.seed + 516L, regionX, regionZ, 970.0)
+                );
+        double haloWeight = vs.influence() > 0.04 && vs.influence() < 0.31
+            ? TerrainNoise.smoother(0.04, 0.14, vs.influence())
+                * (1.0 - TerrainNoise.smoother(0.22, 0.31, vs.influence()))
+                * (1.0 - TerrainNoise.smoother(182.0, 206.0, rawY))
+            : 0.0;
+        if (haloWeight <= 0.25) {
+            double edgeWarp = TerrainNoise.simplex(this.seed + 13007L, bx, bz, 220.0) * 0.65
+                + TerrainNoise.simplex(this.seed + 13009L, bx, bz, 68.0) * 0.35;
+            double basinField = TerrainNoise.simplex(this.seed + 13001L, climateX, climateZ, 2300.0)
+                + 0.24 * TerrainNoise.simplex(this.seed + 13003L, climateX, climateZ, 760.0)
+                + 0.07 * edgeWarp;
+            if (basinField <= 0.51) {
+                return false;
+            }
+        }
+        double hNoise = 0.91 * TerrainNoise.noise(this.seed + 505L, climateX, climateZ, 5600.0 * this.humidityScale)
+            + (this.regionalIdentity ? 0.26 : 0.21) * this.regionalVariation
+                * TerrainNoise.noise(this.seed + 506L, climateX, climateZ, 1920.0 * this.humidityScale);
+        if (this.regionalIdentity) {
+            hNoise = expandClimate(hNoise);
+        }
+        double humidity = TerrainNoise.clamp(
+            this.settings.humidity()
+                + hNoise
+                + 0.14 * this.continentality * (1.0 - TerrainNoise.smoother(63.0, 154.0, rawY))
+                - 0.095 * this.altitudeRain * TerrainNoise.smoother(310.0, 950.0, rawY),
+            -1.5,
+            1.5
+        );
+        if (this.regionalClimate != null && rawY > 63.0) {
+            double moisture = this.regionalClimate.moisture(sx, sz);
+            humidity = TerrainNoise.clamp(humidity + moisture * this.moistureStrength * TerrainNoise.smoother(63.0, 88.0, rawY), -1.5, 1.5);
+        }
+        if (humidity <= -0.44) {
+            return false;
+        }
+        double tNoise = 0.9 * TerrainNoise.noise(this.seed + 500L, climateX, climateZ, 7800.0 * this.temperatureScale)
+            + (this.regionalIdentity ? 0.24 : 0.19) * this.regionalVariation
+                * TerrainNoise.noise(this.seed + 501L, climateX, climateZ, 2960.0 * this.temperatureScale);
+        if (this.regionalIdentity) {
+            tNoise = expandClimate(tNoise);
+        }
+        if (this.temperatureMode != 0) {
+            double latWarp = 1800.0 * TerrainNoise.simplex(this.seed + 521L, bx, bz, 6400.0)
+                + 520.0 * TerrainNoise.simplex(this.seed + 522L, bx, bz, 2100.0);
+            double latTemp = switch (this.temperatureMode) {
+                case 1 -> Math.sin(Math.PI * (bz + latWarp) / this.temperatureBandLength);
+                case 2 -> Math.tanh((bz + latWarp) / (this.temperatureBandLength * 0.55));
+                case 3 -> {
+                    double radial = Math.hypot(bx, bz) + 1200.0 * TerrainNoise.simplex(this.seed + 521L, bx, bz, 5200.0);
+                    yield TerrainNoise.lerp(
+                        0.62,
+                        -1.08,
+                        TerrainNoise.smoother(this.temperatureBandLength * 0.18, this.temperatureBandLength * 1.40, radial)
+                    );
+                }
+                default -> 0.0;
+            };
+            tNoise = latTemp * 0.88 + tNoise * 0.24;
+        }
+        double temperature = TerrainNoise.clamp(
+            this.settings.temperature()
+                + tNoise
+                - 0.66 * this.cooling * TerrainNoise.smoother(95.0, 1550.0, rawY),
+            -1.5,
+            1.5
+        );
+        if (this.settings.isV4OrLater() && this.fastLandBiomeAt(bx, bz, rawY, Math.max(0.08, estSlope + 0.05)) == BiomeKind.SALT_DESERT) {
+            return false;
+        }
+        return temperature > -0.48 && temperature < 0.62;
+    }
+
+    public YellowstoneGeothermal.Sample yellowstoneAt(int x, int z) {
+        if (!this.settings.isV4OrLater()) {
+            return YellowstoneGeothermal.Sample.NONE;
+        }
+        return this.yellowstoneAt(x, z, this.sample(x, z));
+    }
+
+    public YellowstoneGeothermal.Sample yellowstoneAt(int x, int z, TerrainEngine.Column c) {
+        if (!this.settings.isV4OrLater() || c == null) {
+            return YellowstoneGeothermal.Sample.NONE;
+        }
+        if (c.biome() != BiomeKind.YELLOWSTONE_BASIN
+            || c.river()
+            || c.underground().present()
+            || c.riverInfluence() >= 0.04
+            || c.lakeInfluence() >= 0.04
+            || c.lakeShoreline() >= 0.04
+            || this.wonderAt(x, z).present()) {
+            return YellowstoneGeothermal.Sample.NONE;
+        }
+        double sx = x / this.scale + 6500.0;
+        double sz = z / this.scale + 10400.0;
+        TerrainEngine.Cell cell = this.cell(sx, sz);
+        ReliefGrid grid = this.reliefGrid.get();
+        grid.sample(cell.island, sx, sz, this.scale);
+        Drainage dr = this.runoffOrCached(cell);
+        return YellowstoneGeothermal.sample(
+            this.seed,
+            cell.island,
+            dr,
+            (bx, bz) -> this.isYellowstoneFieldAt(cell.island, bx, bz),
+            this.scale,
+            x,
+            z,
+            grid.height(),
+            c.slope()
+        );
+    }
+
+    public int[] nearestWonder(NaturalWonders.Kind kind, int originBlockX, int originBlockZ, int maxCellRadius) {
+        return this.nearestWonder(kind, originBlockX, originBlockZ, maxCellRadius, () -> false);
+    }
+
+    public int[] nearestWonder(NaturalWonders.Kind kind, int originBlockX, int originBlockZ, int maxCellRadius, BooleanSupplier cancelled) {
+        Objects.requireNonNull(cancelled, "cancelled");
+        if (!this.settings.isV4OrLater() || maxCellRadius < 0) {
+            return null;
+        }
+        double sx = originBlockX / this.scale + 6500.0;
+        double sz = originBlockZ / this.scale + 10400.0;
+        long baseCx = (long) Math.floor(sx / 15360.0);
+        long baseCz = (long) Math.floor(sz / 15360.0);
+        double bestDist2 = Double.POSITIVE_INFINITY;
+        int[] best = null;
+
+        for (int r = 0; r <= maxCellRadius; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    if (cancelled.getAsBoolean()) {
+                        return null;
+                    }
+                    long cx = baseCx + dx;
+                    long cz = baseCz + dz;
+                    if (this.cellOutsideHorizontalLimit(cx, cz)) {
+                        continue;
+                    }
+                    Island isl = this.cell((cx + 0.5) * 15360.0, (cz + 0.5) * 15360.0).island;
+                    List<NaturalWonders.Spec> specs = isl.wonders();
+                    for (int i = 0; i < specs.size(); i++) {
+                        NaturalWonders.Spec spec = specs.get(i);
+                        if (kind != null && spec.kind() != kind) {
+                            continue;
+                        }
+                        long wxLong = Math.round((spec.sampleX() - 6500.0) * this.scale);
+                        long wzLong = Math.round((spec.sampleZ() - 10400.0) * this.scale);
+                        if (wxLong <= -8000000L || wxLong >= 8000000L || wzLong <= -8000000L || wzLong >= 8000000L) {
+                            continue;
+                        }
+                        int wx = (int) wxLong;
+                        int wz = (int) wzLong;
+                        double ddx = (double) wx - originBlockX;
+                        double ddz = (double) wz - originBlockZ;
+                        double d2 = ddx * ddx + ddz * ddz;
+                        if (d2 < bestDist2) {
+                            bestDist2 = d2;
+                            int wy = (int) Math.floor(isl.height(spec.sampleX(), spec.sampleZ()));
+                            if (spec.kind() == NaturalWonders.Kind.CENOTE) {
+                                wy = Math.max(wy, spec.baseY() + 2);
+                            } else if (spec.kind() == NaturalWonders.Kind.SALT_FLAT) {
+                                wy = Math.max(spec.waterY(), wy);
+                            } else {
+                                wy = Math.max(wy, Math.max(63, spec.baseY()));
+                            }
+                            best = new int[]{wx, wy, wz, spec.kind().ordinal()};
+                        }
+                    }
+                }
+            }
+            if (best != null && bestDist2 < (r + 1) * 15360.0 * this.scale * ((r + 1) * 15360.0 * this.scale) * 0.25) {
+                break;
+            }
+        }
+        return best;
+    }
+
+    public int[] nearestGlacialValley(int originBlockX, int originBlockZ, int maxCellRadius) {
+        if (maxCellRadius < 0 || this.settings.option(WorldOption.FJORD_FREQUENCY) <= 0.001) {
+            return null;
+        }
+        double sx = originBlockX / this.scale + 6500.0;
+        double sz = originBlockZ / this.scale + 10400.0;
+        long baseCx = (long) Math.floor(sx / 15360.0);
+        long baseCz = (long) Math.floor(sz / 15360.0);
+        double bestDist2 = Double.POSITIVE_INFINITY;
+        int[] best = null;
+        for (int r = 0; r <= maxCellRadius; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                int stride = Math.abs(dz) == r ? 1 : 2 * r;
+                for (int dx = -r; dx <= r; dx += stride) {
+                    long cx = baseCx + dx;
+                    long cz = baseCz + dz;
+                    TerrainEngine.Cell cell = this.cell((cx + 0.5) * 15360.0, (cz + 0.5) * 15360.0);
+                    GlacialValley gv = cell.island.glacialValley();
+                    if (gv == null) continue;
+                    double midS = gv.length() * 0.55;
+                    long wxLong = Math.round((gv.centerX(midS) - 6500.0) * this.scale);
+                    long wzLong = Math.round((gv.centerZ(midS) - 10400.0) * this.scale);
+                    if (wxLong <= -8000000L || wxLong >= 8000000L || wzLong <= -8000000L || wzLong >= 8000000L) continue;
+                    int wx = (int) wxLong;
+                    int wz = (int) wzLong;
+                    double d2 = ((double) wx - originBlockX) * ((double) wx - originBlockX)
+                        + ((double) wz - originBlockZ) * ((double) wz - originBlockZ);
+                    if (d2 < bestDist2) {
+                        bestDist2 = d2;
+                        TerrainEngine.Column col = this.sample(wx, wz);
+                        int wy = Math.max(col.height(), col.waterLevel() != NO_WATER ? col.waterLevel() : col.height());
+                        best = new int[]{wx, wy, wz};
+                    }
+                }
+            }
+            if (best != null && bestDist2 < (r + 1) * 15360.0 * this.scale * ((r + 1) * 15360.0 * this.scale) * 0.25) {
+                break;
+            }
+        }
+        return best;
     }
 
     public int[] nearestVolcano(int originBlockX, int originBlockZ, int maxCellRadius, BooleanSupplier cancelled) {
@@ -751,9 +1370,10 @@ public final class TerrainEngine {
 
     public TerrainEngine.Column sample(int x, int z) {
         boolean horizon = HORIZON_FAST.get();
+        int epoch = horizon ? this.horizonEpoch.get() : 0;
         if (horizon) {
-            TerrainEngine.CachedColumn last = HORIZON_LAST.get();
-            if (last != null && last.x() == x && last.z() == z) {
+            TerrainEngine.HorizonCachedColumn last = HORIZON_LAST.get();
+            if (last != null && last.x() == x && last.z() == z && last.epoch() == epoch && last.engineRef().refersTo(this)) {
                 return last.column();
             }
         }
@@ -766,7 +1386,7 @@ public final class TerrainEngine {
 
         TerrainEngine.Column computed = this.computeColumn(x, z);
         if (horizon) {
-            HORIZON_LAST.set(new TerrainEngine.CachedColumn(x, z, computed));
+            HORIZON_LAST.set(new TerrainEngine.HorizonCachedColumn(new java.lang.ref.WeakReference<>(this), epoch, x, z, computed));
         } else {
             this.columnCache.set(slot, new TerrainEngine.CachedColumn(x, z, computed));
         }
@@ -934,12 +1554,14 @@ public final class TerrainEngine {
         double hydraulicHead = -2.1474836E9F;
         TerrainEngine.Selection selected = TerrainEngine.Selection.NONE;
         TerrainEngine.UndergroundRiver underground = TerrainEngine.UndergroundRiver.NONE;
+        Drainage localDrainage = null;
         BiomeKind biome;
         if (raw < 54.0) {
             waterLevel = 63;
             biome = this.choose(this.water, BiomeKind.OCEAN, climateX, climateZ, temperature, humidity, raw, slope).biome();
         } else {
             Drainage drainage = this.runoffOrCached(cell);
+            localDrainage = drainage;
             LakeBasins.Sample basin = drainage != null
                 ? this.lakes.sample(sampleX, sampleZ, raw, drainage.catchment(), drainage.lakes(), this::neighborLakes)
                 : LakeBasins.drySample();
@@ -997,7 +1619,9 @@ public final class TerrainEngine {
             }
 
             if (this.duneHeight > 0.0 && selected.dryLandscape() > 0.0) {
-                double oasisDamp = biome == BiomeKind.DESERT_OASIS ? TerrainNoise.smoother(0.2, 0.9, selected.ecotone()) : 1.0;
+                double oasisDamp = (biome == BiomeKind.DESERT_OASIS || biome == BiomeKind.SALT_DESERT)
+                    ? TerrainNoise.smoother(0.18, 0.88, selected.ecotone())
+                    : 1.0;
                 double duneCover = selected.dryLandscape() * TerrainNoise.lerp(1.0, 0.42, selected.redSediments()) * oasisDamp;
                 surface += this.dunes(sampleX, sampleZ)
                     * duneCover
@@ -1006,11 +1630,53 @@ public final class TerrainEngine {
                     * (1.0 - Math.max(channelInfluence, lakeInfluence));
             }
 
+            Island.VolcanoSample preVs = island.volcano() != null ? island.sampleVolcano(sampleX, sampleZ) : Island.VolcanoSample.NONE;
+            double coneShield = this.settings.isV4OrLater() && preVs.influence() > 0.35
+                ? 1.0 - TerrainNoise.smoother(0.35, 0.72, preVs.influence())
+                : 1.0;
             double landApron = TerrainNoise.smoother(54.0, 65.0, raw);
             double lakeCut = lakeInfluence == 0.0 ? 0.0 : raw - basin.bed();
             double riverCut = channel.carve() * (1.0 - basin.interiorBlend());
+            if (coneShield < 1.0) {
+                // Protect the upper volcanic cone and caldera rim from external river/lake incision so
+                // a passing mountain-valley river can never slice the crater wall below caldera fluidY.
+                riverCut *= coneShield;
+                lakeCut *= coneShield;
+                channelInfluence *= coneShield;
+                lakeInfluence *= coneShield;
+                lakeShoreline *= coneShield;
+                lakeFlora *= coneShield;
+            }
             surface -= landApron * Math.max(riverCut, lakeCut);
-            if (channel.caveCeiling() >= 1.5 && (channel.caveDepth() > 0.0 || this.settings.isV3OrLater())) {
+            if (coneShield < 1.0 && !preVs.inCaldera() && preVs.calderaMask() < 1.0 && raw > 63.0) {
+                // If an external river/lake head exceeds a natural flank dip (raw < water), gently lift the
+                // channel floor across the shield transition so water shoals cleanly to depth 0 before
+                // coneShield reaches 0, preventing hanging vertical water walls.
+                double dryLift = 0.0;
+                if (channel.wet() && channel.influence() > 0.0 && surface < head + 1.2) {
+                    dryLift = Math.max(dryLift, ((head + 1.2) - surface) * TerrainNoise.smoother(0.0, 0.35, channel.influence()));
+                }
+                if (basin.interior() && surface < basin.waterLevel() + 1.2) {
+                    dryLift = Math.max(dryLift, ((basin.waterLevel() + 1.2) - surface) * TerrainNoise.smoother(0.0, 0.35, basin.influence()));
+                }
+                if (dryLift > 0.0) {
+                    surface += landApron * (1.0 - coneShield) * (1.0 - preVs.calderaMask()) * dryLift;
+                }
+            }
+            if (this.settings.isV3OrLater()
+                && coneShield > 0.0
+                && !basin.interior()
+                && (!channel.wet() || surface >= head)
+                && channel.waterfallDrop() <= 0
+                && channel.caveCeiling() < 1.5
+                && raw > 63.0
+                && Double.isFinite(channel.bankFloor())
+                && surface < channel.bankFloor()) {
+                surface = TerrainNoise.lerp(surface, channel.bankFloor(), landApron * coneShield);
+            }
+            if (channel.caveCeiling() >= 1.5
+                && (channel.caveDepth() > 0.0 || this.settings.isV3OrLater())
+                && (!this.settings.isV4OrLater() || coneShield > 0.0)) {
                 double roofThreshold = basin.interior() ? 5.5 : 3.5;
                 if (this.settings.isV3OrLater()) {
                     // Use continuous hydraulic head (resolved) and gentle low-frequency lip jitter so a sloping
@@ -1027,10 +1693,12 @@ public final class TerrainEngine {
                             ? TerrainNoise.simplex(this.seed + 733L, x, z, 22.0) * 0.35
                             : 0.0;
                         if (hasCaveDepth && maxSafeVault >= minTunnelVault && carvedOverburden + lipJitter >= 5.5) {
-                            int clampedVault = Math.min(maxSafeVault, vault);
-                            int bed = Math.min(head - 1, (int)Math.floor(resolved - channel.caveDepth()));
-                            underground = new TerrainEngine.UndergroundRiver(bed, head, clampedVault, channel.waterfallDrop());
-                            channelInfluence = 0.0;
+                            if (!this.settings.isV4OrLater() || (coneShield > 0.25 && preVs.calderaMask() <= 0.0)) {
+                                int clampedVault = Math.min(maxSafeVault, vault);
+                                int bed = Math.min(head - 1, (int)Math.floor(resolved - channel.caveDepth()));
+                                underground = new TerrainEngine.UndergroundRiver(bed, head, clampedVault, channel.waterfallDrop());
+                                channelInfluence = 0.0;
+                            }
                         } else if (!basin.interior()) {
                             // Once the cave roof thins below the minimum arched vault (< 5.5 blocks above water),
                             // open the channel cleanly to the invert across the wetted core and gently grade its
@@ -1038,9 +1706,9 @@ public final class TerrainEngine {
                             double ceilingFade = TerrainNoise.smoother(1.5, 11.0, channel.caveCeiling());
                             double bankMask = (1.0 - TerrainNoise.smoother(0.72, 1.14, channel.distance())) * ceilingFade;
                             boolean wetCore = channel.wet() && hasCaveDepth;
-                            double portalOpen = wetCore
+                            double portalOpen = (wetCore
                                 ? bankMask
-                                : TerrainNoise.smoother(6.2, 2.2, carvedOverburden + lipJitter) * bankMask;
+                                : TerrainNoise.smoother(6.2, 2.2, carvedOverburden + lipJitter) * bankMask) * coneShield;
                             double bankRise = TerrainNoise.smoother(0.68, 1.12, channel.distance()) * 2.4;
                             double invert = resolved - channel.caveDepth() + bankRise;
                             surface = TerrainNoise.lerp(surface, Math.min(surface, invert), landApron * portalOpen);
@@ -1070,11 +1738,14 @@ public final class TerrainEngine {
                 }
             }
 
-            if (basin.interior() && surface < basin.waterLevel() && raw > 63.0) {
+            boolean allowExternalWater = !this.settings.isV4OrLater() || (coneShield > 0.0 && !preVs.inCaldera() && preVs.calderaMask() <= 0.05);
+            if (allowExternalWater && basin.interior() && surface < basin.waterLevel() && raw > 63.0) {
                 lake = true;
                 waterLevel = basin.waterLevel();
-                biome = this.choose(this.stream, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
-            } else if (channelInfluence > 0.0 && channel.wet() && surface < head && raw > 63.0) {
+                if (!(this.settings.isV4OrLater() && biome == BiomeKind.SALT_DESERT)) {
+                    biome = this.choose(this.stream, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
+                }
+            } else if (allowExternalWater && channelInfluence > 0.0 && channel.wet() && surface < head && raw > 63.0) {
                 waterLevel = head;
                 hydraulicHead = resolved;
                 river = true;
@@ -1093,7 +1764,12 @@ public final class TerrainEngine {
             }
 
             RiverOxbow oxbow = drainage != null ? drainage.oxbowAt(sampleX, sampleZ) : null;
-            if (oxbow != null && waterLevel == Integer.MIN_VALUE && !underground.present() && !basin.interior()) {
+            if (oxbow != null
+                && waterLevel == Integer.MIN_VALUE
+                && !underground.present()
+                && !basin.interior()
+                && (!this.settings.isV4OrLater()
+                    || (!preVs.inCaldera() && island.sampleVolcano(oxbow.x(), oxbow.z()).influence() <= 0.25))) {
                 double distance = oxbow.distance(sampleX, sampleZ);
                 if (distance < 3.75) {
                     surface = oxbow.bed(distance, surface);
@@ -1120,7 +1796,7 @@ public final class TerrainEngine {
                 && !underground.present()
                 && lakeInfluence < 0.06) {
                 double shaped = drainage.estuaries(sampleX, sampleZ, raw, surface, inland, slope, coastalDrop, channel);
-                if (shaped != surface && island.sampleVolcano(sampleX, sampleZ).influence() < 0.3) {
+                if (shaped != surface && preVs.influence() < 0.3) {
                     emergedEstuarySpit = shaped >= 63.0 && shaped > surface;
                     surface = shaped;
                 }
@@ -1131,10 +1807,19 @@ public final class TerrainEngine {
                 waterLevel = 63;
                 biome = this.choose(this.water, BiomeKind.OCEAN, climateX, climateZ, temperature, humidity, raw, slope).biome();
             } else {
-                vs = island.sampleVolcano(sampleX, sampleZ);
+                vs = preVs;
                 if (vs.influence() > 0.3) {
                     if (this.settings.rule(BiomeKind.VOLCANIC_CALDERA).weight() > 0.0) {
                         biome = BiomeKind.VOLCANIC_CALDERA;
+                        if (this.settings.isV4OrLater()) {
+                            double volcEco = 1.0 - TerrainNoise.smoother(0.30, 0.50, vs.influence());
+                            selected = new TerrainEngine.Selection(
+                                BiomeKind.VOLCANIC_CALDERA,
+                                Math.max(selected.ecotone(), volcEco),
+                                selected.dryLandscape(),
+                                selected.redSediments()
+                            );
+                        }
                     }
 
                     if (vs.inCaldera() && !vs.active() && surface < vs.fluidY()) {
@@ -1149,6 +1834,22 @@ public final class TerrainEngine {
                 double boundary = TerrainNoise.simplex(this.seed + 519L, climateX, climateZ, 380.0) * this.boundaryWarp;
                 double shoreLimit = 65.6 + 1.4 * boundary;
                 double shoreInlandMax = 0.022 + 0.008 * boundary;
+                double coastSlope = slope;
+                if (this.settings.isV4OrLater() && surface < 72.0 && inland <= 0.06) {
+                    double cwx = sampleX * this.scale;
+                    double cwz = sampleZ * this.scale;
+                    double beachStyle = TerrainNoise.clamp(
+                        0.5 + 0.36 * TerrainNoise.simplex(this.seed + 8811L, cwx, cwz, 560.0)
+                            + 0.14 * TerrainNoise.simplex(this.seed + 8813L, cwx, cwz, 220.0),
+                        0.0,
+                        1.0
+                    );
+                    double coveRaw = TerrainNoise.simplex(this.seed + 8817L, cwx, cwz, 280.0);
+                    double cove = TerrainNoise.smoother(0.24, 0.88, coveRaw);
+                    shoreLimit = TerrainNoise.lerp(64.8, 67.6, beachStyle) + 1.1 * cove + 0.9 * boundary;
+                    shoreInlandMax = TerrainNoise.lerp(0.015, 0.032, beachStyle) + 0.008 * cove + 0.005 * boundary;
+                    coastSlope = slope * TerrainNoise.lerp(1.0, 0.45, Math.max(beachStyle, cove));
+                }
                 double summitLimit = this.peakThreshold + 126.0 * temperature + 61.0 * boundary;
                 double cliffWarp = TerrainNoise.simplex(this.seed + 537L, climateX, climateZ, 96.0);
                 double dropLimit = 29.0 + 6.5 * boundary + 3.8 * cliffWarp;
@@ -1172,7 +1873,7 @@ public final class TerrainEngine {
                         biome = BiomeKind.SEA_CLIFFS;
                     }
                 } else if (surface < shoreLimit && inland <= shoreInlandMax && this.nearOpenSea(x, z, 24, 17)) {
-                    biome = this.choose(this.coast, biome, climateX, climateZ, temperature, humidity, raw, slope).biome();
+                    biome = this.choose(this.coast, biome, climateX, climateZ, temperature, humidity, raw, coastSlope).biome();
                 } else if (surface > summitLimit - 160.0 * TerrainNoise.smoother(0.51, 1.12, slope)) {
                     if (this.settings.isV3OrLater()
                         && mountainUplift > 85.0
@@ -1191,6 +1892,8 @@ public final class TerrainEngine {
                         && biome != BiomeKind.WOODED_BADLANDS
                         && biome != BiomeKind.BRYCE_HOODOOS
                         && biome != BiomeKind.TSINGY_SPIRES
+                        && biome != BiomeKind.YELLOWSTONE_BASIN
+                        && biome != BiomeKind.SALT_DESERT
                         && biome != BiomeKind.JUNGLE
                         && biome != BiomeKind.BAMBOO_JUNGLE
                         && biome != BiomeKind.SWAMP
@@ -1266,6 +1969,179 @@ public final class TerrainEngine {
             if (emergedEstuarySpit && waterLevel == Integer.MIN_VALUE) {
                 biome = BiomeKind.BEACH;
             }
+
+            // Yellowstone Geothermal Basin biome (v4+): warm volcanic thermal halos & upland geothermal valleys
+            // with smooth organic boundary warp & continuous ecotone fade (matching all other StrataFront biomes!)
+            if (this.settings.isV4OrLater()
+                && this.settings.rule(BiomeKind.YELLOWSTONE_BASIN).weight() > 0.0
+                && waterLevel == Integer.MIN_VALUE
+                && !river
+                && !lake
+                && !underground.present()
+                && biome != BiomeKind.VOLCANIC_CALDERA
+                && biome != BiomeKind.SALT_DESERT
+                && biome != BiomeKind.TSINGY_SPIRES
+                && biome != BiomeKind.BRYCE_HOODOOS
+                && biome != BiomeKind.WHITE_CLIFFS
+                && biome != BiomeKind.SEA_CLIFFS
+                && inland > 0.10
+                && surface >= 74.0
+                && surface <= 212.0
+                && slope < 0.42
+                && temperature > -0.48
+                && temperature < 0.62
+                && humidity > -0.44) {
+                double haloWeight = vs.influence() > 0.04 && vs.influence() < 0.31
+                    ? TerrainNoise.smoother(0.04, 0.14, vs.influence())
+                        * (1.0 - TerrainNoise.smoother(0.22, 0.31, vs.influence()))
+                        * (1.0 - TerrainNoise.smoother(182.0, 206.0, surface))
+                        * (1.0 - TerrainNoise.smoother(0.20, 0.30, slope))
+                    : 0.0;
+                double coarseBasin = TerrainNoise.simplex(this.seed + 13001L, climateX, climateZ, 2300.0);
+                if (haloWeight > 0.22 || coarseBasin > 0.20) {
+                    double edgeWarp = TerrainNoise.simplex(this.seed + 13007L, x, z, 220.0) * 0.65
+                        + TerrainNoise.simplex(this.seed + 13009L, x, z, 68.0) * 0.35;
+                    double basinField = coarseBasin
+                        + 0.24 * TerrainNoise.simplex(this.seed + 13003L, climateX, climateZ, 760.0)
+                        + 0.07 * edgeWarp;
+                    double fieldStrength = Math.max(
+                        TerrainNoise.smoother(0.26, 0.44, haloWeight),
+                        TerrainNoise.smoother(0.52, 0.62, basinField)
+                    );
+                    if (fieldStrength > 0.06) {
+                        double elevFade = TerrainNoise.smoother(74.0 + 7.0 * edgeWarp, 92.0 + 7.0 * edgeWarp, surface)
+                            * (1.0 - TerrainNoise.smoother(188.0 + 6.0 * edgeWarp, 210.0 + 6.0 * edgeWarp, surface));
+                        double slopeFade = 1.0 - TerrainNoise.smoother(0.26 + 0.04 * edgeWarp, 0.42 + 0.04 * edgeWarp, slope);
+                        double tempFade = TerrainNoise.smoother(-0.48, -0.34, temperature) * (1.0 - TerrainNoise.smoother(0.46, 0.62, temperature));
+                        double humFade = TerrainNoise.smoother(-0.44 + 0.04 * edgeWarp, -0.18 + 0.04 * edgeWarp, humidity);
+                        double ysStrength = fieldStrength * elevFade * slopeFade * tempFade * humFade;
+                        if (ysStrength > 0.06) {
+                            biome = BiomeKind.YELLOWSTONE_BASIN;
+                            // Replace overwritten biome's stale ecotone with Yellowstone's true smooth border ecotone!
+                            double ysEcotone = 1.0 - TerrainNoise.smoother(0.06, 0.36, ysStrength);
+                            selected = new TerrainEngine.Selection(
+                                BiomeKind.YELLOWSTONE_BASIN,
+                                ysEcotone,
+                                selected.dryLandscape(),
+                                selected.redSediments()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        boolean featurePinned = false;
+        if (this.settings.isV4OrLater()) {
+            NaturalWonders.Sample wonder = island.sampleWonder(sampleX, sampleZ, raw);
+            if (wonder.present()) {
+                featurePinned = true;
+                surface = wonder.influence() >= 1.0
+                    ? wonder.surfaceY()
+                    : wonder.surfaceY() + (surface - raw) * (1.0 - wonder.influence());
+                if (wonder.waterY() != NO_WATER) {
+                    waterLevel = wonder.waterY();
+                    lake = wonder.lake();
+                    river = false;
+                    waterfallDrop = 0;
+                    underground = TerrainEngine.UndergroundRiver.NONE;
+                    channelInfluence = 0.0;
+                } else if (wonder.influence() >= 0.45) {
+                    waterfallDrop = 0;
+                    underground = TerrainEngine.UndergroundRiver.NONE;
+                    channelInfluence = 0.0;
+                    if (waterLevel != Integer.MIN_VALUE && surface < waterLevel + 0.6) {
+                        double levee = TerrainNoise.smoother(0.45, 0.85, wonder.influence());
+                        surface = Math.max(surface, TerrainNoise.lerp(surface, waterLevel + 1.05, levee));
+                    }
+                    if (wonder.influence() >= 0.85 || waterLevel == Integer.MIN_VALUE || surface >= waterLevel) {
+                        waterLevel = Integer.MIN_VALUE;
+                        lake = false;
+                        river = false;
+                    }
+                }
+            } else if (biome == BiomeKind.YELLOWSTONE_BASIN
+                && !river
+                && !lake
+                && !underground.present()
+                && channelInfluence < 0.04
+                && lakeInfluence < 0.04
+                && lakeShoreline < 0.04) {
+                YellowstoneGeothermal.Sample ys = YellowstoneGeothermal.sample(
+                    this.seed,
+                    island,
+                    localDrainage,
+                    (bx, bz) -> this.isYellowstoneFieldAt(island, bx, bz),
+                    this.scale,
+                    x,
+                    z,
+                    surface,
+                    slope
+                );
+                if (ys.present()) {
+                    featurePinned = true;
+                    surface = ys.surfaceY();
+                    if (ys.waterY() != NO_WATER) {
+                        waterLevel = ys.waterY();
+                        lake = ys.lake();
+                    }
+                }
+            } else if (canHostSaltLagoonRim(biome, temperature, humidity)
+                && !river
+                && !lake
+                && !underground.present()
+                && channelInfluence < 0.18
+                && lakeInfluence < 0.22
+                && lakeShoreline < 0.18) {
+                SaltDesertLakes.Sample sl = SaltDesertLakes.sample(
+                    this.seed,
+                    island,
+                    localDrainage,
+                    (bx, bz) -> this.isSaltDesertFieldAt(island, bx, bz),
+                    this.scale,
+                    x,
+                    z,
+                    surface
+                );
+                if (sl.present()) {
+                    featurePinned = true;
+                    surface = sl.surfaceY();
+                    if (sl.waterY() != NO_WATER || sl.influence() >= 0.99) {
+                        biome = BiomeKind.SALT_DESERT;
+                    }
+                    if (sl.waterY() != NO_WATER) {
+                        waterLevel = sl.waterY();
+                        lake = sl.lake();
+                    }
+                }
+            } else if (waterLevel == Integer.MIN_VALUE
+                && !river
+                && !lake
+                && lakeInfluence < 0.05
+                && lakeShoreline < 0.05
+                && !underground.present()
+                && surface >= 218.0
+                && slope >= 0.12
+                && slope <= 0.55
+                && temperature < -0.34
+                && island.sampleVolcano(sampleX, sampleZ).influence() < 0.06) {
+                // Alpine glacier-tongue transverse crevasses & seracs (v4+, fast O(1) anisotropic field)
+                if (island.macroMountainIncision(sampleX, sampleZ) > 0.32) {
+                    double inc = island.mountainIncision(sampleX, sampleZ);
+                    if (inc > 0.44) {
+                        double mask = TerrainNoise.smoother(0.44, 0.60, inc)
+                            * TerrainNoise.smoother(218.0, 250.0, surface)
+                            * TerrainNoise.smoother(-0.34, -0.56, temperature)
+                            * (1.0 - TerrainNoise.smoother(0.44, 0.55, slope));
+                        if (mask > 0.02) {
+                            double ridge = 1.0 - Math.abs(TerrainNoise.simplex(this.seed ^ 0x43524556L, x * 0.72, z * 0.24, 13.0));
+                            double fiss = TerrainNoise.smoother(0.81, 0.96, ridge);
+                            double serac = (1.0 - fiss) * TerrainNoise.smoother(0.18, 0.70, TerrainNoise.simplex(this.seed ^ 0x53455241L, x, z, 10.0));
+                            surface += (-fiss * 6.5 + serac * 2.1) * mask;
+                        }
+                    }
+                }
+            }
         }
 
         int height = (int)Math.floor(TerrainNoise.clamp(surface, this.bounds.minY() + 4, this.bounds.maxY() - 32));
@@ -1288,6 +2164,7 @@ public final class TerrainEngine {
                 biome = this.spireSupport.resolve(x, z, this.naturalColumn);
             }
         } else if (refine
+            && !featurePinned
             && this.regionalSupport != null
             && biome == selected.biome()
             && waterLevel == Integer.MIN_VALUE
@@ -1304,6 +2181,7 @@ public final class TerrainEngine {
         }
 
         if (refine
+            && !featurePinned
             && this.spireSupport != null
             && biome == BiomeKind.DESERT
             && waterLevel == Integer.MIN_VALUE
@@ -1420,7 +2298,11 @@ public final class TerrainEngine {
 
     public Rock rock(int x, int y, int z, TerrainEngine.Column column) {
         long grainSeed = this.seed ^ y * -2960836687051489901L;
+        boolean v4Blend = this.settings.isV4OrLater() && this.settings.waterWindTracesEnabled();
         double boundary = this.deepslateBoundaryFor(column);
+        if (v4Blend) {
+            boundary += 3.5 * TerrainNoise.simplex(this.seed ^ 0x44454550L, x * 0.85, z * 0.85, 22.0);
+        }
         if (y < boundary + 6.0) {
             if (y < boundary - 7.0) {
                 return Rock.DEEPSLATE;
@@ -1432,9 +2314,14 @@ public final class TerrainEngine {
         }
 
         double folded = RockStrata.foldedLevel(y, column.strataOffset(), column.mineral(), column.fold());
+        if (v4Blend) {
+            // Subtle 3D layer undulation so horizontal/dipping rock strata never form razor-flat planes in caves & cliffs
+            folded += 2.2 * TerrainNoise.simplex(this.seed ^ 0x53545241L, x + y * 0.45, z - y * 0.35, 16.0);
+        }
         int stratum = (int)Math.floor(folded / this.strataThickness);
         double position = folded - stratum * this.strataThickness;
-        double transitionWidth = Math.min(this.strataThickness * 0.45, 2.5 + 7.0 * Math.abs(column.mineral()));
+        double minBand = v4Blend ? 4.2 : 2.5;
+        double transitionWidth = Math.min(this.strataThickness * 0.46, minBand + 7.0 * Math.abs(column.mineral()));
         if (position < transitionWidth || position > this.strataThickness - transitionWidth) {
             double distance = Math.min(position, this.strataThickness - position);
             if (TerrainNoise.unit(TerrainNoise.hash(grainSeed, x, z)) < 0.5 * (1.0 - distance / transitionWidth)) {
@@ -1545,22 +2432,28 @@ public final class TerrainEngine {
             for (TerrainEngine.Candidate candidate : candidates) {
                 double heat = temperature - candidate.temperature();
                 double wet = humidity - candidate.humidity();
-                double habitat = habitat(candidate.biome(), height, slope, mountainUplift, this.regionalIdentity);
+                double habitat = habitat(candidate.biome(), height, slope, mountainUplift, this.regionalIdentity, this.settings.isV4OrLater());
                 double climateFit = terrestrial
                     ? (1.0 - 0.82 * TerrainNoise.smoother(0.24, 0.68, Math.abs(heat)) * Math.min(1.0, this.heatWeight))
                         * (1.0 - 0.6 * TerrainNoise.smoother(0.32, 0.86, Math.abs(wet)) * Math.min(1.0, this.wetWeight))
                     : 1.0;
                 double maxPatch = Math.abs(patchBase * climateFit);
+                double limitPenalty = terrestrial
+                    ? this.climateLimit(candidate.biome(), heat, wet)
+                    : (this.settings.isV4OrLater() && candidate.biome() == BiomeKind.FROZEN_OCEAN
+                        ? this.climateLimit(candidate.biome(), heat, wet)
+                        : 0.0);
                 double baseScore = candidate.bias()
                     + habitat * this.habitatWeight
                     - 1.16 * this.heatWeight * climateDistance(heat)
                     - this.wetWeight * climateDistance(wet)
-                    - (terrestrial ? this.climateLimit(candidate.biome(), heat, wet) : 0.0);
+                    - limitPenalty;
                 double upperBound = baseScore + maxPatch;
                 BiomeKind kind = candidate.biome();
+                boolean isDesertGroup = kind == BiomeKind.DESERT || (this.settings.isV4OrLater() && kind == BiomeKind.SALT_DESERT);
                 if (!(upperBound <= secondScore)
                     || (
-                        kind == BiomeKind.DESERT
+                        isDesertGroup
                             ? !(upperBound <= desertScore)
                             : (
                                 kind != BiomeKind.BADLANDS && kind != BiomeKind.WOODED_BADLANDS && kind != BiomeKind.BRYCE_HOODOOS
@@ -1573,7 +2466,14 @@ public final class TerrainEngine {
                     double score = baseScore + patchPreference;
                     switch (kind) {
                         case DESERT:
-                            desertScore = score;
+                            desertScore = Math.max(desertScore, score);
+                            break;
+                        case SALT_DESERT:
+                            if (this.settings.isV4OrLater()) {
+                                desertScore = Math.max(desertScore, score);
+                            } else {
+                                otherScore = Math.max(otherScore, score);
+                            }
                             break;
                         case BADLANDS:
                         case WOODED_BADLANDS:
@@ -1601,7 +2501,8 @@ public final class TerrainEngine {
             double mixWidth = (0.065 + 0.035 * this.boundaryWarp) * (1.0 - 0.4 * TerrainNoise.smoother(0.26, 0.8, slope));
             if (firstClimate != null && secondClimate != null) {
                 double climateGap = Math.hypot(firstClimate.temperature() - secondClimate.temperature(), firstClimate.humidity() - secondClimate.humidity());
-                mixWidth *= TerrainNoise.lerp(1.0, 0.45, TerrainNoise.smoother(0.22, 0.9, climateGap));
+                double gapFloor = this.settings.isV4OrLater() ? 0.68 : 0.45;
+                mixWidth *= TerrainNoise.lerp(1.0, gapFloor, TerrainNoise.smoother(0.22, 0.9, climateGap));
             }
 
             if (terrestrial) {
@@ -1627,8 +2528,11 @@ public final class TerrainEngine {
         return switch (biome) {
             case DESERT, BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS, DESERT_OASIS -> warm * 0.45 * TerrainNoise.smoother(0.22, 0.52, -heat)
                 + moisture * 0.55 * TerrainNoise.smoother(0.19, 0.49, wet);
+            case SALT_DESERT -> warm * 0.52 * TerrainNoise.smoother(0.16, 0.42, -heat)
+                + moisture * 0.56 * TerrainNoise.smoother(0.14, 0.38, wet);
             case TAIGA, OLD_GROWTH_PINE_TAIGA, SHIELD -> warm * 0.56 * TerrainNoise.smoother(0.13, 0.33, heat);
             case SNOWY_TAIGA, SNOWY_PLAINS, GROVE -> warm * 0.68 * TerrainNoise.smoother(0.13, 0.35, heat);
+            case FROZEN_OCEAN -> warm * 0.68 * TerrainNoise.smoother(0.20, 0.42, heat);
             case JUNGLE, BAMBOO_JUNGLE, TSINGY_SPIRES, MANGROVE_SWAMP -> warm * 0.58 * TerrainNoise.smoother(0.17, 0.43, -heat)
                 + moisture * 0.53 * TerrainNoise.smoother(0.19, 0.49, -wet);
             case SWAMP -> moisture * 0.42 * TerrainNoise.smoother(0.18, 0.45, -wet);
@@ -1646,9 +2550,10 @@ public final class TerrainEngine {
         return magnitude <= 4.0 ? magnitude * magnitude : 16.0 + 8.0 * Math.log1p(magnitude - 4.0);
     }
 
-    private static double habitat(BiomeKind biome, double height, double slope, double mountainUplift, boolean regionalIdentity) {
+    private static double habitat(BiomeKind biome, double height, double slope, double mountainUplift, boolean regionalIdentity, boolean v4) {
         return switch (biome) {
             case DESERT -> -0.33 * TerrainNoise.smooth(190.0, 335.0, height) - 0.24 * TerrainNoise.smooth(0.19, 0.56, slope);
+            case SALT_DESERT -> -0.40 * TerrainNoise.smooth(140.0, 250.0, height) - 0.34 * TerrainNoise.smooth(0.20, 0.52, slope);
             case BADLANDS, WOODED_BADLANDS, BRYCE_HOODOOS -> 0.2 * TerrainNoise.smooth(90.0, 260.0, height);
             default -> 0.0;
             case SHIELD -> 0.14 * TerrainNoise.smooth(80.0, 220.0, height) - 0.2 * TerrainNoise.smooth(0.32, 0.72, slope);
@@ -1666,8 +2571,10 @@ public final class TerrainEngine {
                 yield -0.62 + 0.92 * inMountains * elevation * gentleRelief - 0.36 * TerrainNoise.smooth(0.4, 0.78, slope);
             }
             case YOSEMITE_VALLEY -> -0.18 + 0.38 * TerrainNoise.smooth(115.0, 290.0, height) - 0.15 * TerrainNoise.smooth(0.65, 1.25, slope);
-            case DEEP_OCEAN -> 0.78 * (1.0 - TerrainNoise.smooth(0.0, 46.0, height)) - 0.44;
-            case FROZEN_OCEAN -> 0.03;
+            case DEEP_OCEAN, DEEP_COLD_OCEAN -> 0.78 * (1.0 - TerrainNoise.smooth(0.0, 46.0, height)) - 0.44;
+            case FROZEN_OCEAN -> v4
+                ? Math.max(0.0, 0.78 * (1.0 - TerrainNoise.smooth(0.0, 46.0, height)) - 0.44)
+                : 0.03;
             case STONY_SHORE -> 0.49 * TerrainNoise.smooth(0.02, 0.15, slope);
         };
     }
@@ -1773,21 +2680,62 @@ public final class TerrainEngine {
         if (HORIZON_FAST.get()) {
             return owner.drainage;
         }
-        return owner.drainage(this.settings, this.lakes, this.orographicMoisture);
+        return this.promoteDrainage(owner);
     }
 
     private Drainage runoff(TerrainEngine.Cell local) {
         TerrainEngine.Cell owner = local.province == null ? local : local.province.root;
-        return owner.drainage(this.settings, this.lakes, this.orographicMoisture);
+        return this.promoteDrainage(owner);
+    }
+
+    private Drainage promoteDrainage(TerrainEngine.Cell owner) {
+        Drainage existing = owner.drainage;
+        if (existing != null) {
+            return existing;
+        }
+        owner.inFlight.incrementAndGet();
+        Drainage built;
+        try {
+            built = owner.drainage(this.settings, this.lakes, this.orographicMoisture);
+            owner.lastUsed = this.cellClock.incrementAndGet();
+            owner.lastUsedNanos = System.nanoTime();
+        } finally {
+            owner.inFlight.decrementAndGet();
+        }
+        int rx = this.groupedRelief ? rootTile(owner.island.cellX) : owner.island.cellX;
+        int rz = this.groupedRelief ? rootTile(owner.island.cellZ) : owner.island.cellZ;
+        long keepId = (long) rx << 32 | rz & 4294967295L;
+        this.enforceDynamicCellCaps(keepId, false);
+        return built;
+    }
+
+    private void enforceDynamicCellCaps(long keepId, boolean horizonOnly) {
+        double heapRatio = heapUsageRatio();
+        int baseHeavyCap = this.groupedRelief ? 8 : 32;
+        int heavyCap = heapRatio >= HARD_HEAP_RATIO ? 2 : (heapRatio >= SOFT_HEAP_RATIO ? Math.min(baseHeavyCap, 4) : baseHeavyCap);
+        int lightCap = heapRatio >= HARD_HEAP_RATIO ? 12 : (heapRatio >= SOFT_HEAP_RATIO ? 32 : (heapRatio >= 0.70 ? 96 : 192));
+        this.enforceCellCaps(keepId, heavyCap, lightCap, horizonOnly, false);
     }
 
     private TerrainEngine.Cell cell(double x, double z) {
+        return this.cell(x, z, true);
+    }
+
+    private TerrainEngine.Cell cell(double x, double z, boolean ensureWonders) {
         int cellX = (int)Math.floor(x / 15360.0);
         int cellZ = (int)Math.floor(z / 15360.0);
         java.lang.ref.WeakReference<TerrainEngine.Cell> previousRef = this.lastCell.get();
         TerrainEngine.Cell previous = previousRef == null ? null : previousRef.get();
         if (previous != null && previous.island.cellX == cellX && previous.island.cellZ == cellZ) {
-            return previous;
+            TerrainEngine.Cell prevOwner = previous.province == null ? previous : previous.province.root;
+            if (!prevOwner.evicted) {
+                long now = System.nanoTime();
+                if (now - prevOwner.lastUsedNanos > 5_000_000_000L) {
+                    prevOwner.lastUsed = this.cellClock.incrementAndGet();
+                    prevOwner.lastUsedNanos = now;
+                }
+                return previous;
+            }
         }
 
         int rx = this.groupedRelief ? rootTile(cellX) : cellX;
@@ -1808,21 +2756,22 @@ public final class TerrainEngine {
                         return created;
                     }
                 );
-            double heapRatio = heapUsageRatio();
-            int baseHeavyCap = this.groupedRelief ? 8 : 32;
-            int heavyCap = heapRatio >= HARD_HEAP_RATIO ? 2 : (heapRatio >= SOFT_HEAP_RATIO ? Math.min(baseHeavyCap, 4) : baseHeavyCap);
-            int lightCap = heapRatio >= HARD_HEAP_RATIO ? 12 : (heapRatio >= SOFT_HEAP_RATIO ? 28 : 48);
-            this.enforceCellCaps(id, heavyCap, lightCap, HORIZON_FAST.get());
+            this.enforceDynamicCellCaps(id, HORIZON_FAST.get());
         }
 
         owner.lastUsed = this.cellClock.incrementAndGet();
         owner.lastUsedNanos = System.nanoTime();
         TerrainEngine.Cell local = owner.province == null ? owner : owner.province.tile(cellX, cellZ);
-        this.lastCell.set(new java.lang.ref.WeakReference<>(local));
+        if (ensureWonders) {
+            if (this.settings.isV4OrLater()) {
+                local.island.ensureWonders(this.settings, this.wonderSurveyContext);
+            }
+            this.lastCell.set(new java.lang.ref.WeakReference<>(local));
+        }
         return local;
     }
 
-    private void enforceCellCaps(long keepId, int heavyCap, int lightCap, boolean horizonOnly) {
+    private void enforceCellCaps(long keepId, int heavyCap, int lightCap, boolean horizonOnly, boolean pressureTrim) {
         int heavyCount = 0;
         int lightCount = 0;
         for (TerrainEngine.Cell c : this.cells.values()) {
@@ -1832,25 +2781,41 @@ public final class TerrainEngine {
                 lightCount++;
             }
         }
-        int guard = 0;
-        while (lightCount > lightCap && guard++ < 32) {
-            if (!this.evictLeastRecentlyUsedCell(keepId, false)) {
+        int maxLightEvicts = pressureTrim ? Integer.MAX_VALUE : 32;
+        int evicted = 0;
+        int retries = 0;
+        while (lightCount > lightCap && evicted < maxLightEvicts && retries < 16) {
+            int res = this.evictLeastRecentlyUsedCell(keepId, false);
+            if (res < 0) {
                 break;
             }
-            lightCount--;
+            if (res > 0) {
+                lightCount--;
+                evicted++;
+            } else {
+                retries++;
+            }
         }
         if (!horizonOnly) {
-            guard = 0;
-            while (heavyCount > heavyCap && guard++ < 16) {
-                if (!this.evictLeastRecentlyUsedCell(keepId, true)) {
+            int maxHeavyEvicts = pressureTrim ? Integer.MAX_VALUE : 16;
+            evicted = 0;
+            retries = 0;
+            while (heavyCount > heavyCap && evicted < maxHeavyEvicts && retries < 16) {
+                int res = this.evictLeastRecentlyUsedCell(keepId, true);
+                if (res < 0) {
                     break;
                 }
-                heavyCount--;
+                if (res > 0) {
+                    heavyCount--;
+                    evicted++;
+                } else {
+                    retries++;
+                }
             }
         }
     }
 
-    private boolean evictLeastRecentlyUsedCell(long keepId, boolean heavyOnly) {
+    private int evictLeastRecentlyUsedCell(long keepId, boolean heavyOnly) {
         Long victimKey = null;
         TerrainEngine.Cell victimCell = null;
         long oldestStamp = Long.MAX_VALUE;
@@ -1858,6 +2823,9 @@ public final class TerrainEngine {
         for (Entry<Long, TerrainEngine.Cell> entry : this.cells.entrySet()) {
             if (entry.getKey() != keepId) {
                 TerrainEngine.Cell candidate = entry.getValue();
+                if (candidate.inFlight.get() > 0) {
+                    continue;
+                }
                 boolean isHeavy = candidate.drainage != null;
                 if (isHeavy != heavyOnly) {
                     continue;
@@ -1871,7 +2839,17 @@ public final class TerrainEngine {
             }
         }
 
-        return victimKey != null && victimCell != null && this.cells.remove(victimKey, victimCell);
+        if (victimKey == null || victimCell == null) {
+            return -1;
+        }
+        if (victimCell.inFlight.get() > 0) {
+            return 0;
+        }
+        if (this.cells.remove(victimKey, victimCell)) {
+            victimCell.evicted = true;
+            return 1;
+        }
+        return 0;
     }
 
     public int cachedCellCount() {
@@ -1958,15 +2936,19 @@ public final class TerrainEngine {
             int keepMin = aggressive ? 2 : (pressure ? 4 : 2);
             if (pressure) {
                 int lightKeep = aggressive ? 8 : 24;
-                this.enforceCellCaps(Long.MIN_VALUE, keepMin, lightKeep, false);
+                this.enforceCellCaps(Long.MIN_VALUE, keepMin, lightKeep, false, true);
             } else {
                 // Idle eviction: drop provinces unused for >= 90s while keeping at least 2 most recent active.
-                while (this.cells.size() > keepMin) {
+                int idleRetries = 0;
+                while (this.cells.size() > keepMin && idleRetries < 16) {
                     Long victimKey = null;
                     TerrainEngine.Cell victimCell = null;
                     long oldestNanos = Long.MAX_VALUE;
                     for (Entry<Long, TerrainEngine.Cell> entry : this.cells.entrySet()) {
                         TerrainEngine.Cell candidate = entry.getValue();
+                        if (candidate.inFlight.get() > 0) {
+                            continue;
+                        }
                         long stamp = candidate.lastUsedNanos;
                         if (stamp < oldestNanos) {
                             oldestNanos = stamp;
@@ -1975,8 +2957,10 @@ public final class TerrainEngine {
                         }
                     }
                     if (victimKey != null && victimCell != null && now - oldestNanos >= CELL_IDLE_EVICT_NANOS) {
-                        if (!this.cells.remove(victimKey, victimCell)) {
-                            break;
+                        if (victimCell.inFlight.get() == 0 && this.cells.remove(victimKey, victimCell)) {
+                            victimCell.evicted = true;
+                        } else {
+                            idleRetries++;
                         }
                     } else {
                         break;
@@ -1993,13 +2977,30 @@ public final class TerrainEngine {
         }
     }
 
+    private static void clearCellErosionTiles(TerrainEngine.Cell cell) {
+        if (cell == null) {
+            return;
+        }
+        if (cell.province != null) {
+            for (int i = 0; i < TerrainEngine.Province.COUNT; i++) {
+                TerrainEngine.Cell tile = cell.province.tiles.get(i);
+                if (tile != null) {
+                    tile.island.clearErosionTiles();
+                }
+            }
+        } else {
+            cell.island.clearErosionTiles();
+        }
+    }
+
     private void clearSecondaryCaches(boolean clearColumns) {
         if (clearColumns) {
+            this.horizonEpoch.incrementAndGet();
             for (int i = 0; i < this.columnCache.length(); i++) {
                 this.columnCache.set(i, null);
             }
             for (TerrainEngine.Cell c : this.cells.values()) {
-                c.island.clearErosionTiles();
+                clearCellErosionTiles(c);
             }
         }
         for (int i = 0; i < this.habitatCache.length(); i++) {
@@ -2015,12 +3016,21 @@ public final class TerrainEngine {
                 this.regionRawCache.set(i, 0L);
             }
         }
-        this.microgeomorphology.clearCaches();
+        if (this.microgeomorphology != null) {
+            this.microgeomorphology.clearCaches();
+        }
         if (this.regionalClimate != null) {
             this.regionalClimate.clearCaches();
         }
-        this.entrances.clearCaches();
-        this.caves.clearCaches();
+        if (this.entrances != null) {
+            this.entrances.clearCaches();
+        }
+        if (this.caves != null) {
+            this.caves.clearCaches();
+        }
+        YellowstoneGeothermal.clearCaches();
+        SaltDesertLakes.clearCaches();
+        MountainWaterfalls.clearCaches();
         if (this.spireSupport != null) {
             this.spireSupport.clearCaches();
         }
@@ -2028,10 +3038,15 @@ public final class TerrainEngine {
 
     /** Clears all cached cells, columns, habitats, sub-system caches, and calling-thread scratch references (e.g. on world exit). */
     public void clearCaches() {
+        for (TerrainEngine.Cell c : this.cells.values()) {
+            c.evicted = true;
+            clearCellErosionTiles(c);
+        }
         this.cells.clear();
         this.clearSecondaryCaches(true);
         this.lastCell.remove();
         this.reliefGrid.remove();
+        HORIZON_LAST.remove();
     }
 
     /** Releases caches for all live engines when a server stops to minimize cross-world heap retention. */
@@ -2049,6 +3064,9 @@ public final class TerrainEngine {
     private record CachedColumn(int x, int z, TerrainEngine.Column column) {
     }
 
+    private record HorizonCachedColumn(java.lang.ref.WeakReference<TerrainEngine> engineRef, int epoch, int x, int z, TerrainEngine.Column column) {
+    }
+
     private record CachedHabitat(int gx, int gz, boolean wooded) {
     }
 
@@ -2060,6 +3078,8 @@ public final class TerrainEngine {
         private volatile Drainage drainage;
         private volatile long lastUsed;
         private volatile long lastUsedNanos = System.nanoTime();
+        private volatile boolean evicted;
+        private final AtomicInteger inFlight = new AtomicInteger();
         private final TerrainEngine.Province province;
 
         private Cell(Island island, TerrainEngine.Province province) {
@@ -2121,6 +3141,44 @@ public final class TerrainEngine {
         public boolean waterfall() {
             return this.waterfallDrop > 0;
         }
+
+        /**
+         * Returns a surface-blended view of this column adopting the donor's biome and transition scalars
+         * while preserving this column's exact physical elevation, water, slope, geology, and cave/river state.
+         */
+        public Column withSurfaceDonor(Column donor) {
+            if (donor == null || donor == this) {
+                return this;
+            }
+            return new Column(
+                this.height,
+                this.waterLevel,
+                donor.biome,
+                this.temperature,
+                this.humidity,
+                this.slope,
+                this.riverInfluence,
+                this.lakeInfluence,
+                this.lakeShoreline,
+                this.lake,
+                this.strataOffset,
+                this.mineral,
+                this.fold,
+                this.waterfallDrop,
+                this.waterfallX,
+                this.waterfallZ,
+                Math.max(this.ecotone, donor.ecotone),
+                donor.dryLandscape,
+                donor.redSediments,
+                this.weatheredSlope,
+                this.deposition,
+                this.lakeFlora,
+                this.underground,
+                this.river,
+                this.hydraulicHead,
+                this.coastalDrop
+            );
+        }
     }
 
     public enum GeologicalProvince {
@@ -2151,6 +3209,9 @@ public final class TerrainEngine {
         private double siblingHeight(double x, double z) {
             int tileX = (int)Math.floor(x / 15360.0);
             int tileZ = (int)Math.floor(z / 15360.0);
+            // Island shares this callback between macro height() (Drainage/Climate) and detailedHeight() (ReliefGrid);
+            // must keep macro height() here so Drainage never triggers AlpineErosionTiles on sibling quadrants
+            // (and profileCellBlend==0 within 120 units of tile edges, keeping ReliefGrid boundary stencils identical).
             return this.tile(tileX, tileZ).island.height(x, z);
         }
 

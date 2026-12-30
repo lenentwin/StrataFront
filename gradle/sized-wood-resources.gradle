@@ -32,6 +32,7 @@ tasks.register('generateSizedWoodResources') {
         ]
         def slabs = []
         def stairs = []
+        def logs = []
         def blocks = []
         def writeModel = { String name, Map model -> write("${assets}/models/block/${name}.json", model) }
         def face = { String texture, List uv, String cull = null ->
@@ -158,6 +159,12 @@ tasks.register('generateSizedWoodResources') {
             write("${data}/recipe/${verticalId}_to_planks.json", [type: 'minecraft:crafting_shapeless', category: 'building',
                 group: 'planks', ingredients: ["stratafront_wgo:${verticalId}"],
                 result: [id: "minecraft:${wood}_planks", count: 2]])
+            write("${data}/recipe/smooth_${wood}_slab_to_planks.json", [type: 'minecraft:crafting_shapeless', category: 'building',
+                group: 'stratafront_wgo:reclaimed_smooth', ingredients: ["stratafront_wgo:smooth_${wood}_slab"],
+                result: [id: "minecraft:${wood}_planks", count: 2]])
+            write("${data}/recipe/smooth_${wood}_stairs_to_planks.json", [type: 'minecraft:crafting_shapeless', category: 'building',
+                group: 'stratafront_wgo:reclaimed_smooth', ingredients: ["stratafront_wgo:smooth_${wood}_stairs"],
+                result: [id: "minecraft:${wood}_planks", count: 3]])
             blocks << verticalId
             language.en_us["block.stratafront_wgo.${verticalId}"] = "${english} Bark Vertical Slab"
             language.ru_ru["block.stratafront_wgo.${verticalId}"] = "Вертикальная плита из древесины ${russian}"
@@ -236,6 +243,7 @@ tasks.register('generateSizedWoodResources') {
                         group: "stratafront_wgo:log_${code}", key: key, pattern: pattern, result: [id: "stratafront_wgo:${log}", count: count]])
                     write("${data}/recipe/${log}_to_planks.json", [type: 'minecraft:crafting_shapeless', category: 'building',
                         group: 'planks', ingredients: ["stratafront_wgo:${log}"], result: [id: "minecraft:${wood}_planks", count: planks]])
+                    logs << log
                     blocks << log
                     String englishLog = [natural: "${english} Log", smooth: "Stripped ${english} Log", bark: "${english} Wood"][finish]
                     String russianLog = [natural: "Бревно ${russian}", smooth: "Обтёсанное бревно ${russian}", bark: "Древесина ${russian} с корой"][finish]
@@ -304,8 +312,12 @@ tasks.register('generateSizedWoodResources') {
         ['block', 'item'].each { registry ->
             addTag("data/minecraft/tags/${registry}/wooden_slabs.json", slabs)
             addTag("data/minecraft/tags/${registry}/wooden_stairs.json", stairs)
+            def logEntries = logs.collect { "stratafront_wgo:${it}" }
+            write("data/minecraft/tags/${registry}/logs.json", [replace: false, values: logEntries])
+            write("data/minecraft/tags/${registry}/logs_that_burn.json", [replace: false, values: logEntries])
         }
         addTag("${data}/tags/block/smooth_wood_parts.json", blocks)
+        write('data/minecraft/tags/block/mineable/axe.json', [replace: false, values: ['#stratafront_wgo:smooth_wood_parts']])
         language.each { locale, entries ->
             def path = "${assets}/lang/${locale}.json"
             write(path, template(path) + entries)

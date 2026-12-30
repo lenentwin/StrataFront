@@ -1,0 +1,66 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "stratafront_wgo:block/salt_crust"
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust",
+        "y": 90
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust",
+        "y": 180
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust",
+        "y": 270
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_1"
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_1",
+        "y": 90
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_1",
+        "y": 180
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_1",
+        "y": 270
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_2"
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_2",
+        "y": 90
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_2",
+        "y": 180
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_2",
+        "y": 270
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_3"
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_3",
+        "y": 90
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_3",
+        "y": 180
+      },
+      {
+        "model": "stratafront_wgo:block/salt_crust_3",
+        "y": 270
+      }
+    ]
+  }
+}

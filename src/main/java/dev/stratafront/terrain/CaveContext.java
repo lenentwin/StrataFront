@@ -20,6 +20,7 @@ final class CaveContext {
     final int lavaLakeMinY;
     final int lavaLakeMaxY;
     final boolean deep;
+    final boolean v4;
     final IntBinaryOperator surfaceHeightSampler;
     private final AtomicReferenceArray<AnchorHeight> anchorHeightCache = new AtomicReferenceArray<>(ANCHOR_CACHE_SIZE);
 
@@ -38,6 +39,7 @@ final class CaveContext {
         this.lavaLakeMinY = (int) Math.round(Math.min(world.option(LAVA_LAKE_MIN_Y), world.option(LAVA_LAKE_MAX_Y)));
         this.lavaLakeMaxY = (int) Math.round(Math.max(world.option(LAVA_LAKE_MIN_Y), world.option(LAVA_LAKE_MAX_Y)));
         this.deep = this.settings.megacaverns().active(bounds);
+        this.v4 = world.isV4OrLater();
     }
 
     void clearCaches() {

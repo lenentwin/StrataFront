@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.server.level.ServerLevel;
 
@@ -26,6 +27,7 @@ import net.minecraft.server.level.ServerLevel;
 public final class StrataSgvkCompat {
     private static final AtomicBoolean INITIALIZED = new AtomicBoolean(false);
     private static final AtomicBoolean CLIENT_INITIALIZED = new AtomicBoolean(false);
+    private static final AtomicBoolean SERVER_ACTIVE = new AtomicBoolean(true);
     private static final Stats STATS = new Stats();
 
     // Active client session -> installed proxy (synchronized identity map)
@@ -48,7 +50,17 @@ public final class StrataSgvkCompat {
             Stratafront.LOGGER.warn("[StrataFront SGVK] Could not bind SGVK runtime symbols; falling back to vanilla ChunkGenerator contract.");
             return;
         }
-        ServerLifecycleEvents.SERVER_STOPPING.register(server -> closeAll("server stopping"));
+        ServerLifecycleEvents.SERVER_STARTING.register(server -> SERVER_ACTIVE.set(true));
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            SERVER_ACTIVE.set(false);
+            closeAll("server stopping");
+        });
+        ServerLevelEvents.UNLOAD.register((server, world) -> {
+            StrataSgvkTerrainSource removed = SERVER_SOURCES.remove(world);
+            if (removed != null) {
+                removed.close();
+            }
+        });
         Stratafront.LOGGER.info(
             "[StrataFront SGVK] Native SGVK bridge ready ({}).",
             reflect.describeBindings()
@@ -131,8 +143,14 @@ public final class StrataSgvkCompat {
             StrataSgvkTerrainSource handler = new StrataSgvkTerrainSource(reflect, builder, STATS);
             Object proxy = reflect.newTerrainSourceProxy(handler);
             try {
-                reflect.setSessionGenerator(session, proxy);
-                BOUND_SESSIONS.put(session, handler);
+                synchronized (BOUND_SESSIONS) {
+                    if (!SERVER_ACTIVE.get()) {
+                        handler.close();
+                        return;
+                    }
+                    reflect.setSessionGenerator(session, proxy);
+                    BOUND_SESSIONS.put(session, handler);
+                }
             } catch (Throwable t) {
                 handler.close();
                 Stratafront.LOGGER.error("[StrataFront SGVK] Failed to install native TerrainSource into LodSession", t);
@@ -154,9 +172,8 @@ public final class StrataSgvkCompat {
             }
 
             Stratafront.LOGGER.info(
-                "[StrataFront SGVK] Attached native TerrainSource to {} (seed={}, y=[{}..{}], replacedExisting={}).",
+                "[StrataFront SGVK] Attached native TerrainSource to {} (y=[{}..{}], replacedExisting={}).",
                 level.dimension().identifier(),
-                level.getSeed(),
                 level.getMinY(),
                 level.getMinY() + level.getHeight() - 1,
                 replacedNonNull
@@ -171,7 +188,7 @@ public final class StrataSgvkCompat {
     public static boolean generateForServer(
         ServerLevel level, Object columnBuffer, Object blockIds, Object biomeTintPalette
     ) {
-        if (level == null || !(level.getChunkSource().getGenerator() instanceof StrataGenerator strataGen)) {
+        if (!SERVER_ACTIVE.get() || level == null || !(level.getChunkSource().getGenerator() instanceof StrataGenerator strataGen)) {
             return false;
         }
         SgvkReflect reflect = SgvkReflect.get();
@@ -179,13 +196,19 @@ public final class StrataSgvkCompat {
             return false;
         }
         StrataSgvkTerrainSource source = SERVER_SOURCES.computeIfAbsent(level, lvl -> {
-            StrataSgvkTileBuilder builder = new StrataSgvkTileBuilder(lvl, strataGen, reflect::isCavesEnabled);
+            StrataSgvkTileBuilder builder = new StrataSgvkTileBuilder(lvl, strataGen, reflect::isCavesEnabled, true);
             Stratafront.LOGGER.info(
                 "[StrataFront SGVK] Attached native dedicated-server LodServer generator to {}.",
                 lvl.dimension().identifier()
             );
             return new StrataSgvkTerrainSource(reflect, builder, STATS);
         });
+        if (!SERVER_ACTIVE.get()) {
+            if (SERVER_SOURCES.remove(level, source)) {
+                source.close();
+            }
+            return false;
+        }
         return source.generateInto(columnBuffer, blockIds, biomeTintPalette);
     }
 
@@ -196,10 +219,11 @@ public final class StrataSgvkCompat {
             }
             BOUND_SESSIONS.clear();
         }
-        for (StrataSgvkTerrainSource src : SERVER_SOURCES.values()) {
-            src.close();
+        for (Map.Entry<ServerLevel, StrataSgvkTerrainSource> entry : SERVER_SOURCES.entrySet()) {
+            if (SERVER_SOURCES.remove(entry.getKey(), entry.getValue())) {
+                entry.getValue().close();
+            }
         }
-        SERVER_SOURCES.clear();
         if (STATS.tilesBuilt() > 0) {
             Stratafront.LOGGER.info(
                 "[StrataFront SGVK] Closed native bridge ({}): tiles={} (near={}, far={}), avgMs={}, treeVoxels={}, vegBlocks={}.",

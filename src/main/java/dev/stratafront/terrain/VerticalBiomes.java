@@ -12,8 +12,10 @@ public final class VerticalBiomes {
 
     public static boolean enabled(TerrainSettings settings) {
         CaveSettings caves = settings.caves();
+        double wetness = Math.clamp(settings.option(WorldOption.CAVE_WETNESS), 0.0, 4.0);
+        double wetWeight = wetness == 1.0 ? caves.zones().weights().wet() : Math.clamp(caves.zones().weights().wet() * wetness, 0.0, 1.0);
         return settings.verticalBiomesEnabled() && caves.enabled() && caves.zones().enabled()
-            && (caves.zones().weights().wet() > 0 || caves.zones().weights().dry() > 0);
+            && (wetWeight > 0 || caves.zones().weights().dry() > 0);
     }
 
     /** Keep the floor, mantle, and a full roof above even the last voxel of the quart. */
@@ -31,8 +33,9 @@ public final class VerticalBiomes {
         int bottom = floor(terrain);
         int top = ceiling(surface, settings);
         if (!enabled(terrain.settings()) || top < bottom) return new Column(surface, null, null, 1, 0);
-        CaveZones zones = CaveZones.sample(seed, x, z, surface, terrain.bounds(), settings.zones());
-        if (zones.patch() >= Math.max(settings.zones().weights().wet(), settings.zones().weights().dry())) {
+        double wetness = Math.clamp(terrain.settings().option(WorldOption.CAVE_WETNESS), 0.0, 4.0);
+        CaveZones zones = CaveZones.sample(seed, x, z, surface, terrain.bounds(), settings.zones(), wetness);
+        if (zones.patch() >= Math.max(zones.effectiveWetWeight(), zones.effectiveDryWeight())) {
             return new Column(surface, null, null, 1, 0);
         }
         return new Column(surface, zones, terrain.caves().sample(x, z, surface), bottom, top, terrain, x, z);
@@ -105,14 +108,14 @@ public final class VerticalBiomes {
             if (material != TectonicCaveGenerator.AIR && material != TectonicCaveGenerator.WATER) {
                 return Kind.SURFACE;
             }
-            CaveZones.Zone zone = CaveZones.coupledZone(zones.at(y, false),
+            CaveZones.Zone zone = zones.coupledAt(
                 CaveZones.surfaceCaveStyle(surface.biome()), y, false);
             return switch (zone) {
                 case GLACIAL, THERMAL, RICH, MEGA -> Kind.SURFACE;
                 case WET -> wet();
                 case DRY, NEUTRAL -> {
                     if (material == TectonicCaveGenerator.WATER) yield wet();
-                    yield zone == CaveZones.Zone.DRY && zones.patch() < zones.settings().weights().dry()
+                    yield zone == CaveZones.Zone.DRY && zones.patch() < zones.effectiveDryWeight()
                         ? Kind.DRY : Kind.SURFACE;
                 }
             };
@@ -121,7 +124,7 @@ public final class VerticalBiomes {
         // Surface coupling can force a zone even when its weight is zero. Keep the
         // biome opt-out authoritative and never turn a disabled wet pool into dry land.
         private Kind wet() {
-            return zones.patch() < zones.settings().weights().wet() ? Kind.WET : Kind.SURFACE;
+            return zones.patch() < zones.effectiveWetWeight() ? Kind.WET : Kind.SURFACE;
         }
     }
 }

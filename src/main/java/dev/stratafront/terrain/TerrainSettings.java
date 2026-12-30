@@ -32,7 +32,8 @@ public record TerrainSettings(
     public static final int V1_ALGORITHM_VERSION = 1;
     public static final int V2_ALGORITHM_VERSION = 2;
     public static final int V3_ALGORITHM_VERSION = 3;
-    public static final int CURRENT_ALGORITHM_VERSION = 3;
+    public static final int V4_ALGORITHM_VERSION = 4;
+    public static final int CURRENT_ALGORITHM_VERSION = 4;
     private static final Map<String, BiomeKind> BIOMES_BY_KEY = Arrays.stream(BiomeKind.values())
         .collect(Collectors.toUnmodifiableMap(BiomeKind::key, Function.identity()));
     private static final TerrainSettings.BiomeRule STANDARD = new TerrainSettings.BiomeRule(1.0, 1.0, 1.0, 0.0, 0.0);
@@ -54,11 +55,15 @@ public record TerrainSettings(
                 }
             }
         );
-    private static final WorldOption[] TOGGLES = Arrays.stream(WorldOption.values()).filter(WorldOption::isToggle).toArray(WorldOption[]::new);
+    private static final Map<String, WorldOption> OPTIONS_BY_KEY = Arrays.stream(WorldOption.values())
+        .collect(Collectors.toUnmodifiableMap(WorldOption::key, Function.identity()));
     private static final Codec<Map<String, Double>> WORLD_OPTIONS = Codec.unboundedMap(Codec.STRING, TerrainSettings.NumberCodecs.FINITE).validate(options -> {
-        for (WorldOption toggle : TOGGLES) {
-            if (!toggle.accepts(options.getOrDefault(toggle.key(), toggle.defaultValue()))) {
-                return DataResult.error(() -> "Expected world_options." + toggle.key() + " to be 0 or 1");
+        for (Entry<String, Double> entry : options.entrySet()) {
+            WorldOption option = OPTIONS_BY_KEY.get(entry.getKey());
+            if (option != null && !option.accepts(entry.getValue())) {
+                return DataResult.error(() -> option.isToggle()
+                    ? "Expected world_options." + option.key() + " to be 0 or 1"
+                    : "Invalid value for world_options." + option.key() + ": " + entry.getValue());
             }
         }
 
@@ -344,6 +349,10 @@ public record TerrainSettings(
 
     public boolean isV3OrLater() {
         return this.algorithmVersion >= 3;
+    }
+
+    public boolean isV4OrLater() {
+        return this.algorithmVersion >= 4;
     }
 
     public boolean isFutureAlgorithmVersion() {

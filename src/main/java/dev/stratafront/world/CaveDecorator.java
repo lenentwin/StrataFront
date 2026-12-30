@@ -36,6 +36,7 @@ final class CaveDecorator {
         double dripFactor = Math.clamp(terrain.settings().option(WorldOption.CAVE_DRIPSTONE) / WorldOption.CAVE_DRIPSTONE.defaultValue(), 0, 4);
         double vineFactor = Math.clamp(terrain.settings().option(WorldOption.CAVE_VINES), 0, 4);
         double icicleFactor = Math.clamp(terrain.settings().option(WorldOption.CAVE_ICICLES), 0, 4);
+        double wetnessFactor = Math.clamp(terrain.settings().option(WorldOption.CAVE_WETNESS), 0, 4);
         int min = chunk.getMinY();
         BitSet[] air = new BitSet[GRID * GRID];
         boolean any = false;
@@ -68,7 +69,7 @@ final class CaveDecorator {
                 for (BitSet mask : neighbor) wall.or(mask);
                 wall.andNot(here);
                 if (here.isEmpty() && wall.isEmpty()) continue;
-                CaveZones zone = CaveZones.sample(seed, x0 + x, z0 + z, blocks.terrainColumn(), terrain.bounds(), config);
+                CaveZones zone = CaveZones.sample(seed, x0 + x, z0 + z, blocks.terrainColumn(), terrain.bounds(), config, wetnessFactor);
                 BiomeKind surfaceBiome = blocks.terrainColumn().biome();
                 CaveZones.SurfaceCaveStyle surfaceStyle = CaveZones.surfaceCaveStyle(surfaceBiome);
                 for (int first = here.nextSetBit(1); first >= 0;) {
@@ -93,15 +94,15 @@ final class CaveDecorator {
                     boolean ceiling = bit > 0 && here.get(bit - 1);
                     BlockState next = mantle && !mega
                         ? mantleMaterial(seed, wx, y, wz, config, old, zone.flora(), floor, ceiling, pick, patch)
-                        : material(seed, wx, y, wz, CaveZones.coupledZone(zone.at(y, mega), surfaceStyle, y, mega),
-                            surfaceStyle, surfaceBiome, config, old, zone.flora(), floor, ceiling, pick, patch);
+                        : material(seed, wx, y, wz, zone.coupledAt(surfaceStyle, y, mega),
+                            surfaceStyle, surfaceBiome, config, old, zone.flora(), floor, ceiling, pick, patch, wetnessFactor);
                     if (next != old) chunk.setBlockState(pos, next, 0);
                 }
                 for (int first = here.nextSetBit(1); first >= 0;) {
                     int end = here.nextClearBit(first);
                     int clearance = end - first;
                     if (!blocks.nearMegacavern(min + first)) {
-                        decorateFloor(chunk, zone, surfaceStyle, pos.set(x0 + x, min + first, z0 + z), seed, clearance, mantleTopY, mossFactor, dripFactor);
+                        decorateFloor(chunk, zone, surfaceStyle, pos.set(x0 + x, min + first, z0 + z), seed, clearance, mantleTopY, mossFactor, dripFactor, wetnessFactor);
                     }
                     if (!blocks.nearMegacavern(min + end - 1)) {
                         decorateCeiling(chunk, zone, surfaceStyle, pos.set(x0 + x, min + end - 1, z0 + z), seed, clearance, mantleTopY, dripFactor, vineFactor, icicleFactor);
@@ -137,7 +138,7 @@ final class CaveDecorator {
     }
 
     private static void decorateFloor(ChunkAccess chunk, CaveZones zone, CaveZones.SurfaceCaveStyle style, BlockPos pos, long seed,
-                                      int clearance, int mantleTopY, double mossFactor, double dripFactor) {
+                                      int clearance, int mantleTopY, double mossFactor, double dripFactor, double wetnessFactor) {
         if (!chunk.getBlockState(pos).isAir()) return;
         if (pos.getY() <= mantleTopY) {
             // Scorching Mantle Zone: occasional basalt/magma spirelets instead of moss/water.
@@ -156,7 +157,7 @@ final class CaveDecorator {
             }
             return;
         }
-        var kind = CaveZones.coupledZone(zone.at(pos.getY(), false), style, pos.getY(), false);
+        var kind = zone.coupledAt(style, pos.getY(), false);
         long fine = hash(seed + 831, pos.getX(), pos.getY(), pos.getZ());
         long patchBits = hash(seed + 830, pos.getX() >> 1, pos.getY(), pos.getZ() >> 1);
         double finePick = unit(fine);
@@ -205,7 +206,15 @@ final class CaveDecorator {
                 return;
             }
         }
-        if (clearance >= 3 && zone.flora() > 0.32 && patchPick < zone.settings().puddleChance()) {
+        double puddleChance = wetnessFactor == 1.0
+            ? zone.settings().puddleChance()
+            : Math.clamp(zone.settings().puddleChance() * wetnessFactor, 0.0, 0.95);
+        double puddleFloraMin = wetnessFactor == 1.0
+            ? 0.32
+            : (wetnessFactor > 1.0
+                ? Math.max(-0.20, 0.32 - (wetnessFactor - 1.0) * 0.22)
+                : 0.32 + (1.0 - wetnessFactor) * 0.25);
+        if (wetnessFactor > 0.0 && clearance >= 3 && zone.flora() > puddleFloraMin && patchPick < puddleChance) {
             if (kind == CaveZones.Zone.THERMAL) {
                 chunk.setBlockState(pos.below(), Blocks.MAGMA_BLOCK.defaultBlockState(), 0);
                 chunk.setBlockState(pos, CaveLiquids.water(), 0);
@@ -238,7 +247,7 @@ final class CaveDecorator {
             }
             return;
         }
-        var kind = iceRoof ? CaveZones.Zone.GLACIAL : CaveZones.coupledZone(zone.at(pos.getY(), false), style, pos.getY(), false);
+        var kind = iceRoof ? CaveZones.Zone.GLACIAL : zone.coupledAt(style, pos.getY(), false);
         switch (kind) {
             case WET -> {
                 if (vineFactor > 0.01 && clearance >= 6 && above.is(Blocks.MOSS_BLOCK) && pick < 0.008 * vineFactor) {
@@ -353,7 +362,7 @@ final class CaveDecorator {
     private static BlockState material(long seed, int x, int y, int z, CaveZones.Zone zone,
                                        CaveZones.SurfaceCaveStyle surfaceStyle, BiomeKind surfaceBiome,
                                        CaveZoneSettings config, BlockState old, double flora,
-                                       boolean floor, boolean ceiling, double pick, long patch) {
+                                       boolean floor, boolean ceiling, double pick, long patch, double wetnessFactor) {
         boolean deep = old.is(Blocks.DEEPSLATE) || old.is(Blocks.TUFF) || zone == CaveZones.Zone.MEGA;
         // Surface-coupled Sandy / Sandstone Caves under deserts, badlands, and Bryce Hoodoos (solid sandstone on ceilings, never falling sand!)
         if (surfaceStyle == CaveZones.SurfaceCaveStyle.SANDY && y >= 4 && zone != CaveZones.Zone.RICH
@@ -380,6 +389,9 @@ final class CaveDecorator {
             }
             case WET -> {
                 double lushBoost = surfaceStyle == CaveZones.SurfaceCaveStyle.LUSH ? 0.18 : 0.0;
+                if (wetnessFactor != 1.0) {
+                    lushBoost += Math.clamp((wetnessFactor - 1.0) * 0.16, -0.22, 0.28);
+                }
                 if (floor && flora > (0.05 - lushBoost) && pick < 0.66 + lushBoost * 0.6) {
                     yield (flora < 0.20 ? Blocks.CLAY : Blocks.MOSS_BLOCK).defaultBlockState();
                 }
@@ -407,7 +419,7 @@ final class CaveDecorator {
                         case 2 -> StrataOreBlocks.Ore.COPPER;
                         default -> StrataOreBlocks.Ore.LAPIS;
                     };
-                    yield StrataOreBlocks.forHost(old, ore);
+                    yield StrataOreBlocks.forHost(old, ore, y);
                 }
                 if (deep && flora > 0.55 && pick > 0.92) yield Blocks.AMETHYST_BLOCK.defaultBlockState();
                 yield old;
@@ -415,7 +427,7 @@ final class CaveDecorator {
             case THERMAL -> {
                 long vein = oreVeinHit(seed ^ 0x4e4a1L, x, y, z, config.thermalOre() * 2.0, 1.05, 1.65);
                 if (vein != 0L) {
-                    yield StrataOreBlocks.forHost(old, (vein & 1) == 0 ? StrataOreBlocks.Ore.REDSTONE : StrataOreBlocks.Ore.COPPER);
+                    yield StrataOreBlocks.forHost(old, (vein & 1) == 0 ? StrataOreBlocks.Ore.REDSTONE : StrataOreBlocks.Ore.COPPER, y);
                 }
                 if (flora > 0.08) {
                     yield (floor && pick < 0.45 ? Blocks.CALCITE
@@ -425,10 +437,10 @@ final class CaveDecorator {
             }
             case MEGA -> {
                 if (oreVeinHit(seed ^ 0x3e6a1L, x, y, z, config.megaDiamond() * 1.65, 0.90, 1.35) != 0L) {
-                    yield StrataOreBlocks.forHost(old, StrataOreBlocks.Ore.DIAMOND);
+                    yield StrataOreBlocks.forHost(old, StrataOreBlocks.Ore.DIAMOND, y);
                 }
                 if (oreVeinHit(seed ^ 0x3e6a2L, x, y, z, config.megaGold() * 1.55, 1.05, 1.65) != 0L) {
-                    yield StrataOreBlocks.forHost(old, StrataOreBlocks.Ore.GOLD);
+                    yield StrataOreBlocks.forHost(old, StrataOreBlocks.Ore.GOLD, y);
                 }
                 yield old;
             }

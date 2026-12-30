@@ -47,7 +47,7 @@ final class AtlasCompareTest {
         assertEquals(1, single.size());
         assertEquals(AtlasParameter.MOUNTAINS, single.getFirst().parameter());
         assertNull(single.getFirst().biome());
-        assertEquals(2160.0, single.getFirst().leftValue(), 1e-6);
+        assertEquals(2460.0, single.getFirst().leftValue(), 1e-6);
         assertEquals(2600.0, single.getFirst().rightValue(), 1e-6);
 
         TerrainSettings biomeTweaked = AtlasParameter.WEIGHT.write(base, BiomeKind.DESERT, 3.5);
@@ -171,8 +171,8 @@ final class AtlasCompareTest {
                 AtlasCompare.renderPair(leftEngine, rightEngine, view, () -> revision.get() != freshRev), worker);
 
             AtlasCompare.Pair staleResult = staleFuture.get(15, TimeUnit.SECONDS);
-            // Fresh render initializes two cold Province(30720) engines under parallel JUnit load (~15s borderline).
-            AtlasCompare.Pair freshResult = freshFuture.get(45, TimeUnit.SECONDS);
+            // Fresh render initializes two cold v4 Province(30720) engines (~34s idle, ~50s under 4-fork JUnit load).
+            AtlasCompare.Pair freshResult = freshFuture.get(90, TimeUnit.SECONDS);
             assertNull(staleResult, "Stale comparison render should cancel and return null");
             assertNotNull(freshResult, "Latest comparison render should complete cleanly");
         } finally {

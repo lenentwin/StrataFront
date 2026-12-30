@@ -1,5 +1,8 @@
 package dev.stratafront.terrain;
 
+import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+
 /**
  * Deterministic site finder for colossal high-altitude alpine lake-to-lake waterfalls:
  * - Large upper alpine cirque lake (radius 26..38, diameter 52..76 blocks)
@@ -46,9 +49,36 @@ public final class MountainWaterfalls {
         }
     }
 
+    private static final int SITE_CACHE_SIZE = 1024;
+    private static final int SITE_CACHE_MASK = SITE_CACHE_SIZE - 1;
+    private static final AtomicReferenceArray<CachedSite> SITE_CACHE = new AtomicReferenceArray<>(SITE_CACHE_SIZE);
+
+    private record CachedSite(WeakReference<TerrainEngine> engineRef, long seed, int gx, int gz, Site site) {}
+
+    public static void clearCaches() {
+        for (int i = 0; i < SITE_CACHE_SIZE; i++) {
+            SITE_CACHE.set(i, null);
+        }
+    }
+
     private MountainWaterfalls() {}
 
     public static Site siteAtCell(TerrainEngine terrain, long seed, int gx, int gz) {
+        int slot = ((gx * 73856093) ^ (gz * 19349663) ^ (int) (seed ^ (seed >>> 32))) & SITE_CACHE_MASK;
+        CachedSite cached = SITE_CACHE.get(slot);
+        if (cached != null
+            && cached.gx() == gx
+            && cached.gz() == gz
+            && cached.seed() == seed
+            && cached.engineRef().refersTo(terrain)) {
+            return cached.site();
+        }
+        Site computed = computeSiteAtCell(terrain, seed, gx, gz);
+        SITE_CACHE.set(slot, new CachedSite(new WeakReference<>(terrain), seed, gx, gz, computed));
+        return computed;
+    }
+
+    private static Site computeSiteAtCell(TerrainEngine terrain, long seed, int gx, int gz) {
         long bits = TerrainNoise.hash(seed ^ 0x57a7e4f1L, gx, gz);
         if (TerrainNoise.unit(bits) > 0.74) return null;
 

@@ -222,6 +222,7 @@ public enum WorldOption {
 
     public boolean isToggle() {
         return this == VERTICAL_BIOMES
+            || this == SPAWN_CUSTOM
             || this == SCENIC_DETAIL
             || this == ALPINE_SHALLOWS
             || this == EDGE_CROWNS
@@ -250,7 +251,7 @@ public enum WorldOption {
             case OCEAN_DEPTH, SHELF_DEPTH, PROFILE_LAND_COVERAGE -> 0.65;
             case LAND_SPACING -> 0.75;
             case CLIMATE_TRANSITION_WIDTH -> 0.25;
-            case TEMPERATURE_MODE -> 0.0;
+            case ISLAND_PROFILE, TEMPERATURE_MODE -> 0.0;
             case TEMPERATURE_BAND_LENGTH -> 2000.0;
             default -> this.signed ? -Double.MAX_VALUE : 0.0;
         };
@@ -264,6 +265,7 @@ public enum WorldOption {
             case CLIMATE_TRANSITION_WIDTH -> 3.0;
             case MIN_BIOME_WIDTH -> 512.0;
             case MIN_BIOME_AREA -> 262144.0;
+            case ISLAND_PROFILE -> MAX_ISLAND_PROFILE;
             case TEMPERATURE_MODE -> MAX_TEMPERATURE_MODE;
             case TEMPERATURE_BAND_LENGTH -> 120000.0;
             default -> Double.MAX_VALUE;
@@ -271,16 +273,16 @@ public enum WorldOption {
     }
 
     public boolean accepts(double value) {
+        if (!Double.isFinite(value)) {
+            return false;
+        }
         if (this.isToggle()) {
             return value == 0.0 || value == 1.0;
-        } else if (this == ISLAND_PROFILE) {
-            return value >= 0.0 && value <= 14.0 && value == Math.rint(value);
-        } else if (this == TEMPERATURE_MODE) {
-            return value >= 0.0 && value <= MAX_TEMPERATURE_MODE && value == Math.rint(value);
-        } else {
-            return this.ordinal() > ISLAND_PROFILE.ordinal()
-                ? value >= this.minimum() && value <= this.maximum()
-                : Double.isFinite(value) && (this.signed || value >= 0.0);
         }
+        return switch (this) {
+            case ISLAND_PROFILE -> value >= 0.0 && value <= MAX_ISLAND_PROFILE && value == Math.rint(value);
+            case TEMPERATURE_MODE -> value >= 0.0 && value <= MAX_TEMPERATURE_MODE && value == Math.rint(value);
+            default -> value >= this.minimum() && value <= this.maximum();
+        };
     }
 }

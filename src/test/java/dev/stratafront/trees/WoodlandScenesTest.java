@@ -33,22 +33,10 @@ final class WoodlandScenesTest {
     private static final int A10_X = 4520;
     private static final int A10_Z = -880;
 
-    private static TerrainSettings overworldSettings() throws Exception {
-        try (var stream = WoodlandScenesTest.class.getResourceAsStream(
-                "/data/stratafront_wgo/worldgen/world_preset/overworld.json")) {
-            assertNotNull(stream, "Packaged overworld.json preset must exist");
-            JsonObject preset = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
-                .getAsJsonObject();
-            JsonObject raw = preset.getAsJsonObject("dimensions")
-                .getAsJsonObject("minecraft:overworld")
-                .getAsJsonObject("generator")
-                .getAsJsonObject("biome_source")
-                .getAsJsonObject("settings");
-            // Pin RC1 landmass profile & climate (0) so legacy anchor coordinates A01/A02/A10 stay on their verified landforms.
-            return TerrainSettings.CODEC.parse(JsonOps.INSTANCE, raw).getOrThrow()
-                .withOption(WorldOption.ISLAND_PROFILE, 0)
-                .withOption(WorldOption.REGIONAL_IDENTITY, 0);
-        }
+    private static TerrainSettings overworldSettings() {
+        // Use immutable RC1 v2 profile-0 snapshot (audit B-H6) so legacy anchor coordinates A01/A02/A10 stay on their verified landforms.
+        return dev.stratafront.testing.TestPresets.legacyRc1Profile0Settings()
+            .withOption(WorldOption.REGIONAL_IDENTITY, 0);
     }
 
     private static TerrainEngine.Column column(BiomeKind biome, int height, int waterLevel,

@@ -36,6 +36,9 @@ import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 /** One local pass on first generation only, after decoration of the surrounding ring. */
 public final class DrySurfaceSurvey {
     private static final int BUFFER = 5;
+    private static final int TARGET_DESERT = 1;
+    private static final int TARGET_JUNGLE = 2;
+    private static final int TARGET_TSINGY = 4;
 
     /** Lazy biome key holder so unit tests invoking pure helpers never initialize Minecraft registries. */
     private static final class Keys {
@@ -124,10 +127,14 @@ public final class DrySurfaceSurvey {
             recordSkip(SkipReason.SURFACE_STRUCTURE);
             return;
         }
-        if (!containsTarget(chunk, desert, jungle || ferns, tsingy)) {
+        int targets = targetBiomes(chunk, desert, jungle || ferns, tsingy);
+        if (targets == 0) {
             recordSkip(SkipReason.NO_TARGET_BIOME);
             return;
         }
+        boolean hasDesert = (targets & TARGET_DESERT) != 0;
+        boolean hasJungle = (targets & TARGET_JUNGLE) != 0;
+        boolean hasTsingy = (targets & TARGET_TSINGY) != 0;
 
         int cx = chunk.getPos().x(), cz = chunk.getPos().z();
         var around = new ChunkAccess[9];
@@ -167,14 +174,17 @@ public final class DrySurfaceSurvey {
             around[ringIndex(qx, qz, cx, cz)].getNoiseBiome(qx, qy, qz));
         var terrain = generator.terrain(level.getSeed());
         APPLIED_COUNT.increment();
-        if (ferns) JungleFernSurvey.place(chunk, around, protectedAreas, biomes, terrain, level.getSeed());
-        if (!desert && !jungle && !tsingy) return;
-        var field = desert ? new DryHollows(level.getSeed(), terrain.settings(), terrain.bounds().seaLevel()) : null;
-        var soil = jungle ? new JungleSoil(level.getSeed(), terrain.settings()) : null;
+        if (ferns && hasJungle) JungleFernSurvey.place(chunk, around, protectedAreas, biomes, terrain, level.getSeed());
+        boolean runDesert = desert && hasDesert;
+        boolean runJungle = jungle && hasJungle;
+        boolean runTsingy = tsingy && hasTsingy;
+        if (!runDesert && !runJungle && !runTsingy) return;
+        var field = runDesert ? new DryHollows(level.getSeed(), terrain.settings(), terrain.bounds().seaLevel()) : null;
+        var soil = runJungle ? new JungleSoil(level.getSeed(), terrain.settings()) : null;
         for (int z = cz * 16; z < cz * 16 + 16; z++) {
             for (int x = cx * 16; x < cx * 16 + 16; x++) {
                 var column = terrain.sample(x, z);
-                if (tsingy && column.biome() == BiomeKind.TSINGY_SPIRES) {
+                if (runTsingy && column.biome() == BiomeKind.TSINGY_SPIRES) {
                     applyTsingyFloor(chunk, protectedAreas, biomes, terrain, level.getSeed(),
                         x, z, column, jungle, ferns);
                     continue;
@@ -195,13 +205,25 @@ public final class DrySurfaceSurvey {
         }
     }
 
-    private static boolean containsTarget(ChunkAccess c, boolean desert, boolean jungle, boolean tsingy) {
+    private static int targetBiomes(ChunkAccess c, boolean desert, boolean jungle, boolean tsingy) {
+        int found = 0;
+        int want = (desert ? TARGET_DESERT : 0) | (jungle ? TARGET_JUNGLE : 0) | (tsingy ? TARGET_TSINGY : 0);
         for (var section : c.getSections()) {
-            if (section.getBiomes().maybeHas(b -> (desert && b.is(Biomes.DESERT))
-                || (jungle && b.is(Biomes.JUNGLE))
-                || (tsingy && b.is(Keys.TSINGY_SPIRES)))) return true;
+            var biomes = section.getBiomes();
+            if (desert && (found & TARGET_DESERT) == 0 && biomes.maybeHas(b -> b.is(Biomes.DESERT))) {
+                found |= TARGET_DESERT;
+            }
+            if (jungle && (found & TARGET_JUNGLE) == 0 && biomes.maybeHas(b -> b.is(Biomes.JUNGLE))) {
+                found |= TARGET_JUNGLE;
+            }
+            if (tsingy && (found & TARGET_TSINGY) == 0 && biomes.maybeHas(b -> b.is(Keys.TSINGY_SPIRES))) {
+                found |= TARGET_TSINGY;
+            }
+            if (found == want) {
+                break;
+            }
         }
-        return false;
+        return found;
     }
 
     static boolean isSurfaceStructure(Structure structure) {

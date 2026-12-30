@@ -1,12 +1,16 @@
 package dev.stratafront.world;
 
+import dev.stratafront.Stratafront;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import net.minecraft.ReportedException;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.BlockPos.MutableBlockPos;
@@ -39,6 +43,7 @@ final class OceanStructureGeology {
     static final int MARGIN = 12;
     static final int COVER = 3;
     private static final int WATER_GAP = 2;
+    private static final AtomicBoolean WARNED_UNAVAILABLE_STRUCTURE_CHUNK = new AtomicBoolean(false);
 
     private OceanStructureGeology() {
     }
@@ -192,7 +197,7 @@ final class OceanStructureGeology {
             if (key != null && key.identifier().equals(Identifier.withDefaultNamespace(other))) {
                 StructurePlacement placement = ((StructureSet)set.value()).placement();
                 if (placement instanceof ConcentricRingsStructurePlacement rings) {
-                    List<ChunkPos> origins = state.getRingPositionsFor(rings);
+                    List<ChunkPos> origins = safeRingPositions(state, rings);
                     if (origins == null) {
                         return true;
                     }
@@ -241,43 +246,74 @@ final class OceanStructureGeology {
         }
     }
 
+    private static List<ChunkPos> safeRingPositions(ChunkGeneratorStructureState state, ConcentricRingsStructurePlacement rings) {
+        try {
+            synchronized (state) {
+                return state.getRingPositionsFor(rings);
+            }
+        } catch (RuntimeException e) {
+            Stratafront.LOGGER.warn("[StrataFront] Failed reading concentric ring positions safely; skipping room-system shift.", e);
+            return null;
+        }
+    }
+
     private static void stagedStarts(WorldGenRegion region, int cx, int cz, Registry<Structure> registry, Set<StructureStart> result) {
-        ChunkGeneratorStructureState state = region.getLevel().getChunkSource().getGeneratorState();
         int r = 8;
-
-        for (Holder<StructureSet> holder : state.possibleStructureSets()) {
-            ResourceKey<StructureSet> key = (ResourceKey<StructureSet>)holder.unwrapKey().orElse(null);
-            if (key != null && StructurePlacementRules.isVanillaStructure(key.identifier())) {
-                StructurePlacement placement = ((StructureSet)holder.value()).placement();
-                if ("trial_chambers".equals(key.identifier().getPath()) && placement instanceof RandomSpreadStructurePlacement grid) {
-                    int spacing = grid.spacing();
-
-                    for (int j = Math.floorDiv(cz - r, spacing); j <= Math.floorDiv(cz + r, spacing); j++) {
-                        for (int i = Math.floorDiv(cx - r, spacing); i <= Math.floorDiv(cx + r, spacing); i++) {
-                            ChunkPos p = grid.getPotentialStructureChunk(state.getLevelSeed(), i * spacing, j * spacing);
-                            readOwner(region, cx, cz, p.x(), p.z(), registry, result);
-                        }
-                    }
-                } else if ("strongholds".equals(key.identifier().getPath()) && placement instanceof ConcentricRingsStructurePlacement rings) {
-                    List<ChunkPos> origins = state.getRingPositionsFor(rings);
-                    if (origins != null) {
-                        for (ChunkPos p : origins) {
-                            if (Math.abs((long)p.x() - cx) <= r && Math.abs((long)p.z() - cz) <= r) {
-                                readOwner(region, cx, cz, p.x(), p.z(), registry, result);
-                            }
-                        }
-                    }
+        // Scan already-staged STRUCTURE_STARTS chunks inside the WorldGenRegion window directly instead of
+        // calling unsynchronized ChunkGeneratorStructureState.getRingPositionsFor(...) from async terrain workers.
+        readOwner(region, cx, cz, cx, cz, registry, result);
+        for (int dist = 1; dist <= r; dist++) {
+            if (!region.hasChunk(cx + dist, cz) && !region.hasChunk(cx - dist, cz)
+                && !region.hasChunk(cx, cz + dist) && !region.hasChunk(cx, cz - dist)) {
+                break;
+            }
+            int available = 0;
+            for (int dx = -dist; dx <= dist; dx++) {
+                if (readOwner(region, cx, cz, cx + dx, cz - dist, registry, result)) {
+                    available++;
                 }
+                if (readOwner(region, cx, cz, cx + dx, cz + dist, registry, result)) {
+                    available++;
+                }
+            }
+            for (int dz = -dist + 1; dz <= dist - 1; dz++) {
+                if (readOwner(region, cx, cz, cx - dist, cz + dz, registry, result)) {
+                    available++;
+                }
+                if (readOwner(region, cx, cz, cx + dist, cz + dz, registry, result)) {
+                    available++;
+                }
+            }
+            if (available == 0) {
+                break;
             }
         }
     }
 
-    private static void readOwner(WorldGenRegion region, int cx, int cz, int x, int z, Registry<Structure> registry, Set<StructureStart> result) {
+    private static boolean readOwner(WorldGenRegion region, int cx, int cz, int x, int z, Registry<Structure> registry, Set<StructureStart> result) {
         int r = 8;
-        if (Math.abs((long)x - cx) <= r && Math.abs((long)z - cz) <= r && region.hasChunk(x, z)) {
-            ChunkAccess staged = region.getChunk(x, z, ChunkStatus.STRUCTURE_STARTS, false);
-            if (staged != null) {
-                for (StructureStart s : staged.getAllStarts().values()) {
+        if (Math.abs((long)x - cx) > r || Math.abs((long)z - cz) > r || !region.hasChunk(x, z)) {
+            return false;
+        }
+        ChunkAccess staged;
+        try {
+            staged = region.getChunk(x, z, ChunkStatus.STRUCTURE_STARTS, false);
+        } catch (ReportedException | IllegalStateException e) {
+            if (!StrataGenerator.isUnavailableChunkError(e)) {
+                throw e;
+            }
+            if (WARNED_UNAVAILABLE_STRUCTURE_CHUNK.compareAndSet(false, true)) {
+                Stratafront.LOGGER.warn(
+                    "[StrataFront] Skipped unavailable ocean structure start chunk ({}, {}) while querying ({}, {}) during concurrent worldgen (logged once).",
+                    x, z, cx, cz
+                );
+            }
+            return false;
+        }
+        if (staged != null) {
+            Map<Structure, StructureStart> starts = staged.getAllStarts();
+            if (!starts.isEmpty()) {
+                for (StructureStart s : starts.values()) {
                     if (s.isValid()) {
                         Structure t = s.getStructure();
                         if (target(registry.getKey(t), t.terrainAdaptation())) {
@@ -287,6 +323,7 @@ final class OceanStructureGeology {
                 }
             }
         }
+        return true;
     }
 
     static void apply(

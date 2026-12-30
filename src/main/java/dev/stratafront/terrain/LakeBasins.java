@@ -58,7 +58,7 @@ final class LakeBasins {
             double userScale = TerrainNoise.clamp(this.radius * this.scale / 1500.0, 0.25, 2.2);
             double minAspect = Math.max(0.28, Math.pow(0.46, this.elongation));
             double maxMajor = Math.min(this.span * 0.20, Math.max(this.radius * 1.53, (3000.0 * userScale / this.scale) / Math.sqrt(minAspect)));
-            this.searchReach = Math.min(this.span * 0.75, maxMajor * (1.56 + 0.47 * this.bays) + 96.0 / this.scale);
+            this.searchReach = Math.min(this.span * 0.75, maxMajor * (2.15 + 0.62 * this.bays) + 96.0 / this.scale);
         } else {
             this.searchReach = Math.max(12.0, this.radius * 1.53) * (1.83 + 0.47 * this.bays) + 96.0 / this.scale;
         }
@@ -240,7 +240,7 @@ final class LakeBasins {
                             maxPerimeterRise = ph - ground;
                         }
                     }
-                    if (maxPerimeterRise > 48.0) {
+                    if (maxPerimeterRise > 64.0) {
                         continue;
                     }
                     double rot = TerrainNoise.unit(TerrainNoise.mix(tryLoc + 23L)) * TAU;
@@ -573,8 +573,9 @@ final class LakeBasins {
         boolean endorheic
     ) {
         Balance withInflow(double inflow) {
-            double net = inflow + precipQ + snowmeltQ + groundwaterQ - evapLossQ - infiltrationLossQ;
-            return new Balance(catchmentAreaBlocks, precipQ, snowmeltQ, groundwaterQ, inflow, evapLossQ, infiltrationLossQ, Math.max(0.0, net), net <= 0.0);
+            double safeInflow = Double.isFinite(inflow) && inflow > 0.0 ? inflow : 0.0;
+            double net = safeInflow + precipQ + snowmeltQ + groundwaterQ - evapLossQ - infiltrationLossQ;
+            return new Balance(catchmentAreaBlocks, precipQ, snowmeltQ, groundwaterQ, safeInflow, evapLossQ, infiltrationLossQ, Math.max(0.0, net), net <= 0.0);
         }
     }
 
@@ -665,6 +666,16 @@ final class LakeBasins {
                 double limit = Math.min(this.excavationLimit(), 5.0 + meters * 0.25);
                 double broadBowl = TerrainNoise.smoother(140.0, 400.0, meters) * bowl;
                 limit += Math.min(120.0 - limit, this.depth * 1.15 * broadBowl);
+                if (this.shape.organic()) {
+                    double excessHeight = surface - this.water;
+                    if (excessHeight > limit * 1.05) {
+                        double highlandFade = 1.0 - TerrainNoise.smoother(limit * 1.05, limit * 3.25, excessHeight);
+                        if (highlandFade <= 0.0) {
+                            return LakeBasins.DRY;
+                        }
+                        influence *= highlandFade;
+                    }
+                }
                 double bed = surface - influence * TerrainNoise.clamp(surface - target, 0.0, limit);
                 double shoreline = influence * (1.0 - TerrainNoise.smooth(1.1, 4.1, Math.abs(this.water - bed)));
                 double flora = 0.0;
@@ -747,26 +758,33 @@ final class LakeBasins {
                 return Math.hypot(u, v) / (this.lobes(Math.atan2(v, u)) + detail);
             }
             // Organic multi-scale domain warp + multi-octave shoreline bays & peninsulas so large lakes
-            // never read as smooth mathematical circles or ellipses, while damping warp to 0 at the basin
-            // core so centers and headwater anchors always stay solidly inside open water.
+            // never read as smooth mathematical circles or ellipses, while keeping the warp Jacobian
+            // strictly positive (non-folding) and capping fixed-wavelength shoreline ripple in physical
+            // units so giant MAJOR lakes never carve periodic egg-carton cones or pits into high banks.
             double rawU = (rawDx * this.cos + rawDz * this.sin) / this.major;
             double rawV = (rawDz * this.cos - rawDx * this.sin) / this.minor;
             double coreDist = Math.hypot(rawU, rawV);
             double edgeWeight = TerrainNoise.smoother(0.18, 0.72, coreDist);
-            double warpScale = Math.max(36.0, this.major * 0.55);
-            double warpAmp = this.major * (0.14 + 0.14 * Math.min(1.5, this.bays)) * edgeWeight;
+            double warpScale = Math.max(48.0, this.major * 0.72);
+            double warpAmp = this.major * (0.10 + 0.08 * Math.min(1.5, this.bays)) * edgeWeight;
+            double subWarpScale = Math.max(28.0, warpScale * 0.48);
+            double subWarpAmp = Math.min(warpAmp * 0.16, subWarpScale * 0.12);
             double jx = wx + warpAmp * TerrainNoise.simplex(this.grain + 53L, wx, wz, warpScale)
-                + warpAmp * 0.34 * TerrainNoise.simplex(this.grain + 55L, wx, wz, Math.max(18.0, warpScale * 0.36));
+                + subWarpAmp * TerrainNoise.simplex(this.grain + 55L, wx, wz, subWarpScale);
             double jz = wz + warpAmp * TerrainNoise.simplex(this.grain + 57L, wx, wz, warpScale)
-                + warpAmp * 0.34 * TerrainNoise.simplex(this.grain + 59L, wx, wz, Math.max(18.0, warpScale * 0.36));
+                + subWarpAmp * TerrainNoise.simplex(this.grain + 59L, wx, wz, subWarpScale);
             double dx = jx - this.x;
             double dz = jz - this.z;
             double u = (dx * this.cos + dz * this.sin) / this.major;
             double v = (dz * this.cos - dx * this.sin) / this.minor;
-            double macroBay = 0.16 * edgeWeight * TerrainNoise.simplex(this.grain + 61L, wx, wz, Math.max(28.0, this.major * 0.42));
-            double midCove = 0.095 * edgeWeight * TerrainNoise.simplex(this.grain + 63L, wx, wz, Math.max(16.0, this.major * 0.16));
-            double fineEdge = 0.045 * edgeWeight * TerrainNoise.simplex(this.grain + 65L, wx, wz, 22.0);
-            double denom = Math.max(0.42, this.lobes(Math.atan2(v, u)) + macroBay + midCove + fineEdge);
+            double macroBayScale = Math.max(40.0, this.major * 0.55);
+            double midCoveScale = Math.max(24.0, this.major * 0.26);
+            double macroBay = 0.11 * edgeWeight * TerrainNoise.simplex(this.grain + 61L, wx, wz, macroBayScale);
+            double midCove = Math.min(0.045, midCoveScale * 0.16 / Math.max(36.0, this.major)) * edgeWeight
+                * TerrainNoise.simplex(this.grain + 63L, wx, wz, midCoveScale);
+            double fineAmp = Math.min(0.035, 3.0 / Math.max(40.0, this.major));
+            double fineEdge = fineAmp * edgeWeight * TerrainNoise.simplex(this.grain + 65L, wx, wz, 22.0);
+            double denom = Math.max(0.50, this.lobes(Math.atan2(v, u)) + macroBay + midCove + fineEdge);
             return Math.hypot(u, v) / denom;
         }
     }

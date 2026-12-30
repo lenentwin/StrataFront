@@ -7,6 +7,7 @@ import dev.stratafront.terrain.Microgeomorphology;
 import dev.stratafront.terrain.MountainWaterfalls;
 import dev.stratafront.terrain.RegionalClimate;
 import dev.stratafront.terrain.TerrainEngine;
+import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.terrain.TerrainSettings;
 import dev.stratafront.terrain.WorldBounds;
 import dev.stratafront.terrain.WorldOption;
@@ -46,7 +47,8 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 public final class ForestDecorator {
     private static final int FOREST_GRID = 7;
     private static final int WILLOW_GRID = 14;
-    private static final int SHAPE_CACHE_SIZE = 512;
+    private static final int SHAPE_CACHE_SIZE = 2048;
+    private static final int SHAPE_CACHE_MASK = SHAPE_CACHE_SIZE - 1;
     private static final int WILLOW_CACHE_SIZE = 512;
     static final long FOREST_SALT = 5874168249939762173L;
     private static final long WILLOW_SALT = -185490688800412163L;
@@ -137,7 +139,8 @@ public final class ForestDecorator {
         Map.entry("yosemite_valley", new ForestDecorator.Profile(Site.ANCIENT, 0.46, Wood.SPRUCE, Wood.OAK, Wood.BIRCH)),
         Map.entry("tsingy_spires", new ForestDecorator.Profile(Site.TROPICAL, 0.3, Wood.JUNGLE, Wood.JUNGLE, Wood.OAK)),
         Map.entry("volcanic_caldera", new ForestDecorator.Profile(Site.ALPINE, 0.04, Wood.SPRUCE, Wood.OAK)),
-        Map.entry("alpine_valley", new ForestDecorator.Profile(Site.ALPINE, 0.22, Wood.SPRUCE, Wood.SPRUCE, Wood.BIRCH))
+        Map.entry("alpine_valley", new ForestDecorator.Profile(Site.ALPINE, 0.22, Wood.SPRUCE, Wood.SPRUCE, Wood.BIRCH)),
+        Map.entry("yellowstone_basin", new ForestDecorator.Profile(Site.ALPINE, 0.22, Wood.SPRUCE, Wood.SPRUCE, Wood.BIRCH))
     );
     private static final int[][] WILLOW_BANK_DIRS = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
 
@@ -221,6 +224,7 @@ public final class ForestDecorator {
         private final double willowShoreReach;
         private final int willowScale;
         private final boolean regionalEnabled;
+        private final boolean v4;
         private final ForestDecorator.ForestGrowth growth;
 
         private LodForestSampler(TerrainEngine terrain) {
@@ -232,6 +236,7 @@ public final class ForestDecorator {
             this.willowShoreReach = terrain.settings().option(WorldOption.WILLOW_SHORE_REACH);
             this.willowScale = TreeShapes.willowScale(landscape.willowSize());
             this.regionalEnabled = terrain.settings().regionalIdentityEnabled();
+            this.v4 = terrain.settings().isV4OrLater();
             this.growth = this.forestDensity > 0.0 ? new ForestDecorator.ForestGrowth(terrain) : null;
         }
 
@@ -295,8 +300,14 @@ public final class ForestDecorator {
                         if (this.regionalEnabled && RegionalTrees.policy(this.terrain, this.seed, x, z, col) == RegionalTrees.Policy.OPEN) {
                             continue;
                         }
+                        if (this.terrain.wonderSuppressesTrees(x, z, col)
+                            || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(this.terrain, this.seed, x, z)
+                            || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(this.terrain, col, this.seed, x, z)
+                            || WindBrokenTreeDecorator.blocksTreeAt(this.terrain, this.seed, x, z)) {
+                            continue;
+                        }
                         double bank = 0.16 * (1.0 - 0.62 * col.slope());
-                        if (unit(TreeShapes.mix(random)) >= plantingProbability(bank, this.willowDensity)) {
+                        if (unit(TreeShapes.mix(random), this.v4) >= plantingProbability(bank, this.willowDensity)) {
                             continue;
                         }
                         int sr = index(random >>> 24, 100);
@@ -316,6 +327,12 @@ public final class ForestDecorator {
         }
 
         private void emitForestLod(TerrainEngine.Column col, int x, int z, long random, LodTreeSinkV2 sink) {
+            if (this.terrain.wonderSuppressesTrees(x, z, col)
+                || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(this.terrain, this.seed, x, z)
+                || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(this.terrain, col, this.seed, x, z)
+                || WindBrokenTreeDecorator.blocksTreeAt(this.terrain, this.seed, x, z)) {
+                return;
+            }
             RegionalTrees.Policy regional = this.regionalEnabled
                 ? RegionalTrees.policy(this.terrain, this.seed, x, z, col)
                 : RegionalTrees.Policy.VANILLA;
@@ -344,16 +361,16 @@ public final class ForestDecorator {
                     && col.waterLevel() <= col.height()
                     && col.slope() <= 1.12
                     && ColumnBlocks.isSnowSurface(this.terrain, this.seed, col, x, z)) {
-                    double snowPatch = noise(this.seed ^ 5312122L, x, z, 64);
+                    double snowPatch = noise(this.seed ^ 5312122L, x, z, 64, this.v4);
                     if (snowPatch < 0.12) {
                         return;
                     }
                     double slope = col.slope();
                     double baseRate = slope <= 0.48 ? 0.22 * (1.0 - slope * 0.45) : 0.09 * Math.clamp(1.0 - (slope - 0.48) * 1.15, 0.22, 1.0);
-                    if (unit(TreeShapes.mix(random)) >= plantingProbability(baseRate * (0.55 + 0.8 * snowPatch), this.forestDensity)) {
+                    if (unit(TreeShapes.mix(random), this.v4) >= plantingProbability(baseRate * (0.55 + 0.8 * snowPatch), this.forestDensity)) {
                         return;
                     }
-                    double sizeRoll = unit(TreeShapes.mix(random + 409L));
+                    double sizeRoll = unit(TreeShapes.mix(random + 409L), this.v4);
                     wood = Wood.SPRUCE;
                     site = Site.ALPINE;
                     size = sizeRoll < 0.38 ? Size.SMALL : (sizeRoll < 0.8 ? Size.MEDIUM_SMALL : Size.MEDIUM);
@@ -363,7 +380,7 @@ public final class ForestDecorator {
                     if (profile == null) {
                         return;
                     }
-                    wood = woodlandSpecies(profile, col, random);
+                    wood = woodlandSpecies(profile, col, random, this.v4);
                     if (col.waterLevel() > col.height() + (wood == Wood.MANGROVE ? 1 : 0)) {
                         return;
                     }
@@ -413,7 +430,7 @@ public final class ForestDecorator {
                     }
                     double canopy = sparse ? 0.15 + 1.65 * cover : 0.4 + 4.95 * cover * cover;
                     double ageBoost = woodland ? 2.15 * (1.0 - 0.4 * edge) : 0.0;
-                    double odds = unit(TreeShapes.mix(random));
+                    double odds = unit(TreeShapes.mix(random), this.v4);
                     if (odds >= plantingProbability(localDensity * suitability * (canopy + ageBoost), this.forestDensity)) {
                         return;
                     }
@@ -428,7 +445,7 @@ public final class ForestDecorator {
                     if (pioneerFringe > 0.0) {
                         maturity = Math.min(maturity, 0.24);
                     }
-                    size = forestSize(maturity, this.growth.oldShare, random);
+                    size = forestSize(maturity, this.growth.oldShare, random, this.v4);
                     site = profile.site();
                     if (this.growth.woodlandMix && woodland) {
                         Wood alt = HabitatMix.choose(this.seed, x, z, col, wood);
@@ -447,8 +464,25 @@ public final class ForestDecorator {
             if (col.biome() == BiomeKind.TSINGY_SPIRES && this.terrain.tsingyLiftAt(x, z, col) >= 1.1) {
                 return;
             }
-            double jitter = 0.88 + 0.24 * unit(TreeShapes.mix(random + 911L));
+            double jitter = 0.88 + 0.24 * unit(TreeShapes.mix(random + 911L), this.v4);
             int totalHeight = Math.clamp((int) Math.round(wood.height * site.height * size.height * jitter), 5, 34);
+            if (this.v4) {
+                if (wood == Wood.BIRCH) {
+                    int bonus = size.ordinal() >= Size.MEDIUM_LARGE.ordinal() ? 5 : (size.ordinal() >= Size.MEDIUM_SMALL.ordinal() ? 4 : 3);
+                    totalHeight = Math.clamp((int) Math.round(totalHeight * 1.28) + bonus, 11, 31);
+                } else if (wood == Wood.POPLAR) {
+                    totalHeight = Math.clamp((int) Math.round(totalHeight * 1.24) + 2, 11, 29);
+                } else if (wood == Wood.DARK_OAK) {
+                    totalHeight = Math.clamp((int) Math.round(totalHeight * 0.88) + (size == Size.LARGE ? 1 : 0), 8, 20) + 3;
+                } else if (wood == Wood.SPRUCE && size == Size.LARGE && site == Site.ANCIENT) {
+                    totalHeight = Math.clamp((int) Math.round(totalHeight * 1.28), 28, 41) + 3;
+                } else if (wood == Wood.SPRUCE && size.ordinal() >= Size.MEDIUM_LARGE.ordinal()) {
+                    int lodVariant = index(random >>> 33, 30);
+                    if (lodVariant % 5 < 2 || (size == Size.LARGE && lodVariant % 2 == 0)) {
+                        totalHeight = Math.clamp((int) Math.round(totalHeight * (size == Size.LARGE ? 1.40 : 1.34)), 25, 35);
+                    }
+                }
+            }
             int crownRadius = Math.clamp((int) Math.round(wood.radius * site.radius * size.spread * 0.82), 2, 9);
             int crownShape = willow ? 7 : wood.crown.ordinal();
             int crownBottom = switch (crownShape) {
@@ -492,7 +526,16 @@ public final class ForestDecorator {
         }
 
         public boolean sampleCoarseCanopy(int x, int z, int stepBlocks, BiomeKind biome, int topSolidY, boolean hasLiquid, double slope, LodCanopySinkV2 sink) {
+            return sampleCoarseCanopy(x, z, stepBlocks, biome, topSolidY, hasLiquid, slope, null, sink);
+        }
+
+        public boolean sampleCoarseCanopy(
+            int x, int z, int stepBlocks, BiomeKind biome, int topSolidY, boolean hasLiquid, double slope, TerrainEngine.Column preSampledCol, LodCanopySinkV2 sink
+        ) {
             if (this.growth == null || hasLiquid || slope > 1.0) {
+                return false;
+            }
+            if (this.terrain.wonderSuppressesTrees(x, z, preSampledCol)) {
                 return false;
             }
             String key = biome.key();
@@ -501,10 +544,10 @@ public final class ForestDecorator {
                 && (biome == BiomeKind.JAGGED_PEAKS || biome == BiomeKind.FROZEN_PEAKS || biome == BiomeKind.GROVE || key.contains("snow"));
             if (profile == null || slope > 0.72) {
                 if (alpineHigh) {
-                    double snowPatch = noise(this.seed ^ 5312122L, x, z, 64);
+                    double snowPatch = noise(this.seed ^ 5312122L, x, z, 64, this.v4);
                     if (snowPatch > 0.32) {
                         long h = coordinateHash(this.seed ^ 0x51L, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks));
-                        if (unit(h) < 0.24 * this.forestDensity) {
+                        if (unit(h, this.v4) < 0.24 * this.forestDensity) {
                             int th = 6 + index(h >>> 17, 6);
                             int bot = stepBlocks >= 8 ? 0 : 2;
                             sink.accept(
@@ -527,7 +570,7 @@ public final class ForestDecorator {
             if (!woodland && base < 0.055 && cover < 0.56) {
                 return false;
             }
-            TerrainEngine.Column col = this.terrain.sample(x, z);
+            TerrainEngine.Column col = preSampledCol != null ? preSampledCol : this.terrain.sample(x, z);
             Wood wood;
             if (this.regionalEnabled) {
                 RegionalTrees.Policy p = RegionalTrees.policy(this.terrain, this.seed, x, z, col);
@@ -546,10 +589,10 @@ public final class ForestDecorator {
                         default -> Wood.OAK;
                     };
                 } else {
-                    wood = woodlandSpecies(profile, col, coordinateHash(this.seed, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks)));
+                    wood = woodlandSpecies(profile, col, coordinateHash(this.seed, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks)), this.v4);
                 }
             } else {
-                wood = woodlandSpecies(profile, col, coordinateHash(this.seed, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks)));
+                wood = woodlandSpecies(profile, col, coordinateHash(this.seed, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks)), this.v4);
             }
             double suitability = NaturalTransitions.slopeTreeFactor(slope);
             if (suitability <= 0.05) {
@@ -557,11 +600,11 @@ public final class ForestDecorator {
             }
             double chance = Math.min(0.86, base * suitability * this.forestDensity * (woodland ? 0.55 + 1.1 * cover : 0.65 + cover));
             long h = coordinateHash(this.seed ^ 0x3C6EF372FE94F82AL, Math.floorDiv(x, stepBlocks), Math.floorDiv(z, stepBlocks));
-            if (unit(h) >= chance) {
+            if (unit(h, this.v4) >= chance) {
                 return false;
             }
             int foliage = wood == Wood.POPLAR ? index(h >>> 24, 3) : 0;
-            int totalH = Math.clamp((int) Math.round(wood.height * profile.site().height * (0.55 + 0.55 * unit(h >>> 32))), 4, 22);
+            int totalH = Math.clamp((int) Math.round(wood.height * profile.site().height * (0.55 + 0.55 * unit(h >>> 32, this.v4))), 4, 22);
             int bot = stepBlocks >= 8 ? 0 : Math.max(1, totalH / 3);
             sink.accept(
                 LOGS[wood.ordinal()][1],
@@ -657,7 +700,11 @@ public final class ForestDecorator {
                     || (column.biome() == BiomeKind.TSINGY_SPIRES && !isClearTsingyCanyonFloor(terrain, x, z, column))
                     || isCutByCaveEntrance(terrain, column, x, z)
                     || MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
-                    || terrain.microgeomorphology().blocksTreeAt(x, z)) {
+                    || terrain.microgeomorphology().blocksTreeAt(x, z)
+                    || terrain.wonderSuppressesTrees(x, z, column)
+                    || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)
+                    || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, column, worldSeed, x, z)
+                    || WindBrokenTreeDecorator.blocksTreeAt(terrain, worldSeed, x, z)) {
                     continue;
                 }
                 int rotation = plant.rotation(random);
@@ -670,6 +717,12 @@ public final class ForestDecorator {
                 }
 
                 emitExactTreeShape(terrain, plant.wood(), rotation, plant.foliage(), plant.shape(), x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
+                double slopeRootThreshold = terrain.settings().isV4OrLater() ? 0.38 : 0.22;
+                boolean slopeRootAllowed = plant.wood() != Wood.MANGROVE
+                    && (!terrain.settings().isV4OrLater() || (plant.wood() != Wood.BIRCH && plant.wood() != Wood.POPLAR));
+                if (slopeRootAllowed && column.slope() > slopeRootThreshold && x >= minX - 2 && x <= maxX + 2 && z >= minZ - 2 && z <= maxZ + 2) {
+                    emitExactSlopeRoots(terrain, plant.wood(), x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
+                }
             }
         }
     }
@@ -700,15 +753,23 @@ public final class ForestDecorator {
             if (x + reach < minX || x - reach > maxX || z + reach < minZ || z - reach > maxZ) {
                 continue;
             }
+            if (terrain.wonderSuppressesTrees(x, z)
+                || dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, terrain.seed(), x, z)
+                || dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, terrain.seed(), x, z)) {
+                continue;
+            }
             long salt = site.willowSalt();
             Size age = site.pondRadius() >= 4.9
                 ? (index(salt >>> 20, 2) == 0 ? Size.MEDIUM : Size.MEDIUM_LARGE)
                 : (index(salt >>> 20, 3) == 0 ? Size.SMALL : Size.MEDIUM_SMALL);
+            boolean v4 = terrain.settings().isV4OrLater();
             ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(
-                age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale
+                age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale, v4
             );
             Voxel[] shape = willowShape(template);
-            int rotation = (int)(salt >>> 62);
+            int rotation = v4
+                ? willowLeanRotation(shape, (int)(salt >>> 62), salt, site.pondX() - x, site.pondZ() - z)
+                : (int)(salt >>> 62);
             emitExactTreeShape(terrain, Wood.OAK, rotation, 0, shape, x, y, z, minX, minZ, maxX, maxZ, minY, maxY, air, sink);
         }
     }
@@ -732,53 +793,79 @@ public final class ForestDecorator {
         ExactVoxelSink sink
     ) {
         boolean mangrove = wood == Wood.MANGROVE;
+        BlockState water = Blocks.WATER.defaultBlockState();
+        int tallRootMask = 0;
         for (Voxel voxel : shape) {
             int bx = trunkX + rotateX(voxel.x(), voxel.z(), rotation);
             int bz = trunkZ + rotateZ(voxel.x(), voxel.z(), rotation);
             int by = trunkY + voxel.y();
-            if (bx < minX || bx > maxX || bz < minZ || bz > maxZ || by < minY || by > maxY) {
+            if (bx < minX || bx > maxX || bz < minZ || bz > maxZ || by < minY || by >= maxY) {
                 continue;
             }
             boolean leaves = voxel.material() == Material.LEAVES;
             boolean thin = !leaves && (voxel.girthEnum() == Girth.W05 || voxel.girthEnum() == Girth.W075);
             if (voxel.isRoot() && !mangrove) {
-                int colGround = terrain.sample(bx, bz).height();
+                TerrainEngine.Column col = terrain.sample(bx, bz);
+                int colGround = col.height();
+                int colWater = col.waterLevel();
                 int groundTop = colGround + 1;
-                int drop = by - groundTop;
+                int terrainDrop = trunkY - groundTop;
                 int radial = Math.max(Math.abs(bx - trunkX), Math.abs(bz - trunkZ));
-                if (drop == 0) {
-                    sink.accept(bx, by, bz, state(wood, rotation, foliage, voxel, air), false, thin);
+                if (voxel.y() > 0) {
+                    if (by >= groundTop) {
+                        boolean supported = terrainDrop <= 0;
+                        if (!supported && terrainDrop <= 2) {
+                            Direction towardTrunk = directionToward(bx, bz, trunkX, trunkZ);
+                            int innerGround = terrain.sample(bx + towardTrunk.getStepX(), bz + towardTrunk.getStepZ()).height();
+                            supported = innerGround + 1 >= by - 1;
+                        }
+                        if (supported) {
+                            sink.accept(bx, by, bz, state(wood, rotation, foliage, voxel, by <= colWater ? water : air), false, thin);
+                            if (voxel.y() == 1 && Math.abs(voxel.x()) <= 2 && Math.abs(voxel.z()) <= 2) {
+                                tallRootMask |= 1 << ((voxel.x() + 2) + (voxel.z() + 2) * 5);
+                            }
+                        }
+                    }
+                } else if (terrainDrop == 0) {
+                    sink.accept(bx, by, bz, state(wood, rotation, foliage, voxel, by <= colWater ? water : air), false, thin);
                 } else {
                     Direction towardTrunk = directionToward(bx, bz, trunkX, trunkZ);
                     int innerGround = terrain.sample(bx + towardTrunk.getStepX(), bz + towardTrunk.getStepZ()).height();
-                    if (drop < 0) {
-                        if (-drop <= 2 && groundTop >= minY && groundTop <= maxY) {
+                    if (terrainDrop < 0) {
+                        boolean tallAtGround = terrainDrop == -1
+                            && Math.abs(voxel.x()) <= 2 && Math.abs(voxel.z()) <= 2
+                            && (tallRootMask & (1 << ((voxel.x() + 2) + (voxel.z() + 2) * 5))) != 0;
+                        if (!tallAtGround && -terrainDrop <= 2 && groundTop >= minY && groundTop < maxY) {
                             BlockState part = radial <= 1
                                 ? WoodParts.state(wood, 0, Part.stair(false, toTreeFacing(towardTrunk)))
                                 : WoodParts.state(wood, 0, Part.LOWER_SLAB);
-                            sink.accept(bx, groundTop, bz, part, false, false);
+                            sink.accept(bx, groundTop, bz, waterlog(part, groundTop <= colWater ? water : air), false, false);
                         }
-                    } else if (drop <= 6 || radial < 2) {
+                    } else if (terrainDrop <= 6 || radial < 2) {
                         int actualTop = Math.min(by, Math.max(groundTop, innerGround + 1));
                         int bridgeMax = Math.min(actualTop, groundTop + 5);
                         for (int py = groundTop + 1; py <= bridgeMax; py++) {
-                            if (py >= minY && py <= maxY) {
+                            if (py >= minY && py < maxY) {
                                 BlockState cling = radial <= 1 && py <= trunkY
                                     ? WoodParts.bark(wood, Axis.Y)
                                     : WoodParts.verticalSlab(wood, towardTrunk);
-                                sink.accept(bx, py, bz, cling, false, false);
+                                sink.accept(bx, py, bz, waterlog(cling, py <= colWater ? water : air), false, false);
                             }
                         }
-                        if (groundTop >= minY && groundTop <= maxY) {
+                        if (groundTop >= minY && groundTop < maxY) {
                             BlockState foot = innerGround <= colGround && bridgeMax <= groundTop
                                 ? WoodParts.state(wood, 0, Part.LOWER_SLAB)
                                 : WoodParts.state(wood, 0, Part.stair(false, toTreeFacing(towardTrunk)));
-                            sink.accept(bx, groundTop, bz, foot, false, false);
+                            sink.accept(bx, groundTop, bz, waterlog(foot, groundTop <= colWater ? water : air), false, false);
                         }
                     }
                 }
             } else {
-                BlockState placed = state(wood, rotation, foliage, voxel, air);
+                BlockState prevHint = (mangrove && (voxel.material() == Material.ROOT || voxel.part() != Part.FULL)
+                        && by <= terrain.sample(bx, bz).waterLevel())
+                    ? water
+                    : air;
+                BlockState placed = state(wood, rotation, foliage, voxel, prevHint);
                 sink.accept(bx, by, bz, placed, leaves, thin);
                 if (!leaves && voxel.y() == 0 && !mangrove) {
                     int colGround = terrain.sample(bx, bz).height();
@@ -788,7 +875,7 @@ public final class ForestDecorator {
                         BlockState pillar = WoodParts.bark(wood, Axis.Y);
                         for (int dy = 1; dy <= maxDrop; dy++) {
                             int py = by - dy;
-                            if (py < minY || py > maxY) {
+                            if (py < minY || py >= maxY) {
                                 break;
                             }
                             sink.accept(bx, py, bz, pillar, false, false);
@@ -891,7 +978,11 @@ public final class ForestDecorator {
                                 && (column.biome() != BiomeKind.TSINGY_SPIRES || isClearTsingyCanyonFloor(terrain, x, z, column))
                                 && !isCutByCaveEntrance(terrain, column, x, z)
                                 && !MountainWaterfalls.carvesColumn(terrain, worldSeed, x, z)
-                                && !terrain.microgeomorphology().blocksTreeAt(x, z)) {
+                                && !terrain.microgeomorphology().blocksTreeAt(x, z)
+                                && !terrain.wonderSuppressesTrees(x, z, column)
+                                && !dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, worldSeed, x, z)
+                                && !dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, column, worldSeed, x, z)
+                                && !WindBrokenTreeDecorator.blocksTreeAt(terrain, worldSeed, x, z)) {
                                 int rotation = plant.rotation(random);
                                 if (!terrain.settings().regionalIdentityEnabled()
                                     || (growth == null || regional == RegionalTrees.Policy.VANILLA)
@@ -968,8 +1059,11 @@ public final class ForestDecorator {
                                         }
                                     }
 
-                                    if (plant.wood() != Wood.MANGROVE
-                                        && column.slope() > 0.22
+                                    double slopeRootThreshold = terrain.settings().isV4OrLater() ? 0.38 : 0.22;
+                                    boolean slopeRootAllowed = plant.wood() != Wood.MANGROVE
+                                        && (!terrain.settings().isV4OrLater() || (plant.wood() != Wood.BIRCH && plant.wood() != Wood.POPLAR));
+                                    if (slopeRootAllowed
+                                        && column.slope() > slopeRootThreshold
                                         && x >= minX - 2
                                         && x <= maxX + 2
                                         && z >= minZ - 2
@@ -1003,16 +1097,26 @@ public final class ForestDecorator {
                         int x = site.willowX();
                         int y = site.willowY();
                         int z = site.willowZ();
-                        if (x + reach >= minX && x - reach <= maxX && z + reach >= minZ && z - reach <= maxZ && !blockedByStructure(structureBoxes, x, y, z)) {
+                        if (x + reach >= minX
+                            && x - reach <= maxX
+                            && z + reach >= minZ
+                            && z - reach <= maxZ
+                            && !blockedByStructure(structureBoxes, x, y, z)
+                            && !terrain.wonderSuppressesTrees(x, z)
+                            && !dev.stratafront.world.HighlandTerraceDecorator.blocksTreeAt(terrain, terrain.seed(), x, z)
+                            && !dev.stratafront.world.RiverBridgeDecorator.blocksTreeAt(terrain, terrain.seed(), x, z)) {
                             long salt = site.willowSalt();
                             Size age = site.pondRadius() >= 4.9
                                 ? (index(salt >>> 20, 2) == 0 ? Size.MEDIUM : Size.MEDIUM_LARGE)
                                 : (index(salt >>> 20, 3) == 0 ? Size.SMALL : Size.MEDIUM_SMALL);
+                            boolean v4 = terrain.settings().isV4OrLater();
                             ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(
-                                age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale
+                                age, site.biome().key().hashCode(), index(salt >>> 33, 30), willowScale, v4
                             );
                             Voxel[] shape = willowShape(template);
-                            int rotation = (int)(salt >>> 62);
+                            int rotation = v4
+                                ? willowLeanRotation(shape, (int)(salt >>> 62), salt, site.pondX() - x, site.pondZ() - z)
+                                : (int)(salt >>> 62);
                             if (x >= minX && x <= maxX && z >= minZ && z <= maxZ && !chunk.isOutsideBuildHeight(y - 1)) {
                                 BlockState ground = chunk.getBlockState(position.set(x, y - 1, z));
                                 if (ground.is(Blocks.SAND) || ground.is(Blocks.GRAVEL) || ground.is(Blocks.CLAY)) {
@@ -1041,6 +1145,25 @@ public final class ForestDecorator {
                                         boolean replaceable = isReplaceableSurface(previous);
                                         if (replaceable || !leaves && previous.is(BlockTags.LEAVES)) {
                                             chunk.setBlockState(position, state(Wood.OAK, rotation, 0, voxel, previous));
+                                            if (!leaves && voxel.y() == 0) {
+                                                int colGround = terrain.sample(blockX, blockZ).height();
+                                                int drop = blockY - 1 - colGround;
+                                                if (drop > 0) {
+                                                    int maxDrop = Math.min(drop, 8);
+                                                    BlockState pillar = WoodParts.bark(Wood.OAK, Axis.Y);
+                                                    for (int dy = 1; dy <= maxDrop; dy++) {
+                                                        int py = blockY - dy;
+                                                        if (chunk.isOutsideBuildHeight(py) || insideStructureVoxel(structureBoxes, blockX, py, blockZ)) {
+                                                            break;
+                                                        }
+                                                        position.set(blockX, py, blockZ);
+                                                        BlockState prev = chunk.getBlockState(position);
+                                                        if (isReplaceableSurface(prev) || prev.is(Blocks.WATER)) {
+                                                            chunk.setBlockState(position, pillar);
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1070,8 +1193,28 @@ public final class ForestDecorator {
     ) {
         int colGround = terrain.sample(bx, bz).height();
         int groundTop = colGround + 1;
+        int terrainDrop = trunkY - groundTop;
+        if (voxel.y() > 0) {
+            if (origY < groundTop || chunk.isOutsideBuildHeight(origY) || insideStructureVoxel(structureBoxes, bx, origY, bz)) {
+                return;
+            }
+            boolean supported = terrainDrop <= 0;
+            if (!supported && terrainDrop <= 2) {
+                Direction towardTrunk = directionToward(bx, bz, trunkX, trunkZ);
+                int innerGround = terrain.sample(bx + towardTrunk.getStepX(), bz + towardTrunk.getStepZ()).height();
+                supported = innerGround + 1 >= origY - 1;
+            }
+            if (supported) {
+                pos.set(bx, origY, bz);
+                BlockState prev = chunk.getBlockState(pos);
+                if (isReplaceableSurface(prev) || prev.is(BlockTags.LEAVES)) {
+                    chunk.setBlockState(pos, state(wood, rotation, foliage, voxel, prev));
+                }
+            }
+            return;
+        }
         if (!insideStructureVoxel(structureBoxes, bx, groundTop, bz)) {
-            int drop = origY - groundTop;
+            int drop = terrainDrop;
             int radial = Math.max(Math.abs(bx - trunkX), Math.abs(bz - trunkZ));
             if (drop == 0) {
                 if (!chunk.isOutsideBuildHeight(origY)) {
@@ -1290,15 +1433,85 @@ public final class ForestDecorator {
         }
     }
 
+    private static void emitExactSlopeRoots(
+        TerrainEngine terrain,
+        Wood wood,
+        int originX,
+        int originY,
+        int originZ,
+        int minX,
+        int minZ,
+        int maxX,
+        int maxZ,
+        int minY,
+        int maxY,
+        BlockState air,
+        ExactVoxelSink sink
+    ) {
+        BlockState water = Blocks.WATER.defaultBlockState();
+        for (Direction dir : Plane.HORIZONTAL) {
+            int dx = dir.getStepX();
+            int dz = dir.getStepZ();
+            int rx = originX + dx;
+            int rz = originZ + dz;
+            int footX = rx + dx;
+            int footZ = rz + dz;
+            boolean rootInTile = rx >= minX && rx <= maxX && rz >= minZ && rz <= maxZ;
+            boolean footInTile = footX >= minX && footX <= maxX && footZ >= minZ && footZ <= maxZ;
+            if (!rootInTile && !footInTile) {
+                continue;
+            }
+            TerrainEngine.Column rootCol = terrain.sample(rx, rz);
+            int ground = rootCol.height();
+            int rootWater = rootCol.waterLevel();
+            int drop = originY - 1 - ground;
+            if (drop <= 0) {
+                continue;
+            }
+            int maxDrop = Math.min(drop, 10);
+            Direction wallFace = dir.getOpposite();
+            if (rootInTile) {
+                for (int dy = 1; dy <= maxDrop; dy++) {
+                    int by = originY - dy;
+                    if (by < minY || by >= maxY) {
+                        break;
+                    }
+                    BlockState rootPart = dy == maxDrop
+                        ? WoodParts.state(wood, 0, Part.stair(false, toTreeFacing(wallFace)))
+                        : WoodParts.verticalSlab(wood, wallFace);
+                    sink.accept(rx, by, rz, waterlog(rootPart, by <= rootWater ? water : air), false, false);
+                }
+            }
+            int footY = originY - maxDrop;
+            if (footInTile && footY >= minY && footY < maxY) {
+                TerrainEngine.Column footCol = terrain.sample(footX, footZ);
+                if (footCol.height() == footY - 1) {
+                    sink.accept(footX, footY, footZ,
+                        waterlog(WoodParts.state(wood, 0, Part.LOWER_SLAB), footY <= footCol.waterLevel() ? water : air),
+                        false, false);
+                }
+            }
+        }
+    }
+
+    private static int willowLeanRotation(Voxel[] shape, int fallback, long random, double toWaterX, double toWaterZ) {
+        double len = Math.hypot(toWaterX, toWaterZ);
+        if (len < 1.0E-4) {
+            return fallback & 3;
+        }
+        return EdgeCrown.alignRotation(shape, fallback & 3, toWaterX / len, toWaterZ / len);
+    }
+
     private static ForestDecorator.Plant forest(
         TerrainEngine terrain, TerrainEngine.Column column, double density, ForestDecorator.ForestGrowth growth, long seed, int x, int z, long random
     ) {
         String biome = column.biome().key();
+        boolean v4 = terrain.settings().isV4OrLater();
         if (column.height() >= 138
             && column.waterLevel() <= column.height()
             && column.slope() <= 1.12
             && ColumnBlocks.isSnowSurface(terrain, seed, column, x, z)) {
-            double snowPatch = noise(seed ^ 5312122L, x, z, 64);
+            double snowPatch = noise(seed ^ 5312122L, x, z, 64, v4);
             if (snowPatch < 0.12) {
                 return null;
             }
@@ -1306,22 +1519,23 @@ public final class ForestDecorator {
             double slope = column.slope();
             double baseRate = slope <= 0.48 ? 0.22 * (1.0 - slope * 0.45) : 0.09 * Math.clamp(1.0 - (slope - 0.48) * 1.15, 0.22, 1.0);
             double prob = plantingProbability(baseRate * (0.55 + 0.8 * snowPatch), density);
-            if (unit(TreeShapes.mix(random)) >= prob) {
+            if (unit(TreeShapes.mix(random), v4) >= prob) {
                 return null;
             }
 
             int variant = index(random >>> 33, 30);
-            double sizeRoll = unit(TreeShapes.mix(random + 409L));
+            double sizeRoll = unit(TreeShapes.mix(random + 409L), v4);
             Size size = sizeRoll < 0.38 ? Size.SMALL : (sizeRoll < 0.8 ? Size.MEDIUM_SMALL : Size.MEDIUM);
-            ForestDecorator.Template template = new ForestDecorator.Template(Wood.SPRUCE, Site.ALPINE, size, biome.hashCode(), variant);
-            return new ForestDecorator.Plant(Wood.SPRUCE, 0, template.legacy());
+            ForestDecorator.Template template = new ForestDecorator.Template(Wood.SPRUCE, Site.ALPINE, size, biome.hashCode(), variant, v4);
+            Voxel[] shape = v4 ? template.silhouette(column.height() + 1, terrain.bounds().maxY()) : template.legacy();
+            return shape == null ? null : new ForestDecorator.Plant(Wood.SPRUCE, 0, shape);
         } else {
             ForestDecorator.Profile profile = FORESTS.get(biome);
             if (profile == null) {
                 return null;
             }
 
-            Wood wood = woodlandSpecies(profile, column, random);
+            Wood wood = woodlandSpecies(profile, column, random, v4);
             if (column.waterLevel() > column.height() + (wood == Wood.MANGROVE ? 1 : 0)) {
                 return null;
             }
@@ -1382,7 +1596,7 @@ public final class ForestDecorator {
 
             double canopy = sparse ? 0.15 + 1.65 * cover : 0.4 + 4.95 * cover * cover;
             double ageBoost = woodland ? 2.15 * (1.0 - 0.65 * headland) * (1.0 - 0.4 * edge) : 0.0;
-            double odds = unit(TreeShapes.mix(random));
+            double odds = unit(TreeShapes.mix(random), v4);
             if (odds >= plantingProbability(localDensity * suitability * (canopy + ageBoost), density)) {
                 return null;
             }
@@ -1398,7 +1612,7 @@ public final class ForestDecorator {
 
             int variant = index(random >>> 33, 30);
             int foliage = wood == Wood.POPLAR ? index(random >>> 42, 3) : 0;
-            double microclimate = (noise(seed ^ 5874168249939762173L, x, z, 41) - 0.5) * 0.1;
+            double microclimate = (noise(seed ^ 5874168249939762173L, x, z, 41, v4) - 0.5) * 0.1;
             double maturity = age + microclimate + NaturalTransitions.maturityShift(column, edge, headland, woodland);
             if (growth.waterWindTraces) {
                 double gladeRim = NaturalTransitions.gladeRim(glade);
@@ -1420,8 +1634,8 @@ public final class ForestDecorator {
                 maturity += (growth.oldShare - 1.0) * 0.12;
             }
 
-            Size size = forestSize(maturity, growth.oldShare, random);
-            ForestDecorator.Template template = new ForestDecorator.Template(wood, profile.site(), size, biome.hashCode(), variant);
+            Size size = forestSize(maturity, growth.oldShare, random, v4);
+            ForestDecorator.Template template = new ForestDecorator.Template(wood, profile.site(), size, biome.hashCode(), variant, v4);
             ForestDecorator.Silhouette mixed = growth.woodlandMix && woodland
                 ? template.substitute(HabitatMix.choose(seed, x, z, column, wood), column.height() + 1, terrain.bounds().maxY())
                 : null;
@@ -1432,6 +1646,9 @@ public final class ForestDecorator {
                 shape = mixed.shape();
             } else {
                 shape = template.wild(column.biome(), growth.silhouettes, column.height() + 1, terrain.bounds().maxY());
+            }
+            if (shape == null) {
+                return null;
             }
 
             if (!growth.edgeCrowns) {
@@ -1459,8 +1676,8 @@ public final class ForestDecorator {
         }
     }
 
-    private static Wood woodlandSpecies(ForestDecorator.Profile profile, TerrainEngine.Column column, long random) {
-        double pick = unit(TreeShapes.mix(random + 117L));
+    private static Wood woodlandSpecies(ForestDecorator.Profile profile, TerrainEngine.Column column, long random, boolean v4) {
+        double pick = unit(TreeShapes.mix(random + 117L), v4);
         if (column.biome() == BiomeKind.DAPPLED_FOREST) {
             double cold = fade(Math.clamp((-column.temperature() - 0.12) / 0.3, 0.0, 1.0));
             double dry = fade(Math.clamp((0.42 - column.humidity()) / 0.55, 0.0, 1.0));
@@ -1476,7 +1693,7 @@ public final class ForestDecorator {
         }
     }
 
-    private static Size forestSize(double age, double oldShare, long random) {
+    private static Size forestSize(double age, double oldShare, long random, boolean v4) {
         if (age < 0.18) {
             return Size.SMALL;
         } else if (age < 0.4) {
@@ -1484,7 +1701,7 @@ public final class ForestDecorator {
         } else if (age < 0.65) {
             return Size.MEDIUM;
         } else {
-            return age >= 0.88 && oldShare > 0.0 && unit(TreeShapes.mix(random + 21L)) < 0.18 * oldShare ? Size.LARGE : Size.MEDIUM_LARGE;
+            return age >= 0.88 && oldShare > 0.0 && unit(TreeShapes.mix(random + 21L), v4) < 0.18 * oldShare ? Size.LARGE : Size.MEDIUM_LARGE;
         }
     }
 
@@ -1503,10 +1720,11 @@ public final class ForestDecorator {
             && !(column.humidity() < -0.52)
             && WILLOW_HABITATS.contains(biome)) {
             int maxDist = Math.clamp(Math.round(5.0 * shoreReach), 2, 24);
-            int riverDist = distanceToRiverWater(terrain, x, z, column.height(), maxDist);
-            if (riverDist < 0) {
+            RiverBankTarget riverTarget = distanceToRiverWater(terrain, x, z, column.height(), maxDist);
+            if (riverTarget == null) {
                 return null;
             }
+            int riverDist = riverTarget.dist();
 
             double proximity = 1.0 - (double)riverDist / (maxDist + 1);
             double bank = (0.1 + 0.24 * proximity) * (1.0 - 0.62 * column.slope());
@@ -1515,17 +1733,26 @@ public final class ForestDecorator {
                 bank *= RegionalTrees.riparianBoost(terrain.seed(), x, z, column, riparian);
             }
 
-            if (unit(TreeShapes.mix(random)) >= plantingProbability(bank, density)) {
+            boolean v4 = terrain.settings().isV4OrLater();
+            if (unit(TreeShapes.mix(random), v4) >= plantingProbability(bank, density)) {
                 return null;
             }
 
             int size = index(random >>> 24, 100);
             Size age = size < 24 ? Size.SMALL : (size < 52 ? Size.MEDIUM_SMALL : (size < 78 ? Size.MEDIUM : (size < 94 ? Size.MEDIUM_LARGE : Size.LARGE)));
-            ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(age, biome.hashCode(), index(random >>> 33, 30), scale);
-            return new ForestDecorator.Plant(Wood.OAK, 0, willowShape(template));
+            ForestDecorator.WillowTemplate template = new ForestDecorator.WillowTemplate(age, biome.hashCode(), index(random >>> 33, 30), scale, v4);
+            Voxel[] shape = willowShape(template);
+            if (!v4) {
+                return new ForestDecorator.Plant(Wood.OAK, 0, shape);
+            }
+            // Lean willow trunk & weeping curtains directly toward the detected river water (headland >= 1.5 guarantees alignRotation)!
+            return new ForestDecorator.Plant(Wood.OAK, 0, shape, 0.0, 0.0, 0.0, 2.0, riverTarget.dirX(), riverTarget.dirZ());
         } else {
             return null;
         }
+    }
+
+    private record RiverBankTarget(int dist, double dirX, double dirZ) {
     }
 
     private static Voxel[] willowShape(ForestDecorator.WillowTemplate template) {
@@ -1542,7 +1769,7 @@ public final class ForestDecorator {
         return shape;
     }
 
-    private static int distanceToRiverWater(TerrainEngine terrain, int x, int z, int bankHeight, int maxDist) {
+    private static RiverBankTarget distanceToRiverWater(TerrainEngine terrain, int x, int z, int bankHeight, int maxDist) {
         int step = maxDist <= 8 ? 2 : 3;
 
         for (int dist = 2; dist <= maxDist; dist += step) {
@@ -1560,12 +1787,13 @@ public final class ForestDecorator {
                     && probe.waterLevel() > probe.height()
                     && bankHeight <= probe.waterLevel() + 4
                     && bankHeight >= probe.waterLevel()) {
-                    return dist;
+                    double invLen = 1.0 / Math.max(1.0E-4, Math.hypot(dx, dz));
+                    return new RiverBankTarget(dist, dx * invLen, dz * invLen);
                 }
             }
         }
 
-        return -1;
+        return null;
     }
 
     private static double plantingProbability(double base, double density) {
@@ -1622,6 +1850,10 @@ public final class ForestDecorator {
     }
 
     public static void placeStudioTree(WorldGenLevel level, ChunkAccess chunk, BlockPos origin, String speciesId, int ageIndex, int row) {
+        if ("windbroken".equals(speciesId)) {
+            WindBrokenTreeDecorator.placeStudioSample(level, chunk, origin, ageIndex, row);
+            return;
+        }
         Size[] sizes = Size.values();
         Size age = sizes[Math.clamp(ageIndex, 0, sizes.length - 1)];
         int variant = Math.floorMod(row * 7 + ageIndex * 3, 30);
@@ -1630,7 +1862,7 @@ public final class ForestDecorator {
         Voxel[] shape;
         if ("willow".equals(speciesId)) {
             wood = Wood.OAK;
-            shape = TreeShapes.willow(age, "swamp".hashCode(), variant, 16);
+            shape = TreeShapes.willow(age, "swamp".hashCode(), variant, 16, true);
         } else {
             wood = studioWood(speciesId);
             if (wood == null) {
@@ -1641,12 +1873,13 @@ public final class ForestDecorator {
                 case SPRUCE -> age == Size.LARGE ? Site.ANCIENT : Site.TEMPERATE;
                 case JUNGLE -> Site.TROPICAL;
                 case ACACIA -> Site.OPEN;
-                case MANGROVE -> Site.FLOODPLAIN;
-                case CHERRY -> Site.ALPINE;
+                case MANGROVE, ALDER -> Site.FLOODPLAIN;
+                case CHERRY, LARCH -> Site.ALPINE;
                 default -> Site.TEMPERATE;
             };
             boolean mega = (wood == Wood.JUNGLE || wood == Wood.DARK_OAK || wood == Wood.PALE_OAK) && age == Size.LARGE;
-            shape = TreeShapes.create(wood, site, age, speciesId.hashCode(), variant, mega);
+            boolean silhouettes = TreeShapes.supportsSilhouette(wood, site, age);
+            shape = TreeShapes.create(wood, site, age, speciesId.hashCode(), variant, mega, silhouettes, true);
             if (wood == Wood.POPLAR) {
                 foliage = Math.floorMod(row, 3);
             }
@@ -1681,7 +1914,7 @@ public final class ForestDecorator {
             }
         }
 
-        if (chunk == null && wood != Wood.MANGROVE) {
+        if (chunk == null && wood != Wood.MANGROVE && wood != Wood.BIRCH && wood != Wood.POPLAR) {
             drapeRootsOnLevel(level, wood, origin);
         }
     }
@@ -1696,7 +1929,7 @@ public final class ForestDecorator {
             Site site = site(biomeKey);
             int clampedVariant = Math.floorMod(variant, 30);
             int rot = rotation & 3;
-            ForestDecorator.Template template = new ForestDecorator.Template(wood, site, age, biomeKey.hashCode(), clampedVariant);
+            ForestDecorator.Template template = new ForestDecorator.Template(wood, site, age, biomeKey.hashCode(), clampedVariant, true);
             Voxel[] shape = template.legacy();
             int minX = chunk != null ? chunk.getPos().getMinBlockX() : Integer.MIN_VALUE;
             int maxX = chunk != null ? minX + 15 : Integer.MAX_VALUE;
@@ -1738,7 +1971,7 @@ public final class ForestDecorator {
                 }
             }
 
-            if (chunk == null && wood != Wood.MANGROVE) {
+            if (chunk == null && wood != Wood.MANGROVE && wood != Wood.BIRCH && wood != Wood.POPLAR) {
                 drapeRootsOnLevel(level, wood, origin);
             }
         }
@@ -1750,11 +1983,24 @@ public final class ForestDecorator {
 
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
+                if (level.isOutsideBuildHeight(origin.getY())) {
+                    continue;
+                }
                 pos.set(origin.getX() + dx, origin.getY(), origin.getZ() + dz);
+                if (!level.ensureCanWrite(pos)) {
+                    continue;
+                }
                 BlockState atBase = level.getBlockState(pos);
                 if (atBase.is(BlockTags.LOGS) || SizedWoodParts.isSizedLog(atBase)) {
                     for (int dy = 1; dy <= 10; dy++) {
-                        pos.set(origin.getX() + dx, origin.getY() - dy, origin.getZ() + dz);
+                        int py = origin.getY() - dy;
+                        if (level.isOutsideBuildHeight(py)) {
+                            break;
+                        }
+                        pos.set(origin.getX() + dx, py, origin.getZ() + dz);
+                        if (!level.ensureCanWrite(pos)) {
+                            break;
+                        }
                         BlockState below = level.getBlockState(pos);
                         if (!below.isAir() && !below.is(Blocks.WATER) && !below.is(BlockTags.LEAVES)) {
                             break;
@@ -1772,14 +2018,25 @@ public final class ForestDecorator {
             int curX = origin.getX() + dx;
             int curZ = origin.getZ() + dz;
 
-            int curY;
-            for (curY = origin.getY(); isTrunkOrRoot(level.getBlockState(pos.set(curX, curY, curZ))); curZ += dz) {
+            int curY = origin.getY();
+            if (level.isOutsideBuildHeight(curY)) {
+                continue;
+            }
+            for (int scan = 0; scan < 3; scan++) {
+                pos.set(curX, curY, curZ);
+                if (!level.ensureCanWrite(pos) || !isTrunkOrRoot(level.getBlockState(pos))) {
+                    break;
+                }
                 curX += dx;
+                curZ += dz;
             }
 
             Direction wallFace = dir.getOpposite();
 
             for (int step = 0; step < 3; step++) {
+                if (level.isOutsideBuildHeight(curY) || !level.ensureCanWrite(pos.set(curX, curY, curZ))) {
+                    break;
+                }
                 int groundY = findSolidGround(level, curX, curY + 1, curZ, 12);
                 if (groundY == Integer.MIN_VALUE) {
                     break;
@@ -1787,14 +2044,6 @@ public final class ForestDecorator {
 
                 int drop = curY - 1 - groundY;
                 if (drop <= 0) {
-                    if (drop == 0) {
-                        pos.set(curX, curY, curZ);
-                        BlockState prev = level.getBlockState(pos);
-                        if (prev.isAir() || prev.is(Blocks.WATER)) {
-                            level.setBlock(pos, waterlog(WoodParts.state(wood, 0, Part.LOWER_SLAB), prev), flags);
-                        }
-                    }
-
                     curX += dx;
                     curZ += dz;
                 } else {
@@ -1803,7 +2052,14 @@ public final class ForestDecorator {
 
                     for (int dy = 1; dy <= maxDrop; actualDrop = dy++) {
                         int by = curY - dy;
-                        BlockState wallBehind = level.getBlockState(pos.set(curX - dx, by, curZ - dz));
+                        if (level.isOutsideBuildHeight(by)) {
+                            break;
+                        }
+                        pos.set(curX - dx, by, curZ - dz);
+                        if (!level.ensureCanWrite(pos)) {
+                            break;
+                        }
+                        BlockState wallBehind = level.getBlockState(pos);
                         if (wallBehind.isAir() || wallBehind.is(Blocks.WATER)) {
                             break;
                         }
@@ -1811,7 +2067,13 @@ public final class ForestDecorator {
 
                     for (int dy = 1; dy <= actualDrop; dy++) {
                         int by = curY - dy;
+                        if (level.isOutsideBuildHeight(by)) {
+                            break;
+                        }
                         pos.set(curX, by, curZ);
+                        if (!level.ensureCanWrite(pos)) {
+                            break;
+                        }
                         BlockState prev = level.getBlockState(pos);
                         if (prev.isAir() || prev.is(Blocks.WATER)) {
                             boolean atFoot = dy == actualDrop && actualDrop == drop;
@@ -1874,12 +2136,15 @@ public final class ForestDecorator {
             case "pale_oak" -> Wood.PALE_OAK;
             case "poplar" -> Wood.POPLAR;
             case "azalea" -> Wood.AZALEA;
+            case "alder" -> Wood.ALDER;
+            case "larch" -> Wood.LARCH;
             default -> null;
         };
     }
 
     private static BlockState waterlog(BlockState part, BlockState previous) {
-        return previous.is(Blocks.WATER) && previous.getFluidState().isSource() ? (BlockState)part.setValue(BlockStateProperties.WATERLOGGED, true) : part;
+        return previous.is(Blocks.WATER) && previous.getFluidState().isSource() && part.hasProperty(BlockStateProperties.WATERLOGGED)
+            ? (BlockState)part.setValue(BlockStateProperties.WATERLOGGED, true) : part;
     }
 
     private static void states(Wood wood, BlockState log, BlockState leaves) {
@@ -1924,13 +2189,13 @@ public final class ForestDecorator {
         return NaturalTransitions.vegetationCover(seed, x, z, patchScale, gaps);
     }
 
-    private static double noise(long seed, int x, int z, int scale) {
+    private static double noise(long seed, int x, int z, int scale, boolean v4) {
         int gridX = Math.floorDiv(x, scale);
         int gridZ = Math.floorDiv(z, scale);
         double u = fade((double)Math.floorMod(x, scale) / scale);
         double v = fade((double)Math.floorMod(z, scale) / scale);
-        double near = mix(unit(coordinateHash(seed, gridX, gridZ)), unit(coordinateHash(seed, gridX + 1, gridZ)), u);
-        double far = mix(unit(coordinateHash(seed, gridX, gridZ + 1)), unit(coordinateHash(seed, gridX + 1, gridZ + 1)), u);
+        double near = mix(unit(coordinateHash(seed, gridX, gridZ), v4), unit(coordinateHash(seed, gridX + 1, gridZ), v4), u);
+        double far = mix(unit(coordinateHash(seed, gridX, gridZ + 1), v4), unit(coordinateHash(seed, gridX + 1, gridZ + 1), v4), u);
         return mix(near, far, v);
     }
 
@@ -1947,8 +2212,8 @@ public final class ForestDecorator {
         return a + (b - a) * value;
     }
 
-    private static double unit(long bits) {
-        return (bits >>> 11) * 1.110223E-16F;
+    private static double unit(long bits, boolean v4) {
+        return v4 ? TerrainNoise.unit(bits) : (bits >>> 11) * 1.110223E-16F;
     }
 
     private static long coordinateHash(long seed, int x, int z) {
@@ -2111,7 +2376,9 @@ public final class ForestDecorator {
 
         int rotation(long random) {
             int original = (int)(random >>> 62);
-            if (this.headland >= 0.25) {
+            if (this.headland >= 1.5) {
+                return EdgeCrown.alignRotation(this.shape, original, this.windX, this.windZ);
+            } else if (this.headland >= 0.25) {
                 return EdgeCrown.rotation(this.shape, original, random, this.edge, this.dx, this.dz, this.headland, this.windX, this.windZ);
             } else {
                 return this.edge > 0.0 ? EdgeCrown.rotation(this.shape, original, random, this.edge, this.dx, this.dz) : original;
@@ -2126,7 +2393,7 @@ public final class ForestDecorator {
     }
 
     record Silhouette(ForestDecorator.Template template, Voxel[] shape, int height, int reach) {
-        private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.Silhouette>> CACHE = new AtomicReferenceArray<>(512);
+        private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.Silhouette>> CACHE = new AtomicReferenceArray<>(SHAPE_CACHE_SIZE);
 
         static ForestDecorator.Silhouette measure(ForestDecorator.Template template, Voxel[] shape) {
             int height = 0;
@@ -2145,15 +2412,33 @@ public final class ForestDecorator {
         }
     }
 
-    record Template(Wood wood, Site site, Size size, int biome, int variant) {
-        private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.CachedTree>> SHAPES = new AtomicReferenceArray<>(512);
+    record Template(Wood wood, Site site, Size size, int biome, int variant, boolean v4Upgrades) {
+        private static final AtomicReferenceArray<java.lang.ref.SoftReference<ForestDecorator.CachedTree>> SHAPES = new AtomicReferenceArray<>(SHAPE_CACHE_SIZE);
+
+        Template(Wood wood, Site site, Size size, int biome, int variant) {
+            this(wood, site, size, biome, variant, false);
+        }
 
         private int slot() {
             int hash = this.hashCode();
-            return (hash ^ hash >>> 16) & 511;
+            return (hash ^ hash >>> 16) & SHAPE_CACHE_MASK;
+        }
+
+        private ForestDecorator.Silhouette v4Silhouette() {
+            int slot = this.slot();
+            java.lang.ref.SoftReference<ForestDecorator.Silhouette> ref = ForestDecorator.Silhouette.CACHE.get(slot);
+            ForestDecorator.Silhouette cached = ref == null ? null : ref.get();
+            if (cached == null || !cached.template().equals(this)) {
+                cached = ForestDecorator.Silhouette.measure(this, TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant, false, false, true));
+                ForestDecorator.Silhouette.CACHE.set(slot, new java.lang.ref.SoftReference<>(cached));
+            }
+            return cached;
         }
 
         Voxel[] legacy() {
+            if (this.v4Upgrades) {
+                return this.v4Silhouette().shape();
+            }
             int slot = this.slot();
             java.lang.ref.SoftReference<ForestDecorator.CachedTree> ref = SHAPES.get(slot);
             ForestDecorator.CachedTree cached = ref == null ? null : ref.get();
@@ -2161,12 +2446,37 @@ public final class ForestDecorator {
                 return cached.shape();
             }
 
-            Voxel[] shape = TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant);
+            Voxel[] shape = TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant, false, false, false);
             SHAPES.set(slot, new java.lang.ref.SoftReference<>(new ForestDecorator.CachedTree(this, shape)));
             return shape;
         }
 
         Voxel[] wild(BiomeKind habitat, boolean enabled, int trunkY, int maxYExclusive) {
+            if (this.v4Upgrades) {
+                boolean bamboo = habitat == BiomeKind.BAMBOO_JUNGLE;
+                if (enabled && this.wood == Wood.JUNGLE && this.site == Site.TROPICAL && (bamboo || habitat == BiomeKind.JUNGLE)) {
+                    Size[] sizes = Size.values();
+                    for (int ord = this.size.ordinal(); ord >= 0; ord--) {
+                        Size sz = sizes[ord];
+                        ForestDecorator.Template step = sz == this.size
+                            ? this
+                            : new ForestDecorator.Template(this.wood, this.site, sz, this.biome, this.variant, true);
+                        int slot = ((bamboo ? ForestDecorator.Template.JungleCache.AGES : 0) + sz.ordinal()) * 30 + this.variant;
+                        java.lang.ref.SoftReference<ForestDecorator.Silhouette> ref = ForestDecorator.Template.JungleCache.TREES.get(slot);
+                        ForestDecorator.Silhouette candidate = ref == null ? null : ref.get();
+                        if (candidate == null || !candidate.template().equals(step)) {
+                            candidate = ForestDecorator.Silhouette.measure(step, TreeShapes.rainforest(sz, this.biome, this.variant, bamboo, true));
+                            ForestDecorator.Template.JungleCache.TREES.set(slot, new java.lang.ref.SoftReference<>(candidate));
+                        }
+                        if (candidate.fits(trunkY, maxYExclusive)) {
+                            return candidate.shape();
+                        }
+                    }
+                    return null;
+                }
+                return this.silhouette(trunkY, maxYExclusive);
+            }
+
             if (!enabled) {
                 return this.legacy();
             }
@@ -2177,7 +2487,7 @@ public final class ForestDecorator {
                 java.lang.ref.SoftReference<ForestDecorator.Silhouette> ref = ForestDecorator.Template.JungleCache.TREES.get(slot);
                 ForestDecorator.Silhouette candidate = ref == null ? null : ref.get();
                 if (candidate == null || !candidate.template().equals(this)) {
-                    candidate = ForestDecorator.Silhouette.measure(this, TreeShapes.rainforest(this.size, this.biome, this.variant, bamboo));
+                    candidate = ForestDecorator.Silhouette.measure(this, TreeShapes.rainforest(this.size, this.biome, this.variant, bamboo, false));
                     ForestDecorator.Template.JungleCache.TREES.set(slot, new java.lang.ref.SoftReference<>(candidate));
                 }
 
@@ -2188,6 +2498,21 @@ public final class ForestDecorator {
         }
 
         Voxel[] silhouette(int trunkY, int maxYExclusive) {
+            if (this.v4Upgrades) {
+                Size[] sizes = Size.values();
+                for (int ord = this.size.ordinal(); ord >= 0; ord--) {
+                    Size sz = sizes[ord];
+                    ForestDecorator.Template step = sz == this.size
+                        ? this
+                        : new ForestDecorator.Template(this.wood, this.site, sz, this.biome, this.variant, true);
+                    ForestDecorator.Silhouette candidate = step.v4Silhouette();
+                    if (candidate.fits(trunkY, maxYExclusive)) {
+                        return candidate.shape();
+                    }
+                }
+                return null;
+            }
+
             if (!TreeShapes.supportsSilhouette(this.wood, this.site, this.size)) {
                 return this.legacy();
             }
@@ -2199,15 +2524,19 @@ public final class ForestDecorator {
         ForestDecorator.Silhouette substitute(Wood alternative, int trunkY, int maxYExclusive) {
             return alternative != Wood.ALDER && alternative != Wood.LARCH
                 ? null
-                : new ForestDecorator.Template(alternative, this.site, this.size, this.biome, this.variant).bounded(trunkY, maxYExclusive);
+                : new ForestDecorator.Template(alternative, this.site, this.size, this.biome, this.variant, this.v4Upgrades).bounded(trunkY, maxYExclusive);
         }
 
         private ForestDecorator.Silhouette bounded(int trunkY, int maxYExclusive) {
+            if (this.v4Upgrades) {
+                ForestDecorator.Silhouette cached = this.v4Silhouette();
+                return cached.fits(trunkY, maxYExclusive) ? cached : null;
+            }
             int slot = this.slot();
             java.lang.ref.SoftReference<ForestDecorator.Silhouette> ref = ForestDecorator.Silhouette.CACHE.get(slot);
             ForestDecorator.Silhouette cached = ref == null ? null : ref.get();
             if (cached == null || !cached.template().equals(this)) {
-                cached = ForestDecorator.Silhouette.measure(this, TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant, false, true));
+                cached = ForestDecorator.Silhouette.measure(this, TreeShapes.create(this.wood, this.site, this.size, this.biome, this.variant, false, true, false));
                 ForestDecorator.Silhouette.CACHE.set(slot, new java.lang.ref.SoftReference<>(cached));
             }
 
@@ -2220,9 +2549,9 @@ public final class ForestDecorator {
         }
     }
 
-    private record WillowTemplate(Size age, int biome, int variant, int size) {
+    private record WillowTemplate(Size age, int biome, int variant, int size, boolean v4Upgrades) {
         Voxel[] make() {
-            return TreeShapes.willow(this.age, this.biome, this.variant, this.size);
+            return TreeShapes.willow(this.age, this.biome, this.variant, this.size, this.v4Upgrades);
         }
     }
 }

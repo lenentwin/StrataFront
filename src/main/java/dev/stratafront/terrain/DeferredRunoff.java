@@ -18,7 +18,7 @@ final class DeferredRunoff {
     private int[] first;
     private int[] sibling;
     private final float[] ratio;
-    private AtomicIntegerArray ready;
+    private volatile AtomicIntegerArray ready;
     private volatile boolean complete;
     private int remaining;
     private int[] work = new int[64];
@@ -68,9 +68,13 @@ final class DeferredRunoff {
         if (this.complete) {
             return this.ratio;
         }
+        AtomicIntegerArray r = this.ready;
+        if (r == null) {
+            // Volatile load of null ready synchronizes-with fill()'s volatile store after complete=true and all ratio[] writes.
+            return this.ratio;
+        }
         if (this.side == 1) {
-            AtomicIntegerArray r = this.ready;
-            if (r != null && r.getAcquire(0) == 0) {
+            if (r.getAcquire(0) == 0) {
                 this.prepare(0, moisture);
             }
             return this.ratio;
@@ -79,11 +83,10 @@ final class DeferredRunoff {
         int i = Math.clamp((int)Math.floor(x / this.spacing), 0, this.side - 2);
         int j = Math.clamp((int)Math.floor(z / this.spacing), 0, this.side - 2);
         int corner = i + j * this.side;
-        AtomicIntegerArray r = this.ready;
-        if (r != null && (r.getAcquire(corner) == 0
+        if (r.getAcquire(corner) == 0
             || r.getAcquire(corner + 1) == 0
             || r.getAcquire(corner + this.side) == 0
-            || r.getAcquire(corner + this.side + 1) == 0)) {
+            || r.getAcquire(corner + this.side + 1) == 0) {
             this.prepare(corner, moisture);
         }
 
@@ -111,6 +114,7 @@ final class DeferredRunoff {
 
     private void fill(int root, DoubleBinaryOperator moisture) {
         if (this.first[root] != COMPLETE) {
+            AtomicIntegerArray r = this.ready;
             this.work[0] = root;
             int count = 1;
 
@@ -143,17 +147,17 @@ final class DeferredRunoff {
                     this.totals[c] = flow;
                     this.ratio[c] = Drainage.runoffRatio(flow, this.baseFlow[c]);
                     this.first[c] = COMPLETE;
-                    this.ready.setRelease(c, 1);
+                    r.setRelease(c, 1);
                     if (--this.remaining == 0) {
-                        this.complete = true;
                         this.gridX = null;
                         this.gridZ = null;
                         this.totals = null;
                         this.baseFlow = null;
                         this.first = null;
                         this.sibling = null;
-                        this.ready = null;
                         this.work = null;
+                        this.complete = true;
+                        this.ready = null;
                         return;
                     }
                     count--;

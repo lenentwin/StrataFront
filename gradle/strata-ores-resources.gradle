@@ -127,21 +127,62 @@ tasks.register('generateStrataOreResources') {
                     pngFile.parentFile.mkdirs()
                     ImageIO.write(out, 'PNG', pngFile)
 
-                    // Model, blockstate, item model, 26.3 item def
+                    // Horizontally mirrored face variant (preserves top-down shading while breaking side/top repetition)
+                    BufferedImage outFlip = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+                    for (int y = 0; y < h; y++) {
+                        for (int x = 0; x < w; x++) {
+                            outFlip.setRGB(w - 1 - x, y, out.getRGB(x, y))
+                        }
+                    }
+                    def flipPngFile = generatedStrataOres.get().file("${assets}/textures/block/${blockId}_alt.png").asFile
+                    ImageIO.write(outFlip, 'PNG', flipPngFile)
+
+                    // Two multi-face cube models (different textures on adjacent faces) + 4 y-rotations = 8 variants!
+                    // Using y-only rotation keeps vertical rock/ore top-lighting 100% physically consistent.
                     writeJson("${assets}/models/block/${blockId}.json", [
-                        parent: 'minecraft:block/cube_all',
-                        textures: [all: "${ns}:block/${blockId}"]
+                        parent: 'minecraft:block/cube',
+                        textures: [
+                            particle: "${ns}:block/${blockId}",
+                            down:     "${ns}:block/${blockId}_alt",
+                            up:       "${ns}:block/${blockId}",
+                            north:    "${ns}:block/${blockId}",
+                            east:     "${ns}:block/${blockId}_alt",
+                            south:    "${ns}:block/${blockId}_alt",
+                            west:     "${ns}:block/${blockId}"
+                        ]
                     ])
+                    writeJson("${assets}/models/block/${blockId}_1.json", [
+                        parent: 'minecraft:block/cube',
+                        textures: [
+                            particle: "${ns}:block/${blockId}",
+                            down:     "${ns}:block/${blockId}",
+                            up:       "${ns}:block/${blockId}_alt",
+                            north:    "${ns}:block/${blockId}_alt",
+                            east:     "${ns}:block/${blockId}",
+                            south:    "${ns}:block/${blockId}",
+                            west:     "${ns}:block/${blockId}_alt"
+                        ]
+                    ])
+                    def rotVariants = [
+                        [model: "${ns}:block/${blockId}"],
+                        [model: "${ns}:block/${blockId}", y: 90],
+                        [model: "${ns}:block/${blockId}", y: 180],
+                        [model: "${ns}:block/${blockId}", y: 270],
+                        [model: "${ns}:block/${blockId}_1"],
+                        [model: "${ns}:block/${blockId}_1", y: 90],
+                        [model: "${ns}:block/${blockId}_1", y: 180],
+                        [model: "${ns}:block/${blockId}_1", y: 270]
+                    ]
                     if (oreId == 'redstone') {
                         writeJson("${assets}/blockstates/${blockId}.json", [
                             variants: [
-                                'lit=false': [model: "${ns}:block/${blockId}"],
-                                'lit=true':  [model: "${ns}:block/${blockId}"]
+                                'lit=false': rotVariants,
+                                'lit=true':  rotVariants
                             ]
                         ])
                     } else {
                         writeJson("${assets}/blockstates/${blockId}.json", [
-                            variants: ['': [model: "${ns}:block/${blockId}"]]
+                            variants: ['': rotVariants]
                         ])
                     }
                     writeJson("${assets}/models/item/${blockId}.json", [
@@ -189,7 +230,12 @@ tasks.register('generateStrataOreResources') {
         }
 
         // Mining level & ore compatibility tags (block + item)
-        writeJson('data/minecraft/tags/block/mineable/pickaxe.json', [replace: false, values: allPickaxe])
+        List<String> mineablePickaxe = new ArrayList<>(allPickaxe)
+        mineablePickaxe << "${ns}:layered_travertine"
+        mineablePickaxe << "${ns}:salt_block"
+        mineablePickaxe << "${ns}:salt_crust"
+        mineablePickaxe << "${ns}:pink_salt_block"
+        writeJson('data/minecraft/tags/block/mineable/pickaxe.json', [replace: false, values: mineablePickaxe])
         writeJson('data/minecraft/tags/block/needs_stone_tool.json', [replace: false, values: needsStone])
         writeJson('data/minecraft/tags/block/needs_iron_tool.json', [replace: false, values: needsIron])
         byOreTag.each { tagName, vals ->

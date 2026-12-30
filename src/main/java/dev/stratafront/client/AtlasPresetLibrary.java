@@ -87,9 +87,18 @@ final class AtlasPresetLibrary {
         return entries;
     }
 
+    private static final long MAX_LIBRARY_BYTES = 8L * 1024L * 1024L;
+    private static final int MAX_JSON_DEPTH = 32;
+    private static final int MAX_DELTA_DEPTH = 16;
+
     private static List<Entry> readFrom(Path source) throws IOException {
-        try (var reader = Files.newBufferedReader(source)) {
-            var root = JsonParser.parseReader(reader).getAsJsonObject();
+        if (Files.size(source) > MAX_LIBRARY_BYTES) {
+            throw new IOException("Preset library exceeds maximum size limit");
+        }
+        try {
+            String raw = Files.readString(source, StandardCharsets.UTF_8);
+            validateJsonNestingDepth(raw, MAX_JSON_DEPTH);
+            var root = JsonParser.parseString(raw).getAsJsonObject();
             int version = root.get("version").getAsInt();
             if (version != 1 && version != 2) throw new IOException("Unsupported preset library version");
             var entries = new ArrayList<Entry>();
@@ -315,10 +324,62 @@ final class AtlasPresetLibrary {
         return code;
     }
 
+    /**
+     * Compact delta-compressed share code ({@code SF13-...}) relative to the nearest built-in {@link AtlasPreset},
+     * yielding ~20-120 char codes for typical worlds while staying lossless and decodable by {@link #decodeShareCode}.
+     */
+    static String encodeShortShareCode(TerrainSettings settings, AtlasHeightTier tier) throws IOException {
+        return encodeShortShareCode(new AtlasLivingEffects(settings, false), tier);
+    }
+
+    static String encodeShortShareCode(AtlasLivingEffects effects, AtlasHeightTier tier) throws IOException {
+        var fullTree = writePreset(new Preset(effects, Optional.of(tier)));
+        JsonObject targetSettings = fullTree.getAsJsonObject("settings");
+
+        AtlasPreset[] builtins = AtlasPreset.values();
+        int bestBase = 0;
+        JsonObject bestDelta = null;
+        int bestLen = Integer.MAX_VALUE;
+        for (int i = 0; i < builtins.length; i++) {
+            JsonObject baseSettings = TerrainSettings.CODEC
+                .encodeStart(JsonOps.INSTANCE, builtins[i].settings())
+                .result()
+                .orElseThrow(() -> new IOException("Invalid built-in preset"))
+                .getAsJsonObject();
+            JsonObject delta = computeJsonDelta(baseSettings, targetSettings);
+            int len = delta.toString().length();
+            if (len < bestLen) {
+                bestLen = len;
+                bestBase = i;
+                bestDelta = delta;
+            }
+        }
+
+        JsonObject compact = new JsonObject();
+        compact.addProperty("b", builtins[bestBase].name());
+        compact.addProperty("t", tier.dimensionPath());
+        if (bestDelta != null && !bestDelta.isEmpty()) {
+            compact.add("d", bestDelta);
+        }
+        if (fullTree.has("living_effects")) {
+            compact.add("l", fullTree.get("living_effects"));
+        }
+
+        byte[] utf8 = compact.toString().getBytes(StandardCharsets.UTF_8);
+        if (utf8.length > MAX_PRESET_BYTES) throw new IOException("Preset exceeds byte limit");
+        byte[] deflated = deflateRaw(utf8);
+        String code = "SF13-" + Base64.getUrlEncoder().withoutPadding().encodeToString(deflated);
+        if (code.length() > MAX_SHARE_CHARS) throw new IOException("Preset code too long");
+        return code;
+    }
+
     static Preset decodeShareCode(String raw) throws IOException {
         if (raw == null) throw new IOException("Empty preset code");
         if (raw.length() > MAX_SHARE_CHARS) throw new IOException("Preset code too long");
         String trimmed = raw.strip();
+        if (trimmed.startsWith("SF13-")) {
+            return decodeSf13(trimmed.substring(5));
+        }
         boolean legacy = trimmed.startsWith("SF1:");
         if (!legacy && !trimmed.startsWith("SF2:")) throw new IOException("Unknown share code");
         try {
@@ -329,6 +390,7 @@ final class AtlasPresetLibrary {
                 if (utf8.length > MAX_PRESET_BYTES) throw new IOException("Preset exceeds byte limit");
             }
             String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString();
+            validateJsonNestingDepth(text, MAX_JSON_DEPTH);
             JsonElement parsed = JsonParser.parseString(text);
             if (legacy) {
                 var old = new JsonObject();
@@ -338,6 +400,197 @@ final class AtlasPresetLibrary {
             return readPreset(parsed.getAsJsonObject(), true);
         } catch (RuntimeException e) {
             throw new IOException("Invalid StrataFront preset share code", e);
+        }
+    }
+
+    private static Preset decodeSf13(String payload) throws IOException {
+        try {
+            byte[] compressed = Base64.getUrlDecoder().decode(payload);
+            byte[] utf8 = inflateRaw(compressed, MAX_PRESET_BYTES);
+            String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString();
+            validateJsonNestingDepth(text, MAX_JSON_DEPTH);
+            JsonObject compact = JsonParser.parseString(text).getAsJsonObject();
+
+            AtlasPreset basePreset = resolveSf13BasePreset(compact.get("b"));
+            AtlasHeightTier heightTier = resolveSf13HeightTier(compact.get("t"));
+
+            JsonObject reconstructed = TerrainSettings.CODEC
+                .encodeStart(JsonOps.INSTANCE, basePreset.settings())
+                .result()
+                .orElseThrow(() -> new IOException("Invalid built-in preset"))
+                .getAsJsonObject()
+                .deepCopy();
+            if (compact.has("d")) {
+                applyJsonDelta(reconstructed, compact.getAsJsonObject("d"), 0);
+            }
+
+            JsonObject item = new JsonObject();
+            item.add("settings", reconstructed);
+            item.addProperty("height_tier", heightTier.dimensionPath());
+            if (compact.has("l")) {
+                item.add("living_effects", compact.get("l"));
+            }
+            return readPreset(item, true);
+        } catch (RuntimeException e) {
+            throw new IOException("Invalid StrataFront SF13 share code", e);
+        }
+    }
+
+    private static AtlasPreset resolveSf13BasePreset(JsonElement elem) throws IOException {
+        if (elem == null || !elem.isJsonPrimitive()) {
+            throw new IOException("Missing base preset identifier");
+        }
+        var prim = elem.getAsJsonPrimitive();
+        if (prim.isString()) {
+            String name = prim.getAsString();
+            try {
+                return AtlasPreset.valueOf(name);
+            } catch (IllegalArgumentException e) {
+                throw new IOException("Unknown base preset name: " + name, e);
+            }
+        }
+        int baseIdx = prim.getAsInt();
+        AtlasPreset[] builtins = AtlasPreset.values();
+        if (baseIdx < 0 || baseIdx >= builtins.length) {
+            throw new IOException("Unknown base preset index: " + baseIdx);
+        }
+        return builtins[baseIdx];
+    }
+
+    private static AtlasHeightTier resolveSf13HeightTier(JsonElement elem) throws IOException {
+        if (elem == null || !elem.isJsonPrimitive()) {
+            throw new IOException("Missing height tier identifier");
+        }
+        var prim = elem.getAsJsonPrimitive();
+        if (prim.isString()) {
+            String path = prim.getAsString();
+            for (AtlasHeightTier t : AtlasHeightTier.values()) {
+                if (t.dimensionPath().equals(path) || t.name().equals(path)) {
+                    return t;
+                }
+            }
+            throw new IOException("Unknown height tier id: " + path);
+        }
+        int tierIdx = prim.getAsInt();
+        AtlasHeightTier[] tiers = AtlasHeightTier.values();
+        if (tierIdx < 0 || tierIdx >= tiers.length) {
+            throw new IOException("Unknown height tier index: " + tierIdx);
+        }
+        return tiers[tierIdx];
+    }
+
+    private static JsonObject computeJsonDelta(JsonObject base, JsonObject target) {
+        JsonObject delta = new JsonObject();
+        for (var entry : target.entrySet()) {
+            String key = entry.getKey();
+            JsonElement tv = entry.getValue();
+            JsonElement bv = base.get(key);
+            if (bv == null) {
+                delta.add(key, tv);
+            } else if (!bv.equals(tv)) {
+                if (bv.isJsonObject() && tv.isJsonObject()) {
+                    JsonObject sub = computeJsonDelta(bv.getAsJsonObject(), tv.getAsJsonObject());
+                    if (!sub.isEmpty()) {
+                        delta.add(key, sub);
+                    }
+                } else {
+                    delta.add(key, tv);
+                }
+            }
+        }
+        for (String key : base.keySet()) {
+            if (!target.has(key)) {
+                delta.add(key, com.google.gson.JsonNull.INSTANCE);
+            }
+        }
+        return delta;
+    }
+
+    private static void validateJsonNestingDepth(String text, int maxDepth) throws IOException {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+            } else if (c == '"') {
+                inString = true;
+            } else if (c == '{' || c == '[') {
+                if (++depth > maxDepth) {
+                    throw new IOException("JSON nesting depth exceeds limit");
+                }
+            } else if (c == '}' || c == ']') {
+                depth = Math.max(0, depth - 1);
+            }
+        }
+    }
+
+    private static void applyJsonDelta(JsonObject target, JsonObject delta, int depth) throws IOException {
+        if (depth > MAX_DELTA_DEPTH) {
+            throw new IOException("Delta nesting depth exceeds limit");
+        }
+        for (var entry : delta.entrySet()) {
+            String key = entry.getKey();
+            JsonElement dv = entry.getValue();
+            if (dv.isJsonNull()) {
+                target.remove(key);
+            } else if (dv.isJsonObject() && target.has(key) && target.get(key).isJsonObject()) {
+                applyJsonDelta(target.getAsJsonObject(key), dv.getAsJsonObject(), depth + 1);
+            } else {
+                target.add(key, dv.deepCopy());
+            }
+        }
+    }
+
+    private static byte[] deflateRaw(byte[] input) throws IOException {
+        java.util.zip.Deflater deflater = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_COMPRESSION, true);
+        try {
+            deflater.setInput(input);
+            deflater.finish();
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(32, input.length / 2));
+            byte[] buf = new byte[256];
+            while (!deflater.finished()) {
+                int n = deflater.deflate(buf);
+                if (n <= 0) break;
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        } finally {
+            deflater.end();
+        }
+    }
+
+    private static byte[] inflateRaw(byte[] compressed, int limit) throws IOException {
+        java.util.zip.Inflater inflater = new java.util.zip.Inflater(true);
+        try {
+            inflater.setInput(compressed);
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(limit, compressed.length * 3));
+            byte[] buf = new byte[512];
+            while (!inflater.finished()) {
+                int n = inflater.inflate(buf);
+                if (n == 0) {
+                    if (inflater.needsInput() || inflater.needsDictionary()) {
+                        throw new IOException("Truncated SF13 payload");
+                    }
+                    break;
+                }
+                if (out.size() + n > limit) {
+                    throw new IOException("Preset exceeds byte limit");
+                }
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        } catch (java.util.zip.DataFormatException e) {
+            throw new IOException("Corrupt SF13 payload", e);
+        } finally {
+            inflater.end();
         }
     }
 

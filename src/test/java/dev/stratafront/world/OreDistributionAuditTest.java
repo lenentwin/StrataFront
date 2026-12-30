@@ -35,10 +35,8 @@ final class OreDistributionAuditTest {
     private static Strategy<BlockState> BLOCK_PALETTE;
 
     @BeforeAll
-    static void bootstrapMinecraftAndStrataOres() throws Exception {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
-        ensureStrataOreBlocksRegistered();
+    static void bootstrapMinecraftAndStrataOres() {
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
         BLOCK_PALETTE = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
 
         BLOCK_TO_ORE.put(Blocks.COAL_ORE, Ore.COAL);
@@ -70,50 +68,6 @@ final class OreDistributionAuditTest {
         for (Host host : Host.values()) {
             for (Ore ore : Ore.values()) {
                 BLOCK_TO_ORE.put(StrataOreBlocks.get(host, ore), ore);
-            }
-        }
-    }
-
-    private static void ensureStrataOreBlocksRegistered() throws Exception {
-        if (BuiltInRegistries.BLOCK.containsKey(Stratafront.id("andesite_coal_ore"))) {
-            registerMissingBlockStates();
-            return;
-        }
-        Field frozenField = MappedRegistry.class.getDeclaredField("frozen");
-        Field intrusiveField = MappedRegistry.class.getDeclaredField("unregisteredIntrusiveHolders");
-        frozenField.setAccessible(true);
-        intrusiveField.setAccessible(true);
-
-        boolean blockFrozen = frozenField.getBoolean(BuiltInRegistries.BLOCK);
-        Object blockIntrusive = intrusiveField.get(BuiltInRegistries.BLOCK);
-        boolean itemFrozen = frozenField.getBoolean(BuiltInRegistries.ITEM);
-        Object itemIntrusive = intrusiveField.get(BuiltInRegistries.ITEM);
-
-        if (blockFrozen) {
-            frozenField.setBoolean(BuiltInRegistries.BLOCK, false);
-            intrusiveField.set(BuiltInRegistries.BLOCK, new IdentityHashMap<>());
-        }
-        if (itemFrozen) {
-            frozenField.setBoolean(BuiltInRegistries.ITEM, false);
-            intrusiveField.set(BuiltInRegistries.ITEM, new IdentityHashMap<>());
-        }
-        try {
-            StrataOreBlocks.allBlocks();
-            registerMissingBlockStates();
-        } finally {
-            frozenField.setBoolean(BuiltInRegistries.BLOCK, blockFrozen);
-            intrusiveField.set(BuiltInRegistries.BLOCK, blockIntrusive);
-            frozenField.setBoolean(BuiltInRegistries.ITEM, itemFrozen);
-            intrusiveField.set(BuiltInRegistries.ITEM, itemIntrusive);
-        }
-    }
-
-    private static void registerMissingBlockStates() {
-        for (Block block : StrataOreBlocks.allBlocks()) {
-            for (BlockState state : block.getStateDefinition().getPossibleStates()) {
-                if (Block.BLOCK_STATE_REGISTRY.getId(state) == -1) {
-                    Block.BLOCK_STATE_REGISTRY.add(state);
-                }
             }
         }
     }

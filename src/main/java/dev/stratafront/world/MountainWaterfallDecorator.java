@@ -15,7 +15,6 @@ import net.minecraft.world.level.block.PointedDripstoneBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.SpeleothemThickness;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.material.Fluids;
 
 /**
  * Sculpts colossal self-contained high-altitude alpine lake-to-lake waterfalls during ChunkStatus.NOISE:
@@ -42,12 +41,8 @@ public final class MountainWaterfallDecorator {
         static final BlockState DIRT = Blocks.DIRT.defaultBlockState();
         static final BlockState SNOW_BLOCK = Blocks.SNOW_BLOCK.defaultBlockState();
         static final BlockState STATIC_WATER = CaveLiquids.water();
-        static final BlockState STATIC_FALLING_WATER = Fluids.WATER.getFlowing(8, true)
-            .createLegacyBlock()
-            .setValue(CaveLiquids.STATIC, true);
-        static final BlockState STATIC_SPILL_WATER = Fluids.WATER.getFlowing(7, false)
-            .createLegacyBlock()
-            .setValue(CaveLiquids.STATIC, true);
+        static final BlockState STATIC_FALLING_WATER = CaveLiquids.flowingWater(8, true);
+        static final BlockState STATIC_SPILL_WATER = CaveLiquids.flowingWater(7, false);
         static final BlockState DRIPSTONE_TIP = Blocks.POINTED_DRIPSTONE.defaultBlockState()
             .setValue(PointedDripstoneBlock.TIP_DIRECTION, Direction.DOWN)
             .setValue(PointedDripstoneBlock.THICKNESS, SpeleothemThickness.TIP);
@@ -850,6 +845,9 @@ public final class MountainWaterfallDecorator {
             case ANDESITE -> Palette.ANDESITE;
             case TUFF -> Palette.TUFF;
             case CLAY -> Blocks.CLAY.defaultBlockState();
+            case GLACIAL_SILT -> (h & 3L) == 0L
+                ? Blocks.CALCITE.defaultBlockState()
+                : ((h & 3L) == 1L ? Blocks.CLAY.defaultBlockState() : Palette.ANDESITE);
         };
     }
 

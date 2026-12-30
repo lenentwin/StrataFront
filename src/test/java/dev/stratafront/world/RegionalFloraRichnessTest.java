@@ -25,8 +25,7 @@ final class RegionalFloraRichnessTest {
 
     @BeforeAll
     static void bootstrapMinecraft() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        dev.stratafront.testing.StrataTestBootstrap.ensureBootstrapped();
     }
 
     private static TerrainEngine.Column column(BiomeKind biome, double temp, double wet, double slope) {

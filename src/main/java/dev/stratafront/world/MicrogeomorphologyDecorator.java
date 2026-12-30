@@ -11,6 +11,7 @@ import dev.stratafront.terrain.RegionalHabitat;
 import dev.stratafront.terrain.TerrainEngine;
 import dev.stratafront.terrain.TerrainNoise;
 import dev.stratafront.wetland.WetlandBlocks;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -33,7 +34,6 @@ import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
-import net.minecraft.world.level.material.Fluids;
 
 import static dev.stratafront.terrain.Microgeomorphology.*;
 
@@ -62,9 +62,7 @@ public final class MicrogeomorphologyDecorator {
     private static final class Palette {
         static final BlockState AIR = Blocks.AIR.defaultBlockState();
         static final BlockState STATIC_WATER = CaveLiquids.water();
-        static final BlockState SLOPED_RILL_WATER = Fluids.WATER.getFlowing(7, false)
-            .createLegacyBlock()
-            .setValue(CaveLiquids.STATIC, true);
+        static final BlockState SLOPED_RILL_WATER = CaveLiquids.flowingWater(7, false);
 
         static final BlockState DIRT = Blocks.DIRT.defaultBlockState();
         static final BlockState GRASS = Blocks.GRASS_BLOCK.defaultBlockState();
@@ -93,23 +91,29 @@ public final class MicrogeomorphologyDecorator {
     }
 
     private record WashGeometry(
-        int cellX, int cellZ, long salt, int minX, int minZ, int width, int height,
+        WeakReference<DryStreamSite> owner,
         boolean valid,
         double meanX, double meanZ, double axisX, double axisZ,
         double sMin, double sMax, double span,
         double mouthX, double mouthZ, double mouthDirX, double mouthDirZ,
         double sideSign
     ) {
-        static final WashGeometry EMPTY = new WashGeometry(
-            0, 0, 0L, 0, 0, 0, 0, false,
-            0, 0, 1, 0, 0, 0, 1,
-            0, 0, 1, 0, 1
-        );
+        static WashGeometry empty(DryStreamSite site) {
+            return new WashGeometry(
+                new WeakReference<>(site), false,
+                0, 0, 1, 0, 0, 0, 1,
+                0, 0, 1, 0, 1
+            );
+        }
 
         boolean matches(DryStreamSite site) {
-            return cellX == site.cellX() && cellZ == site.cellZ() && salt == site.salt()
-                && minX == site.minX() && minZ == site.minZ()
-                && width == site.width() && height == site.height();
+            return owner != null && owner.get() == site;
+        }
+    }
+
+    public static void clearCaches() {
+        for (int i = 0; i < WASH_GEOM_CACHE.length(); i++) {
+            WASH_GEOM_CACHE.set(i, null);
         }
     }
 
@@ -298,7 +302,7 @@ public final class MicrogeomorphologyDecorator {
                 count++;
             }
         }
-        if (count < 4) return WashGeometry.EMPTY;
+        if (count < 4) return WashGeometry.empty(site);
         double meanX = sumX / count;
         double meanZ = sumZ / count;
         double meanY = sumY / count;
@@ -395,7 +399,7 @@ public final class MicrogeomorphologyDecorator {
         }
         double sideSign = (site.salt() & 1L) == 0L ? 1.0 : -1.0;
         return new WashGeometry(
-            site.cellX(), site.cellZ(), site.salt(), minX, minZ, w, h,
+            new WeakReference<>(site),
             true, meanX, meanZ, axisX, axisZ, sMin, sMax, span,
             mouthX, mouthZ, mouthDirX, mouthDirZ, sideSign
         );
@@ -470,8 +474,8 @@ public final class MicrogeomorphologyDecorator {
                 TerrainEngine.Column tc = col.terrainColumn();
                 int natH = tc.height();
                 if (natH <= minY + 2 || natH >= maxY - 2) continue;
-                // Respect pre-existing rivers/lakes/oceans & mountain waterfalls
-                if (tc.waterLevel() > natH) continue;
+                // Respect pre-existing rivers/lakes/oceans, mountain waterfalls, Natural Wonders & Yellowstone geothermal features
+                if (tc.waterLevel() > natH || isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 springMask[colIdx] = true;
                 long h = TerrainNoise.hash(site.salt() ^ 0x19a4cL, wx, wz);
@@ -541,6 +545,11 @@ public final class MicrogeomorphologyDecorator {
                 }
             }
         }
+    }
+
+    private static boolean isWonderOrYellowstone(TerrainEngine terrain, int wx, int wz) {
+        return terrain.settings().isV4OrLater()
+            && (terrain.wonderAt(wx, wz).present() || terrain.yellowstoneAt(wx, wz).present());
     }
 
     private static boolean hasLowerSiteWaterNeighbor(SpringSite site, int wx, int wz, int wy) {
@@ -616,7 +625,7 @@ public final class MicrogeomorphologyDecorator {
                     TerrainEngine.Column tc = col.terrainColumn();
                     int natH = tc.height();
                     if (natH <= minY + 4 || natH >= maxY - 2 || tc.waterLevel() > natH
-                        || tc.river() || tc.lake() || tc.slope() > 0.26) continue;
+                        || tc.river() || tc.lake() || tc.slope() > 0.26 || isWonderOrYellowstone(terrain, wx, wz)) continue;
                     if (sampleWashAccent(site, wx, wz, tc.redSediments()) != WashAccent.ALLUVIAL_FAN) continue;
                     BlockState curTop = chunk.getBlockState(pos.set(wx, natH, wz));
                     if (curTop.isAir() || !curTop.getFluidState().isEmpty() || !isAridWashReplaceable(curTop)) continue;
@@ -634,7 +643,7 @@ public final class MicrogeomorphologyDecorator {
                 ColumnBlocks col = columns[colIdx];
                 TerrainEngine.Column tc = col.terrainColumn();
                 int natH = tc.height();
-                if (natH <= minY + 4 || natH >= maxY - 2 || tc.waterLevel() > natH) continue;
+                if (natH <= minY + 4 || natH >= maxY - 2 || tc.waterLevel() > natH || isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 dryMask[colIdx] = true;
                 long h = TerrainNoise.hash(site.salt() ^ 0x5d17eL, wx, wz);
@@ -823,7 +832,7 @@ public final class MicrogeomorphologyDecorator {
                 ColumnBlocks col = columns[colIdx];
                 TerrainEngine.Column tc = col.terrainColumn();
                 int natH = tc.height();
-                if (natH <= minY + 4 || natH >= maxY - 2 || tc.waterLevel() > natH) continue;
+                if (natH <= minY + 4 || natH >= maxY - 2 || tc.waterLevel() > natH || isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 long h = TerrainNoise.hash(site.salt() ^ 0x3f2a9L, wx, wz);
                 double patch = 0.5 + 0.5 * TerrainNoise.simplex(site.salt() + 761L, wx, wz, 5.0);
@@ -915,6 +924,7 @@ public final class MicrogeomorphologyDecorator {
                 if (kind == SPRING_NONE) continue;
                 boolean isWater = kind == SPRING_HEAD_WATER || kind == SPRING_RILL_WATER || kind == SPRING_POND_WATER;
                 if (nearStructure(structureBoxes, wx, wz, isWater ? STRUCTURE_MARGIN + 2 : STRUCTURE_MARGIN)) continue;
+                if (isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 byte acc = site.accentAt(wx, wz);
                 long h = TerrainNoise.hash(site.salt() ^ 0x82b1dL, wx, wz);
@@ -1046,6 +1056,7 @@ public final class MicrogeomorphologyDecorator {
                 byte kind = site.kindAt(wx, wz);
                 if (kind == DRY_NONE || kind == DRY_PUDDLE_WATER) continue;
                 if (nearStructure(structureBoxes, wx, wz, STRUCTURE_MARGIN)) continue;
+                if (isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 TerrainEngine.Column col = terrain.sample(wx, wz);
                 int expectedY = site.surfaceYAt(wx, wz) != NO_VALUE ? site.surfaceYAt(wx, wz) : col.height();
@@ -1151,6 +1162,7 @@ public final class MicrogeomorphologyDecorator {
                 byte kind = site.kindAt(wx, wz);
                 if (kind == GULLY_NONE) continue;
                 if (nearStructure(structureBoxes, wx, wz, STRUCTURE_MARGIN)) continue;
+                if (isWonderOrYellowstone(terrain, wx, wz)) continue;
 
                 TerrainEngine.Column col = terrain.sample(wx, wz);
                 int expectedY = col.height() - site.cutAt(wx, wz);

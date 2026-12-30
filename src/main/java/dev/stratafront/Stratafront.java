@@ -12,6 +12,7 @@ import dev.stratafront.world.StrataBiomeSource;
 import dev.stratafront.world.StrataGenerator;
 import dev.stratafront.world.StrataLocateCommand;
 import dev.stratafront.world.StrataOreBlocks;
+import dev.stratafront.world.StrataSpecialBlocks;
 import dev.stratafront.world.TreeStudioGenerator;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
@@ -40,6 +41,7 @@ public final class Stratafront implements ModInitializer {
         WetlandBlocks.initialize();
         ClutterBlocks.initialize();
         StrataOreBlocks.initialize();
+        StrataSpecialBlocks.initialize();
         WoodParts.initialize();
         RegionalPlants.initialize();
         Registry.register(BuiltInRegistries.BIOME_SOURCE, id("climate"), StrataBiomeSource.CODEC);
@@ -53,8 +55,13 @@ public final class Stratafront implements ModInitializer {
         TerrainEngine.setPressureCleanupHook(hard -> {
             dev.stratafront.trees.ForestDecorator.clearCaches();
             dev.stratafront.trees.RegionalTrees.clearCaches();
+            dev.stratafront.trees.WindBrokenTreeDecorator.clearCaches();
             if (hard) {
                 dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
+                dev.stratafront.world.RiverBridgeDecorator.clearCaches();
+                dev.stratafront.world.CoastalCliffDecorator.clearCaches();
+                dev.stratafront.world.MarineKarst.clearCaches();
+                dev.stratafront.world.MicrogeomorphologyDecorator.clearCaches();
             }
         });
         int[] tickCounter = new int[1];
@@ -69,7 +76,12 @@ public final class Stratafront implements ModInitializer {
             TerrainEngine.clearAllCaches();
             dev.stratafront.trees.ForestDecorator.clearCaches();
             dev.stratafront.trees.RegionalTrees.clearCaches();
+            dev.stratafront.trees.WindBrokenTreeDecorator.clearCaches();
             dev.stratafront.world.HighlandTerraceDecorator.clearCaches();
+            dev.stratafront.world.RiverBridgeDecorator.clearCaches();
+            dev.stratafront.world.CoastalCliffDecorator.clearCaches();
+            dev.stratafront.world.MarineKarst.clearCaches();
+            dev.stratafront.world.MicrogeomorphologyDecorator.clearCaches();
         });
         CompatDiagnostics.logStartupDiagnostics();
         if (CompatDiagnostics.isModLoaded("distanthorizons")) {

@@ -8,6 +8,7 @@ import mobius.voxyseedgen.terrain.SeedTerrain;
 import mobius.voxyseedgen.terrain.TerrainSettings;
 import net.minecraft.server.level.ServerLevel;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -23,17 +24,22 @@ import sun.misc.Unsafe;
  * worlds within Voxy's vertical range {@code [-4096..4095]}. Vanilla and other third-party
  * dimensions remain completely untouched.</p>
  */
+@Pseudo
 @Mixin(value = SeedTerrain.class, remap = false)
 public abstract class VoxySeedTerrainMixin implements StrataSeedTerrainAccess {
     @Unique
     private static final Unsafe STRATAFRONT_UNSAFE = resolveUnsafe();
 
     @Unique
-    private StrataVoxyBridge stratafront$bridge;
+    private volatile StrataVoxyBridge stratafront$bridge;
+
+    @Unique
+    private volatile boolean stratafront$shell;
 
     @Override
     public void stratafront$setBridge(StrataVoxyBridge bridge) {
         this.stratafront$bridge = bridge;
+        this.stratafront$shell = true;
     }
 
     @Unique
@@ -52,7 +58,8 @@ public abstract class VoxySeedTerrainMixin implements StrataSeedTerrainAccess {
         method = "createOrNull(Lnet/minecraft/server/level/ServerLevel;)Lmobius/voxyseedgen/terrain/SeedTerrain;",
         at = @At("HEAD"),
         cancellable = true,
-        remap = false
+        remap = false,
+        require = 0
     )
     private static void stratafront$createForStrataLevel(ServerLevel level, CallbackInfoReturnable<SeedTerrain> cir) {
         if (STRATAFRONT_UNSAFE == null) {
@@ -72,27 +79,33 @@ public abstract class VoxySeedTerrainMixin implements StrataSeedTerrainAccess {
         }
     }
 
-    @Inject(method = "seed()J", at = @At("HEAD"), cancellable = true, remap = false)
+    @Inject(method = "seed()J", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
     private void stratafront$seed(CallbackInfoReturnable<Long> cir) {
         StrataVoxyBridge bridge = this.stratafront$bridge;
         if (bridge != null) {
             cir.setReturnValue(bridge.seed());
+        } else if (this.stratafront$shell) {
+            cir.setReturnValue(0L);
         }
     }
 
-    @Inject(method = "minY()I", at = @At("HEAD"), cancellable = true, remap = false)
+    @Inject(method = "minY()I", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
     private void stratafront$minY(CallbackInfoReturnable<Integer> cir) {
         StrataVoxyBridge bridge = this.stratafront$bridge;
         if (bridge != null) {
             cir.setReturnValue(bridge.minY());
+        } else if (this.stratafront$shell) {
+            cir.setReturnValue(0);
         }
     }
 
-    @Inject(method = "maxY()I", at = @At("HEAD"), cancellable = true, remap = false)
+    @Inject(method = "maxY()I", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
     private void stratafront$maxY(CallbackInfoReturnable<Integer> cir) {
         StrataVoxyBridge bridge = this.stratafront$bridge;
         if (bridge != null) {
             cir.setReturnValue(bridge.maxYExclusive());
+        } else if (this.stratafront$shell) {
+            cir.setReturnValue(0);
         }
     }
 
@@ -100,7 +113,8 @@ public abstract class VoxySeedTerrainMixin implements StrataSeedTerrainAccess {
         method = "buildTile(IIIILmobius/voxyseedgen/terrain/TerrainSettings;Lmobius/voxyseedgen/terrain/SeedTerrain$ColumnSink;)Z",
         at = @At("HEAD"),
         cancellable = true,
-        remap = false
+        remap = false,
+        require = 0
     )
     private void stratafront$buildTile(
         int x0, int z0, int size, int stride, TerrainSettings settings, SeedTerrain.ColumnSink sink,
@@ -109,6 +123,8 @@ public abstract class VoxySeedTerrainMixin implements StrataSeedTerrainAccess {
         StrataVoxyBridge bridge = this.stratafront$bridge;
         if (bridge != null) {
             cir.setReturnValue(bridge.buildTile(x0, z0, size, stride, sink));
+        } else if (this.stratafront$shell) {
+            cir.setReturnValue(false);
         }
     }
 }

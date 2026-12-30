@@ -35,6 +35,9 @@ public final class RegionalHabitat {
         }
 
         RegionalHabitat.Region raw = classifyRaw(terrain, seed, x, z, c);
+        if (TerrainEngine.isHorizonFastMode()) {
+            return raw;
+        }
         RegionalHabitat.Region result;
         if (raw == RegionalHabitat.Region.OTHER
             || raw == RegionalHabitat.Region.FLOODPLAIN_MEADOWS
@@ -253,7 +256,13 @@ public final class RegionalHabitat {
                 case SHIELD:
                 case ALPINE_VALLEY:
                 case ALPINE_CRAGS:
+                case SALT_DESERT:
                     break;
+                case YELLOWSTONE_BASIN:
+                    if (c.ecotone() <= 0.45) {
+                        break;
+                    }
+                    return false;
                 default:
                     return false;
             }

@@ -533,9 +533,19 @@ final class FinalizationRegressionTest {
     @Test
     void riverBarsAndBanksHaveNoCheckerboardPillarShreddingAndStayNavigable() throws Exception {
         TerrainSettings ow = overworldPresetSettings();
-        TerrainEngine engine = new TerrainEngine(-1350236664383810917L, ow);
-        // Exact locations where the removed 2x2 phase-thinning RiverShoreTopology shredded banks/bars into 1x1 pillars:
-        int[][] spots = {{3328, 2128}, {2816, 2192}, {1152, 2384}, {1424, 2384}, {1120, 2400}};
+        // Verify live v4 river channels/banks on seed -1350236664383810917L (old v2 spots moved into lake/highlands
+        // after v4 hydrology + non-folding organic lake shores) AND preserve legacy v2 guard at the historical spots.
+        assertRiverBarsSmoothAndNavigable(
+            new TerrainEngine(-1350236664383810917L, ow),
+            new int[][]{{1484, 2092}, {1400, 2136}, {4364, 3868}, {4652, 4060}, {4902, 3876}}
+        );
+        assertRiverBarsSmoothAndNavigable(
+            new TerrainEngine(-1350236664383810917L, ow.withAlgorithmVersion(TerrainSettings.V2_ALGORITHM_VERSION)),
+            new int[][]{{3328, 2128}, {2816, 2192}, {1152, 2384}, {1424, 2384}, {1120, 2400}}
+        );
+    }
+
+    private static void assertRiverBarsSmoothAndNavigable(TerrainEngine engine, int[][] spots) {
         int isolatedPillars = 0;
         int grid2x2Hits = 0;
         int solidBarCells = 0;
@@ -549,7 +559,7 @@ final class FinalizationRegressionTest {
             boolean[][] inRiver = new boolean[size][size];
             for (int dz = -r; dz <= r; dz++) {
                 for (int dx = -r; dx <= r; dx++) {
-                    TerrainEngine.Column c = engine.sample(spot[0] + dx, spot[2 - 1] + dz);
+                    TerrainEngine.Column c = engine.sample(spot[0] + dx, spot[1] + dz);
                     int iz = dz + r, ix = dx + r;
                     boolean isWet = c.waterLevel() > c.height();
                     wet[iz][ix] = isWet;
